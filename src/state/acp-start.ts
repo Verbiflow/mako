@@ -1,4 +1,5 @@
 import { MARKER, readMessage } from "@/lib/context/wire"
+import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
 import { revealWorkedProject } from "@/state/prefs"
@@ -215,8 +216,10 @@ export async function launch(
   }
   const plan = takePendingPlan(starting.settingsTarget, starting.key)
   try {
+    const chosenAccount = options.account ?? (options.resume ? undefined : takeStartAccount(starting.harness))
     const input: LiveStartOptions = {
       ...options,
+      ...(chosenAccount && { account: chosenAccount }),
       ...withNativePlan(plan, {
         modeId: options.modeId ?? chosenAccessModes()[starting.harness],
         tuning: options.tuning ?? (await settingsForSend(starting.settingsTarget)),
@@ -369,6 +372,8 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
  */
 function toastStartFailure(message: string): void {
   const { said, install } = startFailure(message)
-  if (!install) return void toast.error(said)
-  toast.error(said, { duration: ACTION_TOAST_MS, action: { label: "Give access", onClick: () => void getMako().openUrl(install) } })
+  // Keyed by what it says: a send tried again after the same failure says it once, never a stack of the same notice.
+  const id = `start-failed:${said}`
+  if (!install) return void toast.error(said, { id })
+  toast.error(said, { id, duration: ACTION_TOAST_MS, action: { label: "Give access", onClick: () => void getMako().openUrl(install) } })
 }

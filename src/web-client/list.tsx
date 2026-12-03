@@ -1,5 +1,6 @@
 import { ExitScene } from "@/components/ui/exit"
 import { apexWorkedAt } from "@mako/host/contracts/apex-belonging"
+import { finsWord } from "@mako/host/contracts/agents"
 import { listedPromptedAt } from "@mako/host/contracts/listed-conversations"
 import { useExit } from "@/components/ui/exit-motion"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
@@ -126,9 +127,9 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const now = useTick(threads.some((thread) => thread.standing === "working"))
   const groups = useMemo(() => railGroups([...threads, ...unplaced], (thread) => shownMarks(thread, asked), now), [threads, unplaced, asked, now])
   const view = useListView((state) => state.view)
-  // Every Apex: the ones made on purpose, and every Thread whose row lists Fins.
-  const deliberate = useEveryWebApex()
-  const apexIds = useMemo(() => new Set([...deliberate.map((apex) => apex.thread), ...threads.filter((thread) => finsAsChildren(thread.sessions.find((session) => session.summary.fins)?.summary.fins).length > 0).map((thread) => thread.id)]), [deliberate, threads])
+  // The Apexes the person made; a Thread that leads Fins stays among the Threads, its Fins under it.
+  const made = useEveryWebApex()
+  const apexIds = useMemo(() => new Set(made.map((apex) => apex.thread)), [made])
   // The held row's menu; `serial` starts each one afresh, a rename half-typed in the last one left behind.
   const [menu, setMenu] = useState<{ thread: WebThread; anchor: HTMLElement | null; open: boolean; serial: number } | undefined>(undefined)
   // Which way each followed move goes, and only that: a step's bytes re-render no row.
@@ -207,7 +208,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
                     Projects
                   </h2>
                   {groups.map((group) => (
-                    <ProjectGroup key={group.key} group={group} rowProps={rowProps} placedByApex={placedByApex} onOpen={onOpen} />
+                    <ProjectGroup key={group.key} group={group} rowProps={rowProps} apexes={apexIds} placedByApex={placedByApex} onOpen={onOpen} />
                   ))}
                 </>
               ) : (
@@ -295,14 +296,14 @@ type RowProps = Parameters<typeof ThreadRow>[0]
  * One project: its row (the project's tile and name, a tap folding its Threads away, a dot while folded if one needs
  * the person), its Threads with each Apex's Fins under it, and its Done Threads past three days as one "N done" line.
  */
-function ProjectGroup({ group, rowProps, placedByApex, onOpen }: { group: RailGroup; rowProps: (thread: WebThread) => RowProps; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
+function ProjectGroup({ group, rowProps, apexes, placedByApex, onOpen }: { group: RailGroup; rowProps: (thread: WebThread) => RowProps; apexes: ReadonlySet<string>; placedByApex: ReadonlyMap<string, readonly WebThread[]>; onOpen: (thread: WebThread) => void }) {
   const closed = useFolds((state) => state.closedProjects.has(group.key))
   const doneShown = useFolds((state) => state.shownDone.has(group.key))
   const needs = group.threads.some((thread) => thread.standing === "waiting" && !thread.quietSince)
   const rows = (threads: readonly WebThread[]) =>
     threads.map((thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
-        <ListedThread {...rowProps(thread)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+        <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
     ))
   return (
@@ -358,19 +359,19 @@ function useApexRoster(thread: WebThread): readonly NativeAgent[] {
   return held.length ? held : finsAsChildren(listed)
 }
 
-/** A Thread's row, and when it's an Apex, its Fins hung under it. */
-function ListedThread({ placed = NO_THREADS, onOpenThread, ...row }: RowProps & { placed?: readonly WebThread[]; onOpenThread: (thread: WebThread) => void }) {
+/** A Thread's row, and when it's an Apex or leads Fins, its Fins hung under it. */
+function ListedThread({ made, placed = NO_THREADS, onOpenThread, ...row }: RowProps & { made: boolean; placed?: readonly WebThread[]; onOpenThread: (thread: WebThread) => void }) {
   const roster = useApexRoster(row.thread)
   const open = useFolds((state) => state.openApexes.has(row.thread.id))
   const hung = useMemo(() => hungFins(roster, placed, open), [roster, placed, open])
-  if (!roster.length && !placed.length) return <ThreadRow {...row} />
+  if (!made && !roster.length && !placed.length) return <ThreadRow {...row} />
   const counts = rollup(roster)
   const prompted = Math.max(-Infinity, ...row.thread.sessions.flatMap((session) => listedPromptedAt(session.row) ?? []))
   const workedAt = apexWorkedAt(Number.isFinite(prompted) ? prompted : undefined, roster)
   const hangs = hung.placed.length + hung.fins.length + hung.finished > 0
   return (
     <>
-      <ThreadRow {...row} apex={{ open, hangs, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
+      <ThreadRow {...row} apex={{ made, open, hangs, fins: counts, counts: rollupLabel(counts), ...(workedAt !== undefined && { workedAt }), onToggle: () => toggleFold("openApexes", row.thread.id) }} />
       {hangs ? <ApexFins apex={row.thread} hung={hung} open={open} onOpen={onOpenThread} /> : null}
     </>
   )
@@ -623,8 +624,12 @@ function useTick(on: boolean): number {
   return now
 }
 
-/** An Apex's row's fold: whether its Fins are all shown, how many stand where (its ring), their counts in words, and the tap that folds. */
+/**
+ * The fold of a row with Fins: whether it's an Apex the person made (its round avatar), whether its Fins are all shown,
+ * how many stand where (its ring), their counts in words, and the tap that folds.
+ */
 export interface ApexFold {
+  made: boolean
   open: boolean
   /** Fins hang under it: its fin's line runs down to them. */
   hangs: boolean
@@ -674,6 +679,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   const own = thread.standing === "idle" && unread ? "unread" : STANDING_MARK[thread.standing]
   const mark = apexMark(own, liveMarkWord(own), apex?.fins, waitingOn(thread))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
+  const projectTile = <ProjectAvatar name={projectName ?? ""} folder={undefined} className="web-tile size-5" />
   const keyed = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return
     event.preventDefault()
@@ -705,6 +711,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
         data-work-status={shown.workStatus}
         data-marked-unread={shown.markedUnread || undefined}
         data-apex-row={apex ? thread.id : undefined}
+        data-made-apex={apex?.made || undefined}
         data-apex-open={apex ? apex.open : undefined}
         data-fin-counts={apex?.counts}
         className={cn("web-row group relative flex w-full items-center text-left", thread.quietSince && "opacity-60")}
@@ -724,19 +731,19 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
               }}
               className="web-row-mark web-apex-fold"
             >
-              <ApexAvatar project={project} size={20} />
+              {apex.made ? <ApexAvatar project={project} size={20} /> : flat ? projectTile : dot}
             </button>
           </>
         ) : (
           <span className="web-row-mark">
-            {flat ? <ProjectAvatar name={thread.projectFolder ? (projectOf(thread.projectFolder) ?? "") : ""} folder={undefined} className="web-tile size-5" /> : dot}
+            {flat ? projectTile : dot}
           </span>
         )}
         <span data-row-title className={cn("min-w-0 flex-1 truncate text-ui", titleTone(selected, thread, unread, shown))}>
           {shownTitle(thread)}
           {thread.apex ? <span data-row-apex={thread.apex.thread} className="text-label text-faint"> · {thread.apex.title}</span> : null}
         </span>
-        {apex && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
+        {apex?.made && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
         {detail.tone === "attention" ? (
           <span data-row-ask className="max-w-[45%] shrink truncate text-label text-faint">
             {detail.where ? <span data-row-where>{detail.where} · </span> : null}
@@ -762,7 +769,8 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
           {mark.fins === "beside" ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
           {Place ? <Place aria-hidden data-move-mark={detail.move} data-place={detail.move ? undefined : thread.quietSince ? "quiet" : detail.place} className={cn("size-3.5 shrink-0", detail.move ? "web-move-blink text-foreground" : "text-faint")} /> : null}
           {shown.workStatus ? <WorkGlyph status={shown.workStatus} className="size-3.5" /> : null}
-          {flat || apex ? dot : null}
+          {apex && !apex.made && apex.fins.total ? <span data-fin-count={apex.fins.total} className="tabular text-label text-faint">{finsWord(apex.fins.total)}</span> : null}
+          {flat || apex?.made ? dot : null}
           {thread.standing === "failed" ? (
             <span data-status-end="failed" className="text-label text-negative">
               Failed
@@ -902,7 +910,7 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   const rows = (list: readonly WebThread[], flat: boolean) =>
     list.map((thread) => (
       <li key={thread.id} data-flip-key={thread.id}>
-        <ListedThread {...rowProps(thread)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
+        <ListedThread {...rowProps(thread)} made={apexes.has(thread.id)} flat={flat && !apexes.has(thread.id)} projectShown placed={placedByApex.get(thread.id)} onOpenThread={onOpen} />
       </li>
     ))
   return (

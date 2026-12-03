@@ -9,7 +9,7 @@ import { GROK_OWN_PERMISSIONS, grokLaunchNotices, grokPermissionPolicy } from ".
 import { grokMcpStartup } from "./mcp-startup.js"
 import { grokNotification } from "./notifications.js"
 import { grokChildSpend, grokModelWindow } from "./usage.js"
-import { GROK_FOLDER_TRUST_CAPABILITY } from "./folder-trust.js"
+import { GROK_FOLDER_TRUST, GROK_FOLDER_TRUST_CAPABILITY } from "./folder-trust.js"
 import { grokFork, GrokTurnCounts } from "./fork.js"
 import { grokRequests } from "./plans.js"
 import { GROK_CALL_HOOKS } from "./call-hooks.js"
@@ -249,12 +249,13 @@ export function createGrokAcpSource(): ProviderAcpSource {
     mcpStartup: grokMcpStartup,
     ...GROK_ACP_HOOKS,
     requests: grokRequests,
+    folderTrust: GROK_FOLDER_TRUST,
     callHooks: GROK_CALL_HOOKS,
     clientCapabilities: { _meta: GROK_FOLDER_TRUST_CAPABILITY },
-    nativeRouting: { kind: "at-launch", via: "`GROK_SUBAGENTS=0` and `GROK_WORKFLOWS=0` in the agent's environment, which remove `spawn_subagent` and `workflow`. An Apex's `/goal` then runs on Grok's `update_goal` driver, whose `goal_updated` Mako reads as it reads the workflow driver's.", verified: { version: "1.0.70", how: "harness:native-tools records each mode as a lead without `spawn_subagent` or `workflow` (2026-11-02); test:native-routing-live: a lead offered neither, an ordinary Thread's child ran and was observed; test-grok-goal-live --apex: a goal set, completed and cleared on the update_goal driver" } },
+    nativeRouting: { kind: "at-launch", via: "`GROK_SUBAGENTS=0` and `GROK_WORKFLOWS=0` in the agent's environment, which remove `spawn_subagent` and `workflow`. Its client hook could refuse each call, but a `workflow` kept offered would leave `/goal` on its workflow driver; with workflows off `/goal` runs on Grok's `update_goal` driver, whose `goal_updated` Mako reads as it reads the workflow driver's.", verified: { version: "1.0.88", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home: on an ordinary Thread and an Apex neither `spawn_subagent` nor `workflow` was offered and no subagent observed; with no Mako tools the child ran and was observed. test-grok-goal-live --apex: a goal set, marked complete with update_goal, passed and cleared. harness:native-tools records each mode without them (1.0.98)" } },
     layer: GROK_LAYER,
     modelRoutes: { kind: "absent", reason: "The Grok CLI runs on xAI's models through the person's Grok sign-in; Mako knows no setting that points it at another endpoint." },
-    accountContinuation: { kind: "handoff", reason: "Every account's `GROK_AUTH_PATH` reads one `~/.grok` session store, but a session reopened with `session/load` under another xAI sign-in hasn't been tried." },
+    accountContinuation: { kind: "resumes", via: "Every account is its own credential (`GROK_AUTH_PATH`, a key account's key) over the one `~/.grok`, so `session/load` under another account opens the same session and its next turn sends the whole conversation, reasoning included, on that account's credential.", verified: "Grok 1.0.100 with two key accounts against the scripted model, 2026-12-03 (`scripts/prove-grok-account-switch.ts`): a session made on one key loaded under the other, and its next request carried the first account's turns and reasoning on the second key alone. An xAI sign-in's token can't come from a stand-in (Grok refreshes it at auth.x.ai); a refusal hands off with history." },
     // Measured 2026-11-03 (`scripts/probe-steer-semantics.ts`): steered 4 s into a 15 s command, the model heard it
     // 11.1 s later, once the command returned; a Stop ended the turn in 0.1 s. The person's steer restarts it.
     steering: { kind: "supported", landing: "restart", hears: "at its next step, once the command it's running returns", via: "`_x.ai/interject` adds the message to the running turn, read at its next step.", wire: { extension: "_x.ai/interject", taken: InterjectQueued } },

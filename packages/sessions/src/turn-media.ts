@@ -77,9 +77,15 @@ const MediaFile = z.object({
   caption: z.string().trim().min(1).max(500).optional().catch(undefined),
   digest: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
 })
+/** The longest name `show` versions what it shows under. */
+export const SHOW_NAME_CHARS = 80
+const ShowName = z.string().trim().min(1).max(SHOW_NAME_CHARS).optional().catch(undefined)
 const MediaReportSchema = z.object({
   via: z.enum(["show", "produced"]),
   title: z.string().trim().min(1).max(200).optional().catch(undefined),
+  /** The name `show` was given, and the version of it this is: the same name shown again is its next version. */
+  name: ShowName,
+  version: z.number().int().positive().optional().catch(undefined),
   files: z.array(MediaFile).min(1).max(64),
 })
 /** What a tool result states under `MEDIA_META`. */
@@ -105,6 +111,8 @@ export function mediaDetails(meta: ResultMeta): ToolDetail[] {
   if (!files.length) return []
   const detail: Extract<ToolDetail, { type: "media" }> = { type: "media", via: report.via, files }
   if (report.title) detail.title = report.title
+  if (report.name) detail.name = report.name
+  if (report.version) detail.version = report.version
   return [detail]
 }
 
@@ -129,6 +137,9 @@ export interface MediaCandidate {
   caption?: string
   /** The heading of the `show` call that showed it. */
   title?: string
+  /** The name that `show` call was given, and its version of it, when the host said (an older one's `_meta` didn't). */
+  name?: string
+  version?: number
   /** The SHA-256 of the copy Mako kept when `show` showed it. */
   digest?: string
   /** An attachment of a file the call only looked at: kept only when another call of the turn made that file. */
@@ -144,6 +155,7 @@ export type MediaCall = Pick<EntryOf<"tool">, "id" | "status" | "input" | "detai
 const ShowInput = z.object({
   files: z.array(z.object({ path: AbsolutePath, caption: z.string().trim().min(1).max(500).optional().catch(undefined) })).min(1).max(64),
   title: z.string().trim().min(1).max(200).optional().catch(undefined),
+  name: ShowName,
 })
 
 /** Whether `identity` is Mako's `show`, however the harness named or wrapped it. */
@@ -204,6 +216,8 @@ export function callMedia(call: MediaCall, identity?: ToolIdentity): MediaCandid
       if (file.caption) candidate.caption = file.caption
       if (file.digest) candidate.digest = file.digest
       if (detail.title) candidate.title = detail.title
+      if (detail.name) candidate.name = detail.name
+      if (detail.version) candidate.version = detail.version
     }
   }
   if (!shown && isShowCall(identity)) {
@@ -214,6 +228,7 @@ export function callMedia(call: MediaCall, identity?: ToolIdentity): MediaCandid
         if (!candidate) continue
         if (file.caption) candidate.caption = file.caption
         if (own.title) candidate.title = own.title
+        if (own.name) candidate.name = own.name
       }
     // A script that called it (code mode) is read for the paths it passed, not its captions.
     else for (const path of quotedPaths(call.input)) atPath("shown", path)

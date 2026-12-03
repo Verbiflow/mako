@@ -3,8 +3,8 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { finMoved } from "@/state/fin-moved"
 
 /**
- * A Fin's row: where it went on when its harness's account ran out, and why ("Moved to Claude (work): personal is at
- * its limit until 3:10 PM PST"), on two lines at most, since a phone has no hover to read the rest.
+ * A Fin's row: where it went on when its harness's account ran out, and why ("Continued on work@example.com: you chose it
+ * when personal@example.com hit its 5-hour limit"), on two lines at most, since a phone has no hover to read the rest.
  */
 export function FinMovedLine({ agent }: { agent: NativeAgent }) {
   const moved = finMoved(agent)

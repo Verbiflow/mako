@@ -1,4 +1,4 @@
-import { decodeControlVideoBatch, type ControlVideoBatch } from "@mako/control-runtime/contracts"
+import { decodeControlVideoBatch, type ControlVideoBatch } from "@mako/control-runtime/preview-contracts"
 import { getMako } from "@/lib/bridge"
 import {
   controlPreviewDemand,

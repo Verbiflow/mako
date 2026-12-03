@@ -55,67 +55,69 @@ export const ROLE_RULES_CHARS = 2000
 /**
  * How the person wants an Apex to pick its Fins' harness and model (Settings › Fins): rules in their own words, first
  * fit wins, read by every Apex as it starts a Fin and named on the Fin it chose, and where the rest go (`otherwise`;
- * absent, the Apex's own harness). `forFins` and `forApexes` are their standing rules for every agent of each role, in
- * their own words; absent or empty, there are none.
+ * absent, the Apex's own harness). `forFins`, `forLeads` and `forApexes` are their standing rules for every agent of each
+ * role (`ROLE_READERS`), in their own words; absent or empty, there are none.
  */
 export const FinPolicySchema = z.lazy(() => z.object({
   rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT),
   otherwise: FinTargetSchema.optional(),
   forFins: z.string().trim().max(ROLE_RULES_CHARS).optional(),
   forApexes: z.string().trim().max(ROLE_RULES_CHARS).optional(),
+  forLeads: z.string().trim().max(ROLE_RULES_CHARS).optional(),
 }))
 export type FinPolicy = z.infer<typeof FinPolicySchema>
 
-/** The person's standing rules for one role, as `FinPolicy` keeps them. */
-export type RoleRules = "forFins" | "forApexes"
+/**
+ * The person's standing rules for one role, as `FinPolicy` keeps them: `forFins` every Fin reads; `forLeads` every
+ * Thread that starts Fins, so every top-level Thread and a Fin started as a lead or leading since; `forApexes` every
+ * Apex the person made. `forApexes` was read by every top-level Thread before Apexes were only the made ones: its rules
+ * were the person's for Apexes, so they stay theirs, and Threads that only start Fins read `forLeads` instead.
+ */
+export const ROLE_RULES = ["forFins", "forLeads", "forApexes"] as const
+export type RoleRules = (typeof ROLE_RULES)[number]
 
 /**
  * The names of the person's standing rules among the standing lines of Mako's note (`standingLines`): each said whole
  * to a new process, then again only when it changes, and forgotten when the harness compacts or rewinds its history.
  */
-export const ROLE_RULE_LINES = { forFins: "fin-rules", forApexes: "apex-rules" } as const satisfies Record<RoleRules, string>
+export const ROLE_RULE_LINES = { forFins: "fin-rules", forLeads: "lead-rules", forApexes: "apex-rules" } as const satisfies Record<RoleRules, string>
 
-const HEADS = { forFins: "The person's rules for every Fin:", forApexes: "The person's rules for you as an Apex:" } as const satisfies Record<RoleRules, string>
-const NONE = {
-  forFins: "The person has no rules for every Fin now: any they gave you before no longer apply.",
-  forApexes: "The person has no rules for you as an Apex now: any they gave you before no longer apply.",
-} as const satisfies Record<RoleRules, string>
+/** Who each role's rules are for, as their line's head and Settings' title say it. */
+export const ROLE_READERS = { forFins: "every Fin", forLeads: "every Thread that starts Fins", forApexes: "every Apex" } as const satisfies Record<RoleRules, string>
 
 /** Each role's standing line, by its name (`ROLE_RULE_LINES`); undefined where there's nothing to say. */
 export type RoleRuleLines = { [Role in RoleRules as (typeof ROLE_RULE_LINES)[Role]]?: string }
 
-/** Who reads a role's standing rules: a Fin the Fin rules, and the Apex rules any Thread that is or may become an Apex. */
+/** Which roles' rules a conversation takes (`ROLE_RULES`), and the rule lines its history ever carried. */
 export interface RuleReader {
-  fin: boolean
-  apex: boolean
+  takes: Readonly<Record<RoleRules, boolean>>
   /** The rule lines (`ROLE_RULE_LINES`) the conversation's history ever carried: a line it read stays, to say the rules went. */
   read: ReadonlySet<string>
 }
 
 /**
  * The person's standing rules as standing lines of Mako's note, by name: each under its head, or once the conversation
- * read some and the person cleared them, the line that says they no longer apply. A line a reader doesn't take, or has
- * nothing to say, is undefined, so a person who never wrote any rules changes no note.
+ * read some and they were cleared or are no longer its role's, the line that says they no longer apply. A line it has
+ * nothing to say on is undefined, so a person who never wrote any rules changes no note.
  */
 export function roleRuleLines(policy: Pick<FinPolicy, RoleRules> | undefined, reader: RuleReader): RoleRuleLines {
-  const line = (role: RoleRules, takes: boolean): string | undefined => {
-    if (!takes) return undefined
-    const text = policy?.[role]?.trim()
-    if (text) return `${HEADS[role]}\n${text}`
-    return reader.read.has(ROLE_RULE_LINES[role]) ? NONE[role] : undefined
+  const line = (role: RoleRules): string | undefined => {
+    const text = reader.takes[role] ? policy?.[role]?.trim() : undefined
+    if (text) return `The person's rules for ${ROLE_READERS[role]}:\n${text}`
+    return reader.read.has(ROLE_RULE_LINES[role]) ? `The person's rules for ${ROLE_READERS[role]} no longer apply to you.` : undefined
   }
-  return { [ROLE_RULE_LINES.forFins]: line("forFins", reader.fin), [ROLE_RULE_LINES.forApexes]: line("forApexes", reader.apex) }
+  return { [ROLE_RULE_LINES.forFins]: line("forFins"), [ROLE_RULE_LINES.forLeads]: line("forLeads"), [ROLE_RULE_LINES.forApexes]: line("forApexes") }
 }
 
 /**
  * What the person's rules add to Mako's note for a new agent of `role`, as Settings previews it on every device: its
- * standing line (`roleRuleLines`), and for an Apex the rules for which work goes where (`finPolicyNote`). Empty when
- * they add nothing.
+ * standing line (`roleRuleLines`), and for a Thread that starts Fins the rules for which work goes where
+ * (`finPolicyNote`). Empty when they add nothing.
  */
 export function roleRulesPreview(role: RoleRules, policy: FinPolicy, target: (target: FinTarget) => string): string[] {
-  const fin = role === "forFins"
-  const lines = Object.values(roleRuleLines(policy, { fin, apex: !fin, read: new Set() })).filter((line) => line !== undefined)
-  return fin ? lines : [...lines, ...finPolicyNote(policy, target)]
+  const takes = { forFins: false, forLeads: false, forApexes: false, [role]: true }
+  const lines = Object.values(roleRuleLines(policy, { takes, read: new Set() })).filter((line) => line !== undefined)
+  return role === "forLeads" ? [...lines, ...finPolicyNote(policy, target)] : lines
 }
 
 /**
@@ -155,6 +157,8 @@ export interface FinCapacityReading {
 export interface CloudFinLimits {
   unavailable?: "no-cloud" | "policy" | "usage" | "price" | "unresolved" | "unavailable"
   atOnce?: number
+  /** The account's machines running now, every Thread's and Fin's, as its last reading said. */
+  running?: number
   dailySpendCents?: number
   spentTodayCents?: number
   reservedTodayCents?: number
@@ -198,34 +202,45 @@ export interface FinChoicesReading {
   ceiling?: number
   /** The cloud's, once Fins start there: by the person's plan and spend ceiling, never this device's count. */
   cloud?: CloudFinLimits
-  /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike. */
+  /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike: `ask` or `wait`, never `continue`. */
   onRunOut: RunOut
-  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: continue applies. */
+  /** The person chose it in Settings › Models (or answered the question an older build asked once). Nothing asks when it's absent: ask applies. */
   onRunOutChosen?: true
 }
 
 /**
  * When a harness's plan runs out in the middle of work, for every Thread, Apex and Fin alike (Settings › Models, a
- * setting, never asked): `continue` goes on at the next step of the fallback order (`contracts/fin-fallback.ts`) and comes back at the
- * reset; `wait` holds the work until the plan resets; `ask` holds it and asks the person once per limit episode.
+ * setting, never asked). Mako never moves work by itself (`docs/multiple-accounts.md`): both hold the work and offer the
+ * person's one click to another account, model or harness; `ask` also raises the notice in Needs you, `wait` holds it
+ * quietly until the reset. `continue` stays in the schema only so an older build's value, or the web's, still parses;
+ * it reads as `ask` (`runOutOf`).
  */
 export const RunOutSchema = z.enum(["continue", "wait", "ask"])
 export type RunOut = z.infer<typeof RunOutSchema>
+/** What a host acts on: `continue` is no longer one of them. */
+export type RunOutChoice = Exclude<RunOut, "continue">
 
 /**
  * The choice in effect from what the account holds. Builds before the three-way choice read and write only
- * `fins.moveOnLimit` (off is false), so that one says whether work goes on and `onRunOut` says which of wait or ask
- * holds it: an older build's switch, turned since, still counts.
+ * `fins.moveOnLimit` (off is false); builds before this one moved work on by themselves under `continue`. Wait holds
+ * only where both say so: anything else, an older build's switch turned back on included, is ask.
  */
-/** The choice in effect, and whether the person made one (`FinChoicesReading.onRunOutChosen`). */
 export interface RunOutReading {
-  choice: RunOut
+  choice: RunOutChoice
   chosen: boolean
 }
 
 export function runOutOf(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): RunOutReading {
   if (moveOnLimit === false) return { choice: onRunOut === "wait" ? "wait" : "ask", chosen: true }
-  return { choice: "continue", chosen: onRunOut !== undefined }
+  return { choice: "ask", chosen: onRunOut !== undefined && onRunOut !== "continue" }
+}
+
+/**
+ * Whether what the account holds still lets a build before this one move work on by itself: `continue`, nothing, or an
+ * older build's switch turned back on. Such a host writes `ask` with `fins.moveOnLimit: false` once (`FinDefaultsStore.retireContinue`).
+ */
+export function movesOnByItself(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): boolean {
+  return moveOnLimit !== false || onRunOut === undefined || onRunOut === "continue"
 }
 
 /**

@@ -70,6 +70,7 @@ import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.j
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
+import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
 import { stoppedWork } from "./interrupted-turn.js"
 import { LiveCheckpoints } from "./live-checkpoints.js"
@@ -78,8 +79,9 @@ import { LiveTurnReview } from "./live-turn-review.js"
 import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
-import { latchedByStop } from "../contracts/delivery-retry.js"
+import { latchedByStop, RESET_MARGIN_MS, retimed } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
+import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
@@ -351,6 +353,7 @@ export class LiveConversations {
       admit: (resident, request) => this.admit(resident, request),
       transfer: (id, input, actor, continues) => this.transfer(id, input, actor, continues),
       reconnectQueued: (id, first, stillDecided) => this.reconnectQueued(id, first, stillDecided),
+      continueWithHistory: (id, requestId, actor, note) => this.continueWithHistory(id, requestId, actor, note),
       drain: (resident) => this.dispatch.drain(resident),
       close: (id) => this.closing.close(id),
       launch: (...launch) => this.launches.launch(...launch),
@@ -1346,6 +1349,79 @@ export class LiveConversations {
     return soonest
   }
 
+  /**
+   * `harness`'s `account` has room again for `model` (undefined: the account's own limit, for every model): a reading
+   * shows it, or a turn ran on it (`AccountCooldowns.onRoom`). Every message held on a rate limit in a conversation on
+   * that account (its binding's pin, else the account it last launched on) goes now rather than at its reset, through
+   * the one release its time would have made (`wakeDue`), so a second word of the same room sends nothing more. The
+   * conversations read are only those holding something with a time. Returns those it sent.
+   */
+  roomBack(harness: string, account: string, model: string | undefined, now = Date.now()): string[] {
+    const woken: string[] = []
+    for (const summary of this.records.listing()) {
+      if (summary.wakeAt === undefined || summary.wakeAt <= now || summary.session.harness !== harness) continue
+      let resident: Resident | undefined
+      try {
+        resident = this.records.load(summary.session.id)
+      } catch {
+        continue
+      }
+      if (!resident || resident.closing) continue
+      const binding = activeBinding(resident)
+      const launched = resident.snapshot.session.executionContext?.account
+      const on = binding?.provider === harness ? binding.account ?? (launched?.kind === "configured" ? launched.name : undefined) : undefined
+      if (on !== account || (model !== undefined && !scopeCovers(model, resident.snapshot.session.settings?.model))) continue
+      // Never sooner than a time the person chose from the limit card (`RequestRetry.chosen`).
+      const goesAt = (retry: NonNullable<LiveRequest["retry"]>) => Math.max(now, retry.chosen ?? now)
+      const due = resident.snapshot.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && goesAt(request.retry) < request.retry.at)
+      if (!due.length) continue
+      const ids = new Set(due.map((request) => request.id))
+      const previous = resident.snapshot
+      try {
+        resident.snapshot = { ...previous, requests: previous.requests.map((request) => ids.has(request.id) && request.retry ? { ...request, retry: { ...request.retry, at: goesAt(request.retry) } } : request) }
+        this.flush(resident)
+      } catch (error) {
+        resident.snapshot = previous
+        hostWarn("live", "an account's room came back, and a held message's time couldn't be moved; it goes at its reset", { conversation: summary.session.id, error: errorMessage({ error }) })
+        continue
+      }
+      woken.push(summary.session.id)
+    }
+    if (woken.length) {
+      hostLog("live", "an account's limit has room again; what waited on it goes now", { harness, conversations: woken.length })
+      this.wakeDue(now)
+    }
+    return woken
+  }
+
+  /**
+   * The person's choice of when what a limit holds in `id` goes, from the limit card's Wait menu (`retimed`): every
+   * message there held on a rate limit (or only `requests`), not a Stop's. Kept in the journal, so a restart keeps it; a
+   * later choice replaces an earlier one, and the same one again changes nothing. The ids it retimed.
+   */
+  retimeLimitWait(id: string, until: { kind: "reset" } | { kind: "at"; at: number }, requests?: ReadonlySet<string>, now = Date.now()): string[] {
+    const resident = this.records.load(id)
+    if (!resident || resident.closing) return []
+    const previous = resident.snapshot
+    const changed = new Map<string, LiveRequest>()
+    for (const request of previous.requests) {
+      if (request.status !== "held" || request.pause === "stop" || request.retry?.cause !== "rate-limited" || (requests && !requests.has(request.id))) continue
+      const retry = retimed(request.retry, until, now)
+      if (retry.at !== request.retry.at || retry.chosen !== request.retry.chosen) changed.set(request.id, { ...request, retry })
+    }
+    const matched = previous.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && (!requests || requests.has(request.id))).map((request) => request.id)
+    if (!changed.size) return matched
+    resident.snapshot = { ...previous, requests: previous.requests.map((request) => changed.get(request.id) ?? request) }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
+    hostLog("live", "the person chose when a limit's wait goes", { conversation: id, requests: changed.size, ...(until.kind === "at" ? { at: new Date(until.at).toISOString() } : { at: "reset" }) })
+    return matched
+  }
+
   wakeDue(now = Date.now()): string[] {
     const due = this.records.listing().filter((summary) => summary.wakeAt !== undefined && summary.wakeAt <= now).map((summary) => summary.session.id)
     let failed = false
@@ -1410,8 +1486,10 @@ export class LiveConversations {
     // A usage limit waited out leaves one line saying so, once, however many messages its reset sends.
     const waited = ready.map((request) => limitReset(request, previous.requests)).find((reset) => reset !== undefined)
     if (waited) {
-      const words = waitedWords(waited.until, waited.since)
-      this.recordNote(id, words.label, words.detail)
+      // A reset that came early (`roomBack`) is said at the time it came, as its room did.
+      const early = waited.until > now
+      const words = waitedWords(early ? now : waited.until, waited.since)
+      this.recordNote(id, words.label, early ? "the account had room again before its reset" : words.detail)
     }
     for (const request of ready) {
       const hold = holdOf(request)
@@ -1669,6 +1747,63 @@ export class LiveConversations {
   }
 
   /**
+   * A message its harness refused because the model API rejected the session's saved history (`transcript-rejected`)
+   * goes again in a new native session on the same harness and account, handed the whole conversation: the person's
+   * "Continue with history", or Mako's own once after a switch to another account resumed a session the provider
+   * won't take under it (`docs/multiple-accounts.md`, the switch rule). The message goes as a copy that continues the
+   * refused one, first in its queue; the transcript says it once. Asked again, nothing more: undefined when there's no
+   * such failure, or a switch is already pending.
+   */
+  continueWithHistory(id: string, requestId: string, actor?: Actor, note?: { label: string; detail: string }): LiveSnapshot | undefined {
+    this.admission.assert()
+    const resident = this.records.require(id)
+    if (resident.rewinding) return undefined
+    this.moves.assertStarts(resident)
+    const failed = resident.snapshot.requests.find((request) => request.id === requestId)
+    const copy = namedUuid(`with-history:${requestId}`)
+    if (resident.snapshot.requests.some((request) => request.id === copy)) return resident.snapshot
+    if (!failed || failed.status !== "failed" || failed.failure !== "transcript-rejected" || this.transfers.pending(resident)) return undefined
+    const binding = activeBinding(resident)
+    const provider = binding?.provider ?? resident.snapshot.session.harness
+    const request = LiveRequestSchema.parse({
+      actor: failed.actor,
+      id: copy,
+      createdAt: Date.now(),
+      text: failed.text,
+      ...(failed.displayText !== undefined && { displayText: failed.displayText }),
+      attachments: failed.attachments,
+      tuning: failed.tuning,
+      notification: failed.notification,
+      status: "queued",
+      continues: { requestId, reason: failed.interruption?.reason ?? "connection-lost", auto: false },
+    })
+    request.inputDigest = promptFingerprint(request.text, request.attachments, request.tuning)
+    const previous = resident.snapshot
+    resident.snapshot = { ...previous, requests: [...previous.requests, request] }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
+    const tuning = failed.tuning ?? resident.snapshot.session.settings ?? binding?.tuning
+    const modeId = resident.snapshot.session.currentMode ?? binding?.modeId
+    // A quiet switch to the harness it's on starts a session of its own, the conversation handed over (`anew`).
+    const moved = this.transfers.accept(id, {
+      id: namedUuid(`with-history-switch:${requestId}`),
+      provider,
+      text: "",
+      attachments: [],
+      ...(binding?.account && { account: binding.account }),
+      ...(tuning && { tuning }),
+      ...(modeId && { modeId }),
+    }, this.threads.actor(actor), undefined, { wanted: () => resident.snapshot.requests.some((each) => each.id === copy && each.status === "queued"), first: copy })
+    if (note) this.recordNote(id, note.label, note.detail)
+    hostLog("transfer", "a refused history goes on in a new session with the conversation", { conversation: id, harness: provider, request: requestId })
+    return moved
+  }
+
+  /**
    * The admission of `continueOn`'s move: the Thread goes to `to` with its queue as it stands, and every waiting message
    * stays a row and goes there once it lands (`arriving`). On another harness, or another account where the session
    * can't go, that's a quiet switch: nothing is sent, and the transcript goes with whichever row goes first. `stays`: the
@@ -1690,8 +1825,10 @@ export class LiveConversations {
     // A move that names a model on the harness it's on retunes the session: its binding and settings take it, so a
     // reopening launches on it, and the next message that names none carries it into the process running now.
     const retune = to.tuning
+    // A session re-pinned to another account remembers the one it ran on: if the provider refuses its history under the
+    // new one, its message goes on once in a new session with the conversation (`continueWithHistory`).
     const pinned = (binding: ProviderBinding): ProviderBinding => binding.id !== control.activeBindingId ? binding
-      : { ...binding, ...(to.account && { account: to.account }), ...(retune && { tuning: retune }) }
+      : { ...binding, ...(to.account && { account: to.account }), ...(to.account && binding.nativeId && to.account !== (binding.account ?? binding.accountFrom) && { accountFrom: binding.account ?? "default" }), ...(retune && { tuning: retune }) }
     resident.snapshot = {
       ...previous,
       requests: arriving(previous.requests, { harness: to.harness, account: to.account, tuning: to.tuning }, false, move.first),
@@ -1796,6 +1933,18 @@ export class LiveConversations {
       case "resume":
         next = { ...released(request), retry: undefined }
         break
+      // The person's "Wait": its next attempt moves to their time, never before a reset its limit named.
+      // The person's "Wait" for a Thread's own wait: kept as their choice (`retimed`), so nothing sends it sooner, not
+      // an early reset nor a refusal's next attempt; a time at the reset is the reset again, Mako's own.
+      case "at": {
+        const now = Date.now()
+        if (request.retry) {
+          const atReset = request.retry.until !== undefined && command.change.at <= request.retry.until + RESET_MARGIN_MS
+          next = { ...request, status: "held", retry: retimed(request.retry, atReset ? { kind: "reset" } : { kind: "at", at: command.change.at }, now) }
+        } else if (request.wake) next = { ...request, status: "held", wake: { ...request.wake, at: Math.max(command.change.at, now) } }
+        else throw new Error("This message isn't waiting for a time.")
+        break
+      }
       // The person's words stand, and a Stop's hold with them: saving an edit isn't a resume.
       case "edit":
         next = {
@@ -1824,7 +1973,7 @@ export class LiveConversations {
       resident.snapshot = previous
       throw error
     }
-    if (command.change.kind !== "pause") this.release(resident)
+    if (command.change.kind !== "pause" && command.change.kind !== "at") this.release(resident)
     return resident.snapshot
   }
 

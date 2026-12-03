@@ -6,12 +6,14 @@ import { ApexAvatar } from "@/components/rail/apex-avatar"
 import { useApexDrag } from "@/components/rail/apex-drag"
 import { ApexTile } from "@/components/rail/apex-tile"
 import { useFoldAway } from "@/components/rail/use-fold-away"
+import { ApexMark } from "@/components/ui/apex-mark"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import type { FoldedThread } from "@/lib/thread-fold"
 import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useRailAcp } from "@/state/acp-state"
 import { apexFolderEditStore, deleteApexFolderById, foldApexFolderById, moveApexFolderBy, newApexFolder, renameApexFolderTo, sortApexesBy, useApexFolderEdit } from "@/state/apex-places"
+import { openPromoteFolder, useApexes } from "@/state/apexes"
 import { threadAsking } from "@/state/fin-rollup"
 import { usePrefs } from "@/state/prefs"
 
@@ -21,6 +23,8 @@ export interface ApexSlotRow {
   thread: string
   at: string
   created: number
+  /** An Apex the person made; a Thread filed in a folder before it is only its row, never a tile. */
+  made: boolean
   /** Its catalog row, for a pinned Apex's tile; a conversation's row has none and isn't pinned. */
   tileRef: ThreadRef | undefined
 }
@@ -28,7 +32,7 @@ export interface ApexSlotRow {
 const SORT_WORDS = { manual: "Manual", updated: "Updated", created: "Created" } satisfies Record<ApexSort, string>
 
 /**
- * The Apexes section of the rail's Apexes & Threads (and Apexes with Fins): pinned Apexes as a grid of tiles at its
+ * The Apexes section of the rail's Apexes & Threads (and Show Fins): pinned Apexes as a grid of tiles at its
  * top, then the person's folders, then the Apexes in none, each list in the sort chosen in the header's `⋯`. A pinned
  * Apex leaves its list for the grid and goes back to it, in its folder, once unpinned.
  */
@@ -41,7 +45,7 @@ export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
   const places = usePrefs((prefs) => prefs.railApexes)
   const { tiles, arranged } = useMemo(() => {
     const at = new Map(pinned.map((path, index) => [path, index]))
-    const tiles = rows.filter((each) => each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
+    const tiles = rows.filter((each) => each.made && each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
     const listed = tiles.length ? rows.filter((each) => !tiles.includes(each)) : rows
     return { tiles, arranged: arrangeApexes(listed, places) }
   }, [rows, pinned, places])
@@ -123,6 +127,8 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
     if (keep) renameApexFolderTo(folder.id, name)
     apexFolderEditStore.set({ editing: null })
   }
+  // Its Threads that aren't Apexes, by value: what Promote folder to Apex moves in as the new Apex's Fins.
+  const plain = useApexes((state) => threads.split("\n").filter((thread) => thread && !state.byThread[thread]).join("\n"))
   const contentId = `apex-folder-${folder.id}`
   const items = (
     <>
@@ -142,6 +148,11 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
           <ArrowDownIcon className="size-3.5" />Move down
         </MenuItem>
       )}
+      {plain ? (
+        <MenuItem data-apex-folder-action="promote" onSelect={() => openPromoteFolder({ id: folder.id, name: folder.name, threads: plain.split("\n") })}>
+          <ApexMark className="size-3.5" />Promote folder to Apex…
+        </MenuItem>
+      ) : null}
       <MenuSeparator />
       <MenuItem data-apex-folder-action="delete" onSelect={() => deleteApexFolderById(folder.id)}>
         <Trash2Icon className="size-3.5" />Delete folder

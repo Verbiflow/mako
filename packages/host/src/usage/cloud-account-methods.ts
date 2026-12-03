@@ -1,3 +1,4 @@
+import type { DeviceCheckpoint, DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -13,6 +14,7 @@ import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
 import type { UsageDigest } from "@mako/protocol/account-usage"
+import type { MachineTime, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
 import type { SessionListings } from "@mako/protocol/thread-listing"
@@ -32,6 +34,7 @@ import type { CloudAccount as CloudAccountView } from "../contracts/cloud-accoun
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
+import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -72,12 +75,20 @@ export interface SkillAccountStore {
 export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
+  /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
+  rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
   githubAccess?(repository: string): Promise<GitHubAccessAnswer | undefined>
+  /** The account's cloud machine time by Thread over the week; null from a cloud that doesn't keep it, or signed out. */
+  machineTime?(): Promise<MachineTime | null>
+  /** A cloud Thread's machine as the cloud knows it now, waking nothing; null from a cloud that doesn't say. */
+  threadMachine?(cloudThread: string): Promise<ThreadMachine | null>
+  /** Keeps a cloud Thread's machine awake until `until`, or no longer (null). */
+  keepAwake?(cloudThread: string, until: number | null): Promise<ThreadMachine>
   /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
   githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */
@@ -165,6 +176,15 @@ export interface CloudAccount {
   /** The size the account holds for a device checkpoint's hash; null when it holds none. */
   deviceCheckpointBytes?(sha256: string): Promise<number | null>
   readDeviceCheckpoint?(sha256: string, file: string): Promise<void>
+  /** A cloud checkpoint's bundle and a Thread's record of it (`@mako/protocol/device-checkpoints`, `CloudCheckpoints`). */
+  sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
+  keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
+  dropCloudCheckpoint?(thread: string): Promise<void>
+  /** Whether the account keeps cloud checkpoints of idle Threads unless the person said; undefined from a cloud before them. */
+  checkpointPolicy?(): Promise<boolean | undefined>
+  /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
+  autoContinue?(): Promise<boolean | undefined>
+  setAutoContinue?(on: boolean): Promise<boolean>
   /** A cloud Thread's return to this Mac, step by step (`CloudAccounts.beginReturn` and the rest). */
   beginReturn(threadId: string, move: string, to?: "archive"): Promise<ReturnState>
   releaseReturn(threadId: string, move: string, departure: ReturnDeparture): Promise<ReturnState>
@@ -595,6 +615,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       put: (sha256, bytes) => cloud.putSkillFile(sha256, bytes),
       get: (sha256) => cloud.skillFile(sha256),
     },
+    rules: {
+      read: () => cloud.accountRules(),
+      write: (rules) => cloud.writeAccountRules(rules),
+    },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
@@ -638,6 +662,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     sendDeviceCheckpoint: (checkpoint, file) => cloud.sendDeviceCheckpoint(checkpoint, file),
     deviceCheckpointBytes: (sha256) => cloud.deviceCheckpointBytes(sha256),
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
+    sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
+    keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
+    dropCloudCheckpoint: (thread) => cloud.dropCloudCheckpoint(thread),
+    checkpointPolicy: () => cloud.checkpointPolicy(),
+    autoContinue: () => cloud.autoContinue(),
+    setAutoContinue: (on) => cloud.setAutoContinue(on),
     beginReturn: (threadId, move, to) => cloud.beginReturn(threadId, move, to),
     releaseReturn: (threadId, move, departure) => cloud.releaseReturn(threadId, move, departure),
     cancelReturn: (threadId, move, reason) => cloud.cancelReturn(threadId, move, reason),

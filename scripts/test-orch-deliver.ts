@@ -595,7 +595,7 @@ async function siblingsMessageDirectly(): Promise<void> {
     await world.settle()
     const heard = world.live.snapshot(fin.cursor!)!.requests.slice(before)
     assert.equal(heard.length, 3, "each message reached the sibling itself")
-    assert.ok(heard.every((request) => request.text.includes("fin:claude, another Fin of your Apex")), "named as a Fin's words, not the person's")
+    assert.ok(heard.every((request) => request.text.includes("fin:claude, another Fin of your Shiver")), "named as a Fin's words, not the person's")
     assert.ok(!world.prompts.some((prompt) => prompt.conversation === apex.conversation && prompt.text.includes("Coordinate this change")), "the Apex isn't woken to pass it on")
     const fourth = await world.agents.send(caller, { to: "cursor", text: "Once more.", clientKey: "fourth" })
     assert.ok("refused" in fourth && fourth.refused === "rate-limited", "three an hour to one sibling, as to another Thread")

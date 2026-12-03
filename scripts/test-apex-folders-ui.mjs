@@ -253,6 +253,10 @@ async function check() {
   await press("ArrowLeft", "ArrowLeft", 37)
   await until(`${folderHeader("Design")}.querySelector('[data-folder-toggle]').getAttribute('aria-expanded') === 'false'`, "← folds it")
   await click(`(${folderHeader("Design")}.querySelector('[data-folder-toggle]'))`)
+  // What the reload below relies on: open again, by the header. On CI the reload found Design folded (5 of about 216
+  // runs of the suites' second shard, 2026-12-02 and 3); this says whether the click took.
+  await until(`${folderHeader("Design")}.querySelector('[data-folder-toggle]').getAttribute('aria-expanded') === 'true'`, "the header's click opens it again")
+  assert.equal((await places()).folders[0].folded, undefined, "and that's remembered")
   await settled()
   console.log("PASS: folding by header and keys, ⌘1–9 as drawn")
 
@@ -262,7 +266,9 @@ async function check() {
   const shownBefore = await listed()
   await move(900, 500)
   await navigate(window, `${base}/?mock&app=apex&apexes=4`)
-  await until(`document.querySelectorAll('.thread-jump-scope [data-apex-slot] [data-apex-row]').length === 4 && document.querySelectorAll('.thread-jump-scope [data-apex-tile]').length === 1`, "the rail again")
+  // A rail other than the one kept says what this page read: what the account and this window's prefs hold.
+  const heldAfterReload = () => evaluate(`Promise.all([window.mako.preferences().then((values) => values['rail.apexes']), import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.get().railApexes), localStorage.getItem('mako.prefs.v1')]).then(([account, prefs, stored]) => JSON.stringify({ account, prefs, stored: JSON.parse(stored ?? 'null')?.railApexes }))`).catch((error) => String(error))
+  await until(`document.querySelectorAll('.thread-jump-scope [data-apex-slot] [data-apex-row]').length === 4 && document.querySelectorAll('.thread-jump-scope [data-apex-tile]').length === 1`, "the rail again").catch(async (error) => { throw new Error(`${error.message}\nKept before the reload: ${JSON.stringify(kept)}\nHeld after it: ${await heldAfterReload()}`) })
   await settled()
   assert.deepEqual(await listed(), shownBefore, "the same folders and order after a reload")
   assert.deepEqual(await places(), kept)
@@ -279,6 +285,26 @@ async function check() {
   await page.debugger.sendCommand("Input.insertText", { text: "Polish" })
   await press("Enter", "Enter", 13)
   await until(`Boolean(${folderHeader("Polish")})`, "renamed Polish")
+  // A folder of Apexes alone offers no promotion; one holding a Thread that isn't one offers Promote folder to Apex…,
+  // the New Apex form named for the folder.
+  await click(folderHeader("Polish"), "right")
+  assert.equal(await evaluate(`Boolean(${menuItem("Promote folder to Apex…")})`), false, "Apexes only: nothing to promote")
+  await press("Escape", "Escape", 27)
+  const plain = await evaluate(`import('/src/state/apexes.ts').then(({ apexesStore }) => [...document.querySelectorAll('.thread-jump-scope [data-thread-row][data-thread-id]:not([data-thread-indent])')].map((row) => row.dataset.threadId).find((id) => id && !apexesStore.get().byThread[id]))`)
+  assert.ok(plain, "a Thread that isn't an Apex is in the rail")
+  // The rail holds its order while the pointer is over it: away, so the filed Thread takes its place in the folder.
+  await move(1200, 400)
+  await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { const held = prefsStore.get().railApexes; prefsStore.set({ railApexes: { ...held, folders: held.folders.map((folder) => folder.name === 'Polish' ? { ...folder, apexes: [...folder.apexes, ${JSON.stringify(plain)}] } : folder) } }); return true })`)
+  await until(`Boolean(document.querySelector('[id^="apex-folder-"] [data-thread-id="${plain}"]'))`, "the Thread in the folder")
+  await click(folderHeader("Polish"), "right")
+  await chooseInMenu("Promote folder to Apex…")
+  await until(`document.querySelector('[data-apex-dialog=promote-folder] [data-apex-field=name]')?.value === 'Polish'`, "the form, named for the folder")
+  assert.match(await evaluate(`document.querySelector('[data-apex-dialog=promote-folder]').innerText`), /Promote folder to Apex[\s\S]*Its Thread becomes this Apex.s Fin, with its history\./, "it says the folder's Threads become its Fins")
+  await capture("promote-folder-light.png")
+  await press("Escape", "Escape", 27)
+  await until(`!document.querySelector('[data-apex-dialog]')`, "the form closed, nothing made")
+  console.log("PASS: Promote folder to Apex, offered for a folder of Threads")
+  await settled()
   await click(folderHeader("Polish"), "right")
   await chooseInMenu("Delete folder")
   await until(`!document.querySelector('.thread-jump-scope [data-apex-folder]')`, "the folder gone")

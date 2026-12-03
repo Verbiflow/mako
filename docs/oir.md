@@ -12,7 +12,7 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 | Layer | Its one job | Written in | Cadence |
 | --- | --- | --- | --- |
 | turn | What the person asked in this message | the person | each message |
-| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Mako never edits or copies their files | the harness; `apex rules`, `memory_save` | the harness's own |
+| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Inside it, their rules for this folder win over the project's instruction files, which win over their rules for everything (`PERSON_ORDER`); the `policy` block says so. Mako never edits their files | the harness; `apex rules`, `memory_save` | the harness's own |
 | policy | What every Thread keeps: it does its own Git work with tools, merges only when asked, keeps secrets out, reports only what ran | `contracts/primer.ts` `POLICY` | session |
 | role | What this Thread is to others: an Apex's role, plan (PLAN.md) and rules (RULES.md, FIN-RULES.md); a Fin's brief and report rule; the front door's roster | `conversations/apexes.ts`, `contracts/children.ts`, `conversations/agents.ts` | standing lines, brief once |
 | routes | Which Mako tool to prefer over a native route, one line per family | `contracts/primer.ts` `routes` | session |
@@ -41,6 +41,14 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   before a call: its permission requests carry no message and never come at full access. So it gets the `unchecked`
   block beside its routes, in its system prompt or the note, and that block states the refused routes as rules
   (`UNCHECKED_CALLS`).
+- **Project files.** Each harness declares how it reads a project's instruction files (its vocabulary's
+  `concepts.instructions`, proven by `npm run harness:instructions`). At each start, `LiveDrivers` looks around the
+  working directory (`workspaces/instruction-files.ts`) and `instructionReach` decides what the harness won't load
+  itself: a CLAUDE.md beside no AGENTS.md for Codex, imports Claude doesn't expand from a subfolder, a parent folder's
+  file for a Fin's worktree, a project folder's member repositories, another harness's rules. Codex takes a folder's
+  CLAUDE.md by its own `project_doc_fallback_filenames`, OpenCode takes files by path in its `instructions`, and the
+  rest goes in the `project-files` block beside Mako's others, in the slot or the note: quoted up to 24 KiB, named past
+  it. Nothing a harness reads itself is handed over again.
 
 ## Rules for writing a layer
 

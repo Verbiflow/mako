@@ -104,13 +104,14 @@ import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
 import { currentOnScreen, startInThread } from "@/state/thread-sessions"
+import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
 import { goalRoute, sendGoalLine } from "@/state/goal-commands"
 import { FinAsks } from "@/components/composer/fin-asks"
 import { GoalBar } from "@/components/composer/goal-bar"
 import { SidePanel } from "@/components/composer/side-panel"
-import { ReviewPicker } from "@/components/composer/review-picker"
+import { ReviewPickerSlot } from "@/components/composer/review-picker-slot"
 import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
@@ -816,14 +817,14 @@ export function Composer() {
           }
         } else if (sessionDraft) {
           ok = await startInThread(sessionDraft, harness, { prompt: full, attachments: acpAttachments })
-        } else if (descriptorFor(threadsStore.get(), harness)?.live) {
-          ok = await acp.startThread(harness, cwd ?? "", full, acpAttachments)
         } else {
-          ok = await threads.startNew(harness, full)
+          ok = await startNewThread(harness, cwd ?? "", full, acpAttachments)
         }
       } catch (error) {
         interruptSendingDraft(recoveryId)
-        toast.error(error instanceof Error ? error.message : String(error))
+        const message = error instanceof Error ? error.message : String(error)
+        // The draft comes back, so the person may send it again: the same failure says so once, in place.
+        toast.error(message, { id: `send-failed:${message}` })
         return
       }
       if (ok) {
@@ -1254,7 +1255,7 @@ export function Composer() {
         <FinAsks />
         <div data-composer-row className="mx-3">
           <SidePanel />
-          <ReviewPicker cwd={cwd} />
+          <ReviewPickerSlot cwd={cwd} />
         </div>
         <div data-composer-row className="mx-3">
           <PromptQueue />
@@ -1478,6 +1479,14 @@ export function Composer() {
                 {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
               </IconAction> : null}
               {/*
+               * How full the context is sits beside the send it prices, inside
+               * the box. With the send it is the row's fixed end: short of
+               * room, the model chip scrolls behind its fade before the ring
+               * ever gives way. It once stood under the box at the status
+               * line's end, outside the thing it measures.
+               */}
+              {liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}
+              {/*
                * What Enter does is said once, by the placeholder, and shown
                * by the button's icon; Cmd+Enter does the other thing. The
                * preference itself is a row in Settings > Conversation. A
@@ -1501,7 +1510,7 @@ export function Composer() {
             </div>
           </div>
         </div>
-        <ComposerStatus trailing={liveOwnsComposer && !wordsOnly ? <ContextMeter /> : null}>{wordsOnly ? null : <ComposerPlace />}</ComposerStatus>
+        <ComposerStatus>{wordsOnly ? null : <ComposerPlace />}</ComposerStatus>
       </div>
     </div>
   )

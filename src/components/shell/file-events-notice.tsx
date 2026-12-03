@@ -25,7 +25,7 @@ export function FileEventsNotice() {
         description={service.restarting === "measuring"
           ? "Measuring how fast file changes arrive now."
           : "Enter your password in the macOS dialog. Mako saves what the service is doing first, which can take a minute."}
-        className="mx-3 my-2"
+        className="overlay-panel"
       />
     )
   const restart = service.restart
@@ -38,7 +38,7 @@ export function FileEventsNotice() {
         tone="danger"
         title="Couldn't restart macOS's file-change service"
         description={error ?? restart?.message}
-        className="mx-3 my-2"
+        className="overlay-panel"
         onDismiss={() => void fileEvents.dismiss()}
       />
     )
@@ -50,7 +50,7 @@ export function FileEventsNotice() {
         tone={still ? "caution" : "success"}
         title={still ? `Restarted, but file changes still arrive ${lagText(restart.after!.lagMs!)} late` : "macOS's file-change service restarted"}
         description={`${restartedText(restart)} Mako rescanned the folders it watches.`.trim()}
-        className="mx-3 my-2"
+        className="overlay-panel"
         onDismiss={() => void fileEvents.dismiss()}
         actions={restart.evidence ? (
           <IfCanReveal>
@@ -68,7 +68,7 @@ export function FileEventsNotice() {
       tone="caution"
       title="macOS's file-change service is degraded"
       description={`${degradedText(service)} Restarting it fixes this; macOS asks for your password.`}
-      className="mx-3 my-2"
+      className="overlay-panel"
       actions={
         <>
           <NoticeAction onClick={() => void fileEvents.restart()}>Restart it</NoticeAction>

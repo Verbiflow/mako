@@ -36,6 +36,7 @@ import { WorktreeLeaves } from "./worktree-leaves.js"
 import { moveablePlace, registerWorkspaceTools, repositoryPlace, workspaceTools } from "./tools.js"
 import { projectRecipe, type RecipeAccounts, type RecipeWhere } from "./thread-recipe.js"
 export { BuildSlots } from "./build-slots.js"
+export { InstructionFiles } from "./instruction-files.js"
 export { RecipeAccounts } from "./thread-recipe.js"
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
@@ -47,7 +48,7 @@ export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
 import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
-import { registerVariableTools, type ProjectVariables } from "./project-variables.js"
+import { registerVariableTools, type ProjectVariables, type VariableAsks } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
@@ -78,7 +79,7 @@ import type { ThreadWorktreeMoveDeps } from "./thread-worktree-moves.js"
 export { ArtifactPreviews, type ProviderArtifactPreview } from "./artifact-previews.js"
 export { Automations, AutomationNotStartedError, automationUuid, decisionNote, gateContext, type AutomationLaunch, type AutomationScheduler, type AutomationThreadReading, type AutomationsDeps, type RunWhenJudge, type ThreadDraftSource } from "./automations.js"
 export { AutomationStore } from "./automation-store.js"
-export { AutomationCloud, projectKey, type AutomationCloudApi } from "./automation-cloud.js"
+export { AutomationCloud, type AutomationCloudApi } from "./automation-cloud.js"
 export { planAutomationStart, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { checkoutConversations } from "./checkout-conversations.js"
@@ -90,12 +91,14 @@ export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideRetu
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
-export { ProjectVariables, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
+export { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
 export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
-export { answeredElsewhere, elsewhereRefusal, type ElsewhereFolder } from "./elsewhere.js"
+export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
+export { answeredElsewhere, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
+export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
 export type { FileOwner } from "./file-previews.js"
@@ -562,7 +565,8 @@ export interface WorkspaceMoversDeps {
   /** The turns at each base, the account's where it holds them (`AccountLandLeases`); this host's own when absent. */
   land?: LandBook
   /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
-  variables?: { projects: ProjectVariables | undefined; onMachine: boolean }
+  /** `asks`: an agent's request for values only the person gives. */
+  variables?: { projects: ProjectVariables | undefined; asks: VariableAsks | undefined; onMachine: boolean }
   /** Text an agent gives Mako to publish (a pull request's title and body) with the values this host holds hidden. */
   hidden?(text: string): string
 }
@@ -730,7 +734,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
-    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, variables: variables.projects }, conversationId)] satisfies MakoTools[] : []),
+    ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, thread: (id) => store?.journalPlacement(id)?.thread, variables: variables.projects, asks: variables.asks }, conversationId)] satisfies MakoTools[] : []),
   ]
 }
 

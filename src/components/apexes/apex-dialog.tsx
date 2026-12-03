@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { APEX_NAME_CHARS, descriptionRefusal } from "@mako/host/contracts/apexes"
+import { FIN_WORD } from "@mako/host/contracts/agents"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import type { FinTarget } from "@mako/host/contracts/fin-tuning"
 import { TargetPicker } from "@/components/settings/fin-rules"
@@ -10,12 +11,14 @@ import { Action, FIELD, Keys } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { formatChord } from "@/extend/commands"
+import { AREA_LABEL, sizingLine } from "@/lib/apex-sizing"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
-import { closeApexDialog, createApex, draftApexDescription, promoteToApex, useApexDialog } from "@/state/apexes"
-import { draftForCluster, muteCluster } from "@/state/routing"
+import { closeApexDialog, confirmMoveIn, createApex, draftApexDescription, moveIntoApex, promoteToApex, useApexDialog } from "@/state/apexes"
+import { promoteApexFolder } from "@/state/apex-places"
+import { draftForCluster, muteCluster, quietApexSuggestion } from "@/state/routing"
 import { useHarnessOrder } from "@/state/harness-order"
 import { useRecentProjects } from "@/state/open-project"
 import { useProviders } from "@/state/providers"
@@ -24,17 +27,24 @@ import { useWorktrees } from "@/state/worktrees"
 import { useThreads } from "@/state/thread-store"
 
 /**
- * New Apex, and Make this an Apex: a name, its folder, what it handles, and the harness and model it starts on. No
- * kinds: its description says what it's for, and the Apex writes the lasting parts of it into its rules and plan at
- * its first task. Making one runs no turn: it opens for the person's first task. Keyboard first: the name has focus,
- * ⌘↩ makes it, Escape leaves.
+ * New Apex, Make this an Apex, and Promote folder to Apex: a name, its folder, the area it owns, and the harness and
+ * model it starts on. No kinds: its description says what it's for, and the Apex writes the lasting parts of it into
+ * its rules and plan at its first task. An Apex owns an ongoing area; a one-off task is a Thread, which leads Fins as
+ * well, and the form says so with examples from the person's own projects. Making one runs no turn: it opens for the
+ * person's first task. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves.
  */
 export function ApexDialog() {
   const open = useApexDialog((state) => state.open)
   return (
     <Dialog open={open !== null} onOpenChange={(next) => (next ? undefined : closeApexDialog())}>
       <DialogContent data-apex-dialog={open?.mode} className="flex max-h-[min(44rem,calc(100vh-4rem))] flex-col gap-0 p-0">
-        {open?.mode === "new" ? <NewApex {...(open.folder && { folder: open.folder })} {...(open.cluster && { cluster: open.cluster })} /> : open?.mode === "promote" ? <PromoteApex conversation={open.conversation} name={open.name} /> : null}
+        {open?.mode === "new" ? (
+          <NewApex {...(open.folder && { folder: open.folder })} {...(open.cluster && { cluster: open.cluster })} {...(open.suggestion && { suggestion: open.suggestion })} {...(open.name && { named: open.name })} />
+        ) : open?.mode === "promote" ? (
+          <PromoteApex conversation={open.conversation} name={open.name} {...(open.suggestion && { suggestion: open.suggestion })} />
+        ) : open?.mode === "promote-folder" ? (
+          <NewApex named={open.folder.name} {...(open.folder.project && { folder: open.folder.project })} gathering={open.folder} />
+        ) : null}
       </DialogContent>
     </Dialog>
   )
@@ -102,6 +112,11 @@ async function openWhenHeard(conversation: string): Promise<void> {
   }
 }
 
+/** "Its 3 Threads become this Apex's Fins, with their history." */
+function gatheredWords(count: number): string {
+  return count === 1 ? `Its Thread becomes this Apex's ${FIN_WORD}, with its history.` : `Its ${count} Threads become this Apex's ${FIN_WORD}s, with their history.`
+}
+
 /** A home folder itself is no project: an Apex there would let its Fins loose on everything the person keeps. */
 const HOME = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)\/?$/
 
@@ -140,7 +155,11 @@ function FolderPicker({ folders, folder, onChoose }: { folders: readonly { path:
   )
 }
 
-function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key: string; name: string } }) {
+/**
+ * `gathering`: Promote folder to Apex, a rail folder's Threads moved in as the new Apex's Fins once it's made (`gather`,
+ * which says what stayed out), and the Apex standing where the folder stood.
+ */
+function NewApex({ folder: asked, cluster, suggestion, named, gathering }: { folder?: string; cluster?: { key: string; name: string }; suggestion?: string; named?: string; gathering?: { id: string; threads: readonly string[] } }) {
   useHarnessIdentity()
   const recent = useRecentProjects()
   // The project the window works in: a worktree's main checkout, never the worktree.
@@ -155,7 +174,8 @@ function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key:
     const paths = [...new Set([asked, project, ...recent.map((each) => each.path)].filter((path): path is string => path !== undefined && path !== "" && !/\/\.mako\/worktrees\//.test(path) && !HOME.test(path)))]
     return paths.map((path) => ({ path, name: recent.find((each) => each.path === path)?.name ?? path.split("/").filter(Boolean).at(-1) ?? path }))
   }, [asked, project, recent])
-  const [name, setName] = useState(cluster?.name ?? "")
+  const sizing = useMemo(() => sizingLine(recent.map((each) => each.name)), [recent])
+  const [name, setName] = useState(cluster?.name ?? named ?? "")
   const [description, setDescription] = useState("")
   const [folder, setFolder] = useState(asked ?? folders[0]?.path ?? "")
   const describeRef = useRef<HTMLTextAreaElement>(null)
@@ -198,20 +218,25 @@ function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key:
     })
     setBusy(false)
     if (!created) return
-    // Its cluster has an Apex now: the proposal goes.
+    // Its cluster or suggestion has an Apex now: the proposal goes.
     if (cluster) muteCluster(cluster.key)
+    if (suggestion) quietApexSuggestion(suggestion)
     closeApexDialog()
+    if (gathering) {
+      promoteApexFolder(gathering.id, created.thread)
+      void moveIntoApex({ thread: created.thread, name: name.trim() }, gathering.threads, confirmMoveIn)
+    }
     void openWhenHeard(created.conversation)
   }
   return (
     <div className="flex min-h-0 flex-col" onKeyDown={submitKeys(() => void submit())}>
-      <Heading title="New Apex" />
+      <Heading title={gathering ? "Promote folder to Apex" : "New Apex"} line={gathering ? `${gatheredWords(gathering.threads.length)} ${sizing.line}` : sizing.line} />
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5">
         <Field label="Name">
-          <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} placeholder="Mobile" maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
+          <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} placeholder={sizing.first} maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it handles" aside={<DescriptionCount value={description} />}>
-          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} />
+        <Field label={AREA_LABEL} aside={<DescriptionCount value={description} />}>
+          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} label={AREA_LABEL} />
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Folder" as="div">
@@ -240,7 +265,7 @@ function NewApex({ folder: asked, cluster }: { folder?: string; cluster?: { key:
   )
 }
 
-function PromoteApex({ conversation, name: was }: { conversation: string; name: string }) {
+function PromoteApex({ conversation, name: was, suggestion }: { conversation: string; name: string; suggestion?: string }) {
   const [name, setName] = useState(was)
   const [description, setDescription] = useState("")
   const [busy, setBusy] = useState(false)
@@ -271,17 +296,19 @@ function PromoteApex({ conversation, name: was }: { conversation: string; name: 
     setBusy(true)
     const made = await promoteToApex(conversation, { name: name.trim(), ...(description.trim() && { description: description.trim() }) })
     setBusy(false)
-    if (made) closeApexDialog()
+    if (!made) return
+    if (suggestion) quietApexSuggestion(suggestion)
+    closeApexDialog()
   }
   return (
     <div className="flex min-h-0 flex-col" onKeyDown={submitKeys(() => void submit())}>
-      <Heading title="Make this an Apex" line="It keeps its history, branch and Fins." />
+      <Heading title="Make this an Apex" line="It keeps its history, branch and Fins, and owns this area from now on." />
       <div className="flex flex-col gap-4 px-5 pb-5">
         <Field label="Name">
           <input ref={nameRef} data-apex-field="name" className={cn(FIELD, "h-9 text-title")} maxLength={APEX_NAME_CHARS} value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
-        <Field label="What it handles" aside={<DescriptionCount value={description} />}>
-          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} placeholder={"Release trains, hotfixes and the changelog.\nCovers: the release branches, the changelog, store submissions.\nNot: feature work (the app's Apexes)."} />
+        <Field label={AREA_LABEL} aside={<DescriptionCount value={description} />}>
+          <DescriptionField value={description} onChange={setDescription} textareaRef={describeRef} label={AREA_LABEL} placeholder={"Release trains, hotfixes and the changelog.\nCovers: the release branches, the changelog, store submissions.\nNot: feature work (the app's Apexes)."} />
         </Field>
       </div>
       <Footer busy={busy} ready={ready} label="Make Apex" onSubmit={() => void submit()} />

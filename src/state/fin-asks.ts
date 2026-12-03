@@ -1,6 +1,6 @@
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
-import type { LimitNoticeChoice, AgentsRespondInput } from "@mako/host/contracts/agents"
+import type { AgentsRespondInput } from "@mako/host/contracts/agents"
 import { askWords, finAskWaiting, openAsk, rosterChildren } from "@mako/host/contracts/children"
 import type { FinAsk, NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -74,28 +74,10 @@ export async function answerFin(apexConversation: string, ask: PersonAsk, answer
   } catch {
     // The host settles one answer to an ask once, so trying again can't answer it twice.
     toast.error(`${ask.title} didn't get your answer`, {
-      description: "Mako couldn't reach the Apex's host, so nothing was sent.",
+      description: "Mako couldn't reach the host of the Thread that started it, so nothing was sent.",
       duration: ACTION_TOAST_MS,
       action: { label: "Try again", onClick: () => void answerFin(apexConversation, ask, answer) },
     })
-    return false
-  }
-}
-
-/** Where a Thread a limit holds could go on, as its card says it; undefined with nowhere, or with no host to ask. */
-export async function nextPlace(conversation: string, notice?: string): Promise<{ label: string; harness: string; choice?: LimitNoticeChoice } | undefined> {
-  if (!hasBridge()) return undefined
-  return getMako().agentsNextPlace(conversation, notice).then((next) => next ?? undefined, () => undefined)
-}
-
-/** The person pressed that card. False when it didn't go, with a toast that says so. */
-export async function continueNext(conversation: string, choice?: LimitNoticeChoice, request: string = crypto.randomUUID()): Promise<boolean> {
-  try {
-    const went = await getMako().agentsContinueNext(conversation, request, choice)
-    if (!went) toast("This Thread can't go on there now")
-    return went
-  } catch (error) {
-    toast.error("This Thread didn't move", { description: error instanceof Error ? error.message : String(error) })
     return false
   }
 }

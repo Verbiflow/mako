@@ -1,7 +1,7 @@
 {
   "harness": "grok",
-  "version": "1.0.98",
-  "on": "2026-12-02",
+  "version": "1.0.100",
+  "on": "2026-12-03",
   "searched": "grok-linux-x86_64",
   "probed": 21,
   "missing": [],

@@ -41,7 +41,7 @@ export const RoutedLine = memo(function RoutedLine({ routed, landed }: { routed:
   const when = moved ? "" : landed ? DELIVERY[landed.delivery] : ""
   const openTarget = (agent: NativeAgent) => {
     if (open) return open(agent)
-    if (apexThread) openFinInApex(apexThread, apexTitle ?? "Apex", agent)
+    if (apexThread) openFinInApex(apexThread, apexTitle ?? "Thread", agent)
   }
   const redirect = async (agent: NativeAgent) => {
     if (!source.liveId || !landed || !agent.child?.thread) return

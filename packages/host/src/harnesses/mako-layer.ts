@@ -1,29 +1,29 @@
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { hostLog } from "../base/host-log.js"
+import { NO_REACH } from "../contracts/instruction-reach.js"
 import { TOOL_FAMILIES, replacement, type LayerServer, type MakoLayer, type Replacement, type ToolFamily } from "../contracts/mako-layer.js"
-import { nativeSpawnsOff } from "../contracts/native-routing.js"
 import { applyThreadEnvironment } from "../workspaces/index.js"
 import { conversationServers, launchBlocks, type ProviderStartOptions } from "./live-driver.js"
 
 /**
  * The layer for one launch, from what the host already decides for it: its
  * servers and their grant, its instructions, and what native routing takes
- * from the harness. Read where a driver reads its launch options, so a
- * Thread that becomes an Apex mid-session has its layer from its next launch.
+ * from the harness. Read where a driver reads its launch options. A Thread
+ * with `agents_start` takes out the harness's own spawning and agent teams,
+ * whatever its role: its delegation is Mako's Fins.
  */
-export function layerOf(options: Pick<ProviderStartOptions, "conversationTools" | "nativeRouting" | "primer" | "nativeCalls" | "threadEnvironment">): MakoLayer {
+export function layerOf(options: Pick<ProviderStartOptions, "conversationTools" | "nativeRouting" | "primer" | "nativeCalls" | "threadEnvironment" | "projectInstructions">): MakoLayer {
   const thread = options.nativeRouting?.()
   const tools = options.conversationTools
   const replaces: Replacement[] = []
-  if (thread) {
-    replaces.push({ native: "spawn-subagent", strength: nativeSpawnsOff(thread) ? "remove" : "intercept" })
-    if (thread.role === "apex") replaces.push({ native: "agent-team", strength: "remove" })
-  }
+  const reach = options.projectInstructions ?? NO_REACH
+  if (thread) replaces.push({ native: "spawn-subagent", strength: "remove" }, { native: "agent-team", strength: "remove" })
   return {
     role: thread?.role ?? "thread",
-    instructions: launchBlocks(options),
+    instructions: [...launchBlocks(options), ...reach.block ? [reach.block] : []],
     servers: tools ? conversationServers(tools).map(({ name, url }) => ({ name, url, token: tools.token, families: familiesOf(name) })) : [],
     replaces,
+    projectFiles: { fallbackNames: reach.fallbackNames, paths: reach.paths },
     keepsPersonSetup: true,
   }
 }
@@ -35,11 +35,11 @@ function familiesOf(server: string): ToolFamily[] {
 
 /**
  * Whether the launch takes the harness's own spawning out, each switch
- * logged with the Thread's role: `via` names the harness's switch.
+ * logged: `via` names the harness's switch.
  */
 export function spawnsRemoved(layer: MakoLayer, harness: string, via: string, conversation: string): boolean {
   if (replacement(layer, "spawn-subagent") !== "remove") return false
-  hostLog("routing", "native spawns off", { harness, via, role: layer.role, conversation })
+  hostLog("routing", "native spawns off", { harness, via, conversation })
   return true
 }
 

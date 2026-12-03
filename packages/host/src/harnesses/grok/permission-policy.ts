@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { parse as parseToml } from "smol-toml"
 import { z } from "zod"
 import { event, type TranscriptEvent } from "@mako/sessions/events"
+import { grokProjectDirs, grokTrustsProjectDirs } from "./folder-trust.js"
 
 /**
  * What Grok's own settings do to the access Mako selects.
@@ -85,15 +86,11 @@ const GrokConfigSchema = z.object({
   }).optional(),
 })
 
-const TrustSchema = z.object({
-  folders: z.record(z.string(), z.object({ trusted: z.boolean().catch(false) }).catch({ trusted: false })).catch({}),
-})
-
 /** Every permission rule Grok will apply to a session started in `cwd`. */
 export function grokPermissionPolicy(paths: GrokPermissionPaths): GrokPermissionPolicy {
   const { cwd, home, grokHome } = paths
-  const project = projectDirs(cwd, home)
-  const projectFiles = trustedProject(project, grokHome) ? [...project].reverse().map((dir) => join(dir, ".grok", "config.toml")) : []
+  const project = grokProjectDirs(cwd, home)
+  const projectFiles = grokTrustsProjectDirs(project, grokHome) ? [...project].reverse().map((dir) => join(dir, ".grok", "config.toml")) : []
   const userFiles = [join(grokHome, "config.toml"), join(grokHome, "managed_config.toml"), "/etc/grok/managed_config.toml"]
   return { rules: [...projectFiles, ...userFiles].flatMap(readGrokRules) }
 }
@@ -137,49 +134,9 @@ function readGrokRules(file: string): GrokRule[] {
   return [...compact, ...tables]
 }
 
-/** From the working folder up to its repository root, nearest first; just the folder outside a repository. */
-function projectDirs(cwd: string, home: string): string[] {
-  const dirs: string[] = []
-  for (let dir = cwd; dir !== home; dir = dirname(dir)) {
-    dirs.push(dir)
-    if (isRepositoryRoot(dir)) return dirs
-    if (dirname(dir) === dir) break
-  }
-  return dirs.slice(0, 1).filter((dir) => dir !== home)
-}
-
-/** A `.git` folder with a `HEAD`, or a worktree's `.git` file: Grok asks git, and an empty `.git` is no repository. */
-function isRepositoryRoot(dir: string): boolean {
-  const git = join(dir, ".git")
-  try {
-    return statSync(git).isFile() || existsSync(join(git, "HEAD"))
-  } catch {
-    return false
-  }
-}
-
 /** Whether Grok applies the project's own settings, instructions and skills in `cwd`. */
 export function grokTrustsProject(paths: GrokPermissionPaths): boolean {
-  return trustedProject(projectDirs(paths.cwd, paths.home), paths.grokHome)
-}
-
-/** Trust is recorded by real path, for the folder itself or its repository's root. */
-function trustedProject(project: readonly string[], grokHome: string): boolean {
-  if (!project.length) return false
-  const trust = readToml(join(grokHome, "trusted_folders.toml"), TrustSchema)
-  if (!trust) return false
-  const trusted = new Set(Object.entries(trust.folders).flatMap(([path, entry]) => (entry.trusted ? [path] : [])))
-  const root = project.at(-1)!
-  const candidates = isRepositoryRoot(root) ? [project[0]!, root] : [project[0]!]
-  return candidates.some((dir) => trusted.has(realPath(dir)))
-}
-
-function realPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
+  return grokTrustsProjectDirs(grokProjectDirs(paths.cwd, paths.home), paths.grokHome)
 }
 
 function readToml<T>(file: string, schema: z.ZodType<T>): T | undefined {

@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { prefsStore, setPref } from "@/state/prefs"
 import type { TerminalSession } from "@/lib/types"
 import { dockTab } from "./dock-tab-style"
+import { PlaceMark } from "@/components/ui/place-mark"
 
 export function SessionTab({
   session,
@@ -79,7 +80,7 @@ export function SessionTab({
           role="tab"
           aria-selected={active}
           tabIndex={active ? 0 : -1}
-          title={`${title} · ${session.cwd} · Double-click to rename`}
+          title={`${title} · ${session.conversation ? "on its cloud machine, " : ""}${session.cwd} · Double-click to rename`}
           onClick={onSelect}
           onDoubleClick={(event) => {
             event.stopPropagation()
@@ -87,9 +88,12 @@ export function SessionTab({
             setDraft(title)
             setEditing(true)
           }}
-          className="h-full min-w-0 flex-1 truncate text-left"
+          data-terminal-place={session.conversation ? "cloud" : undefined}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 truncate text-left"
         >
-          {title}
+          {/* A shell on a cloud Thread's machine wears the cloud, as its Thread's row does. */}
+          {session.conversation ? <PlaceMark place="cloud" className="text-faint" /> : null}
+          <span className="truncate">{title}</span>
           {ordinal ? (
             <span className="ml-1 text-faint tabular-nums">{ordinal}</span>
           ) : null}

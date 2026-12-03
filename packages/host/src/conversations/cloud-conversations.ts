@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
+import type { ThreadMachine } from "@mako/protocol/machine-time"
+import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
@@ -311,7 +313,8 @@ const ForkAnswerSchema = z.object({ session: z.object({ id: z.string(), harness:
 export type ElsewhereFolderRoute = {
   conversation: string
   where: string
-  call(channel: string, args: readonly unknown[]): Promise<{ value: EncodedValue } | "here">
+  /** `passive`: a window's own look, which neither wakes a sleeping machine nor keeps it up (a shell's read). */
+  call(channel: string, args: readonly unknown[], how?: { passive?: boolean }): Promise<{ value: EncodedValue } | "here">
 }
 
 /** The calls whose answer is a file its owner read, with the URLs it signed: a conversation's, and its folder's. */
@@ -1372,14 +1375,14 @@ export class CloudConversations {
       where: CLOUD_FOLDER_WHERE,
       // Asked where it runs at each call, as a call naming the conversation is: a window keeps its folder across a move
       // or a return until it hears of it, and its calls go where the conversation runs meanwhile, never where it ran.
-      call: async (channel, args) => {
+      call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
         if (!entry) {
           // Back on this Mac, in the folder it moved from, which a moved Thread's machine had at the same path.
           if (this.#options.threads?.()?.journalPlacement(conversationId)) return "here"
           throw new Error("This conversation's folder isn't in the cloud any more.")
         }
-        return { value: await (channel === "mako:thread-app" ? this.#appView(entry, args) : this.#call(entry, channel, args)) }
+        return { value: await (channel === "mako:thread-app" ? this.#appView(entry, args) : this.#call(entry, channel, args, how?.passive)) }
       },
     }
   }
@@ -1438,6 +1441,52 @@ export class CloudConversations {
     return view
   }
 
+  /**
+   * A cloud Thread's machine as the cloud knows it now, read as a window opens its controls, and its person keeping it
+   * awake for a while, or no longer (`until` null). Each answer is what windows hear of it too. Undefined for a
+   * conversation that isn't a cloud Thread's, or a cloud that doesn't say.
+   */
+  async threadMachine(conversationId: string): Promise<CloudThreadMachineView | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const account = this.#account()
+    const [machine, time] = await Promise.all([account.threadMachine?.(threadId), account.machineTime?.().catch(() => null)])
+    if (!this.#heardMachine(threadId, machine ?? undefined)) return undefined
+    const mine = time?.threads.find((each) => each.thread === threadId)
+    return { ...machine!, ...time && { week: { ms: mine?.ms ?? 0, since: time.since }, size: time.size } }
+  }
+
+  /** The account's machine time by Thread, each named as the account's list names it, and opened here when it can be. */
+  async machineTime(): Promise<CloudMachineTimeView | null> {
+    const time = await this.#options.account()?.machineTime?.()
+    if (!time) return null
+    const rows = new Map<string, ListedSession>()
+    for (const row of this.#list.sessions().values()) if (row.runsOn.kind === "cloud" && !rows.has(row.runsOn.threadId)) rows.set(row.runsOn.threadId, row)
+    return {
+      ...time,
+      threads: time.threads.map((each) => {
+        const row = rows.get(each.thread)
+        const title = row?.threadTitle ?? row?.title
+        return { ...each, ...title && { title }, ...row && { conversationId: row.conversation } }
+      }),
+    }
+  }
+
+  async keepAwake(conversationId: string, until: number | null): Promise<CloudThreadMachineView | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const account = this.#account()
+    if (!account.keepAwake) throw new Error("This Mako's cloud doesn't keep machines awake.")
+    return this.#heardMachine(threadId, await account.keepAwake(threadId, until))
+  }
+
+  /** The cloud's word on a Thread's machine, which this Mac's own reading follows: awake or asleep (waking passes). */
+  #heardMachine(threadId: string, machine: ThreadMachine | undefined): ThreadMachine | undefined {
+    if (machine?.state === "awake") this.#heardAwake(threadId)
+    else if (machine?.state === "asleep") this.#fellAsleep(threadId)
+    return machine
+  }
+
   /** A look the cloud didn't apply: the Thread's machine sleeps. Windows hear so once, as it falls asleep. */
   #fellAsleep(threadId: string): void {
     if (this.#sleeping.has(threadId)) return
@@ -1474,8 +1523,8 @@ export class CloudConversations {
    * machine wakes: so a send after the machine slept arrives, without the window hearing of the wake. Past that, or for
    * a call only the person may repeat, the window hears it as a reconnect, in a cloud Thread's words.
    */
-  async #call(entry: Entry, channel: string, args: readonly unknown[]): Promise<EncodedValue> {
-    const value = await this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime })
+  async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
+    const value = await this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime, ...passive && { passive } })
     if (!FILE_READS.has(channel)) return value
     // A file read there is signed there: served by this host for its owner, so a window here can load it.
     const owner: FileOwner = entry.runtime ? { kind: "device", deviceId: entry.runtime.slice("d-".length) } : { kind: "thread", threadId: entry.threadId }

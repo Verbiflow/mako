@@ -25,7 +25,7 @@ function useOpenWork(key: string | undefined): (agent: NativeAgent) => void {
   return (agent) => {
     if (!agent.child) return showAgents ? showAgents() : stage.open("agents")
     if (routed) routed(agent)
-    else if (thread) openFinInApex(thread, title ?? "Apex", agent)
+    else if (thread) openFinInApex(thread, title ?? "Thread", agent)
   }
 }
 

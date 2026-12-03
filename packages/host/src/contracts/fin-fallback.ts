@@ -1,4 +1,5 @@
 import { resetWords } from "./account-usage.js"
+import { hitWords } from "./limit-window.js"
 import { switchesAccounts, type AccountContinuation } from "./several-accounts.js"
 
 export type { AccountContinuation } from "./several-accounts.js"
@@ -19,7 +20,7 @@ export type { AccountContinuation } from "./several-accounts.js"
 export interface FallbackAccount {
   /** Its name in Settings › Agents & accounts; `default` is the CLI's own login. */
   name: string
-  /** As the person reads it in a row: its name, or the CLI's own login's email. */
+  /** As the person knows it: its email, else its name (Mako's own names are random ids). */
   label: string
   /** The one the harness's launches use now. */
   active: boolean
@@ -156,9 +157,14 @@ export interface FinMove {
   /** The harness it left and the account there that is at its limit, as the person reads it. */
   from: { harness: string; account?: string }
   until?: number
+  /** The limit it hit, where its reading or cooldown named it ("5-hour limit", "weekly limit", "Opus limit"; `limitWindowName`). */
+  window?: string
 }
 
-/** A move in words: where it went ("Moved to Claude (work)") and why ("personal is at its limit until 3:10 PM PST"). */
+/** How a click's line begins: "Continued on work@example.com". Every move at a limit is the person's (`docs/multiple-accounts.md`). */
+export const CONTINUED_ON = "Continued on "
+
+/** A move in words: where it went ("Continued on work@example.com") and who chose it, and why ("you chose it when personal hit its 5-hour limit"). */
 export interface MovedWords {
   to: string
   why: string
@@ -168,8 +174,16 @@ export function movedWords(move: FinMove, label: (harness: string) => string, no
   const { step, from } = move
   const until = move.until === undefined ? "" : ` until ${resetWords(move.until, now)}`
   const spent = step.harness === from.harness ? from.account ?? `${label(from.harness)}'s account` : from.account ? `${label(from.harness)} (${from.account})` : label(from.harness)
-  const where = step.why === "account" ? `${label(step.harness)} (${step.label})` : step.why === "connection" ? `${step.connectionName} on ${label(step.harness)}` : label(step.harness)
-  return { to: `Moved to ${where}`, why: `${spent} is at its limit${until}` }
+  return { to: `${CONTINUED_ON}${placeWords(step, from.harness, label)}`, why: move.window ? `you chose it when ${hitWords(spent, move.window)}` : `you chose it when ${spent} ran out${until && `,${until}`}` }
+}
+
+/**
+ * Where a step goes, as a button and a line say it: another account of the same harness by the account alone
+ * ("work@example.com"), one elsewhere with its harness, a connection's model on its harness, or the next harness.
+ */
+export function placeWords(step: FallbackStep, fromHarness: string, label: (harness: string) => string): string {
+  if (step.why === "account") return step.harness === fromHarness ? step.label : `${label(step.harness)} (${step.label})`
+  return step.why === "connection" ? `${step.connectionName} on ${label(step.harness)}` : label(step.harness)
 }
 
 /** How a waited-out limit's line begins, so a transcript knows it for the line saying what came of the limit. */
@@ -190,7 +204,7 @@ export function waitedWords(until: number, since: number): WaitedWords {
   return { label: `${WAITED_UNTIL}${resetWords(until, since)}`, detail: "the usage limit reset" }
 }
 
-/** "Moved to Claude (work): personal is at its limit until 3:10 PM PST", as a Fin's row, strip and its Apex's digest say it. */
+/** "Continued on work@example.com: you chose it when personal ran out, until 3:10 PM PST", as a Fin's row, strip and its Apex's digest say it. */
 export function movedLine(move: FinMove, label: (harness: string) => string, now: number): string {
   const words = movedWords(move, label, now)
   return `${words.to}: ${words.why}`
@@ -210,12 +224,14 @@ export interface LimitFacts {
   harness: string
   account?: string
   until?: number
+  /** The limit it hit, where its reading or cooldown named it ("5-hour limit"; `limitWindowName`). */
+  window?: string
   /** Where the Apex itself went, when it did. */
   apex?: string
   /** Where each Fin went, as the person reads it ("Claude Code"), and what stopped with nowhere to go. */
   moved: readonly string[]
   stopped: number
-  /** Fins held for the reset: the person chose wait or ask (`RunOut`), or a move Mako made for them didn't land. */
+  /** Fins that wait for the reset, counted from the list the notice's rows draw (`noticeWaits`). */
   paused?: number
   /** Fins' reports waiting for an Apex that can't run yet. */
   waiting: number
@@ -255,30 +271,36 @@ export const isLimitAsk = (id: string) => id.startsWith(LIMIT_ASK)
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** A notice in two parts: what ran out until when, as a transcript's line heads it, and what that did to the tree. */
+/** A notice in two parts: who is out until when, as a transcript's line heads it, and the window it hit and what that did to the tree. */
 export interface LimitNoticeWords {
   ran: string
   did: string
 }
 
-/** "Cursor ran out until Sun 12:00 AM PST" and "3 Fins moved to Claude Code. 7 reports are waiting for their Apex." */
+const NOTICE_JOIN = " · "
+
+/**
+ * "personal is out until Sun 12:00 AM PST" and "it hit its 5-hour limit · you continued 3 Fins on Claude Code · 2 Fins
+ * wait": the tree's notice as the person's tree reads it (`LimitNoticeRow`), the account by its own name.
+ */
 export function limitNoticeWords(facts: LimitFacts, label: (harness: string) => string, now: number): LimitNoticeWords {
-  const where = facts.account ? `${label(facts.harness)} (${facts.account})` : label(facts.harness)
+  const who = facts.account ?? label(facts.harness)
   const by = new Map<string, number>()
   for (const to of facts.moved) by.set(to, (by.get(to) ?? 0) + 1)
   return {
-    ran: `${where} ran out${facts.until === undefined ? "" : ` until ${resetWords(facts.until, now)}`}`,
+    ran: `${who} is out${facts.until === undefined ? "" : ` until ${resetWords(facts.until, now)}`}`,
     did: [
-      ...(facts.apex ? [`This Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}moved to ${facts.apex}.`] : []),
-      ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `${count(n, "Fin", "Fins")} moved to ${to}.`),
-      ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go.`] : []),
-      ...(facts.paused ? [`${count(facts.paused, "Fin waits", "Fins wait")} for the reset.`] : []),
-      ...(facts.waiting ? [`${count(facts.waiting, "report is waiting for its Apex", "reports are waiting for their Apex")}.`] : []),
-    ].join(" "),
+      ...(facts.window ? [hitWords("it", facts.window)] : []),
+      ...(facts.apex ? [`you continued this Thread ${by.has(facts.apex) ? `and ${count(by.get(facts.apex)!, "Fin", "Fins")} ` : ""}on ${facts.apex}`] : []),
+      ...[...by].filter(([to]) => to !== facts.apex).map(([to, n]) => `you continued ${count(n, "Fin", "Fins")} on ${to}`),
+      ...(facts.stopped ? [`${count(facts.stopped, "Fin has", "Fins have")} nowhere to go`] : []),
+      ...(facts.paused ? [count(facts.paused, "Fin waits", "Fins wait")] : []),
+      ...(facts.waiting ? [count(facts.waiting, "report waits for the Thread that started it", "reports wait for the Threads that started them")] : []),
+    ].join(NOTICE_JOIN),
   }
 }
 
 /** One line of those, fixed once said, since a notice is said again whenever its row's line changes. */
 export function limitNoticeLine(words: LimitNoticeWords): string {
-  return [`${words.ran}.`, words.did].filter(Boolean).join(" ")
+  return [words.ran, words.did].filter(Boolean).join(NOTICE_JOIN)
 }

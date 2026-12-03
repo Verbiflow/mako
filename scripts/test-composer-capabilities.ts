@@ -147,7 +147,7 @@ const mcpSnapshot: McpRegistrySnapshot = {
   providers: [],
   servers: [
     server("docs", [["claude", "user"]], { command: "uvx", args: ["notes-server"] }),
-    server("blocked-managed", [["mako", "managed"]], { blockReason: "Dependency is not installed" }),
+    server("everywhere", [["mako", "user"]]),
     server("github", [["codex", "user"]]),
     server("linear", [["claude", "workspace"]]),
     server("secretive", [["codex", "user"]], { portable: false }),
@@ -160,18 +160,17 @@ const mcpSnapshot: McpRegistrySnapshot = {
 const projectedForClaude = projectedMcpServers(mcpSnapshot, "claude", ["stdio", "http"]).map((entry) => entry.name)
 assert.deepEqual(
   projectedForClaude,
-  ["github"],
-  "projection adds other providers' portable servers only; Mako's own never ride along"
+  ["everywhere", "github"],
+  "projection adds other providers' portable servers and Mako's own list"
 )
 const reachableForClaude = reachableMcpServers(mcpSnapshot, "claude", ["stdio", "http"]).map((entry) => entry.name)
 assert.deepEqual(
   reachableForClaude,
-  ["docs", "github", "linear", "drifted"],
+  ["docs", "everywhere", "github", "linear", "drifted"],
   "reach is the provider's own servers plus the projection"
 )
 assert.ok(!reachableForClaude.includes("gone"), "an unavailable native server is not reachable")
 assert.ok(!reachableForClaude.includes("secretive"), "a non-portable server never crosses providers")
-assert.ok(!reachableForClaude.includes("blocked-managed"), "a blocked managed server is not reachable")
 assert.ok(!reachableForClaude.includes("events"), "a transport the provider cannot open is skipped")
 assert.ok(
   reachableMcpServers(mcpSnapshot, "cursor", ["stdio", "http", "sse"]).map((entry) => entry.name).includes("events"),
@@ -179,7 +178,7 @@ assert.ok(
 )
 assert.deepEqual(
   projectedMcpServers(mcpSnapshot, "codex", ["stdio", "http"]).map((entry) => entry.name),
-  ["docs", "linear"],
+  ["docs", "everywhere", "linear"],
   "codex loads github and secretive natively, so neither is projected twice"
 )
 
@@ -268,12 +267,13 @@ const claudeServers = mcpItems(mcpSnapshot, "claude", mcpTransportsFor("sdk"))
 assert.deepEqual(
   claudeServers.map((item) => [item.name, item.builtIn, item.badge ?? null, item.from ?? null]),
   [
+    ["everywhere", true, null, null],
     ["docs", false, null, null],
     ["drifted", false, null, null],
     ["github", false, null, "codex"],
     ["linear", false, "project", null],
   ],
-  "alphabetical, each naming another provider's copy"
+  "Mako's own list first, wearing the fin; then alphabetical, each naming another provider's copy"
 )
 assert.equal(claudeServers.find((item) => item.name === "docs")?.description, "uvx notes-server")
 assert.equal(claudeServers.find((item) => item.name === "github")?.description, "npx -y github")
@@ -288,7 +288,7 @@ assert.ok(
 )
 assert.ok(mcpItems(mcpSnapshot, "grok", mcpTransportsFor("acp")).some((item) => item.name === "events" && item.from === "cursor"))
 const browse = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "")
-assert.deepEqual(browse.groups.map((group) => [group.label, group.matches.length, group.total]), [["Skills", 6, 6], ["MCP servers", 4, 4]])
+assert.deepEqual(browse.groups.map((group) => [group.label, group.matches.length, group.total]), [["Skills", 6, 6], ["MCP servers", 5, 5]])
 const many: SkillRegistrySnapshot = { ...skillsSnapshot, skills: Array.from({ length: 9 }, (_, at) => skill(`skill-${at}`, [["agents", "user"]])) }
 const capped = capabilityCatalog(many, mcpSnapshot, "claude", CLAUDE, "")
 assert.deepEqual([capped.groups[0]?.matches.length, capped.groups[0]?.total], [6, 9], "browsing caps the list but reports the whole")

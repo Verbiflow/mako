@@ -96,6 +96,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
       interception: { kind: "absent", reason: "The stand-in agent takes no hooks." },
       subagents: { kind: "absent", reason: "The stand-in agent starts no subagents." },
       hooks: { kind: "absent", reason: "The stand-in agent takes no hooks." },
+      projectInstructions: { reads: { files: [], rules: [], user: [], order: "The stand-in agent reads no instruction file; Mako hands it the project's.", walk: "working-directory", below: "never", imports: "none" }, via: "block" },
       personSetup: "kept",
     },
     sideQuestions: {
@@ -116,7 +117,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     },
     backgroundStop: { kind: "ends-with-turn", evidence: "Its only tool runs in the foreground, and Stop's session/cancel ends it." },
     modelRoutes: { kind: "absent", reason: "The stand-in runs its one scripted model and no connection of the person's." },
-    nativeRouting: { kind: "words", reason: "The stand-in starts no agents of its own to send to Mako." },
+    nativeRouting: { kind: "instructions", reason: "The stand-in starts no agents of its own to send to Mako." },
     steering: { kind: "supported", via: "A prompt sent while a turn runs joins it.", hears: "when its turn ends, which answers it", wire: "concurrent-prompt" },
     accountContinuation: { kind: "unsupported", reason: "The stand-in has one account." },
     attachments: {

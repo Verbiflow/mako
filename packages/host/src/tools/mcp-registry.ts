@@ -3,13 +3,14 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import { cliListingCache, type CliListingCache } from "./mcp-cli-cache.js"
-import { mcpListingStore } from "./mcp-listing-store.js"
+import { mcpListingStore, type CliListing } from "./mcp-listing-store.js"
+import type { McpList } from "./mcp-list.js"
 import type { McpReadFormat, ProviderMcpSource } from "./mcp-source.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { environmentForExecutable, findExecutable } from "../base/executable.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { projectedMcpServers } from "../contracts/mcp-reach.js"
-import { parseJsonc } from "./authoring-text.js"
+import { parseJsonc, parseTomlText } from "./authoring-text.js"
 import {
   migrateRetiredMakoMcpFile,
   retiredMakoMcp,
@@ -22,6 +23,8 @@ const SECRET_KEY =
 const MAX_CLI_OUTPUT = 4 * 1024 * 1024
 
 const StringMapSchema = z.record(z.string(), z.string()).catch({})
+/** A TOML document or one of its tables, by key. */
+const TableSchema = z.record(z.string(), z.unknown())
 const OptionalStringSchema = z
   .string()
   .min(1)
@@ -99,6 +102,8 @@ export interface McpDiscoveryRoute {
   command: string | null
   /** The files `<command> mcp list --json` reads, when the harness's CLI is its reader. */
   cliInputs: string[] | null
+  /** Where those files declare servers, and which is the person's own (`ProviderMcpSource.cliList.declared`). */
+  cliDeclared?: { table: string; user: string }
   readFormat: McpReadFormat
   write: ProviderMcpSource["write"]
   userFiles: string[]
@@ -393,8 +398,28 @@ async function readJsonDefinitions(
   return definitions
 }
 
+/**
+ * Which servers a CLI's config files declare, read with its listing so both are kept under one stamp: those under
+ * `table` in the person's own file and in no other input are user scope, those in another input (a project's, which
+ * wins over the person's) workspace. A file that's missing or can't be read declares nothing.
+ */
+async function declaredScopes(inputs: readonly string[], declared: McpDiscoveryRoute["cliDeclared"]): Promise<Omit<CliListing, "listing">> {
+  if (!declared) return { user: [], workspace: [] }
+  const names = await Promise.all(inputs.map(async (file) => {
+    try {
+      const table = TableSchema.safeParse(TableSchema.safeParse(parseTomlText(await readFile(file, "utf8"), file)).data?.[declared.table]).data
+      return table ? Object.keys(table) : []
+    } catch {
+      return []
+    }
+  }))
+  const workspace = new Set(inputs.flatMap((file, index) => file === declared.user ? [] : names[index] ?? []))
+  const user = inputs.flatMap((file, index) => file === declared.user ? names[index] ?? [] : []).filter((name) => !workspace.has(name))
+  return { user, workspace: [...workspace] }
+}
+
 async function readCliDefinitions(
-  cliListings: CliListingCache<string>,
+  cliListings: CliListingCache<CliListing>,
   route: McpDiscoveryRoute,
   /**
    * Answer with what is kept and list behind the answer (`CliListingCache.peek`), for a harness that isn't the one
@@ -409,35 +434,33 @@ async function readCliDefinitions(
   try {
     const key = [route.provider, route.account, route.cwd, executable].join("\0")
     const inputs = [executable, ...route.cliInputs]
-    const list = async () =>
-      (
-        await run(executable, ["mcp", "list", "--json"], {
-          cwd: route.cwd,
-          env: environmentForExecutable(executable, route.env),
-          timeout: 8_000,
-          maxBuffer: MAX_CLI_OUTPUT,
-          windowsHide: true,
-        })
-      ).stdout
+    const list = async (): Promise<CliListing> => {
+      const { stdout } = await run(executable, ["mcp", "list", "--json"], {
+        cwd: route.cwd,
+        env: environmentForExecutable(executable, route.env),
+        timeout: 8_000,
+        maxBuffer: MAX_CLI_OUTPUT,
+        windowsHide: true,
+      })
+      return { listing: stdout, ...(await declaredScopes(route.cliInputs ?? [], route.cliDeclared)) }
+    }
     const sameRepository = kept?.sameRepository
     // Another checkout's listing stands in only for the same harness, account and CLI, in the same repository.
     const sibling = sameRepository && ((other: string) => {
       const [provider, account, folder, cli] = other.split("\0")
       return provider === route.provider && account === route.account && cli === executable && folder !== undefined && folder !== route.cwd && sameRepository(route.cwd, folder)
     })
-    const stdout = kept ? await cliListings.peek(key, inputs, list, sibling) : await cliListings.read(key, inputs, list)
-    const parsed = parseProviderJson(route.readFormat, stdout)
-    return parsed
-      .filter(
-        (definition) =>
-          !retiredMakoMcp(definition.name, definition)
-      )
+    const listed = kept ? await cliListings.peek(key, inputs, list, sibling) : await cliListings.read(key, inputs, list)
+    const user = new Set(listed.user)
+    const workspace = new Set(listed.workspace)
+    return parseProviderJson(route.readFormat, listed.listing)
+      .filter((definition) => !retiredMakoMcp(definition.name, definition))
       .map((definition) => ({
         definition,
         origin: {
           provider: route.provider,
           account: route.account,
-          scope: "effective",
+          scope: workspace.has(definition.name) ? "workspace" : user.has(definition.name) ? "user" : "effective",
           provenance: `${command} mcp list --json`,
         },
       }))
@@ -464,10 +487,11 @@ export interface McpRegistry {
  * waiting, which a listing read again only for its age waits for. With `kept.listings` (`mcpListingsPath`) they are
  * kept in that file too, so a host's first start finds what the last host read; without it, in memory alone.
  * `kept.repository` names the repository a folder is a checkout of (Git's common directory): with it, a folder never
- * listed borrows another checkout's listing for the harnesses a start doesn't wait for.
+ * listed borrows another checkout's listing for the harnesses a start doesn't wait for. `kept.list` is Mako's own
+ * list, whose servers every harness gets.
  */
-export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string } = {}): McpRegistry {
-  const cliListings = cliListingCache<string>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
+export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions"> } = {}): McpRegistry {
+  const cliListings = cliListingCache<CliListing>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
   /** Each folder's repository as last read: a kept listing's folder is asked about on every start in a new one. */
   const repositories = new Map<string, string>()
   const repositoryOf = (folder: string, read: (folder: string) => string): string => {
@@ -493,6 +517,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
       env,
       command: source.command(env),
       cliInputs: source.cliList?.inputs(env, cwd) ?? null,
+      ...source.cliList?.declared && { cliDeclared: { table: source.cliList.declared.table, user: source.cliList.declared.user(env) } },
       readFormat: source.readFormat,
       write: source.write,
       userFiles: source.userFiles(account),
@@ -504,7 +529,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     const routes = await Promise.all(
       harnesses.mcpSources.list().map((source) => route(source.provider, cwd))
     )
-    const [available, groups] = await Promise.all([
+    const [available, groups, listed] = await Promise.all([
       Promise.all(
         routes.map((entry) =>
           entry.command ? canExecute(entry.command, entry.env) : false
@@ -519,8 +544,9 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
           ...(await readCliDefinitions(cliListings, entry, starting !== undefined && entry.provider !== starting ? { sameRepository } : undefined)),
         ])
       ),
+      kept.list?.definitions() ?? [],
     ])
-    const servers = mergeMcpDefinitions(groups.flat())
+    const servers = mergeMcpDefinitions([...groups.flat(), ...listed])
     await Promise.all(
       servers.map(async (server) => {
         if (server.transport === "stdio" && server.command) {
@@ -547,16 +573,6 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
   }
 
   return { discover, route }
-}
-
-export function projectPortableDefinitions(
-  snapshot: McpRegistrySnapshot,
-  provider: McpProvider,
-  transports: readonly McpTransport[]
-): McpServerDefinition[] {
-  return projectedMcpServers(snapshot, provider, transports)
-    .filter((server) => !server.origins.some((origin) => origin.provider === "mako"))
-    .map(safeDefinition)
 }
 
 export function projectRuntimeDefinitions(

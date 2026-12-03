@@ -92,7 +92,7 @@ function fixture(provider: string, elsewhere: boolean, refuses?: string, project
     projectFolderOfRemoved, workspaceSnapshots,
     threads: hooks.threads,
     agents: hooks.children ? () => ({
-      roster: hooks.children!, stopChild: async () => false, settled() {}, isApex: () => true,
+      roster: hooks.children!, stopChild: async () => false, settled() {}, leadsFins: () => true,
       frontDoor: () => [], ruleLines: () => ({}),
     }) : undefined,
     settled: (id) => { settled.push(id); hooks.settled?.(id) },

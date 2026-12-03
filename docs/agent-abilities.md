@@ -1,0 +1,284 @@
+# Agent abilities
+
+Status: design, 2026-12-03. Nothing here is built yet except the account rules contract
+(`packages/protocol/src/account-rules.ts`). Each part lands as its own PR, in the order of "Order of work", and is
+proven on the harnesses it changes before the next starts.
+
+The person approved three tiers on 2026-12-03. Tier 1 makes skills, MCP servers, rules and memory one store that every
+harness gets, with one way for an agent to change any of them. Tier 2 lets an agent ask the person for what only they
+can give: a command on their Mac, a secret, a line comment, a decision many Threads wait on. Tier 3 is polish.
+
+What this design keeps from today:
+
+- **One approval model, not one per kind.** The automation proposal (`contracts/automations.ts`,
+  `workspaces/automations.ts`) is already right: saved pending, bound to a fingerprint of what the card showed, stale
+  if the target changed since, three days to expiry, decided only where the change is shown, its agent told through
+  `agents.noteFromMako`. Skills, MCP servers, rule layers, hooks and recipes become kinds of that proposal; nothing
+  copies it.
+- **Secrets never reach a file, a harness's config, argv or a log.** Values live in `Secrets` or the account's
+  variables. The agent hears that a value was provided, never the value. `HeldRedaction` hides it in everything kept.
+- **Nothing new on the hot path.** A launch and a turn read what they read today, from the registries' cached
+  snapshots. New reads happen when something changes: a skill written, a server added, the 10-minute account follow.
+- **Existing machinery, extended.** `skill-sync` copies skills, `readSkillFolder` screens them, `mcp-reach` decides
+  what a launch gets, `conversation-mcp` serves tools, `AgentAskGate` carries asks, `DeviceTrustHost` decides device
+  calls. Code these changes make dead is deleted in the same PR.
+
+## Tier 1: one store every harness gets
+
+### 1. Skills
+
+**Scopes.** A skill is a folder with `SKILL.md`, as everywhere else.
+
+| Scope | Folder | Who loads it |
+|---|---|---|
+| Thread | `<MAKO_THREAD_DATA_DIR>/skills/<name>`, removed with the Thread's data | this Thread only |
+| project | `.agents/skills/<name>` in the Thread's checkout | every Thread of the project, once merged |
+| you | `~/.agents/skills/<name>` | every Thread on every device: user skills follow the account (`SkillAccount`) |
+
+"Account" is not a fourth folder. Every portable user skill has followed the account since 2026-11-30, so "you" is the
+account scope; a skill that `readSkillFolder` keeps on its device (a secret, a link, too large) is one a `skill create`
+refuses to make at `you`, with that reason.
+
+**The `skill` tool** on the `mako` server: `list`, `read`, `create`, `edit`, `remove`.
+
+- `list` names every skill this Thread can reach, with its scope, description, and whether this harness loads it
+  itself (`skillDelivery`: `native`) or reads it through `skill read` (`handover`). It reads the registry's snapshot.
+- `read {name}` answers SKILL.md and the folder's path, the handover's body (`SKILL_HANDOVER_LIMIT`), so any harness
+  can follow any skill.
+- `create {name, scope, description, body, files?}` and `edit` validate the frontmatter as the registry does (name
+  1–64 kebab-case, description 1–1024), screen the files with `readSkillFolder`'s rules (moved out of
+  `skill-account.ts` into `tools/skill-folder.ts`, its one home), and write through the scope's rule below.
+- `remove {name, scope}` moves the folder into the backups (`skill-sync`'s backup, below), never `rm`.
+- Thread scope applies at once. Project and you are config proposals (section 4).
+
+**Every harness gets them.** Codex, Cursor, OpenCode, Grok and Devin read `~/.agents/skills` and
+`<repo>/.agents/skills` themselves (`readsUniversalRoot: true`). For the other two:
+
+- *You scope.* `SkillAccount.#spread` copies a skill into Claude's and Antigravity's user roots, but only a skill that
+  arrived from the account: one made on this device never reaches them. The fix spreads every user skill in
+  `~/.agents/skills` that a non-reading harness lacks, the first time this device sees it (the `seen` names the follow
+  already keeps), and only as an `add`: a harness's own copy is never replaced, and a copy the person removed from a
+  harness in the skill matrix isn't put back. `skill create` at you spreads at once through the same call.
+- *Project and Thread scope, Claude.* Claude reads `<repo>/.claude/skills`, not `.agents/skills`, and writing into a
+  repository's `.claude` would be a change the person didn't ask for. The Claude SDK takes local plugins
+  (`plugins: [{type: "local", path, skipMcpDiscovery: true}]`); a launch passes one Mako plugin folder per Thread
+  (`<MAKO_THREAD_DATA_DIR>/claude-plugin`, `.claude-plugin/plugin.json` plus `skills/<name>` links to the project's
+  `.agents/skills` folders and the Thread's own). Its skills are model-invocable as `mako:<name>`. A Thread skill made
+  mid-turn reaches the running query through `reloadPlugins`. To verify live before it's relied on: links followed,
+  the namespaced name, and reload; if a link isn't followed, the folder holds copies refreshed on change.
+- *Project and Thread scope, Antigravity.* No launch option adds a skill folder, so it lists and reads them (part 2).
+
+**Correction.** AGENTS.md ("none is verified yet, so a universal skill is handed over everywhere") is stale: five
+harnesses declare `readsUniversalRoot: true`. It's corrected in the first skills PR.
+
+### 2. Seeing skills a harness doesn't load
+
+A new instruction block, `skills`, at the `session` cadence (`INSTRUCTION_BLOCKS`, `contracts/mako-layer.ts`): one line
+per skill whose delivery for this harness is `handover`, `name: description`, then "skill read <name> for its
+instructions". It's built from the snapshot the launch already holds, said once and again only when its text changes,
+and capped at 2,000 characters: past the cap it ends with how many more and `skill list`. A harness that loads every
+skill itself hears nothing. `PrimerThread` gains the list; `launchBlocks` and `makoNote` pass it.
+
+### 3. MCP servers added once
+
+Today every portable, enabled server any harness has is projected into every other harness's launch
+(`projectedMcpServers`). Two gaps remain: a server that needs a key or a header is never portable, so it reaches only
+the harness whose file holds the value; and there's nowhere to add a server for Mako itself.
+
+**Mako's list.** `<userRoot>/mcp-servers.json`: `McpServerDefinition`s (names, never values), each with its scope
+(`you`, or a `ProjectKey`), `enabled`, and the secret names it needs (`envNames`, `headerNames`). Discovery reads it as
+origin provider `mako`. The `mako` origin and `isMakoManagedServer` today only exclude the retired built-in servers
+(nothing produces that origin any more): the exclusion and its labels ("Mako managed", "built in") are deleted, and
+`mako` becomes Mako's list, projected like any portable server. Settings › Integrations › MCP servers shows it first,
+with Add.
+
+**Values at launch, through Mako's endpoint.** A server on Mako's list is never handed to a harness as its command or
+its URL with headers. The harness gets `http://127.0.0.1:<port>/servers/<name>` on the binding's own endpoint
+(`conversation-mcp.ts`), with the binding's bearer token, as it gets `mako` today. The host:
+
+- for an HTTP server, forwards each request with the headers filled from `Secrets` (new kind `mcp-secret`, names
+  `mcp/<server>/<NAME>`), lent per binding (`GrantedSecrets.lend`);
+- for a stdio server, starts it on the first call, in the Thread's checkout, with only its named variables set from
+  `Secrets`, and stops it with the binding.
+
+So no value is in a harness's process environment, where its shell could print it, or on a command line. The proxy
+counts calls per server for the status line. `/servers/*` gets its own request timeout (a tool call can run minutes;
+the `mako` route keeps 15 s).
+
+**OAuth.** An HTTP server that answers 401 with OAuth metadata gets the MCP SDK's client flow (dynamic registration,
+PKCE) run by the host when the person presses Sign in on its card; tokens go into `Secrets` and are refreshed by the
+proxy. Provider-owned sign-ins (`mcp-sign-ins.ts`) stay as they are for servers in a harness's own files.
+
+**The `mcp` tool.** `list` (every server this Thread reaches, which need values, and which aren't signed in), and
+`propose {name, transport, command|url, args, envNames, headerNames, scope, why}`. A proposal whose definition holds a
+value (inline env or headers, a secret-looking argument or URL: `parseMcpDefinition`'s portability rules) is refused
+with which part. Thread scope adds the server to this Thread at once; you and project are config proposals. Once the
+definition is in place, a server that needs values raises a `secrets` ask (person-only) whose card has one secure field
+per name, or Sign in. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
+the next launch (Claude's running query gets it through `setMcpServers`).
+
+**Following the account.** Mako's list follows the account through the `mcp.servers` preference, names only, as
+portable servers already do (`McpAccount`). Values stay on the device that was given them. A cloud machine that needs
+a value raises the same card; carrying values to machines is a separate decision for the person.
+
+### 4. One scope-and-approval model for config changes
+
+`contracts/config-proposals.ts` generalises `AutomationProposalSchema`:
+
+```
+ConfigProposal = {
+  id, kind: "automation" | "skill" | "mcp" | "rule" | "hook" | "recipe",
+  scope: "project" | "you", target: string,     // automation id, skill name, server name, layer, hook entry, recipe
+  project?: string,                              // the project folder it applies in
+  before?, after?: JsonValue,                    // what the card's diff shows
+  base?: string,                                 // fingerprint of the target when proposed: a change since makes it stale
+  why?, by: {conversation, title?, harness?}, ask?, at, expiresAt,
+  status: pending | approved | declined | expired | stale, decidedAt?, note?, told?, relay?, from?
+}
+```
+
+Automations are the first kind (landed): their proposals keep their ids and their file (`AutomationStore`), and the
+kinds after them share `<dataRoot>/proposals.json`; a store is the kind's, the lifecycle is one (`ConfigProposals`,
+`workspaces/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
+its agent hears; the card renders its diff. The lifecycle is the automation one, moved, not copied: the id from
+conversation and client key (a retry is the same proposal), the ask, the TTL tick, `decide` with the stale check,
+telling through `noteFromMako`, and the cloud relay. The ask kind `automation-proposal` became `proposal {proposal,
+of, change, target}`; an old ask still reads.
+`personOnlyAsk` covers every proposal. The Inbox's `ProposalAsk` renders any kind with its diff: the automation field
+diff as today, a text diff for skills and rules, the definition for a server.
+
+- **Thread scope applies at once.** It reaches nothing else.
+- **Project and you are proposals**, unless the person switched on "Agents may add skills and servers" (account
+  preference `agents.addTools`, off by default, Settings › Agents). With it on, the change applies at once and is
+  listed in History with Undo.
+- **History and restore.** Every applied proposal, and every change Settings makes, keeps what it replaced in Mako's
+  backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
+  there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › History lists
+  them by kind and target, newest first, and Restore writes one back through the kind's `apply`, as its own change
+  with a fresh fingerprint. `newestBackup` and `readBackup`, test-only today, become the reader.
+- **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
+  switch says, and the card lists all three.
+- **Which tools.** `skill` and `mcp` write through it from the start. The folder rule layer gets `memory_save
+  {layer: "folder", text}` as a proposal (the person's own layers stay theirs alone). Hooks: an agent's change to a
+  harness's hooks goes through `native-authoring`'s preview, so the proposal's `after` is the previewed file and its
+  `base` the revision. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
+  with the switch off **and** a recipe the person already published, so a project's first recipe still lands without
+  a card. That keeps today's flow for new projects; the person can tighten it later.
+
+### 5. Rules and memory follow the account
+
+Today `rule-layers.json` is device-local and keyed by folder path, so a cloud machine and another Mac read none of it.
+
+**Format.** `@mako/protocol/account-rules`: one record of entries, each a `PreferenceEntry` (value, `at`, `op`), the
+later edit winning by `applyPreferenceWrites`, `null` for one removed:
+
+| Entry | Value |
+|---|---|
+| `you` | the person's rules for every Thread |
+| `you:<project>` | theirs in one project |
+| `shared:<project>` | the project's own |
+| `memory:<id>` | one lesson (`AccountMemory`: scope, project, topic, lesson, savedAt, confirmedAt, by) |
+
+`<project>` is `projectKey`: `github.com/<owner>/<name>` lowercased, then the folder inside the repository. A folder
+with no GitHub remote keeps its rules on its device. Role rules for Fins and Apexes (`fins.forFins`,
+`fins.forApexes`) are already account preferences and stay there.
+
+**API.** `GET /v1/accounts/<id>/rules` answers `{rules, revision}`; `PATCH` with `{rules}` keeps each entry that's a
+later edit and answers them all. Stored in the account's object under one key, at most 4,000 entries. A desktop reads
+and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
+with `rulesForProject` (the instruction-files work builds the machine half and its reader).
+
+**The Mac.** `rule-layers.json` keeps its folders by path for every read a turn makes; each folder entry gains its
+project key, read once from `git remote get-url origin` and `--show-prefix` when the folder is first saved or followed.
+The account follow (the same 10-minute tick as skills and servers) sends entries edited since the last answer and
+applies the account's newer ones; an entry for a project with no folder here is kept under its key until one opens.
+Memory ids are the same on every device, so a lesson forgotten on one is forgotten everywhere.
+
+**Cloud changes that need the person's yes before production:** rules and memories leaving the Mac for the account,
+and a machine reading them.
+
+## Tier 2: asking the person well
+
+### 6. Per-call device approval for cloud Threads below full access
+
+Today `remoteRefusal` refuses every action but a look from a Thread below full access. Instead the device asks, per
+call, with the exact call:
+
+- `remoteRefusal` becomes a decision: a look goes ahead; anything else from a Thread below full access goes to
+  `DeviceTrustHost`'s ask, which already blocks a call for 45 s, keeps the ask ten minutes and joins calls waiting on
+  the same answer. Its key gains the call's digest, so each distinct command is its own ask.
+- The ask carries the action, the exact command and working directory, the agent's `reason` (a new required option
+  on `d.run`, `d.start`, `d.push` and `d.pull` below full access) and its timeout, and is drawn as an Inbox card on
+  that device: Allow once, Allow for this Thread (the existing 7-day Thread grant), Always (a device setting, off by
+  default), Deny.
+- Unanswered in 45 s, the call answers "waiting for the person on <device>" with the ask's id; `wait {ask}` wakes the
+  Thread when it's answered, and the same call then goes ahead.
+- The device decides, as today: an answer anywhere else is never an approval. The audit names the decision.
+- Output past 32,000 characters goes to a file in the Thread's scratch folder and the call answers its head and path
+  (part 15's helper).
+
+This changes access on the person's devices: production needs their explicit yes.
+
+### 7. Agent-requested environment variables
+
+`environment_variables` gains `request {names, why, scope: thread | project}`. It raises a `variables` ask (person-only)
+whose card has one secure field per name; the values go through `mako:project-variables-write` as Settings' do, which
+already hides each value from then on (`VariableValues.saw`). The agent hears "Provided STRIPE_KEY" through Mako's
+note; an app started after that has it. Values are hidden everywhere `HeldRedaction` reads. An Apex can't answer it.
+
+### 8. Inline diff comments both ways
+
+Line comments are renderer-only today (`reviewStore`, localStorage). They move to the host, one file per conversation
+under the data root, with the same `CommentDetail` anchor plus `by: person | agent`, `resolved` and replies; the
+window migrates its localStorage once. A `diff_comments` tool (beside `pull-request-tools.ts`): `list` (this Thread's
+comments, open first), `add {path, line, side, body}` and `resolve {id, reply?}`. The Changes and Review panes draw an
+agent's comment with its harness's mark. Sending a comment with a message stays as it is.
+
+### 9. Asks grouped by cause
+
+An ask may carry a `cause`: `variables:<project>:<NAME>`, `secrets:<server>`, `device:<device>`, `sign-in:<harness>`.
+The Inbox shows one row per open cause with the Threads waiting on it; the answer is applied to each waiting ask in
+turn through `gate.answer`. Fins' escalation keys on the cause where there is one, so twelve Fins blocked on one key
+reach their Apex and the person once.
+
+## Tier 3: polish
+
+10. **Target branch per Thread.** `worktree_update {base}` sets a kept target used by `worktree_update`,
+    `pull_request_open`'s default base and the Changes diff (`workspaces/tools.ts`, `thread-worktrees.ts`).
+11. **Spend and headroom in `agents_status`.** Already there: `spend` by model and billing route, `harnesses` with
+    limits left and resets. What's missing is machine slots: add `room.machines` (used of allowed).
+12. **Versioned `show` artifacts.** `show {files, name}`: the same name records a new version (`media/show-tool.ts`'s
+    `shown` table gains `name`, `version`), and the earlier card links the newer.
+13. **Cross-Thread search.** `thread_history search {tree: "project"}` over the person's Threads in this project,
+    read-only, excerpts and refs, the same `SEARCH_CHARS` budget.
+14. **Captions on browser and app actions.** A `say` option on control-SDK actions, shown in the person's live view
+    and the transcript.
+15. **One retained-output helper.** Over 32,000 characters, a tool's text goes to the Thread's scratch folder and the
+    result is its head and path (`conversation-mcp.ts`'s result path); `app_check`'s and `recipe_publish`'s own
+    versions are replaced by it.
+16. **Background work left unwaited.** A turn that ends with an app check, a device job or a Fin running and no
+    `wait` gets one note naming it (`conversations/mako-note.ts`).
+17. **Memory provenance.** `Memory` gains `quote`, `saidBy`, `thread`, `kind: decision | lesson`, `supersededBy`,
+    `confirmedAt` (exists). Past the budget, a turn loads the lessons whose topics match the turn's words before the
+    most general, instead of cutting the most general first.
+18. **What will this agent load?** The composer's + popover lists, for the selected harness, the skills (native or
+    listed), MCP servers, rule layers and the primer, each with its size, from the same reach functions a launch uses.
+
+## Order of work
+
+Each step is a PR, proven before the next; heavy runs go through `lockf /tmp/mako-heavy.lock timeout 900`.
+
+1. This note, with the account rules contract.
+2. Skills reach every harness: the spread fix, `skill-folder.ts`, the AGENTS.md correction.
+3. Config proposals: the lifecycle lifted out of automations, no change in behaviour (`test:automations` unchanged).
+4. The `skill` tool and the `skills` block, with the Claude plugin once verified live.
+5. Rules and memory follow the account (the account's route, then the Mac's sync). Production after the person's yes.
+6. Mako's MCP list, the proxy, the `mcp` tool and the secrets card.
+7. Tier 2, one PR each: variables, device approval (production after the person's yes), diff comments, causes.
+8. Tier 3, smallest first.
+
+**Proof for each.** The unit suites the part touches; the tool budgets (`test:tool-budget`, `test:mako-instructions`)
+without raising a ceiling; `npm run harness:checklist` and each harness's contract updated; `npm run harness:layer`
+with the scripted model in scratch HOMEs on pinned builds for every harness the part changes (a skill made with
+`skill create` loaded by each harness; a server added once called from each); UI by mock-desk tests and screenshots
+from a scratch HOME, kept local.

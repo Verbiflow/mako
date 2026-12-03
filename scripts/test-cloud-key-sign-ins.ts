@@ -59,15 +59,18 @@ function cloud() {
   /** A device's other accounts, by `harness:account`, and what machines whose Thread is pinned to one ask for. */
   const accounts = new Map<string, CloudSignIn>()
   const wanted: CloudWantedAccount[] = []
+  /** The accounts the person's cloud Threads are pinned to, as their own devices started or moved them there. */
+  const pinned: CloudWantedAccount[] = []
   const calls: string[] = []
   return {
-    put, kept, calls, accounts, wanted,
+    put, kept, calls, accounts, wanted, pinned,
     store: {
       blocked: async () => undefined,
       list: async () => ({
         signIns: [...put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })), kept: [...kept.values()],
         accounts: [...accounts].map(([key, signIn]) => ({ harness: signIn.harness, account: key.slice(signIn.harness.length + 1), label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })),
         wanted: [...wanted],
+        pinned: [...pinned],
       }),
       put: async (signIn: CloudSignIn) => { calls.push(`put ${signIn.harness}`); put.set(signIn.harness, signIn) },
       remove: async (harness: CloudSignInHarness) => { calls.push(`remove ${harness}`); put.delete(harness) },
@@ -193,17 +196,29 @@ try {
   home = mac
   process.env.HOME = mac
   const pinnedTo = (await accounts.list()).find((account) => account.harness === "claude" && account.authType === "api")!.name
-  fake.wanted.push({ harness: "claude", account: pinnedTo }, { harness: "claude", account: "on-another-mac" })
+  const unpinned = (await accounts.list()).find((account) => account.harness === "antigravity" && account.authType === "api")!.name
+  // A machine asks for this Mac's Antigravity account too, which no cloud Thread is pinned to: never sent.
+  fake.wanted.push({ harness: "claude", account: pinnedTo }, { harness: "claude", account: "on-another-mac" }, { harness: "antigravity", account: unpinned })
+  await sync.check()
+  assert.equal(fake.accounts.size, 0, "a machine's ask alone sends nothing: no cloud Thread is pinned to any of them yet")
+  fake.pinned.push({ harness: "claude", account: pinnedTo }, { harness: "claude", account: "on-another-mac" })
   await sync.check()
   assert.deepEqual(fake.accounts.get(`claude:${pinnedTo}`)?.payload, { savedApiKey: CLAUDE_KEY }, "the pinned account's own sign-in goes, by its name")
   assert.ok(!fake.accounts.has("claude:on-another-mac"), "an account this Mac doesn't have is another device's to send")
+  assert.ok(!fake.accounts.has(`antigravity:${unpinned}`), "an account this Mac has that no cloud Thread is pinned to isn't sent, though a machine asks for it")
   const accountPuts = fake.calls.filter((call) => call.startsWith(`put claude:`)).length
   await sync.check()
   assert.equal(fake.calls.filter((call) => call.startsWith(`put claude:`)).length, accountPuts, "unchanged, it isn't sent again")
+  fake.pinned.length = 0
+  await sync.check()
+  assert.ok(!fake.accounts.has(`claude:${pinnedTo}`), "once no cloud Thread is pinned to it, it's taken back, though a machine still asks")
+  fake.pinned.push({ harness: "claude", account: pinnedTo })
+  await sync.check()
+  assert.ok(fake.accounts.has(`claude:${pinnedTo}`), "pinned again, it goes again")
   fake.wanted.length = 0
   await sync.check()
   assert.ok(!fake.accounts.has(`claude:${pinnedTo}`), "once no machine asks for it, it's taken back")
-  console.log("ok  the Mac sends the sign-in of an account a machine asks for by name, and takes it back once none does")
+  console.log("ok  the Mac sends the sign-in of an account a machine asks for by name only while a cloud Thread is pinned to it, and takes it back once none is or none asks")
 
   // The machine: a launch pinned to that account asks for it, waits for it, and runs on it; never on another account.
   home = machine.home

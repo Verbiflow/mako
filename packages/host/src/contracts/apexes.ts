@@ -3,13 +3,14 @@ import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listin
 import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
 import { askWords, childGroup, childLine, childStateOf, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
+import type { RoleRules } from "./fin-tuning.js"
 
 /**
- * A deliberate Apex (AGENTS.md, "Deliberate Apexes"): a top-level Thread the person, or an agent for them, made an Apex on purpose,
- * with a name, a description of what it handles, its own rules, its Fins' rules and a plan. No kinds or types: what
- * it's for is its description, which the Apex writes the lasting parts of into its rules and plan at its first task.
- * An Apex that came about by starting a Fin is still an Apex (`Agents.isApex`); a deliberate one has this profile
- * beside it, in the Thread store (`apexes`), and its files in its folder of the person's data (`apexFolder`).
+ * An Apex (AGENTS.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
+ * a name, a description of what it handles, its own rules, its Fins' rules and a plan. No kinds or types: what it's for
+ * is its description, which the Apex writes the lasting parts of into its rules and plan at its first task. Its profile
+ * is what makes it one (`Agents.isMadeApex`), in the Thread store (`apexes`), with its files in its folder of the
+ * person's data (`apexFolder`). Starting Fins never does: any Thread leads its Fins (`Agents.leadsFins`).
  */
 
 export const APEX_NAME_CHARS = 60
@@ -131,7 +132,8 @@ export type ApexStart = z.input<typeof ApexStartSchema>
  * The layers of standing rules, most general first. Each is said whole once to a process and again only when it
  * changes, as Mako's standing lines are (`standingLines`), so nothing is repeated turn to turn; the person's rules for
  * every Apex and every Fin (Settings › Fins, `roleRuleLines`) stay their own lines between them. Repo rule files
- * (AGENTS.md, CLAUDE.md) load as each harness loads them, outside these.
+ * (AGENTS.md, CLAUDE.md) load as each harness loads them, outside these, and Mako hands over the ones it doesn't
+ * (`instructionReach`).
  */
 export const RULE_LAYERS = ["you", "you-folder", "folder", "apex", "apex-fins"] as const
 export type RuleLayer = (typeof RULE_LAYERS)[number]
@@ -964,8 +966,8 @@ export interface ApexRulesReading {
   folder?: string
   folderName?: string
   memories: Memory[]
-  /** The person's rules for every Apex or every Fin (Settings › Fins), which this reader takes as their own line. */
-  role?: string
+  /** The person's rules for each role this reader is (Settings › Fins, `ROLE_RULES`), each its own line. */
+  roles?: { role: RoleRules; text: string }[]
 }
 
 export interface ApexPlanReading {
@@ -1133,4 +1135,59 @@ export function betweenStateWords(row: Pick<BetweenRow, "state" | "answeredAt" |
   if (row.state === "answered") return `answered${row.answeredAt ? ` ${betweenTime(row.answeredAt, now)}` : ""}`
   if (row.state === "owed") return row.way === "in" ? "you owe an answer" : "waiting for an answer"
   return ""
+}
+
+/** How far back the Inbox's suggestions look, and on how many days a Thread must have started Fins to be offered as an Apex. */
+export const SUGGEST_WINDOW_MS = 14 * 24 * 60 * 60_000
+export const SUGGEST_LEAD_DAYS = 2
+/** Fins an Apex started in one project before its work reads as an area of its own there (`SplitSuggestion`). */
+export const SPLIT_MIN_FINS = 3
+
+/**
+ * "Make Release prep an Apex?": a top-level Thread, not an Apex, that started Fins on `SUGGEST_LEAD_DAYS` or more days
+ * in the last two weeks. An ongoing area, by how it's used; its card offers Make this an Apex, with a drafted
+ * description, and × quiets it for good (`suggestionKey`).
+ */
+export interface LeadSuggestion {
+  key: string
+  thread: string
+  conversation: string
+  title: string
+  /** The days it started Fins on in the window. */
+  days: number
+  /** Its newest Fins' titles, at most three. */
+  fins: string[]
+}
+
+/**
+ * "Billing's Fins work in two projects": an Apex whose Fins in the last two weeks clustered in two or more projects,
+ * each with `SPLIT_MIN_FINS` or more. A gentle note: New Apex for one of them, or × for good. Nothing moves on its own.
+ */
+export interface SplitSuggestion {
+  key: string
+  apex: string
+  name: string
+  /** Each project its Fins worked in, most Fins first. */
+  areas: { folder: string; name: string; fins: number }[]
+}
+
+export interface ApexSuggestions {
+  leads: LeadSuggestion[]
+  splits: SplitSuggestion[]
+}
+
+/** A suggestion's key, which its × keeps quiet for good: one per Thread, one per Apex and project. */
+export function suggestionKey(suggestion: { thread: string } | { apex: string; folder: string }): string {
+  return "thread" in suggestion ? `lead:${suggestion.thread}` : `split:${suggestion.apex}:${suggestion.folder}`
+}
+
+/** "Started Fins on 4 days in the last 2 weeks". */
+export function leadWords(suggestion: Pick<LeadSuggestion, "days">): string {
+  return `Started ${FIN_WORD}s on ${suggestion.days} days in the last 2 weeks`
+}
+
+/** "Its Fins work in web (6) and ios (4)". */
+export function splitWords(suggestion: Pick<SplitSuggestion, "areas">): string {
+  const areas = suggestion.areas.map((area) => `${area.name} (${area.fins})`)
+  return `Its ${FIN_WORD}s work in ${areas.length > 1 ? `${areas.slice(0, -1).join(", ")} and ${areas.at(-1)}` : areas[0]}`
 }

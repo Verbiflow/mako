@@ -258,6 +258,7 @@ const sharedInput4 = () =>
       z.object({ kind: z.literal("remove") }),
       z.object({ kind: z.literal("pause") }),
       z.object({ kind: z.literal("resume") }),
+      z.object({ kind: z.literal("at"), at: z.number() }),
     ]),
   })
 const sharedInput5 = () =>
@@ -378,6 +379,7 @@ const inputs = {
   "mako:access-choose": () => z.tuple([z.string(), z.string()]),
   "mako:account-add-key": () => z.tuple([z.string(), z.string()]),
   "mako:account-capture": () => z.tuple([z.string(), z.string()]),
+  "mako:account-cooldowns": () => z.tuple([z.string(), z.string()]),
   "mako:account-keep": () => z.tuple([z.string(), z.string()]),
   "mako:account-login-cancel": () => z.tuple([z.string()]),
   "mako:account-login-code": () => z.tuple([z.string(), z.string()]),
@@ -394,6 +396,8 @@ const inputs = {
   "mako:accounts": () => z.tuple([]),
   "mako:activate-tab": () => z.tuple([z.string()]),
   "mako:agent-ask-answer": () => z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:agents-account-room": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-answer": () =>
     z.tuple([
       sharedInput1(),
@@ -595,6 +599,8 @@ const inputs = {
       }),
     ]),
   "mako:agents-capabilities": () => z.tuple([]),
+  "mako:agents-continue-at": () =>
+    z.tuple([z.string(), z.string(), z.string().optional()]),
   "mako:agents-continue-next": () =>
     z.tuple([
       z.string(),
@@ -638,6 +644,8 @@ const inputs = {
     ]),
   "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
+  "mako:agents-limit-places": () =>
+    z.tuple([z.string(), z.string().optional()]),
   "mako:agents-link": () =>
     z.tuple([
       sharedInput1(),
@@ -1049,6 +1057,12 @@ const inputs = {
           ])
           .optional(),
         queue: z.boolean().optional(),
+        rules: z
+          .object({
+            forFins: z.string().optional(),
+            apexFins: z.string().optional(),
+          })
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1289,6 +1303,8 @@ const inputs = {
       sharedInput1(),
       z.object({ child: z.string(), reason: z.string().optional() }),
     ]),
+  "mako:agents-switch-account": () =>
+    z.tuple([z.string(), z.string(), z.string()]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -1298,12 +1314,31 @@ const inputs = {
         after: z.number().optional(),
       }),
     ]),
+  "mako:agents-wait-until": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("reset") }),
+        z.object({ kind: z.literal("at"), at: z.number().int().positive() }),
+      ]),
+      z.object({
+        notice: z.string().min(1).max(600),
+        waits: z
+          .array(
+            z.object({ thread: z.string().uuid(), request: z.string().uuid() })
+          )
+          .min(1)
+          .max(64),
+      }),
+    ]),
   "mako:apex-act": () =>
     z.tuple([
       sharedInput1(),
       z.object({
         action: z.union([
           z.literal("plan"),
+          z.literal("rules"),
           z.literal("list"),
           z.literal("update"),
           z.literal("create"),
@@ -1312,7 +1347,6 @@ const inputs = {
           z.literal("demote"),
           z.literal("gather"),
           z.literal("hand"),
-          z.literal("rules"),
           z.literal("plan_write"),
           z.literal("plan_edit"),
           z.literal("plan_check"),
@@ -1666,6 +1700,8 @@ const inputs = {
     z.tuple([z.string(), z.union([z.literal("apex"), z.literal("fin")])]),
   "mako:apex-seen": () => z.tuple([z.string()]),
   "mako:apex-send-back": () => z.tuple([z.string(), z.string()]),
+  "mako:apex-suggestion-quiet": () => z.tuple([z.string()]),
+  "mako:apex-suggestions": () => z.tuple([]),
   "mako:apex-unfile": () => z.tuple([z.string()]),
   "mako:apex-update": () =>
     z.tuple([
@@ -1832,6 +1868,9 @@ const inputs = {
   "mako:check-update-source": () => z.tuple([z.boolean()]),
   "mako:check-updates": () => z.tuple([]),
   "mako:checkout-heads": () => z.tuple([z.array(z.string())]),
+  "mako:checkout-refresh": () => z.tuple([z.string()]),
+  "mako:checkout-refresh-log": () => z.tuple([z.string()]),
+  "mako:checkout-refresh-run": () => z.tuple([z.string()]),
   "mako:choose-file-reference": () =>
     z.tuple([
       sharedInput2(),
@@ -1860,6 +1899,9 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
+  "mako:cloud-keep-awake": () =>
+    z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
+  "mako:cloud-machine-time": () => z.tuple([]),
   "mako:cloud-offer-projects": () => z.tuple([z.array(z.string())]),
   "mako:cloud-prepare": () =>
     z.tuple([
@@ -1888,6 +1930,8 @@ const inputs = {
   "mako:cloud-sign-ins-share": () => z.tuple([z.boolean()]),
   "mako:cloud-sign-ins-take": () => z.tuple([z.string()]),
   "mako:cloud-sign-out": () => z.tuple([]),
+  "mako:cloud-thread-machine": () =>
+    z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-turn-on": () => z.tuple([]),
   "mako:cloud-turn-on-check": () => z.tuple([]),
   "mako:cloud-turn-on-retry-bases": () => z.tuple([]),
@@ -2283,11 +2327,16 @@ const inputs = {
           .optional(),
         forFins: z.string().optional(),
         forApexes: z.string().optional(),
+        forLeads: z.string().optional(),
       }),
     ]),
   "mako:fin-role-rules-save": () =>
     z.tuple([
-      z.union([z.literal("forFins"), z.literal("forApexes")]),
+      z.union([
+        z.literal("forFins"),
+        z.literal("forApexes"),
+        z.literal("forLeads"),
+      ]),
       z.string(),
     ]),
   "mako:folders-browse": () =>
@@ -2372,6 +2421,16 @@ const inputs = {
   "mako:handoff-candidates": () => z.tuple([]),
   "mako:handoff-run-here": () => z.tuple([z.string()]),
   "mako:handoff-settings": () => z.tuple([]),
+  "mako:handoff-settings-change": () =>
+    z.tuple([
+      z.object({
+        checkpoints: z.boolean().optional(),
+        project: z
+          .object({ folder: z.string(), checkpoints: z.boolean() })
+          .optional(),
+        offline: z.boolean().optional(),
+      }),
+    ]),
   "mako:handoff-settings-set": () => z.tuple([z.boolean()]),
   "mako:harness-availability": () => z.tuple([]),
   "mako:harness-descriptors": () => z.tuple([]),
@@ -2379,19 +2438,6 @@ const inputs = {
   "mako:harness-order": () => z.tuple([z.array(z.string())]),
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
-  "mako:harness-start": () =>
-    z.tuple([
-      z.string(),
-      z.string(),
-      z
-        .object({
-          model: z.string().optional(),
-          options: z
-            .record(z.string(), z.union([z.boolean(), z.string()]))
-            .optional(),
-        })
-        .optional(),
-    ]),
   "mako:harness-tuning": () =>
     z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
   "mako:harness-update": () => z.tuple([z.string()]),
@@ -2537,11 +2583,12 @@ const inputs = {
       z.string(),
       z.string(),
       z.object({
-        reason: z.literal("handed-off"),
+        reason: z.union([z.literal("handed-off"), z.literal("machine-lost")]),
         continues: z.string(),
         stopped: z.array(z.string()).optional(),
       }),
     ]),
+  "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
   "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput4()]),
   "mako:live-files-find": () =>
@@ -2954,6 +3001,12 @@ const inputs = {
                 conversation: z.string().optional(),
                 heard: z.number().optional(),
                 account: z.literal(true).optional(),
+                rules: z
+                  .object({
+                    forFins: z.string().optional(),
+                    apexFins: z.string().optional(),
+                  })
+                  .optional(),
               })
               .optional(),
             source: z
@@ -2987,6 +3040,7 @@ const inputs = {
                     until: z.number().optional(),
                     instead: z.string().optional(),
                     account: z.string().optional(),
+                    window: z.string().optional(),
                     to: z
                       .union([
                         z.object({
@@ -3246,6 +3300,38 @@ const inputs = {
     ]),
   "mako:mako-footprint": () => z.tuple([]),
   "mako:mcp-discover": () => z.tuple([]),
+  "mako:mcp-list-change": () =>
+    z.tuple([
+      z.union([
+        z.object({
+          action: z.literal("put"),
+          server: z.union([
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.literal("stdio"),
+                command: z.string(),
+                args: z.array(z.string()),
+              })
+            ),
+            z.intersection(
+              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                transport: z.union([z.literal("http"), z.literal("sse")]),
+                url: z.string(),
+              })
+            ),
+          ]),
+          replaces: z.string().optional(),
+        }),
+        z.object({
+          action: z.literal("enable"),
+          name: z.string(),
+          enabled: z.boolean(),
+        }),
+        z.object({ action: z.literal("remove"), name: z.string() }),
+      ]),
+    ]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
   "mako:mcp-sign-ins": () => z.tuple([]),
   "mako:mcp-sync-apply": () =>
@@ -3357,6 +3443,7 @@ const inputs = {
                       .optional(),
                   })
                   .optional(),
+                account: z.string().optional(),
               })
               .optional(),
           })
@@ -4082,11 +4169,13 @@ const inputs = {
         title: z.string().optional(),
         cols: z.number(),
         rows: z.number(),
+        conversation: z.string().optional(),
       }),
     ]),
   "mako:terminal-detach": () => z.tuple([z.string()]),
   "mako:terminal-kill": () => z.tuple([z.string()]),
   "mako:terminal-list": () => z.tuple([]),
+  "mako:terminal-read": () => z.tuple([z.string(), z.number(), z.number()]),
   "mako:terminal-resize": () => z.tuple([z.string(), z.number(), z.number()]),
   "mako:terminal-write": () => z.tuple([z.string(), z.string()]),
   "mako:thread-abort-run": () => z.tuple([z.string()]),
@@ -4516,6 +4605,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:access-choose", "harnesses"],
   ["mako:account-add-key", "harnesses"],
   ["mako:account-capture", "harnesses"],
+  ["mako:account-cooldowns", "harnesses"],
   ["mako:account-keep", "harnesses"],
   ["mako:account-login-cancel", "harnesses"],
   ["mako:account-login-code", "harnesses"],
@@ -4530,15 +4620,18 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:accounts", "harnesses"],
   ["mako:activate-tab", "workspaces"],
   ["mako:agent-ask-answer", "conversations"],
+  ["mako:agents-account-room", "conversations"],
   ["mako:agents-answer", "conversations"],
   ["mako:agents-back-place", "conversations"],
   ["mako:agents-cancel", "conversations"],
   ["mako:agents-capabilities", "conversations"],
+  ["mako:agents-continue-at", "conversations"],
   ["mako:agents-continue-next", "conversations"],
   ["mako:agents-diagnostics", "conversations"],
   ["mako:agents-direct", "conversations"],
   ["mako:agents-first", "conversations"],
   ["mako:agents-go-back", "conversations"],
+  ["mako:agents-limit-places", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],
   ["mako:agents-move", "conversations"],
@@ -4554,7 +4647,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-start", "conversations"],
   ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
+  ["mako:agents-switch-account", "conversations"],
   ["mako:agents-wait", "conversations"],
+  ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],
   ["mako:apex-belongs", "conversations"],
   ["mako:apex-belongs-dismiss", "conversations"],
@@ -4580,6 +4675,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-rules-read", "conversations"],
   ["mako:apex-seen", "conversations"],
   ["mako:apex-send-back", "conversations"],
+  ["mako:apex-suggestion-quiet", "conversations"],
+  ["mako:apex-suggestions", "conversations"],
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
@@ -4616,6 +4713,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:check-update-source", "application"],
   ["mako:check-updates", "application"],
   ["mako:checkout-heads", "workspaces"],
+  ["mako:checkout-refresh", "workspaces"],
+  ["mako:checkout-refresh-log", "workspaces"],
+  ["mako:checkout-refresh-run", "workspaces"],
   ["mako:choose-file-reference", "attribution"],
   ["mako:clear-crashes", "application"],
   ["mako:clear-queue", "workspaces"],
@@ -4634,6 +4734,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files-keep", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
+  ["mako:cloud-keep-awake", "conversations"],
+  ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],
   ["mako:cloud-prepare", "conversations"],
   ["mako:cloud-sign-in", "usage"],
@@ -4644,6 +4746,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-sign-ins-share", "usage"],
   ["mako:cloud-sign-ins-take", "usage"],
   ["mako:cloud-sign-out", "usage"],
+  ["mako:cloud-thread-machine", "conversations"],
   ["mako:cloud-turn-on", "conversations"],
   ["mako:cloud-turn-on-check", "conversations"],
   ["mako:cloud-turn-on-retry-bases", "conversations"],
@@ -4748,6 +4851,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:handoff-candidates", "conversations"],
   ["mako:handoff-run-here", "conversations"],
   ["mako:handoff-settings", "conversations"],
+  ["mako:handoff-settings-change", "conversations"],
   ["mako:handoff-settings-set", "conversations"],
   ["mako:harness-availability", "harnesses"],
   ["mako:harness-descriptors", "harnesses"],
@@ -4755,7 +4859,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-order", "git"],
   ["mako:harness-order-saved", "git"],
   ["mako:harness-profiles", "harnesses"],
-  ["mako:harness-start", "conversations"],
   ["mako:harness-tuning", "harnesses"],
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
@@ -4784,6 +4887,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-context-breakdown", "conversations"],
   ["mako:live-continue", "conversations"],
   ["mako:live-continue-turn", "conversations"],
+  ["mako:live-continue-with-history", "conversations"],
   ["mako:live-earlier", "conversations"],
   ["mako:live-edit-queued", "conversations"],
   ["mako:live-files-find", "conversations"],
@@ -4841,6 +4945,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
   ["mako:mcp-discover", "tools"],
+  ["mako:mcp-list-change", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],
   ["mako:mcp-sync-apply", "tools"],
@@ -4982,6 +5087,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:terminal-detach", "terminals"],
   ["mako:terminal-kill", "terminals"],
   ["mako:terminal-list", "terminals"],
+  ["mako:terminal-read", "terminals"],
   ["mako:terminal-resize", "terminals"],
   ["mako:terminal-write", "terminals"],
   ["mako:thread-abort-run", "conversations"],

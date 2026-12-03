@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { writeFile } from "node:fs/promises"
+import { copyFile, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { atSize, withMotion } from "./lib/test-window.mjs"
 import { HANDLE_ALPHABET, HANDLE_LENGTH, threadCode } from "@mako/host/contracts/thread-handles"
 
 /**
@@ -27,11 +28,11 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const portAt = process.argv.indexOf("--port")
   const port = portAt === -1 ? 0 : Number(process.argv[portAt + 1])
   const root = testScratch("mako-rail-calm-ui-")
-  const server = await createServer({
+  const server = await uiVite({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -57,8 +58,9 @@ async function checkWindow() {
   const root = process.env.MAKO_UI_TEST_ROOT
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
-  const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  const window = atSize(new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
   const guard = guardElectronCheck({ app, page, name: "The calm rail UI check", ms: 180_000 })
@@ -79,6 +81,11 @@ async function checkWindow() {
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
         await capture("failure.png")
+        // CI keeps it with what failed (`ci-suites.mjs`): the rail as it stood is most of why.
+        if (process.env.MAKO_TEST_EVIDENCE) {
+          await mkdir(join(process.env.MAKO_TEST_EVIDENCE, "rail-calm"), { recursive: true })
+          await copyFile(join(root, "failure.png"), join(process.env.MAKO_TEST_EVIDENCE, "rail-calm", "timed-out.png"))
+        }
         throw new Error(`UI condition timed out: ${label}`)
       }
       await pause(30)
@@ -86,10 +93,28 @@ async function checkWindow() {
   }
   const move = (x, y) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
   const point = async (selector) => evaluate(`(() => { const node = ${selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`}; if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  /**
+   * Where a click lands on `selector`, in view first, as a person scrolls to what they press. `landed` then says, once
+   * the pointer is there (controls that show under it have shown), whether the press would reach it, naming what's on
+   * top when it wouldn't. A press that missed its target read as a 15 s timeout on what the target should have done
+   * ("the done line open", CI's runner).
+   */
+  const node = (selector) => (selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`)
+  const target = async (selector) => evaluate(`(() => { const node = ${node(selector)}; if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  const landed = async (selector, at) => {
+    const deadline = Date.now() + 1_000
+    for (;;) {
+      const hit = await evaluate(`(() => { const node = ${node(selector)}; const hit = document.elementFromPoint(${at.x}, ${at.y}); return node && hit && (hit === node || node.contains(hit)) ? '' : (hit ? hit.outerHTML.slice(0, 200) : 'nothing') })()`)
+      if (hit === "") return
+      if (Date.now() > deadline) throw new Error(`A click on ${selector} at ${JSON.stringify(at)} would land on ${hit}`)
+      await pause(30)
+    }
+  }
   // Modifiers as CDP counts them: Alt 1, Ctrl 2, Meta 4, Shift 8.
   const click = async (selector, modifiers = 0, button = "left") => {
-    const at = await point(selector)
+    const at = await target(selector)
     await move(at.x, at.y)
+    await landed(selector, at)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button, clickCount: 1, modifiers, ...at })
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button, clickCount: 1, modifiers, ...at })
     await frames()
@@ -154,10 +179,12 @@ async function checkWindow() {
   assert.equal(chips, 0, "no project chips, purpose chips or app marks on the rows")
   console.log("PASS: avatars, a GitHub owner's picture, header controls under the pointer only")
 
-  // 3. A row: its fin, its title and its time; under the pointer, Archive and ⋯ in place of the time.
-  const rest = await evaluate(`(() => { const row = ${row(1)}; const end = row.querySelector('[data-row-end]'); return { end: getComputedStyle(end).visibility, mark: row.querySelector('[data-live-mark]')?.getBoundingClientRect().width, height: row.getBoundingClientRect().height } })()`)
+  // 3. A row: its title, its status mark and its time; under the pointer, Archive and ⋯ in place of the time. Since the
+  // calm rows (#1415) no fin leads it: the mark is a dot in its end's 12 px slot, and none at all at rest (`StatusDot`).
+  const rest = await evaluate(`(() => { const row = ${row(1)}; const end = row.querySelector('[data-row-end]'); const mark = end.querySelector('[data-status-dot]'); return { end: getComputedStyle(end).visibility, fin: row.querySelector('.live-mark') !== null, state: mark?.dataset.liveMark, mark: mark?.getBoundingClientRect().width, height: row.getBoundingClientRect().height } })()`)
   assert.equal(rest.end, "visible")
-  assert.equal(Math.round(rest.mark), 18, "the fin is 18 px")
+  assert.equal(rest.fin, false, "no fin leads the row")
+  assert.equal(Math.round(rest.mark), rest.state === "idle" ? 0 : 12, `the status mark is 12 px, and takes no room at rest: ${JSON.stringify(rest)}`)
   assert.equal(Math.round(rest.height), 28)
   await hover(row(1))
   await pause(200)
@@ -185,7 +212,7 @@ async function checkWindow() {
   assert.match(unreadItem, /Mark as unread/, `the menu offers Mark as unread: ${unreadItem}`)
   await click('[data-thread-action="unread"]')
   await until(`${row(3)}.dataset.markedUnread === 'true'`, "the row marked unread")
-  assert.equal(await evaluate(`${row(3)}.querySelector('[data-live-mark]').dataset.liveMark`), "unread", "it wears the unread sphere")
+  assert.equal(await evaluate(`${row(3)}.querySelector('[data-row-end] [data-status-dot]').dataset.liveMark`), "unread", "it wears the unread dot")
   console.log("PASS: Status and Mark as unread from the Thread menu")
 
   // 4b. A Thread's handle: never drawn on its row, last but for its worktree in the row's tip, and copied from its menu.
@@ -237,7 +264,13 @@ async function checkWindow() {
   await click('.thread-jump-scope [data-folder-done]')
   await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'true'`, "the done line open")
   await until(`document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')?.dataset.workStatus === 'done'`, "the done line opens them")
-  await click('.thread-jump-scope [data-folder-done]')
+  // Folded again, its Thread has left the list, or the ⌘ step below numbers a row on its way out. The pointer's click
+  // opened it above; this one is the button's own. A second pointer click on the same spot a moment later left the
+  // line open, or its Thread listed, for 30 s in one of three runs of CI's runner (main at 83d8dabd99); the two waits
+  // say which if it comes back.
+  await evaluate("document.querySelector('.thread-jump-scope [data-folder-done]').click(); true")
+  await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'false'`, "the done line folded again")
+  await until(`!document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')`, "its Thread left the list")
   console.log("PASS: Done for three days folds into N done")
 
   // 6. ⌘ held 200 ms shows ⌘1–9 where the times were; ⌘2 opens the second row.
@@ -346,14 +379,18 @@ async function checkWindow() {
   await click("[data-rail-options]")
   await until(`document.querySelector('[data-customize="setup"]') !== null`, "Customize sidebar")
   await capture("calm-customize.png")
-  await click('[data-customize="setup"]')
+  await click('[role="menu"][data-state="open"] [data-customize="setup"]')
   await until(`document.querySelector('[data-rail-top-row="setup"]') !== null`, "Setup shown")
-  await click('[data-customize="pulls"]')
+  // Each choice is pressed in the menu that's open: a menu on its way out still holds its items, under nothing.
+  const choice = (id) => `[role="menu"][data-state="open"] [data-customize="${id}"]`
+  await click(choice("pulls"))
   await until(`document.querySelector('[data-rail-top-row="pulls"]') === null`, "Pull requests hidden")
   await press("Escape", "Escape", 27)
+  await until(`document.querySelector('[role="menu"]') === null`, "the header's menu closed")
   await click('[data-rail-top-row="inbox"]', 0, "right")
-  await until(`document.querySelector('[data-customize="pulls"]') !== null`, "the same choices from the top rows")
-  await click('[data-customize="pulls"]')
+  await until(`document.querySelector(${JSON.stringify(choice("pulls"))}) !== null`, "the same choices from the top rows")
+  await click(choice("pulls"))
+  await until(`document.querySelector('[data-rail-top-row="pulls"]') !== null`, "Pull requests shown again")
   await press("Escape", "Escape", 27)
   console.log("PASS: Customize sidebar")
 
@@ -381,19 +418,25 @@ async function checkWindow() {
   await press("Escape", "Escape", 27)
   console.log("PASS: N to resolve opens the footer's lines")
 
-  // 12. An Apex: a Thread's fin, folded to the Fins that need the person with their asks; open with →, every Fin in play.
+  // 12. An Apex, folded by default (#1444): no Fin hangs from it and what waits on the person is its own mark, the dot that
+  // asks with the Fin's question in its label. Open with →, every Fin in play hangs, those that need the person first
+  // with their asks under their names; ← folds it again.
   await load("&app=apex")
-  await until(`document.querySelector('[data-apex-row] [data-apex-mark]') !== null`, "the Apex's fin")
-  const folded = await evaluate(`({ fins: document.querySelectorAll('[data-fin-row]').length, asking: document.querySelectorAll('[data-asking-fin]').length, line: document.querySelector('[data-asking-line]')?.textContent, branch: document.querySelector('[data-fin-row] .rail-branch') !== null })`)
-  assert.ok(folded.asking > 0 && folded.fins === folded.asking, `folded, only the Fins that need you: ${JSON.stringify(folded)}`)
-  assert.ok(folded.line && folded.branch, "with their asks, hung on the Apex's line")
+  await until(`document.querySelector('[data-apex-row] [data-apex-mark]') !== null`, "the Apex's avatar")
+  const folded = await evaluate(`(() => { const dot = document.querySelector('[data-apex-row] [data-row-end] [data-status-dot]'); return { fins: document.querySelectorAll('[data-fin-row]').length, state: dot?.dataset.liveMark, label: dot?.getAttribute('aria-label') } })()`)
+  assert.equal(folded.fins, 0, `folded, no Fin hangs: ${JSON.stringify(folded)}`)
+  assert.ok(folded.state === "needs" && folded.label?.startsWith("A Fin needs you: "), `the Apex's own dot asks, with its Fin's question: ${JSON.stringify(folded)}`)
   await evaluate(`document.querySelector('[data-apex-row]').focus()`)
   await press("ArrowRight", "ArrowRight", 39)
-  await until(`document.querySelector('[data-hung-fins-open]') !== null && document.querySelectorAll('[data-fin-row]').length > ${folded.fins}`, "open: every Fin in play")
+  await until(`document.querySelector('[data-hung-fins-open]') !== null && document.querySelectorAll('[data-fin-row]').length > 0`, "open: every Fin in play")
   assert.equal(await evaluate(`document.querySelector('[data-apex-row]').dataset.apexOpen`), "true")
+  const opened = await evaluate(`({ rows: [...document.querySelectorAll('[data-fin-row]')].map((row) => row.hasAttribute('data-asking-fin')), line: document.querySelector('[data-asking-fin] [data-asking-line]')?.textContent, branch: document.querySelector('[data-fin-row] .rail-branch') !== null })`)
+  const asking = opened.rows.filter(Boolean).length
+  assert.ok(asking > 0 && opened.rows.slice(0, asking).every(Boolean), `those that need the person first: ${JSON.stringify(opened)}`)
+  assert.ok(opened.line && opened.branch, `with their asks, hung on the Apex's line: ${JSON.stringify(opened)}`)
   await capture("calm-apex-open.png")
   await press("ArrowLeft", "ArrowLeft", 37)
-  await until(`document.querySelectorAll('[data-fin-row]').length === ${folded.fins}`, "← folds it again")
+  await until(`document.querySelectorAll('[data-fin-row]').length === 0`, "← folds it again")
   console.log("PASS: an Apex's Fins folded, opened with →, folded with ←")
 
   // 15. The open Thread's Session tab: its tooltip ends on the Thread's handle, which the tab never draws.

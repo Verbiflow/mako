@@ -28,7 +28,7 @@ import {
   type ProviderSteerResult,
 } from "../../live-driver.js"
 import type { CursorSdkAuth, CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
-import { CursorSdkClient, CursorSdkError, cursorSdkPackages } from "./client.js"
+import { CursorSdkClient, CursorSdkError, cursorLimitEvidence, cursorSdkPackages } from "./client.js"
 import { createCursorModelCache, cursorSettings, type CursorModelCache } from "./models.js"
 import { CURSOR_SDK_DEFAULT_MODE, CURSOR_SDK_MODES, isCursorSdkModeId } from "./modes.js"
 import type { CursorSdkModelSelection, CursorTurnOutcome } from "@mako/sessions/cursor-sdk-content"
@@ -313,7 +313,7 @@ function finishTurn(engine: Engine, live: Live, reported: SdkRunResult): void {
         status: "failed",
         lastStop: lost ? CONNECTION_LOST_STOP : retriesExhausted(result) ? RETRIES_EXHAUSTED_STOP : "failed",
         error: message.slice(0, 2000),
-        failureEvidence: lost ? { kind: "network", source: "host" } : providerTextEvidence(message),
+        failureEvidence: lost ? { kind: "network", source: "host" } : (result.error && cursorLimitEvidence({ message, code: result.error.code })) ?? providerTextEvidence(message),
       })
       break
     }
@@ -583,10 +583,10 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
     planning: { via: "setting", option: CURSOR_PLAN_OPTION.id, proposal: "createPlan's `plan` argument, built by a message that asks for the implementation",
       feedback: { kind: "next-message", reason: "createPlan asks nothing, so the turn ends with the plan." } },
     nativeAgents: { kind: "observed", via: "`task` tool calls and the subagent runs they start." },
-    nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a lead called no task tool and said it had none, as did that lead resumed; an ordinary Thread's task ran and its subagent was observed" } },
+    nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool. Cursor's SDK answers no call before it runs but the shell's, so a refusal can't name `agents_start`; the instructions do.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a Thread switched off called no task tool and said it had none, as did that Thread resumed; one left on ran its task and its subagent was observed" } },
     layer: cursorLayer.capabilities,
     modelRoutes: { kind: "absent", reason: "Cursor's SDK runs its models through Cursor's own service and takes no endpoint of the person's." },
-    accountContinuation: { kind: "handoff", reason: "Every account's key runs over Mako's one SDK store, and `Agent.resume` reads the agent from it, but an agent resumed under another account's key hasn't been tried against Cursor's service." },
+    accountContinuation: { kind: "resumes", via: "Every account is a key over the one SDK store (`~/.mako/cursor-sdk`), so `Agent.resume` under another account's key opens the same agent: the SDK keeps no account on it, and each run sends the conversation from the client (`conversation_state` blob ids, each blob read from the local store over the run's stream, sealed with the agent's own key).", verified: "Read from @cursor/sdk 1.4.1's code, 2026-12-03 (`scripts/prove-cursor-account-switch.ts`), since Cursor's model runs only on its service: no account in the agent store, the key and team passed per call, and the service reading each blob from the client. Not run against the service with two accounts; a refusal hands off with history." },
     questions: { kind: "unavailable", reason: "Cursor doesn't offer its model `askQuestion` in a local SDK run, in agent or Plan mode, even when the run asks for the tool by name. A question that did come would be declined by the SDK itself." },
     attachments: {
       images: { kind: "inline", via: "The SDK's `images`, each image's bytes and type (`promptImages`)." },

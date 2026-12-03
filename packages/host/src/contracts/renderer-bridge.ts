@@ -2,8 +2,11 @@ import type { DeviceAccessView } from "./device-access.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
+import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
-import type { LimitNoticeChoice } from "./agents.js"
+import type { AccountRoom, LimitNoticeChoice, LimitPlaces, LimitWaitChoice, LimitWaitUntil } from "./agents.js"
+import type { CooldownReading } from "./limit-cooldown.js"
 import type { ThreadScratchReport, ThreadScratchSettings } from "./thread-scratch.js"
 import type { RemoteAppDemand, RemoteAppReply, RemoteAppSnapshot } from "./remote-app.js"
 import type { FileFindResults, FileFolders, FileFoldersOptions, FileGrepOptions, FileGrepResults } from "./file-index.js"
@@ -108,7 +111,7 @@ import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnecti
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
@@ -117,7 +120,7 @@ import type { AutomationDraft, AutomationHook, AutomationProjectReading, Automat
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
 import type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "./host-events-boot.js"
-import type { Capabilities, IntegrationCatalogSnapshot, MakoComputerPermissions, McpRegistrySnapshot, McpSyncPreview, McpSyncTarget, SkillReference, SkillRegistrySnapshot, SkillSyncPreview, SkillSyncTarget } from "./mcp-skills-integrations.js"
+import type { Capabilities, IntegrationCatalogSnapshot, MakoComputerPermissions, McpListChange, McpRegistrySnapshot, McpSyncPreview, McpSyncTarget, SkillReference, SkillRegistrySnapshot, SkillSyncPreview, SkillSyncTarget } from "./mcp-skills-integrations.js"
 import type { ContinuationPlan, ContinuationResolution } from "./thread-continuation.js"
 import type { RestorePlan } from "./restore-plan.js"
 import type { UnreadReport } from "./unread-records.js"
@@ -130,7 +133,7 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -353,6 +356,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Unowned work that shares a topic, as proposals for a new Apex. */
     routingClusters: () => invokeTrustedHost<ClusterProposal[]>("mako:routing-clusters"),
     routingMute: (key: string) => invokeTrustedHost<void>("mako:routing-mute", key),
+    /** Threads that keep starting Fins, offered as Apexes, and Apexes whose Fins work in several projects. */
+    apexSuggestions: () => invokeTrustedHost<ApexSuggestions>("mako:apex-suggestions"),
+    /** × on a suggestion: quiet for good. */
+    quietApexSuggestion: (key: string) => invokeTrustedHost<void>("mako:apex-suggestion-quiet", key),
     /** A description for the Apex a cluster proposes, drafted by the utility model; null without one. */
     routingClusterDraft: (key: string) => invokeTrustedHost<string | null>("mako:routing-cluster-draft", key),
     draftApexDescription: (conversation: string) => invokeTrustedHost<string | null>("mako:apex-describe-draft", conversation),
@@ -458,17 +465,6 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadRef | null>("mako:thread-remember-mode", path, modeId),
     threadRun: (path: string) =>
       invokeTrustedHost<ThreadRunState | null>("mako:thread-run", path),
-    startHarness: (
-      harness: string,
-      prompt: string,
-      options?: SessionSettings
-    ) =>
-      invokeTrustedHost<{ run: ThreadRunState | null; cwd: string }>(
-        "mako:harness-start",
-        harness,
-        prompt,
-        options
-      ),
     harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
@@ -584,6 +580,8 @@ export function createMakoBridge(transport: BridgeTransport) {
         attachments,
         tuning
       ),
+    /** A message whose history its provider refused goes on in a new session on the same harness and account, the conversation handed over; null when it can't now. */
+    liveContinueWithHistory: (id: string, requestId: string) => invokeTrustedHost<LiveSnapshot | null>("mako:live-continue-with-history", id, requestId),
     liveHoldUntil: (id: string, requestId: string, input: { after: string; at: number }) =>
       invokeTrustedHost<LiveRequest>("mako:live-hold-until", id, requestId, input),
     livePermission: (
@@ -637,6 +635,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Whether agents at work go to the cloud as this Mac sleeps, and whether it can. */
     handOffSettings: () => invokeTrustedHost<HandOffSettings>("mako:handoff-settings"),
     setHandOffOnSleep: (onSleep: boolean) => invokeTrustedHost<HandOffSettings>("mako:handoff-settings-set", onSleep),
+    /** Cloud checkpoints of every Thread with unpushed work, and moving Threads to the cloud when this Mac goes offline, turned on or off. */
+    changeHandOffSettings: (change: HandOffChange) => invokeTrustedHost<HandOffSettings>("mako:handoff-settings-change", change),
     /** The Thread of a conversation held since this Mac went away runs here now, whatever the account did meanwhile; answers how many of its Sessions it let go. */
     runHandedOffHere: (conversationId: string) => invokeTrustedHost<number>("mako:handoff-run-here", conversationId),
     /** The conversations whose Thread waits for the account's word since this Mac went away, as `away-held` says them. */
@@ -669,6 +669,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudAccount: () => invokeTrustedHost<CloudAccount>("mako:cloud-account"),
     /* What every place of the account spent, and its plans, as each last said; null with no account or a cloud without them. */
     accountUsagePlaces: () => invokeTrustedHost<AccountUsageAnswer | null>("mako:account-usage-places"),
+    cloudMachineTime: () => invokeTrustedHost<CloudMachineTimeView | null>("mako:cloud-machine-time"),
+    cloudThreadMachine: (conversationId: string) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-thread-machine", conversationId),
+    cloudKeepAwake: (conversationId: string, until: number | null) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-keep-awake", conversationId, until),
+    checkoutRefresh: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh", folder),
+    checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
+    checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),
     /* How this device's Sessions stand in the account: what's there, what's catching up, and what failed. */
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
@@ -788,6 +794,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<boolean>("mako:account-keep", harness, name),
     accountUsage: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<AccountUsage>("mako:account-usage", harness, name),
+    /** What an account's limits hold it to now (`HarnessAccounts.cooldowns`): out until a reset, checking again, or a throttle; per model where one model's. */
+    accountCooldowns: (harness: AccountProvider, name: string) =>
+      invokeTrustedHost<{ model?: string; reading: CooldownReading }[]>("mako:account-cooldowns", harness, name),
     useResetCredit: (harness: AccountProvider, name: string, attempt: string) =>
       invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt),
 
@@ -929,6 +938,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     previewNativeAuthoring: (target: AuthoringTarget, change: AuthoringChange) => invokeTrustedHost<AuthoringPlan>("mako:native-authoring-preview", target, change),
     applyNativeAuthoring: (target: AuthoringTarget, change: AuthoringChange, revision: string | null) =>
       invokeTrustedHost<AuthoringApplied>("mako:native-authoring-apply", target, change, revision),
+    /** Adds, replaces, switches or removes a server on Mako's own list, which every harness gets; answers the servers again. */
+    changeMcpList: (change: McpListChange) =>
+      invokeTrustedHost<McpRegistrySnapshot>("mako:mcp-list-change", change),
     previewMcpSync: (serverId: string, target: McpSyncTarget) =>
       invokeTrustedHost<McpSyncPreview>(
         "mako:mcp-sync-preview",
@@ -1261,10 +1273,27 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<{ label: string; harness: string; choice?: LimitNoticeChoice } | null>("mako:agents-next-place", conversation, ...notice === undefined ? [] : [notice]),
     agentsContinueNext: (conversation: string, id: string, choice?: LimitNoticeChoice) =>
       invokeTrustedHost<boolean>("mako:agents-continue-next", conversation, id, ...choice === undefined ? [] : [choice]),
+    /**
+     * A tree's limit notice's Wait menu: when its waiting Fins (one, or all it showed) go, at the reset or not before a
+     * time (`LimitWaitUntil`). A Thread's own wait is `liveEditQueued`'s `{ kind: "at" }`. `id` names the press.
+     */
+    agentsWaitUntil: (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) =>
+      invokeTrustedHost<boolean>("mako:agents-wait-until", conversation, id, until, choice),
     /** Where a Thread a limit moved can go back to (wait or ask), and when its plan resets. */
     agentsBackPlace: (conversation: string) => invokeTrustedHost<{ label: string; at: number } | null>("mako:agents-back-place", conversation),
     /** The person's "Back to Claude" once the plan reset. */
     agentsGoBack: (conversation: string) => invokeTrustedHost<boolean>("mako:agents-go-back", conversation),
+    /** Every place the person can click to from a limit, best first; with `notice`, a tree's, with its waiting Fins. */
+    agentsLimitPlaces: (conversation: string, notice?: string) =>
+      invokeTrustedHost<LimitPlaces | null>("mako:agents-limit-places", conversation, ...notice === undefined ? [] : [notice]),
+    /** A Thread held by a limit goes on at `place` (`LimitPlace.place`; none, the first): the person's click. */
+    agentsContinueAt: (conversation: string, id: string, place?: string) =>
+      invokeTrustedHost<boolean>("mako:agents-continue-at", conversation, id, ...place === undefined ? [] : [place]),
+    /** A Thread between turns moves to another account of its harness and stays there. */
+    agentsSwitchAccount: (conversation: string, id: string, account: string) => invokeTrustedHost<boolean>("mako:agents-switch-account", conversation, id, account),
+    /** Whether `harness`'s account (`account`, else the selected one) is out now, and one with room: the line before sending. */
+    agentsAccountRoom: (harness: string, account?: string) =>
+      invokeTrustedHost<AccountRoom | null>("mako:agents-account-room", harness, ...account === undefined ? [] : [account]),
     /** The person's Stop waiting: the conversation's wait it names ends, waking no one. */
     liveWaitStop: (conversation: string, wait: string) =>
       invokeTrustedHost<boolean>("mako:live-wait-stop", conversation, wait),

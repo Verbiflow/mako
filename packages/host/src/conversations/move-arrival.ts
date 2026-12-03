@@ -48,9 +48,11 @@ export const MoveArrivalInputSchema = z.lazy(() => z.object({
     holdings: RecordHoldingsSchema.optional(),
     /**
      * The conversation it's opened as here, under the mode and settings it ran with: its journal keeps the device's id.
-     * `cwd`: the folder it works in, when it isn't the move's `folder` (a project of several repositories).
+     * `cwd`: the folder it works in, when it isn't the move's `folder` (a project of several repositories). `account`:
+     * the account its binding is pinned to on the device, which it opens on here too; sent only to a machine whose
+     * `mako:move-ready` said it takes one (`account`).
      */
-    open: z.object({ conversationId: z.uuid(), cwd: z.string().min(1).optional(), modeId: z.string().min(1).optional(), tuning: SessionSettingsSchema.optional() }).strict().optional(),
+    open: z.object({ conversationId: z.uuid(), cwd: z.string().min(1).optional(), modeId: z.string().min(1).optional(), tuning: SessionSettingsSchema.optional(), account: z.string().min(1).max(160).optional() }).strict().optional(),
   })).min(1),
   /**
    * What the device released, which this machine's store takes before any session opens (`takeArrival`): the Thread
@@ -99,7 +101,7 @@ export type MoveArrival = {
  * session's records, and what a harness replays as it loads one (ACP's `session/load`) is drawn over them, not in
  * their place.
  */
-export type ArrivingSession = { harness: string; nativeId: string; path: string; folder: string; conversationId: string; modeId?: string; tuning?: SessionSettings }
+export type ArrivingSession = { harness: string; nativeId: string; path: string; folder: string; conversationId: string; modeId?: string; tuning?: SessionSettings; account?: string }
 
 export type MoveArrivalDeps = {
   git: Git
@@ -183,7 +185,7 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 export async function readyForMove(
   deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry?: true; promptActor: true }> {
+): Promise<{ folder: string; carry?: true; promptActor: true; account: true }> {
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
@@ -208,8 +210,9 @@ export async function readyForMove(
       hostWarn("moves", "a harness's launch settings weren't read ahead of a move", { harness: launch.harness, error: error.message })
     }))).then(() => hostLog("moves", "launch settings read ahead of a move", { harnesses: launches.map((launch) => launch.harness).join(","), ms: Math.round(performance.now() - began) }))
   pullAhead(deps, settled.path)
-  // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's.
-  return { folder: settled.path, carry: true, promptActor: true }
+  // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's. `account`: a
+  // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
+  return { folder: settled.path, carry: true, promptActor: true, account: true }
 }
 
 /**

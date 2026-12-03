@@ -3,10 +3,10 @@ import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { approvalWords, askWords } from "@mako/host/contracts/children"
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
+import { VARIABLES_ON_MAC } from "@/state/agent-asks"
 export { LimitContinueCard } from "./limit-wait"
 import { WebHarnessIcon } from "./harness-icon"
 import { LiveMark } from "@/components/ui/live-mark"
-import { ApexMark } from "@/components/ui/apex-mark"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
@@ -64,7 +64,6 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
           <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-label text-faint">
             {from ? (
               <>
-                <ApexMark className="size-3 shrink-0" />
                 <span className="min-w-0 shrink truncate">{from}</span>
                 <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-60" />
               </>
@@ -78,10 +77,10 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
         <p data-ask-question className="pl-7 text-ui break-words text-foreground">{askWords(ask)}</p>
         {ask.ask.action ? <p className="-mt-1 max-h-40 overflow-y-auto pl-7 text-label text-muted-foreground">{ask.ask.action}</p> : null}
         <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7" role="group" aria-label="Answers">
-          {ask.ask.review ? (
-            // An automation proposal: approved only where its change is shown, in Automations on the Mac.
+          {ask.ask.review || ask.ask.provide ? (
+            // A proposal is approved only where its change is shown, and values are typed where they're written: on the Mac.
             <>
-              <p data-fin-review className="w-full text-label text-muted-foreground">Approve it in Automations or the Inbox on your Mac, where its change is shown.</p>
+              <p data-fin-review className="w-full text-label text-muted-foreground">{ask.ask.provide ? `${VARIABLES_ON_MAC}.` : "Approve it in Automations or the Inbox on your Mac, where its change is shown."}</p>
               <button type="button" data-fin-answer="refuse" disabled={busy} data-chosen={sent?.allow === false || undefined} onClick={() => send({ allow: false })} className={cn(ASK_BUTTON, ASK_TOUCH, ASK_QUIET)}>
                 <XIcon className="size-3" />
                 Decline
@@ -121,7 +120,7 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
             })
           )}
           {/* In the Inbox there's no dock composer under the card: its own field, as the desk's Inbox has. */}
-          {from && !approval && !ask.ask.review ? <FinTypedAnswer title={ask.title} options={options.length} disabled={busy} onAnswer={(words) => send({ answer: words })} className="min-w-40" /> : null}
+          {from && !approval && !ask.ask.review && !ask.ask.provide ? <FinTypedAnswer title={ask.title} options={options.length} disabled={busy} onAnswer={(words) => send({ answer: words })} className="min-w-40" /> : null}
           {from && onOpen ? (
             <>
               <span className="flex-1" />

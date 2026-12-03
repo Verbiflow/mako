@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { VariablesProvideSchema } from "./agent-asks.js"
+import { AskReviewSchema } from "./config-proposals.js"
 
 export const NATIVE_AGENT_LIMIT = 256
 const note = z.string().max(8192)
@@ -50,10 +52,12 @@ export const FinAskSchema = z.lazy(() => z.object({
    */
   named: z.literal(true).optional(),
   /**
-   * Approved only where its change is shown (an agent's automation proposal): Automations or the Inbox, never from
-   * this ask. Its options only decline; a surface offers a way to the change, or says where it is.
+   * Approved only where its change is shown (an agent's config proposal): its Inbox card or where its kind lives, never
+   * from this ask. Its options only decline; a surface offers a way to the change, or says where it is.
    */
-  review: z.object({ project: z.string().max(4096), automation: z.string().max(200), proposal: z.string().max(200) }).optional(),
+  review: AskReviewSchema.optional(),
+  /** Values for environment variables (an agent's `variables` ask): its card takes each before its allow, which carries none. */
+  provide: VariablesProvideSchema.optional(),
 }))
 export type FinAsk = z.infer<typeof FinAskSchema>
 
@@ -194,6 +198,8 @@ export const NativeAgentObservationSchema = z.object({
         id: z.string().min(1).max(600), line: z.string().max(512), harness: z.string().min(1).max(100),
         /** Current local held work, never inferred from the notice's prose. */
         waiting: z.object({ count: z.number().int().positive(), at: z.number(), resets: z.boolean(), version: z.string().uuid().optional() }).optional(),
+        /** The person chose wait (`RunOut`): the tree's row offers the click, and the notice asks nothing in Needs you. */
+        quiet: z.literal(true).optional(),
       }).optional(),
     })
     .optional(),

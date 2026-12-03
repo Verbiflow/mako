@@ -4,6 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { MachineRules, machineRulesPath } from "@mako/host/harnesses/machine-rules"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { learnedItems, learnedLast, rulesAboveLearned, withLearned, withRulesAbove, type Memory } from "@mako/host/contracts/apexes"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -62,7 +65,7 @@ try {
       submit: () => {},
       held: () => undefined,
     },
-    agents: () => ({ roster: () => [], isApex: () => false, conversationFor: (thread: string) => conversationOf.get(thread), membersChanged: () => {} }),
+    agents: () => ({ roster: () => [], leadsFins: () => false, conversationFor: (thread: string) => conversationOf.get(thread), membersChanged: () => {} }),
     startLive: async (harness: string, cwd: string, options: LiveStartOptions) => {
       const facts: JournalFacts = { conversationId: options.conversationId, createdAt: clock++, harness, bindings: [{ provider: harness, nativeId: randomUUID(), path: `/${harness}/${randomUUID()}` }] }
       const placed = store.registerJournal(facts, migration)
@@ -183,6 +186,50 @@ try {
   assert.equal(forgotten.roleRulesAt, undefined)
   const unsent = PreferencesFile.parse(JSON.parse(readFileSync(join(root, "preferences.json"), "utf8"))).unsent
   assert.equal(unsent["fins.forFins"]?.value, null, "the clearing is an edit the account takes, so every device forgets it")
+
+  // ── A cloud machine: the person's rules and lessons for the project, read from their account ──
+  {
+    const project = "github.com/acme/app"
+    const answer = {
+      you: "Account: sentence case everywhere.",
+      youInProject: "Account: short reports in app.",
+      shared: "Account: npm run lint before every push.",
+      memories: [
+        { scope: "folder", project, topic: "deploy", lesson: "Ship with npm run ship.", savedAt: 1, confirmedAt: 2 },
+        { scope: "you", topic: "reports", lesson: "Lead with the decision.", savedAt: 1, confirmedAt: 2 },
+      ],
+    }
+    const asked: string[] = []
+    const server = createServer((request, response) => {
+      asked.push(`${request.url} ${request.headers.authorization}`)
+      if (request.url !== machineRulesPath("m-0000000000000001", project)) return void response.writeHead(404).end("{}")
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    try {
+      // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
+      const { port } = server.address() as AddressInfo
+      const link = { gatewayUrl: `http://127.0.0.1:${port}`, machine: "m-0000000000000001", credential: "mmc_test" }
+      const rules = new MachineRules({ link: () => link, projectOf: async (at) => (at === folder ? project : undefined) })
+      assert.equal(await rules.read(other), undefined, "a folder that's no GitHub project reads none, asking nothing")
+      assert.equal(rules.of(folder), undefined, "nothing until its first read")
+      await rules.read(folder)
+      assert.deepEqual(asked, [`${machineRulesPath("m-0000000000000001", project)} Bearer mmc_test`], "one read of its project, on the machine's credential")
+      const machineRoot = join(root, "machine-user")
+      mkdirSync(machineRoot)
+      writeFileSync(join(machineRoot, "rule-layers.json"), JSON.stringify({ version: 1, you: "The machine's own, stale.", folders: {}, memories: [] }))
+      const machine = new Apexes({ ...deps, userRoot: machineRoot, accountRules: (at) => rules.of(at) })
+      const web = await machine.create({ name: "Web", description: "The site", cwd: folder, harness: "claude", clientKey: "machine" }, "person")
+      assert.ok(!("refused" in web))
+      const lines = machine.standing(web.conversation, new Set())
+      assert.match(lines["rules:you"]!, /Account: sentence case everywhere\.\n\nRemembered:\n- reports: Lead with the decision\./, "the account's layer stands over the machine's own, with its lessons")
+      assert.doesNotMatch(lines["rules:you"]!, /stale/)
+      assert.match(lines["rules:you-folder"]!, /Account: short reports in app\./)
+      assert.match(lines["rules:folder"]!, /Account: npm run lint before every push\.\n\nRemembered:\n- deploy: Ship with npm run ship\./, "and the project's, with its lessons")
+    } finally {
+      server.close()
+    }
+  }
 
   console.log("remembered: ok")
 } finally {

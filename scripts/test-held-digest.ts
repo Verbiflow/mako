@@ -144,15 +144,19 @@ try {
     const retry = { at: since, attempt: 9, since, cause: "rate-limited" as const, reason: LIMIT }
     const digest = LiveRequestSchema.parse({ id: randomUUID(), text: FROM_AGENTS, attachments: [], status: "queued", retry, digest: { notices: [] } })
     const message = LiveRequestSchema.parse({ id: randomUUID(), text: "Words", attachments: [], status: "queued", retry })
-    assert.equal(holdForRetry([message], "rate-limited", LIMIT, Date.now()), undefined, "a message past the budget fails, as ever")
+    // A plan's limit is never given up on: the message waits on, with the one-click ways on above the composer.
+    const [waiting] = holdForRetry([message], "rate-limited", LIMIT, Date.now()) ?? []
+    assert.equal(waiting?.status, "held", "a message at a plan's limit seven hours on still waits")
+    const network = { ...retry, cause: "network" as const }
+    assert.equal(holdForRetry([{ ...message, retry: network }], "network", "fetch failed", Date.now()), undefined, "a message past another cause's budget fails, as ever")
     const [rested] = holdForRetry([digest], "rate-limited", LIMIT, Date.now()) ?? []
-    assert.equal(rested?.status, "held", "a digest past the budget stays")
+    assert.equal(rested?.status, "held", "a digest past six hours of a limit stays")
     assert.equal(rested?.digest?.resting, true, "at rest")
     assert.ok(holdDue(holdOf(rested!)!)! > Date.now(), "and tries by itself, a limit's, on its hour")
-    const [outage] = holdForRetry([{ ...digest, retry: { ...retry, cause: "network" as const } }], "network", "fetch failed", Date.now() + 2 * 60 * 60_000) ?? []
+    const [outage] = holdForRetry([{ ...digest, retry: network }], "network", "fetch failed", Date.now()) ?? []
     assert.equal(outage?.digest?.resting, true, "another cause rests too")
     assert.equal(holdDue(holdOf(outage!)!), undefined, "with no time of its own: only a limit tries by itself")
-    assert.equal(holdForRetry([{ ...digest, digest: { notices: [], heard: true as const } }], "rate-limited", LIMIT, Date.now()), undefined, "one a model answered has nothing to keep")
+    assert.equal(holdForRetry([{ ...digest, retry: network, digest: { notices: [], heard: true as const } }], "network", "fetch failed", Date.now()), undefined, "one a model answered has nothing to keep")
   }
 
   for (const harness of TESTED_HARNESSES) {

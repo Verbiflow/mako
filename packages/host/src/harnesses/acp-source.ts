@@ -48,7 +48,7 @@ export interface AcpLaunchOptions {
   access?: AccessTier
   /** The folder the process runs in, for providers whose settings depend on it. */
   cwd: string
-  /** Native routing has the Thread's own spawns off (`nativeSpawnsOff`), for the source's `nativeRouting` control. */
+  /** The launch takes the agent's own spawning out (`spawnsRemoved`), for a source whose `nativeRouting` is `at-launch`. */
   nativeSpawnsOff?: boolean
   /** The launch routes the agent's calls (`ProviderStartOptions.nativeCalls`), for a source that gates them by a hook of its own. */
   routesCalls?: boolean
@@ -312,10 +312,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   mcpStartup?(): AcpMcpStartupDecoder
   /** Vendor requests (`_`-prefixed methods) the agent sends and waits on. */
   requests?: AcpVendorRequests
+  /** The agent reads a project's own files only in a folder the person trusts (`AcpFolderTrust`). */
+  folderTrust?: AcpFolderTrust
   /** A permission request's title when the agent leaves the tool call's title out. */
   permissionTitle?(request: RequestPermissionRequest): string | undefined
   clientCapabilities?: Pick<ClientCapabilities, "_meta">
-  /** How the agent's own spawns are routed to Mako; a source with a control reads `AcpLaunchOptions.nativeSpawnsOff`. */
+  /** How the agent's own spawns go to Mako on every Thread with `agents_start`; an `at-launch` source reads `AcpLaunchOptions.nativeSpawnsOff`, a `per-call` one answers its hook. */
   nativeRouting: NativeRoutingCapability
   /** How the agent takes the Mako layer (`acpLayer`). */
   layer: LayerCapabilities
@@ -546,6 +548,32 @@ export interface AcpVendorRequest {
   /** Transcript content the request carries, such as the plan it asks to approve. */
   updates: LiveUpdate[]
   ask: AcpAsk
+  /** The agent asks to trust `folders` (`AcpFolderTrust`): answered as the person answered before the session opened, if they did. */
+  trust?: { folders: readonly string[] }
+}
+
+/**
+ * An agent that reads a project's own files (its instructions, skills, MCP
+ * servers and hooks) only in a folder the person trusts, and reads its
+ * instructions only as a new session opens. Mako asks before a new session
+ * opens in an untrusted folder, so no turn runs without them unasked: a Fin's
+ * harness waits on the card, which its Apex hears as what it waits on. The
+ * agent's own trust request (`AcpVendorRequest.trust`) is then answered with
+ * that answer, never asked again.
+ */
+export interface AcpFolderTrust {
+  /**
+   * `trusted`: the agent reads the project's files, or it has none the agent would skip. `inherited`: the person
+   * trusts the project this folder is Mako's copy of (a Fin's folder of
+   * several repositories), so Mako grants `folders` without asking.
+   * `untrusted`: Mako asks `ask` before the session opens, and grants
+   * `folders` on an answer `granted` reads as trust.
+   */
+  standing(cwd: string, env: NodeJS.ProcessEnv): { kind: "trusted" } | { kind: "inherited"; folders: readonly string[] } | { kind: "untrusted"; folders: readonly string[]; ask: AcpAsk }
+  /** Whether an answer, to Mako's ask or the agent's request, trusts the folder. */
+  granted(answer: JsonObject): boolean
+  /** Records the trust where the agent reads it, as the agent itself writes it. */
+  grant(folders: readonly string[], env: NodeJS.ProcessEnv): Promise<void>
 }
 
 /** Output that begins a turn: a turn the agent announced opens at the first of it while the session is idle. A tool update can still belong to the turn before. */

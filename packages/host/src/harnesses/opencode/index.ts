@@ -75,10 +75,10 @@ export const installOpenCode: ProviderModule = (host, context) => {
     severalAccounts: {
       several: { kind: "unsupported", reason: "OpenCode keeps one login per model provider in its own database and uses them all at once; Mako reads them and never chooses one." },
       limits: {
-        refusal: "`provider.rate-limit` events, and a refused turn's words.",
+        refusal: "`provider.rate-limit` and `provider.quota` events, and a refused turn's words.",
         reading: "Claude's or ChatGPT's OAuth usage for that provider's login; a key has no plan to read.",
-        scopes: "Each model provider's login is its own.",
-        throttle: "Not told apart yet.",
+        scopes: "Each model provider's login is its own, and a session spends its model's provider's: with several logins none stands for OpenCode's account in use, so no one login's limit is read as OpenCode's (`HarnessAccounts.limited`).",
+        throttle: "`provider.quota` is the plan's; `provider.rate-limit` is a throttle unless its words name the usage limit (`openCodeFailureEvidence`).",
       },
     },
     unique: [],

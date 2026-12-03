@@ -1,4 +1,4 @@
-import { addApexFolder, deleteApexFolder, foldApexFolder, freshFolderName, moveApexFolder, placeApex, renameApexFolder, sortApexes, type ApexLanding, type ApexPlaces, type ApexSort, type ShownApexLists } from "@mako/host/contracts/apex-places"
+import { addApexFolder, deleteApexFolder, foldApexFolder, freshFolderName, moveApexFolder, placeApex, promoteFolder, renameApexFolder, sortApexes, type ApexLanding, type ApexPlaces, type ApexSort, type ShownApexLists } from "@mako/host/contracts/apex-places"
 import { prefsStore } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 
@@ -51,6 +51,11 @@ export function renameApexFolderTo(id: string, name: string): void {
 
 export function deleteApexFolderById(id: string): void {
   change((places) => deleteApexFolder(places, id))
+}
+
+/** The folder an Apex was made from: gone, the Apex standing first at the top level. */
+export function promoteApexFolder(id: string, apex: string): void {
+  change((places) => promoteFolder(places, id, apex))
 }
 
 export function foldApexFolderById(id: string, folded: boolean): void {

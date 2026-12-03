@@ -13,7 +13,7 @@ import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
 import { snapshotFacts } from "./live-moves.js"
-import { activeBinding, launchAccount, launchCalls, launched, launchFinStop, launchRouting, noteStartedWith, residentOf, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, conversationControl, launchAccount, launchCalls, launched, launchFinStop, launchRouting, noteStartedWith, residentOf, revokeTools, startableDriver, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
@@ -96,8 +96,8 @@ export class LiveLaunches {
     purpose?: StartPurpose
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
-    const driver = dependencies.driver(provider)
-    if (!driver?.available(dependencies.appPath))
+    const driver = startableDriver(dependencies, provider)
+    if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
     const cwd = this.folder(provider, asked, options)
     // The tier a reopened session last ran under travels into the launch: a
@@ -322,6 +322,9 @@ export class LiveLaunches {
         resident.snapshot = { ...resident.snapshot, session: connected }
         resident.connections.set(id, { driver, session: { ...connected, id } })
         updateBinding(dependencies, resident, connected)
+        // On devices only for now: a cloud machine's image before machine protocol 14 never asks for a named
+        // account's sign-in, so a Thread pinned there would run signed out.
+        if (!dependencies.unattended) pinStartAccount(resident, connected)
         // A host- or launch-enforced tier is already current when the session
         // reports; a provider's own mode (Cursor's plan) is applied here. An
         // explicit choice must apply or fail; the ledger's memory applies only
@@ -403,4 +406,18 @@ export function releaseExited(resident: Resident, driver: AdmittedLiveDriver, co
   const exited = (resident.exited ??= new Map())
   exited.set(bindingId, cleanup)
   void cleanup.finally(() => { if (exited.get(bindingId) === cleanup) exited.delete(bindingId) })
+}
+
+/**
+ * A new Thread stays on the account it started on (`docs/multiple-accounts.md`): its first binding is pinned to the
+ * account its launch ran as, so choosing another account in Settings changes where new Threads start, never this one;
+ * only the person's own switch moves it (`Agents.switchAccount`, a limit's click). One a start already pinned, a Thread
+ * with more than its first binding, and a harness whose launch names no account keep what they have.
+ */
+function pinStartAccount(resident: Resident, session: LiveSessionState): void {
+  const account = session.executionContext?.account
+  const control = conversationControl(resident)
+  const binding = activeBinding(resident)
+  if (account?.kind !== "configured" || !binding || binding.account !== undefined || control.bindings.length !== 1) return
+  resident.snapshot = { ...resident.snapshot, control: { ...control, bindings: control.bindings.map((each) => (each.id === binding.id ? { ...each, account: account.name } : each)) } }
 }

@@ -98,13 +98,23 @@ async function check() {
       return [/desktop starting/, /renderer exited: .*exit/, /reloading after crash/].every((line) => line.test(kept))
     }, "the desktop log must name the start, the renderer's exit and the reload")
     await until(async () => (await readdir(join(app.getPath("crashDumps"), "pending"))).some((name) => name.endsWith(".dmp")), "native crashes must leave a local minidump")
-    console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry and shutdown.")
   } finally {
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
   }
 }
 
-void check().then(() => app.exit(0)).catch((error) => {
+/** The verdict goes to the test before the exit: Electron's shutdown after `app.exit` can take tens of seconds under load. */
+async function report(verdict: "passed" | "failed") {
+  const response = await fetch(`${process.env.VITE_DEV_SERVER_URL}/verdict`, { method: "POST", body: verdict })
+  assert.equal(response.status, 200)
+}
+
+void check().then(async () => {
+  await report("passed")
+  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry and shutdown.")
+  app.exit(0)
+}).catch(async (error) => {
   console.error(error)
+  await report("failed").catch(() => undefined)
   app.exit(1)
 })

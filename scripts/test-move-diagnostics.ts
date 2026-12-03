@@ -132,8 +132,8 @@ try {
     assert.deepEqual(diagnostics.moveDiagnosticReason({ error }), { reason: "The move failed; its private error details were withheld.", reasonRedacted: true })
   })
   await check("a tree's refusal is summarised without the titles it names", async () => {
-    assert.deepEqual(diagnostics.moveDiagnosticReason({ error: new Error(treeCutWords({ kind: "fin", apex: "A private title" })) }), { reason: "The Thread is a Fin; it stays with its Apex.", reasonRedacted: true })
-    assert.deepEqual(diagnostics.moveDiagnosticReason({ error: new Error(treeCutWords({ kind: "fin", away: true })) }), { reason: "The Thread is a Fin; it stays with its Apex.", reasonRedacted: true })
+    assert.deepEqual(diagnostics.moveDiagnosticReason({ error: new Error(treeCutWords({ kind: "fin", apex: "A private title" })) }), { reason: "The Thread is a Fin; it stays with the Thread that started it.", reasonRedacted: true })
+    assert.deepEqual(diagnostics.moveDiagnosticReason({ error: new Error(treeCutWords({ kind: "fin", away: true })) }), { reason: "The Thread is a Fin; it stays with the Thread that started it.", reasonRedacted: true })
     assert.deepEqual(diagnostics.moveDiagnosticReason({ error: new Error(treeCutWords({ kind: "open-fins", open: 3 })) }), { reason: "The Thread leads Fins that haven't ended.", reasonRedacted: true })
   })
   await check("descriptor traps, revoked proxies and unknown shapes fail closed without coercion", async () => {

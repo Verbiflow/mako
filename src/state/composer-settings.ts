@@ -124,6 +124,17 @@ export function resolveSettingsTarget(input: {
 }
 
 /**
+ * The catalog the composer reads its model from: the folder's own reading once it lands, and until then the
+ * harness's newest held one (`profiles`, every harness's snapshot read at the window's start and updated by any
+ * folder's reading), as the picker's rows read it. The folder's read waits on a busy host, and on a whole discovery
+ * when nothing is held for that folder, and the chip said "Loading model…" all that time over a model the window
+ * already knew. A send still validates against the folder's own (`settingsForSend`).
+ */
+export function composerProfile(own: HarnessProfile | undefined, held: HarnessProfile | undefined): HarnessProfile | undefined {
+  return profileUnread(own) ? (held ?? own) : own
+}
+
+/**
  * What the model control says when nothing resolves. Only a failed profile is
  * "unavailable"; a session that has not reported its model yet is loading,
  * and a finished conversation without one simply never recorded it.

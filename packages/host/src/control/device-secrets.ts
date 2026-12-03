@@ -228,20 +228,20 @@ export class Vault {
   #keep(owner: string, summary: CopySummary, folder: string, ms: number): CopySummary {
     const key = `${owner}\u0000${summary.name}`
     const before = this.#held.get(key)
-    if (before) this.#drop(key, before)
+    if (before) void this.#drop(key, before)
     const timer = setTimeout(() => {
       const held = this.#held.get(key)
-      if (held) this.#drop(key, held)
+      if (held) void this.#drop(key, held)
     }, ms)
     timer.unref()
     this.#held.set(key, { summary, name: summary.name, folder, timer })
     return summary
   }
 
-  #drop(key: string, held: Held): void {
+  #drop(key: string, held: Held): Promise<void> {
     clearTimeout(held.timer)
     this.#held.delete(key)
-    void rm(join(held.folder, ".."), { recursive: true, force: true }).catch(() => undefined)
+    return rm(join(held.folder, ".."), { recursive: true, force: true }).catch(() => undefined)
   }
 
   async keepSite(owner: string, from: string, copy: SiteCopy, ms: number): Promise<CopySummary> {
@@ -296,14 +296,15 @@ export class Vault {
     return [...this.#held.entries()].filter(([key]) => key.startsWith(`${owner}\u0000`)).map(([, held]) => held.summary)
   }
 
-  /** Deletes one copy of `owner`'s by name, or all of them. */
-  forget(owner: string, name?: string): number {
-    let gone = 0
-    for (const [key, held] of this.#held) if (key.startsWith(`${owner}\u0000`) && (name === undefined || held.name === name)) {
-      this.#drop(key, held)
-      gone += 1
-    }
-    return gone
+  /**
+   * Deletes one copy of `owner`'s by name, or all of them, and answers once its files are gone: an answer that said
+   * forgotten while the removal still ran left the token on disk after it (test-device-copies, gate shard 31, 2026-12-03).
+   */
+  async forget(owner: string, name?: string): Promise<number> {
+    const removing: Promise<void>[] = []
+    for (const [key, held] of this.#held) if (key.startsWith(`${owner}\u0000`) && (name === undefined || held.name === name)) removing.push(this.#drop(key, held))
+    await Promise.all(removing)
+    return removing.length
   }
 
   /** Everything, as the host stops. */

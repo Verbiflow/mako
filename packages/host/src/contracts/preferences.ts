@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema } from "./fin-tuning.js"
+import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 import { ModelOrderSchema } from "./model-order.js"
@@ -33,8 +33,9 @@ export const PREFERENCE_SCHEMAS = {
   "fins.chosen": FinDefaultsSchema,
   /** The person's rules for which work goes where, in their order, and where the rest go. */
   "fins.rules": z.object({ rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT), otherwise: FinTargetSchema.optional() }),
-  /** Standing rules for every Fin, and for every Apex, in the person's own words. */
+  /** Standing rules for every Fin, every Thread that starts Fins, and every Apex, in the person's own words (`ROLE_RULES`). */
   "fins.forFins": z.string().trim().max(ROLE_RULES_CHARS),
+  "fins.forLeads": z.string().trim().max(ROLE_RULES_CHARS),
   "fins.forApexes": z.string().trim().max(ROLE_RULES_CHARS),
   /** Fins at once across every place. */
   "fins.ceiling": FinCeilingSchema,
@@ -74,6 +75,9 @@ export const PREFERENCE_SCHEMAS = {
 } as const
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS
+
+/** Where the account keeps the person's standing rules for each role (`ROLE_RULES`). */
+export const ROLE_PREFERENCE = { forFins: "fins.forFins", forLeads: "fins.forLeads", forApexes: "fins.forApexes" } as const satisfies Record<RoleRules, PreferenceName>
 export type PreferenceValue<Name extends PreferenceName> = z.infer<(typeof PREFERENCE_SCHEMAS)[Name]>
 export const PREFERENCE_NAMES: readonly PreferenceName[] = Object.keys(PREFERENCE_SCHEMAS).filter(isPreferenceName)
 

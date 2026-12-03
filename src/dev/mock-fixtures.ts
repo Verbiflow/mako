@@ -2,7 +2,9 @@ import type {
   ChatMessage,
   GitStatus,
   IntegrationCatalogSnapshot,
+  McpListChange,
   McpRegistrySnapshot,
+  McpServerRecord,
   ModelInfo,
   SessionMeta,
   SessionSummary,
@@ -288,6 +290,26 @@ export const GIT: GitStatus = {
       staged: false,
     },
   ],
+}
+
+/** Mako's own list in the mock: a change made in Settings shows as the host would answer it. */
+export function mockMcpListChange(servers: McpServerRecord[], change: McpListChange): McpServerRecord[] {
+  const listed = (server: McpServerRecord, name: string) => server.name === name && server.origins.some((origin) => origin.provider === "mako")
+  if (change.action === "remove") return servers.filter((server) => !listed(server, change.name))
+  if (change.action === "enable")
+    return servers.map((server) => (listed(server, change.name) ? { ...server, origins: server.origins.map((origin) => ({ ...origin, enabled: change.enabled })) } : server))
+  const { server } = change
+  const record: McpServerRecord = {
+    id: `mock-mako-${server.name}`,
+    name: server.name,
+    transport: server.transport,
+    ...(server.transport === "stdio" ? { command: server.command, args: server.args } : { url: server.url }),
+    envNames: [],
+    headerNames: [],
+    portable: true,
+    origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled }],
+  }
+  return [...servers.filter((each) => !listed(each, change.replaces ?? server.name)), record].sort((left, right) => left.name.localeCompare(right.name))
 }
 
 export const MCP: McpRegistrySnapshot = {

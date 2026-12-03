@@ -3,6 +3,7 @@ import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupReposit
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -26,6 +27,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
+import { CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, deviceCheckpointPath, type DeviceCheckpoint, type DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -96,6 +98,7 @@ import {
   type CloudSignInListing,
 } from "../contracts/cloud-sign-ins.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
+import { accountRulesPath, AccountRulesAnswerSchema, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -415,6 +418,9 @@ const TakenKeySchema = z.object({
     z.object({ credentials: z.string().min(1).max(16_384) }).strict(),
   ]),
 })
+
+/** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
+const AutoContinueSchema = z.object({ on: z.boolean() })
 
 export class CloudAccountError extends Error {
   constructor(message: string) {
@@ -838,6 +844,26 @@ export class CloudAccounts {
     return response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
   }
 
+  /** The account's cloud machine time by Thread over the last week; null from a cloud that doesn't keep it, or signed out. */
+  async machineTime(): Promise<MachineTime | null> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return null
+    const response = await this.#call("machine-time.read", "GET", MACHINE_TIME_PATH, undefined, false, [404])
+    return response.status === 404 ? null : MachineTimeSchema.parse(await response.json())
+  }
+
+  /** A cloud Thread's machine as the cloud knows it now; null from a cloud that doesn't say. Wakes nothing. */
+  async threadMachine(cloudThread: string): Promise<ThreadMachine | null> {
+    const response = await this.#call("thread-machine.read", "GET", threadMachinePath(cloudThread), undefined, false, [404])
+    return response.status === 404 ? null : ThreadMachineSchema.parse(await response.json())
+  }
+
+  /** Keeps a cloud Thread's machine awake until `until`, or no longer (null); answers its machine as it stands then. */
+  async keepAwake(cloudThread: string, until: number | null): Promise<ThreadMachine> {
+    const response = await this.#call("thread-machine.keep-awake", "PUT", keepAwakePath(cloudThread), { until } satisfies KeepAwakeRequest)
+    return ThreadMachineSchema.parse(await response.json())
+  }
+
   /** The person's access choice per harness, as the account keeps them; null from a cloud that doesn't keep them yet. */
   async accessChoices(): Promise<AccessChoicesAnswer | null> {
     const response = await this.#call("access.read", "GET", ACCESS_CHOICES_PATH, undefined, false, [404])
@@ -1040,12 +1066,14 @@ export class CloudAccounts {
   }
 
   /** The sign-ins the account's store holds, and those the cloud keeps by itself, without their values. */
-  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }> {
+  async signIns(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[]; pinned?: CloudWantedAccount[] }> {
     // `revision`: from a cloud that says each change to them on the account's stream (`sign-ins-changed`). `accounts`
     // and `wanted`: from a cloud that keeps a device's other accounts for the machines whose Thread is pinned to one.
+    // `pinned`: the accounts the account's cloud Threads are pinned to, as the person's own devices started or moved them.
     const ListedSchema = z.object({
       signIns: z.array(CloudSignInListingSchema), kept: z.array(CloudKeptSignInSchema).default([]), revision: z.number().int().nonnegative().optional(),
       accounts: z.array(CloudAccountListingSchema).optional().catch(undefined), wanted: z.array(CloudWantedAccountSchema).optional().catch(undefined),
+      pinned: z.array(CloudWantedAccountSchema).optional().catch(undefined),
     })
     return ListedSchema.parse(await (await this.#call("sign-ins.list", "GET", `${this.#signInsPath()}`)).json())
   }
@@ -1131,6 +1159,18 @@ export class CloudAccounts {
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
+  }
+
+  /** The person's rules and lessons that follow the account; undefined from a cloud without them, or with no account here. */
+  async accountRules(): Promise<AccountRulesAnswer | undefined> {
+    if ((await this.signInsBlocked()) !== undefined) return undefined
+    const response = await this.#call("rules.read", "GET", accountRulesPath(this.#accountId()), undefined, false, [404])
+    return response.status === 404 ? undefined : AccountRulesAnswerSchema.parse(await response.json())
+  }
+
+  /** Writes the entries this device changed; the account keeps each that's later than its own, and answers them all. */
+  async writeAccountRules(rules: AccountRules): Promise<AccountRulesAnswer> {
+    return AccountRulesAnswerSchema.parse(await (await this.#call("rules.write", "PATCH", accountRulesPath(this.#accountId()), { rules })).json())
   }
 
   async skillFile(sha256: string): Promise<Uint8Array> {
@@ -1327,6 +1367,54 @@ export class CloudAccounts {
     return this.#sendCheckpointAt(await this.#deviceCheckpointPath(checkpoint.sha256), checkpoint, file)
   }
 
+  /**
+   * A cloud checkpoint's bundle (`@mako/protocol/device-checkpoints`), sent once by its hash: one the account holds
+   * already is answered without its bytes. The account seals it at rest and keeps it only if its bytes are the ones the
+   * hash names.
+   */
+  async sendCloudCheckpointBundle(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }> {
+    return this.#sendCheckpointAt(deviceCheckpointBundlePath(await this.#ownDevice(), checkpoint.sha256), checkpoint, file, undefined, "checkpoints.bundle")
+  }
+
+  /** A Thread's newest cloud checkpoint, once its bundles are sent: kept, or refused naming a bundle the account lacks. */
+  async keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer> {
+    const response = await this.#call("checkpoints.keep", "PUT", deviceCheckpointPath(await this.#ownDevice(), record.thread), record, false, [409])
+    const answer = DeviceCheckpointAnswerSchema.safeParse(await response.json().catch(() => undefined))
+    if (response.status === 409 && !answer.success) throw new CloudAccountError(await problemOf(response, "The Mako cloud refused that checkpoint."))
+    if (!answer.success) throw new CloudAccountError("The Mako cloud's answer wasn't a checkpoint's.")
+    return answer.data
+  }
+
+  /** This device keeps no cloud checkpoint of `thread` any more. */
+  async dropCloudCheckpoint(thread: string): Promise<void> {
+    await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
+  }
+
+  /** Whether this account keeps cloud checkpoints of idle Threads unless its person said; undefined from a cloud before them. */
+  async checkpointPolicy(): Promise<boolean | undefined> {
+    const response = await this.#call("checkpoints.policy", "GET", "/v1/checkpoints/policy", undefined, false, [404])
+    if (response.status === 404) return undefined
+    return CheckpointPolicySchema.parse(await response.json()).default
+  }
+
+  /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
+  async autoContinue(): Promise<boolean | undefined> {
+    const response = await this.#call("handoff.auto", "GET", "/v1/handoff/auto-continue", undefined, false, [404])
+    if (response.status === 404) return undefined
+    return AutoContinueSchema.parse(await response.json()).on
+  }
+
+  async setAutoContinue(on: boolean): Promise<boolean> {
+    const response = await this.#call("handoff.auto", "PUT", "/v1/handoff/auto-continue", { on })
+    return AutoContinueSchema.parse(await response.json()).on
+  }
+
+  async #ownDevice(): Promise<string> {
+    const deviceId = await this.deviceId()
+    if (!deviceId) throw new CloudAccountError(localWords("This Mac isn't connected to the Mako cloud."))
+    return deviceId
+  }
+
   /** The size of a checkpoint kept beside this device's originals, as the account answers it; null when it has none. */
   async deviceCheckpointBytes(sha256: string): Promise<number | null> {
     const held = await this.#againOn5xx(async () => this.#call("moves.checkpoint", "HEAD", await this.#deviceCheckpointPath(sha256), undefined, false, "any"))
@@ -1350,13 +1438,13 @@ export class CloudAccounts {
     return `/v1/devices/${encodeURIComponent(deviceId)}/originals/checkpoints/${sha256}`
   }
 
-  async #sendCheckpointAt(path: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
+  async #sendCheckpointAt(path: string, checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void, route: CloudRoute = "moves.checkpoint"): Promise<{ sent: boolean }> {
     // Kept by its hash, so asking or sending again is the same: a store's passing failure (a 5xx, as the record store's "internal
     // error" once failed a released move, 2026-11-30) is tried again before the move is given up.
-    const held = await this.#againOn5xx(() => this.#call("moves.checkpoint", "HEAD", path, undefined, false, "any"))
+    const held = await this.#againOn5xx(() => this.#call(route, "HEAD", path, undefined, false, "any"))
     if (held.status === 200) return { sent: false }
     if (held.status !== 404) throw new CloudAccountError(await problemOf(held, "The Mako cloud refused that."))
-    const put = await this.#againOn5xx(() => this.#call("moves.checkpoint", "PUT", path, new FileBody(file, checkpoint.bytes, sent), false, "any"))
+    const put = await this.#againOn5xx(() => this.#call(route, "PUT", path, new FileBody(file, checkpoint.bytes, sent), false, "any"))
     if (!put.ok) throw new CloudAccountError(await problemOf(put, "The Mako cloud refused that."))
     return { sent: true }
   }

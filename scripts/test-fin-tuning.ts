@@ -186,7 +186,7 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     assert.deepEqual(changed, { ...store.reading(), cloud: { atOnce: 3, dailySpendCents: 100, spentTodayCents: 21 } }, "saving a setting keeps the account limits in the answer")
     assert.equal(cloudReads, 0, "saving settings reuses the account client's bounded reading")
     store.setLimit(null)
-    assert.deepEqual(store.reading(), { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "continue" }, "nothing chosen: every harness's Fins run as the person does, this device on its capacity, and go on at the next account when theirs runs out")
+    assert.deepEqual(store.reading(), { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "ask" }, "nothing chosen: every harness's Fins run as the person does, this device on its capacity, and wait for the person's click when theirs runs out")
     store.use("cursor", { model: "composer-2.5", options: { fast: "true" } })
     store.use("cursor", { options: { effort: "high" } })
     store.choose("codex", { model: "gpt-6.1-sol", options: { effort: "high" } })
@@ -195,7 +195,7 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
       used: { cursor: { model: "composer-2.5", options: { fast: "true" } } },
       policy: { rules: [] },
       ceiling: FIN_CEILING,
-      onRunOut: "continue",
+      onRunOut: "ask",
     }, "another host reads the same, and a send that names no model changes nothing")
     store.choose("codex", null)
     assert.deepEqual(store.reading().chosen, {}, "Same as you again")
@@ -227,25 +227,28 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     assert.throws(() => store.setCeiling(FIN_CEILING_MAX + 1))
     assert.equal(store.setCeiling(FIN_CEILING).ceiling, FIN_CEILING)
     assert.equal("ceiling" in JSON.parse(readFileSync(file, "utf8")), false, "the default ceiling is kept as none chosen")
-    assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: continue applies, and nothing says the person picked it")
+    assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: ask applies, and nothing says the person picked it")
     assert.deepEqual([store.chooseRunOut("wait").onRunOut, store.reading().onRunOutChosen], ["wait", true])
     assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "wait")
     assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false, "an older build reads its switch off: nothing moves")
     assert.equal(new FinDefaultsStore(file).reading().onRunOut, "wait", "another host reads it")
     assert.equal(new FinDefaultsStore(file).reading().policy.rules.length, 2, "the choice changes nothing else")
     assert.equal(store.chooseRunOut("ask").onRunOut, "ask")
+    // An older web client may still send continue: Mako never moves work by itself, so it's kept as ask, switch off.
     const skipped = store.chooseRunOut("continue")
-    assert.deepEqual([skipped.onRunOut, skipped.onRunOutChosen], ["continue", true], "skipping the question chooses continue, kept so it isn't asked again")
-    assert.equal("moveOnLimit" in JSON.parse(readFileSync(file, "utf8")), false, "continue is an older build's switch on, kept as nothing")
+    assert.deepEqual([skipped.onRunOut, skipped.onRunOutChosen], ["ask", true], "continue is ask, kept so an older build's question isn't asked again")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false, "and an older build reads its switch off")
     // SAFETY: a value outside `RunOut` on purpose, as a newer or broken caller would send it; the store must refuse it.
     assert.throws(() => store.chooseRunOut("never" as RunOut))
-    // An older build's switch on the same file still counts: off is ask (its card was closest to asking), on is continue.
+    // An older build's switch on the same file still counts as far as it holds work: off is ask (its card was closest to
+    // asking); on reads ask too, since Mako never moves work by itself.
     const legacy = JSON.parse(readFileSync(file, "utf8"))
     delete legacy.onRunOut
+    delete legacy.moveOnLimit
     writeFileSync(file, JSON.stringify({ ...legacy, moveOnLimit: false }))
     assert.deepEqual([new FinDefaultsStore(file).reading().onRunOut, new FinDefaultsStore(file).reading().onRunOutChosen], ["ask", true], "a switch turned off before the choice existed reads as ask")
     writeFileSync(file, JSON.stringify({ ...legacy, onRunOut: "wait" }))
-    assert.equal(new FinDefaultsStore(file).reading().onRunOut, "continue", "wait with an older build's switch turned on since: it goes on, as that build does")
+    assert.equal(new FinDefaultsStore(file).reading().onRunOut, "ask", "wait with an older build's switch turned on since: ask, never continue")
     writeFileSync(file, JSON.stringify({ ...legacy, onRunOut: "wait", moveOnLimit: false }))
     assert.equal(new FinDefaultsStore(file).reading().onRunOut, "wait")
   } finally {

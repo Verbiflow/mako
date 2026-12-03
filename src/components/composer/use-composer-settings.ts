@@ -6,6 +6,7 @@ import { useSession } from "@/state/session"
 import { providerProfileKey, providers, useProviders } from "@/state/providers"
 import {
   composerModelLabel,
+  composerProfile,
   observedSessionSettings,
   resolveComposerSettingsInput,
   resolveSettingsTarget,
@@ -78,8 +79,8 @@ export function useComposerSettings(provider?: string) {
   )
   const overrides = usePrefs((prefs) => prefs.settingsOverrides[key])
   const preference = usePrefs((prefs) => prefs.providerSettings[harness])
-  const profile = useProviders(
-    (state) => state.contexts[providerProfileKey(harness, target.cwd)]
+  const profile = useProviders((state) =>
+    composerProfile(state.contexts[providerProfileKey(harness, target.cwd)], state.profiles[harness])
   )
   const refresh = () => providers.load(harness, true, target.cwd)
   const error = useProviders(

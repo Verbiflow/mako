@@ -135,7 +135,10 @@ function kept<T extends object>(value: T | AgentRefused): T {
   assert.ok(row.resets, "when it resets")
   assert.equal(row.out, undefined)
   const spent = harnessRow("Codex", { route: "subscription", usage: { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 7 * 1440, resetsAt: NOW + MINUTE, scope: "Opus" }] } }, 0, NOW)
-  assert.deepEqual([spent.left, spent.window, spent.out], [0, "7d Opus", true])
+  // A model's own cap spent leaves the account's other models room: the row says the cap, and not that the harness is out.
+  assert.deepEqual([spent.left, spent.window, spent.out], [0, "7d Opus", undefined])
+  const out = harnessRow("Codex", { route: "subscription", usage: { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 7 * 1440, resetsAt: NOW + MINUTE }] } }, 0, NOW)
+  assert.deepEqual([out.left, out.window, out.out], [0, "7d", true], "the account's own window spent is the harness out")
   assert.deepEqual(harnessRow("Cursor", { route: "unknown" }, 1, NOW), { harness: "Cursor", route: "unknown", working: 1 }, "nothing read here yet: no room said")
   console.log("room: the binding window, its reset and how old the reading is")
 }
@@ -150,9 +153,13 @@ const held = { claude: claudeAccounts, codex: codexAccounts }
 let spendLimit!: () => void
 const limitReached = new Promise<void>((resolve) => (spendLimit = resolve))
 const CATALOGS = { claude: [{ id: "claude-opus", label: "Opus", options: [] }], codex: [{ id: "codex-gpt", label: "GPT", options: [] }] }
+// The cloud is open to Fins but its spend ceiling is reached, so no start here goes there: its machines are only read.
+const notHere = async (): Promise<never> => { throw new Error("no cloud start in this test") }
 const world = new AgentsWorld({
   root,
   finLimit: () => 2,
+  cloudFins: { harnesses: notHere, capture: notHere, reserve: notHere, start: notHere, cancel: notHere },
+  cloudLimits: () => ({ atOnce: 3, running: 3, dailySpendCents: 500, spentTodayCents: 500, reservedTodayCents: 0 }),
   later: () => () => {},
   catalogs: CATALOGS,
   defaults: { claude: { model: "claude-opus" }, codex: { model: "codex-gpt" } },
@@ -229,7 +236,7 @@ try {
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declareAgentMethods(methods, () => world.agents)
   const server = new McpServer({ name: "mako", version: "1.0.0" })
-  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "apex")
+  registerAgentTools(server, { invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))), caller: () => apex.caller, filled: () => ({ cwd: root }) }, "lead")
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair()
   await server.connect(serverSide)
   const client = new Client({ name: "apex", version: "1.0.0" })
@@ -261,7 +268,7 @@ try {
   assert.equal(row("done"), undefined, "a done Fin is counted, not named")
   assert.equal(status.more, 1)
   assert.equal(row("busy-1")?.on, "codex · GPT")
-  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 } })
+  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 }, machines: { running: 3, of: 3 } }, "the account's machines as its last reading says them")
   // Spend: the Apex's and the limited Fin's Claude turns at $0.40 each, as Claude reported; each Codex turn's 22,000 tokens at Mako's price.
   const claude = status.spend.models.find((each) => each.harness === "claude")!
   const codex = status.spend.models.find((each) => each.harness === "codex")!

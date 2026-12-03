@@ -1,10 +1,11 @@
 import { cloudFinLimits } from "./fin-capacity.js"
+import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
-import { edgeStopped, FIN_WORD, type LimitNoticeChoice } from "../contracts/agents.js"
+import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, type LimitWaitUntil } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
@@ -60,7 +61,7 @@ import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { captureFinSource, verifyFinSource } from "./fin-source.js"
+import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
@@ -84,7 +85,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
@@ -122,9 +123,10 @@ export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WOR
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
-export { SessionUploads, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
+export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
-export { CloudReadiness, READY_EVERY_MS } from "./cloud-readiness.js"
+export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
+export { checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
 export { AwayNotes } from "./away-notes.js"
 export { SleepHandOff, sleepWatchHelper } from "./sleep-handoff.js"
 export { KeepAwake, recountsWork, windowsKeepAwakeHelper } from "./keep-awake.js"
@@ -278,6 +280,8 @@ export interface ConversationsDeps {
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
+  /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
+  accountRules?(folder: string): ProjectRules | undefined
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
@@ -496,6 +500,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
+    startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
     historyPaged: (id) => history.paged(id),
@@ -607,6 +612,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
+      limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {
         const adapter = host.liveDrivers.get(harness)?.modelRoutes
         const named = adapter?.kind === "accepts" ? adapter.model : undefined
@@ -620,7 +626,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }))
       },
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
-      runOut: () => deps.finDefaults?.reading().onRunOut ?? "continue",
+      runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
@@ -650,6 +656,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
+      instructionEdits: (folder) => instructionEdits(deps.git, folder),
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
       ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
     })
@@ -678,10 +685,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         const path = live.session(conversation)?.nativePath
         return path ? catalog.ref(path)?.title : undefined
       },
-      roleRules: (as) => {
-        const policy = deps.finDefaults?.reading().policy
-        return (as === "apex" ? policy?.forApexes : policy?.forFins) || undefined
-      },
+      ...(deps.accountRules && { accountRules: deps.accountRules }),
+      roleRules: (role) => deps.finDefaults?.reading().policy[role] || undefined,
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(away && {
@@ -800,7 +805,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ref: async (path) => catalog.list().find((ref) => ref.path === path) ?? (await catalog.readRef(path)) ?? undefined,
     live: (provider) => {
       const driver = host.liveDrivers.get(provider)
-      return driver ? { available: driver.available(environment.appRoot), canResume: resumes(driver) } : null
+      // A start that fetches Mako's copy first still goes live: a copy not in place yet never routes a reply headless.
+      return driver ? { available: host.liveDrivers.startable(provider, environment.appRoot), canResume: resumes(driver) } : null
     },
     nativeInstalled: (provider) => host.nativeRunners.get(provider)?.available() ?? false,
     running: (path) => runs.state(path)?.status === "running",
@@ -901,6 +907,11 @@ export interface ConversationMethodsDeps {
   accessMode?(harness: string): string | undefined
   /** The person started or sent on `harness` with `settings`: what their Fins there run on until they choose otherwise. */
   used?(harness: string, settings: SessionSettings | undefined): void
+  /**
+   * Mako's copy of `harness` in place for a start (`RuntimeUpdates.ready`): its models are read from it and it's what
+   * launches, so a start waits for it, downloading it when nothing else is. Throws why it couldn't be put in place.
+   */
+  ownCopyReady?(harness: string): Promise<void>
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`). */
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
@@ -933,7 +944,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
-  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router })
+  declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router, apexes: () => conversations.apexes })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))
   methods.handle("mako:conversation-settings", () => live.conversationSettings())
   methods.handle("mako:commit-attribution", () => conversations.commitAttribution.settings())
@@ -1006,7 +1017,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     }
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
-    const tuning = live.snapshot(options.conversationId) ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
+    const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+    if (!opened) await deps.ownCopyReady?.(harness)
+    trace("copy")
+    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
     trace("profile")
     // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
     if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1151,12 +1166,15 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, undefined, options?.actor))
       .finally(() => live.releaseAttachments(requestId))
   })
+  // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
+  methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.
   methods.handle("mako:live-hold-until", (id: string, requestId: string, input: { after: string; at: number }) =>
     live.holdUntil(id, requestId, input))
-  // A turn Mako cut short, continued here as Mako: a handoff's turn on the machine it went to, or here when it stayed.
-  // `stopped`: the background work the handoff stopped, which the continuation names for the agent.
-  methods.handle("mako:live-continue-turn", (id: string, requestId: string, input: { reason: "handed-off"; continues: string; stopped?: string[] }) =>
+  // A turn Mako cut short, continued here as Mako: a handoff's turn on the machine it went to, or here when it stayed;
+  // or one that ran as its device's cloud checkpoint was taken, on the machine a continue made of it (`machine-lost`:
+  // the agent told its last step may not have finished). `stopped`: the background work the handoff stopped.
+  methods.handle("mako:live-continue-turn", (id: string, requestId: string, input: { reason: "handed-off" | "machine-lost"; continues: string; stopped?: string[] }) =>
     live.continueTurn(id, { requestId, reason: input.reason, continues: input.continues, ...input.stopped?.length && { stopped: input.stopped }, actor: { kind: "service", name: "handoff" } }))
   methods.handle("mako:live-permission", (id: string, requestId: string, response: LivePermissionResponse) =>
     live.permission(id, requestId, response)
@@ -1211,15 +1229,22 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:thread-continue-offer", offerNoContinue)
   const noContinues: () => ContinueReading[] = () => []
   methods.handle("mako:continue-readings", noContinues)
+  /** A cloud Thread's machine: on a person's Mac `CloudConversations` answers first; elsewhere there's none to say. */
+  const noMachine: (conversationId: string, until?: number | null) => null = () => null
+  methods.handle("mako:cloud-thread-machine", noMachine)
+  methods.handle("mako:cloud-keep-awake", noMachine)
+  methods.handle("mako:cloud-machine-time", () => null)
   /** Handing agents at work to the cloud: on a person's Mac `CloudHandOffs` answers first; elsewhere there's nothing to hand. */
   const nothingToHand: () => HandOffCandidate[] = () => []
   methods.handle("mako:handoff-candidates", nothingToHand)
   const handNothing: (handOff: string, why: "quit") => HandOffResult[] = () => []
   methods.handle("mako:handoff", handNothing)
-  const noHandOffs: HandOffSettings = { onSleep: false, unavailable: "This Mako doesn't hand agents to the cloud." }
+  const noHandOffs: HandOffSettings = { onSleep: false, checkpoints: false, unavailable: "This Mako doesn't hand agents to the cloud." }
   methods.handle("mako:handoff-settings", () => noHandOffs)
   const setNoHandOffs: (onSleep: boolean) => HandOffSettings = () => noHandOffs
   methods.handle("mako:handoff-settings-set", setNoHandOffs)
+  const changeNoHandOffs: (change: HandOffChange) => HandOffSettings = () => noHandOffs
+  methods.handle("mako:handoff-settings-change", changeNoHandOffs)
   const holdsNothing: () => string[] = () => []
   methods.handle("mako:handoff-away-held", holdsNothing)
   const runNothingHere: (conversationId: string) => number = () => 0
@@ -1280,12 +1305,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
   })
-  /** A new conversation on another harness, from the main composer. */
-  methods.handle("mako:harness-start", async (harness: string, prompt: string, options?: SessionSettings) => {
-    const cwd = await deps.workspace()
-    const tuning = await profiles.resolveNativeLaunch(harness, cwd, options)
-    return { run: await runs.startFresh(harness, cwd, prompt, tuning), cwd }
-  })
   methods.handle("mako:thread-run", (path: string) => runs.state(path))
   methods.handle("mako:thread-abort-run", async (path: string) => {
     const token = runs.stopToken(path)
@@ -1308,9 +1327,18 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return next ? { label: next.label, harness: next.harness, ...(next.choice && { choice: next.choice }) } : null
   })
   methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.continueNext(conversation, id, choice) ?? false)
+  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.waitUntil(conversation, id, until, choice) ?? false)
   /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
   methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
   methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)
+  /** Every place the person can click to from a limit, for a Thread or a tree's notice (`Agents.limitPlaces`). */
+  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitPlaces(conversation, notice) ?? null)
+  /** The person's click on a Thread held by a limit, to one of those places (`Agents.continueAt`). */
+  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.continueAt(conversation, id, place) ?? false)
+  /** The person moving a Thread to another of its harness's accounts, limit or not (`Agents.switchAccount`). */
+  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.switchAccount(conversation, id, account) ?? false)
+  /** Before a message goes: whether its account is out, until when, and one with room (`Agents.accountRoom`). */
+  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.accountRoom(harness, account) ?? null)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>
     conversations.agents?.respond(conversation, input) ?? FINS_UNAVAILABLE)
   methods.handle("mako:native-routing", () => conversations.nativeRouting())

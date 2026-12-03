@@ -129,6 +129,7 @@ const reads = [
   /** Routing records and clusters as they are, and a description drafted for one: they keep nothing. */
   "mako:routing-of",
   "mako:routing-clusters",
+  "mako:apex-suggestions",
   "mako:routing-cluster-draft",
   "mako:rule-layers",
   "mako:remembered",
@@ -207,6 +208,13 @@ const reads = [
   "mako:cloud-account",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
+  /** Reads the account's machine time; asked twice, read twice. */
+  "mako:cloud-machine-time",
+  /** Reads a cloud Thread's machine from the cloud; wakes nothing. */
+  "mako:cloud-thread-machine",
+  /** A checkout's last recipe refresh and its log, as kept; nothing runs. */
+  "mako:checkout-refresh",
+  "mako:checkout-refresh-log",
   /** How this device's Sessions stand in the account, as last read. */
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
@@ -302,6 +310,8 @@ const reads = [
   "mako:default-commit-prompt",
   "mako:native-requests",
   "mako:terminal-list",
+  /** Reads a shell's output after a sequence; a repeat reads the same or more. */
+  "mako:terminal-read",
   "mako:browser-control-status",
   /** Lists tabs; changes nothing. */
   "mako:element-pick-targets",
@@ -345,6 +355,8 @@ const replays = [
   "mako:live-continue",
   /** `LiveConversations.holdUntil`, through `submit`: the request id; the repeated words are the failed request's. */
   "mako:live-hold-until",
+  /** `LiveConversations.continueWithHistory`: the refused request names its copy and switch; a repeat finds them made. */
+  "mako:live-continue-with-history",
   /** `LiveConversations.start`: the conversation id; a second start returns the session. */
   "mako:live-start",
   /** `LiveTransfers.accept`: the transfer id; content is fingerprinted. */
@@ -401,6 +413,12 @@ const replays = [
   "mako:agents-respond",
   /** A move is settled by its id: a repeat is the same move. */
   "mako:agents-continue-next",
+  /** A move is settled by its id: a repeat is the same move. */
+  "mako:agents-continue-at",
+  /** A wait's new time is settled by its press's id, and setting the same time again changes nothing. */
+  "mako:agents-wait-until",
+  /** A switch is settled by its id: a repeat is the same move, and one already there moves nothing. */
+  "mako:agents-switch-account",
   /** The way back is one move named by its reset: once back, a repeat finds nothing to do. */
   "mako:agents-go-back",
   /** Cancelling a turn that has already stopped stops nothing. */
@@ -506,6 +524,8 @@ const replays = [
   "mako:handoff",
   /** Setting the same choice again leaves the same choice. */
   "mako:handoff-settings-set",
+  /** Setting the same choices again leaves the same choices. */
+  "mako:handoff-settings-change",
   /** Sessions let go once are let go: a repeat lets go of none. */
   "mako:handoff-run-here",
   /** The same settings saved twice are one choice. */
@@ -514,6 +534,8 @@ const replays = [
   "mako:commit-attribution-set",
   /** The same choice saved twice is one choice. */
   "mako:keep-awake-set",
+  /** Keeping a cloud Thread's machine awake until the same time, asked twice, keeps it until then. */
+  "mako:cloud-keep-awake",
   /** `LiveAutoContinue.continueNow`: the request id is the continuation's; a repeat finds it and changes nothing. */
   "mako:live-continue-turn",
   /** `ThreadStore.renameThread` and `clearThreadTitle`: the operation id is receipted. */
@@ -534,6 +556,7 @@ const replays = [
   "mako:routing-sent",
   "mako:routing-move",
   "mako:routing-mute",
+  "mako:apex-suggestion-quiet",
   "mako:apex-demote",
   "mako:apex-gather",
   /** Remove from Apex twice finds no edge the second time and changes nothing. */

@@ -615,6 +615,7 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   await new Promise((resolve) => setTimeout(resolve, 2_000))
   assert.equal(cloud.upgrades(), upgrades, "no new connection for one that answered")
   assert.equal(agent.state()?.enrolls, 1)
+  assert.equal(agent.state()?.lastWake?.how, "kept", "the agent hears the link is back, and lets the wake's chores go")
   // It didn't: nothing answers, and a new connection replaces it once the 1.5 s probe runs out, long before the 25 s
   // heartbeat would have found it dead.
   cloud.silence()
@@ -626,6 +627,7 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   const replacedMs = Date.now() - woke
   assert.ok(replacedMs >= 1_400, `replaced only once the probe went unanswered (${replacedMs} ms)`)
   assert.ok(waits.includes(1_500), `the probe that ran out was its 1.5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+  await agent.until("the agent told the link is back", () => agent.state()?.lastWake?.how === "replaced")
 })
 
 test("a credential the agent renewed keeps the connection, and the next connection and the records carry it", async () => {

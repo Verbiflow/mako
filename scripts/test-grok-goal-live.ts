@@ -9,9 +9,10 @@ import "./lib/scratch-git.mjs"
 // stops at the budget takes a real model to show. Grok's planner is off and its
 // side models use the stand-in, since a stand-in can't write Grok's plan.
 //
-// An Apex launches with workflows off, so its goal runs on Grok's
-// `update_goal` driver instead: the worker marks it complete with that tool,
-// and the panel passes it.
+// A Thread with Mako's tools, an Apex's or not, launches with workflows off,
+// so its goal runs on Grok's `update_goal` driver instead: the worker marks it
+// complete with that tool, and the panel passes it. `--apex` runs that launch
+// alone; the workflow driver's run is a launch with no Mako tools.
 //
 //   tsx scripts/test-grok-goal-live.ts [--apex]   (in npm run test:acp-registry)
 import assert from "node:assert/strict"
@@ -102,7 +103,7 @@ interface Rounds {
   held: (() => void)[]
 }
 
-/** Grok in a sealed HOME against the stand-in, as Mako launches it for an ordinary Thread or an Apex. */
+/** Grok in a sealed HOME against the stand-in, as Mako launches it with no Mako tools, or for a Thread with them (`apex`: spawns off). */
 async function grokSession(root: string, after: Cleanup[], apex: boolean) {
   const home = join(root, "home")
   const project = join(root, "project")
@@ -286,7 +287,7 @@ async function ordinary({ evaluator, state, reported, latest, saying, cleared, s
   return "set, continued within the turn, verified complete, paused on Stop, resumed, replaced, cleared, and set with a token budget"
 }
 
-/** An Apex: no spawn tools, and the goal on `update_goal`, which the worker calls to mark it complete. */
+/** A routed launch (every Thread with Mako's tools): no spawn tools, and the goal on `update_goal`, which the worker calls to mark it complete. */
 async function asApex({ evaluator, state, offered, reported, latest, saying, cleared, send }: Session) {
   let marked = false
   state.worker = (tools, lastRole) => {
@@ -297,7 +298,7 @@ async function asApex({ evaluator, state, offered, reported, latest, saying, cle
   evaluator.afterwards = "complete"
   await send({ kind: "set", objective: FIRST, replacing: false })
   assert.ok(marked, "the worker was offered update_goal")
-  assert.ok(!offered.has("spawn_subagent") && !offered.has("workflow"), `an Apex offers no native spawn: ${[...offered].filter((name) => name === "spawn_subagent" || name === "workflow").join(", ")}`)
+  assert.ok(!offered.has("spawn_subagent") && !offered.has("workflow"), `a routed launch offers no native spawn: ${[...offered].filter((name) => name === "spawn_subagent" || name === "workflow").join(", ")}`)
   assert.equal(reported[0]?.status, "active")
   await waitFor(() => latest()?.status === "complete", saying("the panel didn't pass the goal update_goal marked complete"))
   assert.equal(latest()?.objective, FIRST)
@@ -314,7 +315,7 @@ else {
     const after: Cleanup[] = []
     try {
       const said = await run(await grokSession(root, after, apex))
-      console.log(`Grok goal${apex ? " as an Apex" : ""}: ${said}, each read through Mako's decoder`)
+      console.log(`Grok goal${apex ? " with spawns off" : ""}: ${said}, each read through Mako's decoder`)
     } finally {
       for (const done of after.reverse()) await done()
       // Grok writes its session as it exits: wait for nothing to hold the folder, then remove it.

@@ -8,9 +8,13 @@ import { createLiveEngine, type EngineLive } from "@mako/host/harnesses/live-eng
 import type { JsonValue } from "@mako/host/contracts/json"
 import { ProviderFailureEvidenceSchema, type ProviderFailureEvidence } from "@mako/host/contracts/provider-failure-evidence"
 import { transientCause, type RetryCause } from "@mako/host/contracts/delivery-retry"
+import { limitKind, type LimitKind } from "@mako/host/contracts/limit-cooldown"
+import { codexFailureEvidence } from "@mako/host/harnesses/codex/failure"
+import { openCodeFailureEvidence } from "@mako/host/harnesses/opencode/failure"
+import { CursorSdkError, cursorLimitEvidence } from "@mako/host/harnesses/cursor/sdk/client"
 
 const failures: string[] = []
-type FailureReading = ProviderFailureKind | RetryCause | ProviderFailureEvidence | boolean | undefined
+type FailureReading = ProviderFailureKind | RetryCause | ProviderFailureEvidence | LimitKind | boolean | undefined
 function check(label: string, actual: FailureReading, expected: FailureReading) {
   try { assert.deepEqual(actual, expected, label) } catch { failures.push(`${label}: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`) }
 }
@@ -60,7 +64,23 @@ const events = open.decode({ type: "session.execution.failed", id: "event", crea
 const fact = events.find(event => event.kind === "effect" && event.effect.type === "turn")
 // Decode effects are provider-owned: inspect their JSON-shaped retained verdict without asserting a cast.
 const serialized = z.object({ effect: z.object({ turn: z.object({ error: z.object({ failureEvidence: ProviderFailureEvidenceSchema.optional() }) }) }) }).safeParse(fact).data
-check("OpenCode native error type beats neutral prose", serialized?.effect?.turn?.error?.failureEvidence, { kind: "rate-limited", source: "native-limit" })
+check("OpenCode native error type beats neutral prose", serialized?.effect?.turn?.error?.failureEvidence, { kind: "rate-limited", source: "native-error" })
+
+// A plan's limit and a throttle, told apart where the harness names them (`limitKind`): the plan's takes the account
+// out until its reset and offers another; a throttle goes again on the delivery steps.
+const NOW = Date.UTC(2026, 11, 2, 18)
+const kindOf = (message: string, evidence: ProviderFailureEvidence | undefined, resetsAt?: number) => limitKind(message, NOW, resetsAt, evidence)
+check("Codex usageLimitExceeded is the plan's", kindOf("Native request failed", codexFailureEvidence("Native request failed", "usageLimitExceeded")), "plan")
+check("Codex's bare 429 is a throttle", kindOf("Native request failed", codexFailureEvidence("Native request failed", { responseTooManyFailedAttempts: { httpStatusCode: 429 } })), "throttle")
+check("Codex's 429 with a usage limit's words is the plan's", kindOf("You've hit your usage limit", codexFailureEvidence("You've hit your usage limit", { responseTooManyFailedAttempts: { httpStatusCode: 429 } })), "plan")
+check("Codex rateLimitExceeded is a throttle", kindOf("Rate limited", codexFailureEvidence("Rate limited", "rateLimitExceeded")), "throttle")
+check("OpenCode's quota is the plan's", openCodeFailureEvidence({ type: "provider.quota", message: "Native request failed" }), { kind: "rate-limited", source: "native-limit" })
+check("Cursor's RateLimitError is a throttle", new CursorSdkError({ kind: "rate-limit", message: "Too many requests", code: "resource_exhausted" }).failureEvidence, { kind: "rate-limited", source: "native-error" })
+check("Cursor's RateLimitError with a usage limit's words is the plan's", new CursorSdkError({ kind: "rate-limit", message: "Your team has reached its usage limit", code: "resource_exhausted" }).failureEvidence, { kind: "rate-limited", source: "native-limit" })
+check("a Cursor run's usage code is the plan's", cursorLimitEvidence({ message: "Request failed", code: "usage_limit_exceeded" }), { kind: "rate-limited", source: "native-limit" })
+check("a Cursor run's other code is no limit", cursorLimitEvidence({ message: "Request failed", code: "internal" }), undefined)
+check("a reset an hour off is the plan's", kindOf("429 Too Many Requests", undefined, NOW + 3_600_000), "plan")
+check("a reset a minute off is a throttle", kindOf("429 Too Many Requests", undefined, NOW + 60_000), "throttle")
 
 const live: EngineLive = { state: { id: "fixture", harness: "fixture", cwd: "/fixture", status: "running", connection: "connected", modes: [], configOptions: [], currentMode: null }, emit() {} }
 createLiveEngine<EngineLive>().sink(live, { effect() {} }).patch({ status: "failed", error: "429 Too Many Requests" })

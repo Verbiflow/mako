@@ -7,9 +7,9 @@ import { DIRECT_MESSAGES, RETRY_MARKERS, SETUP_NOTICES, STOP_MARKER } from "../s
 export const OPENCODE_VOCABULARY = defineVocabulary({
   harness: "opencode",
   checked: {
-    version: "2.4.3",
-    on: "2026-12-02",
-    against: "the model request of 2.4.3's native API per agent on an Anthropic and an OpenAI model (scripts/fixtures/native-tools; 2.2.3 adds experimental_image_generate where a provider has an image model, OpenAI's here, and rewords shell and execute; 2.2.6 rewords shell again; 2.2.7 changes no tool; 2.3.0 drops subagent's background, every subagent now running apart from its turn, rewords shell, subagent and execute, and sends patch and execute to an OpenAI model as freeform tools, whose one string still lands in patchText and code; 2.3.2 offers experimental_image_generate to an Anthropic model too when another configured provider has an image model, unchanged, rewords read (no longer saying images and PDFs go to the model directly), and rewords shell: a foreground command still running at its timeout now moves to the background instead of ending (2.3.0's shell_timeout_background flag, now always on), which OpenCodeShells reads as background work as it reads a background command, since its shell outlives its call; 2.4.3 rewords execute, and subagent for the agents that offer it, and renames experimental_image_generate generate_image, offered only where the catalog lists an image model, which the capture's providers don't), opencode.db and opencode-next.db through audit:tools as of 2026-10-12, and the permission names Mako launches with",
+    version: "2.4.4",
+    on: "2026-12-03",
+    against: "the model request of 2.4.4's native API per agent on an Anthropic and an OpenAI model (scripts/fixtures/native-tools; 2.2.3 adds experimental_image_generate where a provider has an image model, OpenAI's here, and rewords shell and execute; 2.2.6 rewords shell again; 2.2.7 changes no tool; 2.3.0 drops subagent's background, every subagent now running apart from its turn, rewords shell, subagent and execute, and sends patch and execute to an OpenAI model as freeform tools, whose one string still lands in patchText and code; 2.3.2 offers experimental_image_generate to an Anthropic model too when another configured provider has an image model, unchanged, rewords read (no longer saying images and PDFs go to the model directly), and rewords shell: a foreground command still running at its timeout now moves to the background instead of ending (2.3.0's shell_timeout_background flag, now always on), which OpenCodeShells reads as background work as it reads a background command, since its shell outlives its call; 2.4.3 rewords execute, and subagent for the agents that offer it, and renames experimental_image_generate generate_image, offered only where the catalog lists an image model, which the capture's providers don't; 2.4.4 changes no tool), opencode.db and opencode-next.db through audit:tools as of 2026-10-12, and the permission names Mako launches with",
   },
   mcp: [],
   tools: {
@@ -35,15 +35,16 @@ export const OPENCODE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.4.3",
-      on: "2026-12-02",
-      against: "the 2.4.3 binary's bundled loaders through harness:self-report (every declared name, and every skill and MCP place listed), and @opencode/schema and @opencode/protocol 2.0.27 types as read on 2026-10-12 (opencode.ai/docs still describe 1.x)",
+      version: "2.4.4",
+      on: "2026-12-03",
+      against: "the 2.4.4 binary's bundled loaders through harness:self-report (every declared name, and every skill and MCP place listed), and @opencode/schema and @opencode/protocol 2.0.27 types as read on 2026-10-12 (opencode.ai/docs still describe 1.x)",
     },
     instructions: {
-      files: ["AGENTS.md"],
+      files: ["AGENTS.md", "CLAUDE.md"],
       rules: [],
       user: ["~/.config/opencode/AGENTS.md"],
-      order: "The global file, then every AGENTS.md from the working directory up to the project directory; watched. No CLAUDE.md fallback in 2.x.",
+      order: "The global file, then every AGENTS.md from the working directory up to the project directory; watched. A folder's AGENTS.md below the working directory loads once the agent reads a file there (2.4.4). CLAUDE.md is read instead where no AGENTS.md is found from the working directory up (2.4.4, against what its 2.x docs say), and no @path imports.",
+      walk: "repository", below: "lazy", imports: "none", onlyWithout: { "CLAUDE.md": { name: "AGENTS.md", in: "project" } },
     },
     hooks: {
       config: ["~/.config/opencode/plugins", "~/.config/opencode/plugin", ".opencode/plugins", ".opencode/plugin"],

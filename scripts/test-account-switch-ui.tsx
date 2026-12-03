@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { LimitContinueLine } from "../src/web-client/limit-wait"
 import { renderToStaticMarkup } from "react-dom/server"
-import { useAccountLimitNotice, useAccountSwitchNotice, limitContinueNotice } from "../src/components/composer/account-notice"
+import { useAccountLimitNotice, useAccountSwitchNotice, limitLineNotice } from "../src/components/composer/account-notice"
+import type { LimitLine } from "../src/state/limit-continue"
 import { ProducedNotice } from "../src/components/composer/composer-notices"
 import { accountReading, stopSwitches, waitText } from "../src/lib/account-switch"
 import type { FinChoicesReading, RunOut } from "@mako/host/contracts/fin-tuning"
@@ -140,8 +141,8 @@ assert.match(mismatch, /data-notice-tone="caution"/)
   }
   const near = limit(live(session(onDefault)))
   assert.match(near, /data-account-limit="near-limit"/)
-  assert.match(near, /codex@example\.com is at 96% of its weekly limit · personal@work\.dev is at 12%/)
-  assert.match(near, /title="Every Codex session switches to personal@work\.dev"[^>]*>Switch to personal@work\.dev</)
+  assert.match(near, /codex@example\.com is at 96% of its weekly limit · personal@work\.dev is at 12%/, "an account as the person knows it, by its email")
+  assert.match(near, /title="This Thread goes on there with its whole conversation, and stays there"[^>]*>Continue on personal@work\.dev</, "the click moves this Thread, never every session")
   assert.match(near, />Not now</)
   // One account near its limit: warned, with nothing to press but Not now.
   const offered = accountsStore.get().limitOffers.codex!
@@ -153,9 +154,9 @@ assert.match(mismatch, /data-notice-tone="caution"/)
     return limit(live(session(onDefault)))
   }
   const alone = switched("continue")
-  assert.match(alone, /codex@example\.com is at 96% of its weekly limit · When it runs out, work goes on with your next harness/)
+  assert.match(alone, /codex@example\.com is at 96% of its weekly limit · When it runs out, you choose where work goes on/, "an older build's continue reads as ask: nothing moves by itself")
   assert.match(switched("wait"), /codex@example\.com is at 96% of its weekly limit · When it runs out, work waits until it resets/, "wait: it doesn't go on")
-  assert.match(switched("ask"), /When it runs out, Mako asks you/, "ask: the person decides")
+  assert.match(switched("ask"), /When it runs out, you choose where work goes on/, "ask: the person decides")
   assert.doesNotMatch(switched(undefined), /When it runs out/, "the switch unread: it says neither")
   // The warning ends with its limit: once the window it named resets, it goes by itself, whatever an older reading says.
   accountsStore.set({ usage: { "codex:default": { status: "ok", windows: [weekly(40)] } } })
@@ -164,21 +165,48 @@ assert.match(mismatch, /data-notice-tone="caution"/)
   assert.equal(switched("continue"), "", "the window reset: gone without Not now")
   accountsStore.set({ limitOffers: { codex: sole } })
   const at = Date.now() + 3_600_000
-  const card = limitContinueNotice({ harness: "claude", to: "Codex", at, resets: true, busy: false, go: () => {} })
-  assert.match(card.title, /^Sends at /, "the status names the automatic reset send")
-  assert.deepEqual(card.actions?.map((action) => [action.label, action.primary]), [["Use Codex now", true]], "one optional action, not another Resume or dismissal")
-  const aloneWait = limitContinueNotice({ harness: "claude", at, resets: true, busy: false, go: () => {} })
-  assert.equal(aloneWait.title, card.title)
-  assert.deepEqual(aloneWait.actions, [], "no invented alternative when every step is at its limit")
-  const phone = renderToStaticMarkup(<LimitContinueLine offer={{ harness: "claude", to: "Codex", at, resets: true, busy: false, go: () => {} }} />)
-  assert.match(phone, /Sends at /)
-  assert.match(phone, /Use Codex now/)
+  const work = { place: "claude:work", label: "work", why: "account" as const, harness: "claude", account: "work" }
+  const codexPlace = { place: "codex", label: "Codex", why: "harness" as const, harness: "codex" }
+  const went: string[] = []
+  const waited: number[] = []
+  const line = (patch: Partial<LimitLine> = {}): LimitLine => ({ harness: "claude", from: "personal", at: at + 330_000, until: at + 300_000, throttle: false, places: [work, codexPlace], busy: false, continueAt: (place) => went.push(place), waitUntil: (time) => waited.push(time), tryNow: () => went.push("now"), ...patch })
+  const card = limitLineNotice(line(), "Claude Code")
+  assert.match(card.title, /^Out until /, "until when leads, so a short line keeps it")
+  assert.equal(card.description, "personal is out of usage", "whose account, after it: what gives way first")
+  assert.deepEqual(card.actions?.map((action) => [action.label, Boolean(action.primary), Boolean(action.menu)]), [["Continue on work", true, false], ["Wait", false, true], ["More ways to go on", false, true]], "one click to the account with room, Wait, and the rest under ⋯")
+  card.actions![0]!.onClick!()
+  assert.deepEqual(went, ["claude:work"], "the click names the account's place")
+  const wait = card.actions![1]!.menu!
+  assert.deepEqual(wait.map((choice) => [choice.label, Boolean(choice.checked)]).slice(0, 1), [["Until the reset", true]], "waiting for the reset is what it does already")
+  assert.ok(wait.some((choice) => choice.label === "Tomorrow morning") && wait.some((choice) => choice.label === "At a time…"))
+  assert.ok(!wait.some((choice) => choice.label === "In 1 hour"), "an hour from now is before the reset: never offered")
+  wait.find((choice) => choice.label === "Tomorrow morning")!.onSelect!()
+  assert.equal(new Date(waited[0]!).getHours(), 9, "tomorrow morning is 9:00")
+  assert.deepEqual(card.actions![2]!.menu!.map((choice) => choice.label), ["Try now", "Use Codex", "Switch model or harness…", "Manage accounts"], "another harness is a click too, never automatic")
+  const windowed = limitLineNotice(line({ window: "5-hour limit" }), "Claude Code")
+  assert.match(windowed.title, /^Out until /)
+  assert.equal(windowed.description, "personal hit its 5-hour limit", "the line names the window it hit")
+  const harnessOnly = limitLineNotice(line({ places: [codexPlace] }), "Claude Code")
+  assert.deepEqual(harnessOnly.actions?.map((action) => [action.label, Boolean(action.primary)]), [["Use Codex", false], ["Wait", false], ["More ways to go on", false]], "with no other account, the next harness is a button of its own, not hidden in ⋯")
+  const lone = limitLineNotice(line({ places: [] }), "Claude Code")
+  assert.deepEqual(lone.actions?.map((action) => action.label), ["Wait", "More ways to go on"], "no invented alternative when every place is at its limit")
+  const checking = limitLineNotice(line({ until: undefined }), "Claude Code")
+  assert.match(checking.title, /^Out · checking again at /, "an unknown reset is a try, not a promise that quota lifts")
+  assert.equal(checking.description, "personal is out of usage")
+  assert.ok(checking.actions![1]!.menu!.some((choice) => choice.label === "In 1 hour"), "with no reset known, an hour from now is a real choice")
+  const throttle = limitLineNotice(line({ throttle: true }), "Claude Code")
+  assert.match(throttle.title, /^Trying again at /)
+  assert.match(throttle.description ?? "", /rate limited for a moment/)
+  assert.equal(throttle.actions, undefined, "a throttle clears by itself: nothing to press")
+  const chosen = limitLineNotice(line({ at: at + 4 * 3_600_000 }), "Claude Code")
+  assert.match(chosen.title, /^Sends at /, "the person's own time is said")
+  const phone = renderToStaticMarkup(<LimitContinueLine line={line()} />)
+  assert.match(phone, /Out until .+· personal is out of usage/)
+  assert.match(phone, /Continue on work/)
   assert.equal((phone.match(/<button/g) ?? []).length, 1)
-  assert.doesNotMatch(phone, /Resume|Not now|can take this|web-ask/)
-  const noOther = renderToStaticMarkup(<LimitContinueLine offer={{ harness: "claude", at, resets: true, busy: false, go: () => {} }} />)
-  assert.doesNotMatch(noOther, /<button|undefined|Use /)
-  const unknownReset = limitContinueNotice({ harness: "claude", at, resets: false, busy: false, go: () => {} })
-  assert.match(unknownReset.title, /^Tries again at /, "an unknown reset is a retry time, not a promise that quota lifts")
+  assert.doesNotMatch(phone, /Resume|Not now|undefined/)
+  const noOther = renderToStaticMarkup(<LimitContinueLine line={line({ places: [codexPlace] })} />)
+  assert.doesNotMatch(noOther, /<button|undefined/, "the phone's line offers only another account")
   assert.doesNotMatch(alone, /Switch to/)
   accountsStore.set({ limitOffers: { codex: offered } })
   accountsStore.set((state) => ({ limitOffers: { codex: { ...state.limitOffers.codex!, because: "refused" } } }))

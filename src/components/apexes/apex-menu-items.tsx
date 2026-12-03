@@ -4,17 +4,16 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import { MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { confirmAction } from "@/state/confirm"
 import { confirmMoveIn, demoteApex, moveIntoApex, openPromoteApex, useApex, useApexList } from "@/state/apexes"
-import { useRailAcp } from "@/state/acp-state"
-import { threadRollup } from "@/state/fin-rollup"
+import { useLeadsFins } from "@/state/fin-pips"
 
 /**
- * A top-level Thread's menu: Make this an Apex, or Back to a Thread for one that is; and Move into Apex, each
- * deliberate Apex with what it covers. A Thread that leads Fins of its own is an Apex already and moves nowhere.
+ * A top-level Thread's menu: Make this an Apex (a Thread that leads Fins too, keeping them), or Back to a Thread for
+ * one that is; and Move into Apex, each Apex with what it covers. A Thread that leads Fins of its own moves nowhere.
  */
 export function ApexMenuItems({ thread, title, conversation }: { thread: string; title: string; conversation?: string }) {
   const apex = useApex(thread)
   const apexes = useApexList()
-  const leads = useRailAcp((state) => threadRollup(state, thread).total > 0)
+  const leads = useLeadsFins(thread)
   const others = apexes.filter((each) => each.thread !== thread)
   const back = async () => {
     if (!apex) return

@@ -104,9 +104,10 @@ function problemOf(cause: unknown): string {
 
 /**
  * `accounts` and `wanted`, from a cloud that keeps a device's other accounts for machines: what this account's devices
- * sent by name, and what machines whose Thread is pinned to one of them ask for.
+ * sent by name, and what machines whose Thread is pinned to one of them ask for. `pinned`: the accounts the account's
+ * cloud Threads are pinned to, as the person's own devices started or moved them there (never as a machine says).
  */
-export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }
+export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[]; pinned?: CloudWantedAccount[] }
 
 /**
  * A list from a cloud that says its changes is read again on that word (`heard`), at a wake, after this Mac changed
@@ -920,12 +921,19 @@ export class CloudSignInSync {
   /**
    * The accounts of this Mac's that machines ask for by name (a cloud Thread pinned to `work`): each one's sign-in,
    * access alone, read from that account's own store, asked to refresh first when it's about to lapse, and sent again
-   * when it changes. One a machine no longer asks for is taken back. An account this Mac doesn't have is another
-   * device's to send. A cloud that keeps one sign-in per harness says nothing of `wanted`, and nothing is sent.
+   * when it changes. Only an account a cloud Thread of the person's is pinned to (the account's `pinned`, which the
+   * person's own devices set as they start or move a Thread there) is ever sent, whatever a machine asks: a machine
+   * asking for another account by name gets nothing from this Mac. One no machine asks for, or no Thread is pinned to
+   * any more, is taken back. An account this Mac doesn't have is another device's to send. A cloud that says nothing of
+   * `wanted`, or nothing of `pinned`, is sent nothing.
    */
   async #accountSignIns(listed: CloudSignInsListed): Promise<void> {
-    const wanted = listed.wanted
-    if (!wanted) return
+    const pinned = new Set((listed.pinned ?? []).map(({ harness, account }) => `${harness}:${account}`))
+    const asked = listed.wanted
+    if (!asked) return
+    for (const { harness, account } of asked)
+      if (!pinned.has(`${harness}:${account}`)) hostWarn("cloud", "a machine asked for an account's sign-in no cloud Thread is pinned to; not sent", { harness, account })
+    const wanted = asked.filter(({ harness, account }) => pinned.has(`${harness}:${account}`))
     const mine = new Map((listed.accounts ?? []).filter((listing) => listing.mine).map((listing) => [`${listing.harness}:${listing.account}`, listing]))
     for (const { harness, account } of wanted) {
       const key = `${harness}:${account}`

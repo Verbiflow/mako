@@ -1,6 +1,7 @@
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
 import { ComposerAdditions } from "@/components/composer/composer-additions"
 import { ComposerPlace, ComposerRouting } from "@/components/composer/composer-routing"
+import { ContextMeter } from "@/components/composer/context-meter"
 import { COMPOSER_BOX, COMPOSER_COLUMN, COMPOSER_CONTROLS, COMPOSER_INPUT, COMPOSER_ROUTING, ComposerStatus } from "@/components/composer/composer-frame"
 import { cn } from "@/lib/utils"
 import { harnessTitle } from "@/components/composer/harness-title"
@@ -83,6 +84,7 @@ export function PaneComposer() {
             <ComposerRouting />
           </div>
           <div title={running ? (draft.trim() ? "Queue" : "Stop") : "Send"} className="ml-2 flex shrink-0 items-center gap-1">
+            {liveHarness ? <ContextMeter /> : null}
             <ComposerActionButton
               action={running ? (draft.trim() ? "queue" : "stop") : "send"}
               ready={draft.trim().length > 0}

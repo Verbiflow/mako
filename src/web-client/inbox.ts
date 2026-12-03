@@ -45,7 +45,7 @@ export function webFinAsks(state: AcpState): readonly WebFinAsk[] {
     seen.add(conversation.threadId)
     const children = threadChildren(state, conversation.threadId)
     if (!children.length) continue
-    const title = conversation.threadTitle ?? conversation.title ?? conversation.session.title ?? "Apex"
+    const title = conversation.threadTitle ?? conversation.title ?? conversation.session.title ?? "Thread"
     asks.push(...finAsksOfApex(children, { thread: conversation.threadId, title, conversation: conversation.key }))
   }
   if (!asks.length) return NONE

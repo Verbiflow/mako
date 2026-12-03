@@ -232,7 +232,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
   if (!tools || !agents) return undefined
-  return () => ({ role: agents()?.isApex(session) ? "apex" : "thread" })
+  return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
 /** A launch's ask before its turn ends (`ProviderStartOptions.finStop`): only a Thread given Mako's tools has `agents_report` to call. */
@@ -293,8 +293,8 @@ export interface ConversationChildren {
   active?(conversation: string): void
   /** Its harness took input: a message as its turn, or a steer into the turn it runs. */
   inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal">>, delivery: "turn" | "steer"): void
-  /** Whether the conversation's Thread is an Apex: it has Fins or queued spawns, or was started as one. */
-  isApex(conversation: string): boolean
+  /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
+  leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */
   frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean): string[]
   /** The person's standing rules the conversation reads, as standing lines of Mako's note by name (`roleRuleLines`). */
@@ -306,6 +306,13 @@ export interface ConversationChildren {
    * refuses it with nothing sent; any other request is always admitted.
    */
   admits?(conversation: string, request: Pick<LiveRequest, "id" | "actor">): boolean
+}
+
+/** `provider`'s driver, where a new session of it can start here (`Dependencies.startable`). */
+export function startableDriver(dependencies: Pick<Dependencies, "driver" | "startable" | "appPath">, provider: string): AdmittedLiveDriver | undefined {
+  const driver = dependencies.driver(provider)
+  if (!driver) return undefined
+  return (dependencies.startable ? dependencies.startable(provider) : driver.available(dependencies.appPath)) ? driver : undefined
 }
 
 /** What a launch on `harness` reads its account from, each time: the binding's pin (`LiveConversations.pinnedAccount`), else the selected account. */
@@ -415,6 +422,11 @@ export interface Dependencies {
   /** Git, for an undo's writer and its backup. */
   git?: Git
   driver(provider: string): AdmittedLiveDriver | undefined
+  /**
+   * Whether a new session of `provider` can start here (`LiveDrivers.startable`): its driver runs now, or its start
+   * fetches Mako's copy first. Without it, a driver that runs now.
+   */
+  startable?(provider: string): boolean
   /**
    * The catalog's listing and reader of native sessions: a handoff carries
    * the child agents they started, and reads again an imported history that
@@ -602,6 +614,8 @@ export interface LiveAccess {
   transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation): LiveSnapshot
   /** A hibernated session's queue goes on through its own reconnect, as a resend would (`LiveConversations.reconnectQueued`). */
   reconnectQueued(id: string, first: string, stillDecided: () => boolean): LiveSnapshot | undefined
+  /** A history its harness refused goes on in a new session with the conversation (`LiveConversations.continueWithHistory`). */
+  continueWithHistory(id: string, requestId: string, actor?: Actor, note?: { label: string; detail: string }): LiveSnapshot | undefined
   /** Send the next queued prompt once nothing holds it back. */
   drain(resident: Resident): void
   close(id: string): Promise<void>

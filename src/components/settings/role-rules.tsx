@@ -1,18 +1,18 @@
 import { useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ChevronDownIcon } from "lucide-react"
-import { ROLE_RULES_CHARS, roleRulesPreview, type FinPolicy, type FinTarget } from "@mako/host/contracts/fin-tuning"
+import { ROLE_READERS, ROLE_RULES_CHARS, roleRulesPreview, type FinPolicy, type FinTarget } from "@mako/host/contracts/fin-tuning"
 import { FIELD } from "@/components/ui/kit"
-import { ROLE_FIELDS, roughTokens } from "@/lib/role-rules"
+import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { cn } from "@/lib/utils"
 import { saveRoleRules, useFinDefaults } from "@/state/fin-defaults"
 
-/** The person's standing rules for every Fin and every Apex, in their own words, each with what it adds to an agent's note. */
+/** The person's standing rules for every Fin, every Thread that starts Fins and every Apex, in their own words, each with what it adds to an agent's note. */
 export function RoleRules({ target }: { target: (target: FinTarget) => string }) {
   const policy = useFinDefaults((state) => state.reading?.policy)
   if (!policy) return null
   return (
-    <section className="flex flex-col gap-6" aria-label="Your rules for every Fin and Apex">
+    <section className="flex flex-col gap-6" aria-label="Your rules for Fins, the Threads that start them, and Apexes">
       {ROLE_FIELDS.map((field) => (
         <RoleField key={field.role} {...field} policy={policy} target={target} />
       ))}
@@ -20,7 +20,7 @@ export function RoleRules({ target }: { target: (target: FinTarget) => string })
   )
 }
 
-function RoleField({ role, label, description, placeholder, reads, policy, target }: (typeof ROLE_FIELDS)[number] & {
+function RoleField({ role, description, placeholder, policy, target }: (typeof ROLE_FIELDS)[number] & {
   policy: FinPolicy
   target: (target: FinTarget) => string
 }) {
@@ -57,7 +57,7 @@ function RoleField({ role, label, description, placeholder, reads, policy, targe
   return (
     <div className="flex flex-col gap-3" data-role-rules={role}>
       <div>
-        <label htmlFor={id} className="text-ui font-medium">{label}</label>
+        <label htmlFor={id} className="text-ui font-medium">{roleLabel(role)}</label>
         <p className="mt-0.5 text-label text-muted-foreground">{description}</p>
       </div>
       <textarea
@@ -86,7 +86,7 @@ function RoleField({ role, label, description, placeholder, reads, policy, targe
             onClick={() => setPreview((open) => !open)}
             className="pressable ml-auto flex h-7 items-center gap-1 px-2 text-label text-faint transition-colors duration-150 hover:text-muted-foreground"
           >
-            {reads}
+            What {ROLE_READERS[role]} reads
             <ChevronDownIcon className={cn("size-3 transition-transform duration-150", preview && "rotate-180")} />
           </button>
           {preview ? (

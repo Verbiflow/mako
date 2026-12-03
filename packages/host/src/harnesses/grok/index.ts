@@ -78,12 +78,12 @@ export const installGrok: ProviderModule = (host, context) => {
       codeMode: { mako: harnessLacks("Grok has no code mode; each tool is its own call.") },
     },
     severalAccounts: {
-      several: { kind: "supported", isolation: { kind: "login-only", via: "`GROK_AUTH_PATH` per account names its `auth.json`; sessions, configuration and skills stay in the person's `~/.grok`." } },
+      several: { kind: "supported", isolation: { kind: "login-only", via: "`GROK_AUTH_PATH` per account names its `auth.json` (a key account's key beside it, `grokKeyEnvironment`); sessions, configuration and skills stay in the person's `~/.grok`." } },
       limits: {
         refusal: "A `rate_limited` error and a refused turn's words.",
         reading: "`_x.ai/billing` under each account's login: its credit use for the billing period.",
         scopes: "One credit window per account.",
-        throttle: "Not told apart yet: a rate-limit error reads as the plan's limit.",
+        throttle: "A rate-limit error is a throttle unless its words name the usage limit or its reset is five minutes off or more, which make it the plan's (`limitKind`).",
       },
     },
     unique: [

@@ -1,19 +1,21 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { BetweenRow } from "@mako/host/contracts/apexes"
+import type { ApexSuggestions, BetweenRow } from "@mako/host/contracts/apexes"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
-import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
+import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, benchApex, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
 import type { ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 
 /**
  * The deliberate Apexes of the mock desk (`?mock&app=apex`): the scene's Apex made one on purpose, with a purpose, a
  * plan in the six sections, its rules and its Fins' rules, and the person's layers for its folder; `&apexes=none`
- * leaves it an Apex only by its Fins, and `&apex=new` is one made a moment ago, its plan still empty.
+ * leaves it a Thread that leads Fins, `&apexes=<n>` adds that many bench Apexes (`benchApexes`), each made one too,
+ * and `&apex=new` is one made a moment ago, its plan still empty.
  */
 const SEARCH = new URLSearchParams(globalThis.location?.search)
 const SCENE = SEARCH.get("app") === "apex" && SEARCH.get("apexes") !== "none"
 const NEW = SEARCH.get("apex") === "new"
+const BENCH = Number(SEARCH.get("apexes")) || 0
 /** `&memory`: Settings › Memory's scene: more lessons, a second folder's rules, and what the Apex learned. */
 const MEMORY = SEARCH.has("memory")
 /** The second project folder `&memory` keeps rules and lessons for. */
@@ -74,6 +76,8 @@ const NEW_PLAN = `# ${APEX_TITLE}
 
 /** Routing's mock: records a scene adds (`window.apexScene.routed`), and with `&routing` a cluster of unowned work. */
 const ROUTING = SEARCH.has("routing")
+/** `&suggest`: the Inbox's suggestions about Apexes, one Thread that keeps starting Fins and one Apex working in two projects. */
+const SUGGEST = SEARCH.has("suggest")
 /** `&proposed`: the Apex proposed a new description, waiting for the person (`ApexProfile.proposed`). */
 const PROPOSED = SEARCH.has("proposed")
 /** `&health`: the Apexes hold, owe and queue some work, as their rail rows count it. */
@@ -102,7 +106,7 @@ export function mockReleases(): readonly string[] {
 export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
 export const mockRoutingRecords: RoutingRecord[] = []
 
-export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "releaseFromApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory" | "remembered" | "putMemory"> {
+export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "apexSuggestions" | "quietApexSuggestion" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "releaseFromApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory" | "remembered" | "putMemory"> {
   const now = Date.now()
   let apexes: ApexEntry[] = SCENE
     ? [{
@@ -130,7 +134,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         conversation: "1ead1ead-2000-4000-8000-0000000b4ck",
         folder: APEX_CWD,
         harness: "codex",
-      }] : [])]
+      }] : []), ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
+        const bench = benchApex(index)
+        return { thread: bench.thread, name: bench.title, handle: `bench-${index + 1}`, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }
+      })]
     : []
   const plans = new Map<string, string>(SCENE ? [[APEX_THREAD, NEW ? NEW_PLAN : PLAN]] : [])
   const own = new Map<string, { apex?: string; "apex-fins"?: string }>(SCENE && !NEW ? [[APEX_THREAD, {
@@ -177,6 +184,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     titles: ["Stripe hooks: invoice.payment_failed for acct 3", "Stripe hooks: charge.dispute.created", "Stripe hooks: invoice.payment_failed for acct 9", "Stripe hooks: customer.subscription.deleted"],
     folder: APEX_CWD,
   }] : []
+  let suggestions: ApexSuggestions = SUGGEST ? {
+    leads: [{ key: `lead:${MOCK_ELSEWHERE_THREAD}`, thread: MOCK_ELSEWHERE_THREAD, conversation: MOCK_ELSEWHERE_THREAD, title: "Release prep", days: 4, fins: ["Changelog for 4.2", "Store screenshots", "Version bump"] }],
+    splits: [{ key: `split:${APEX_THREAD}:/Users/you/web`, apex: APEX_THREAD, name: APEX_TITLE, areas: [{ folder: APEX_CWD, name: "mako", fins: 7 }, { folder: "/Users/you/web", name: "web", fins: 4 }] }],
+  } : { leads: [], splits: [] }
   return {
     routingOf: async (conversation) => mockRoutingRecords.filter((record) => routedAt(record, conversation)),
     routingSent: async (send) => {
@@ -194,6 +205,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       return { record: next }
     },
     routingClusters: async () => clusters,
+    apexSuggestions: async () => suggestions,
+    quietApexSuggestion: async (key) => {
+      suggestions = { leads: suggestions.leads.filter((each) => each.key !== key), splits: suggestions.splits.filter((each) => each.key !== key) }
+    },
     routingMute: async (key) => {
       clusters = clusters.filter((cluster) => cluster.key !== key)
     },

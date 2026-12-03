@@ -411,13 +411,46 @@ Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
 
-Glossary: a Thread that starts others is an **Apex**, and each one it
-started or took is a **Fin** (`APEX_WORD`, `FIN_WORD`); an Apex and its Fins
-together are its **Shiver** (`SHIVER_WORD`), as a group of sharks is. Data
-structures still say parent and child (`thread_parents`, `ChildState`), and
-the wire keeps `"lead"` for the role and for a question the Apex answers
-(`APEX_ROLE`, `blocked.on`), so builds on either side of the names read each
-other. The group's word before the Shiver, `crew`, stays only where an older
+Glossary: a Thread another started or took is a **Fin** (`FIN_WORD`), and a
+Thread together with its Fins is a **Shiver** (`SHIVER_WORD`), as a group of
+sharks is. An **Apex** (`APEX_WORD`) is only a Thread the person made one, to
+own an area: its profile in the `apexes` table is what makes it one
+(`Agents.isMadeApex`), never starting a Fin. Any Thread **leads** its Fins
+(`Agents.leadsFins`: its roster, open or ended, a held start, or `role:
+"lead"`), and agents' words call it their lead (`LEAD_WORD`, "the Thread that
+started you"); the person reads "the Thread that started it" (`STARTED_IT`),
+never "lead" as a noun. Three things follow, each its own:
+- Leading Fins is every Thread's, the same mechanics whatever it's called:
+  starting on any harness, reports, digests, decisions, `agents_answer`,
+  waits, stop and resume, budgets, placement on devices and the cloud, and a
+  Fin leading its own Fins (`role: "lead"`). A leading Thread stays a Thread
+  on every surface, its Fins under it with their count, and is offered "Make
+  this an Apex…".
+- Peers are made Apexes only: `scope: apexes`, the account's Apex directory
+  (`accountApexes`), the briefing's peers (`apexSystem`), Apex mail with its
+  guardrails (here, across devices and the cloud), handoffs, `hand` and the
+  router's drafts. Any Thread may write to an Apex (`apex:<name>`); an
+  ordinary Thread is never advertised to others and is reached only as
+  `thread:<handle>` when the person or a message names it, under the same
+  per-pair limits (`apex:` still takes one, as older transcripts say it). A
+  Fin writes to no other top-level Thread: its lead or its Shiver.
+- Identity and files are made Apexes only: name, description, PLAN.md,
+  RULES.md, FIN-RULES.md, the plan and needs-you lines at each turn, the
+  Overview's header, the avatar and the Apexes section. A leading Thread that
+  kept notes when every lead did keeps reading and writing them
+  (`Apexes.keeperOf`, `ledRole`), and Make this an Apex adopts them where they
+  are; a Thread that starts leading now keeps none.
+Every Thread's harness has its own subagent and workflow tools refused and
+pointed at `agents_start` (#1588), Apex, leading Thread, Fin or neither.
+Data structures still say parent and child (`thread_parents`, `ChildState`),
+and the wire keeps `"lead"` for the role and for a question the lead answers
+(`LEAD_ROLE`, `blocked.on`), so builds on either side read each other. The
+engine's own identifiers predate the split and still say `apex` for a lead
+(`Agents.apexOf`, `ApexCaller`, a tool role's internal `lead`). Settings ›
+Fins keeps a rule field for each reader (`ROLE_RULES`): every Fin
+(`fins.forFins`), every Thread that starts Fins (`fins.forLeads`: any
+top-level Thread and a lead Fin) and every Apex (`fins.forApexes`, which
+every top-level Thread read before Apexes were only the made ones). The group's word before the Shiver, `crew`, stays only where an older
 build or a stored record still says it: `agents_list` takes `scope: crew` as
 `scope: shiver` (`LEGACY_SHIVER_SCOPE`, never advertised in its schema), the
 CLI takes `--crew`, a kept brief's intro still reads as one
@@ -442,7 +475,7 @@ brief, the Apex's words, not the person's) together
 (`LiveStartOptions.parent`), at an access tier no higher than its Apex's.
 A brief that names no `output` ends saying what its final report reads
 (`FINAL_REPORT`: Outcome / PR / Needs / Cost / Lesson), and a lead's carries
-how an Apex splits work (`APEX_BRIEF`, `SPLIT_WORK`, `APEX_QUIET`): start every
+how a lead splits work (`LEAD_BRIEF`, `SPLIT_WORK`, `APEX_QUIET`): start every
 independent piece in one turn with its files in `touches`, `after` for one that
 needs another's output, a piece on the same files in the same Fin or stacked on
 its branch, one feature, bug or refactor as one Fin; then merge in after-order,
@@ -1369,7 +1402,10 @@ Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, each with its harness and model,
 where it runs, age, last report and open pull requests (`detail` names every
 one, with what each spent and its pull requests' links); its tree's running
-budget and this device's Fins at once; what the Shiver spent by model and
+budget and this device's Fins at once; once Fins may start in the cloud, the
+account's machines running of how many its plan and spend ceiling allow, as
+the account's last reading says (`room.machines`, `CloudFinLimits.running`);
+what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left. All of it is what
@@ -1401,19 +1437,20 @@ its name or Thread is progress, and stays quiet. So is progress whose
 someone else to act", since only the Apex or the person can bring that
 about, and the same wait narrated again stays quiet (`test:orch-comms`). `npm run test:orch-comms` covers all three, and `test:orch-deliver` the
 refusal.
-A top-level Thread reads the person's other top-level Threads on this host with `agents_list` `scope: apexes`
-(`AgentsApexes`, `topThreads`): those outside its own tree with a conversation here, not archived and not run from
-another device, read from the listing and the store, so one this host hasn't read in since it started counts too.
-Each that leads a Fin still open is listed whole (`apexes`): its handle, title, harness, whether it works and its last
-step, folder and branch, its Fins' `rollup`, and a digest of its open Fins' last reports and its own last reply's first
-paragraph (that last only while it's in memory). Of the rest, the five the person wrote in last are a line each
-(`others`: handle, title, harness, working, folder, branch, about 50 tokens) and the others counted (`more`): listed
-whole, one Mac's 241 were about 11,600 tokens. Reading wakes no one. `agents_send` `to: apex:<handle, title or Thread>`
-messages any of them, listed or not, an Apex or not, and a Fin is refused as a target, pointed at its Apex: Mako's
+A Thread reads the person's Apexes with `agents_list` `scope: apexes` (`AgentsApexes`): those here outside its own
+tree with a conversation here, not archived and not run from another device (`topThreads`, read from the listing and
+the store, so one this host hasn't read in since it started counts too), then the account's elsewhere. Each is listed
+whole: its name, handle, title, what it handles, harness, whether it works and its last step, folder and branch, its
+Fins' `rollup`, and a digest of its open Fins' last reports and its own last reply's first paragraph (that last only
+while it's in memory). A Thread that only leads Fins isn't listed, nor is any other: no ordinary Thread is advertised
+as a peer (`test-leads-across-harnesses.ts`). Reading wakes no one. `agents_send` `to: apex:<name, handle or Thread>`
+messages an Apex, and `thread:<handle>` another top-level Thread the person or a message named (`apex:` takes one too,
+as transcripts from before say it); a refusal names the Apexes here, never other Threads,
+and a Fin is refused as a target, pointed at its lead: Mako's
 words (`fromApex`, `apexNote`, "the Thread "…""), never the person's, after its turn unless steered, and one idle takes
 it as its next turn; the transcript draws it as a card from the Thread that sent it. The target's conversation is read
 in first, so a repeat of the key after a restart finds the message it sent. Only a top-level Thread sends one: a Fin,
-a lead too, reads the list and is refused the send (`access`), since whether to ask is its own Apex's call. The turn
+a lead too, reads the list and is refused the send (`access`), since whether to ask is its own lead's call. The turn
 that answers it sends its reply back once, as the sender's wake (`Notice.reply`), and that wake sends nothing on. At
 most three go from one Thread to another an hour (`rate-limited`). The store keeps each message before it's sent and
 its reply before that wake (`apex_messages`, `ApexMessage`), settled once the wake is in the sender's queue, so a host
@@ -1475,8 +1512,9 @@ description) keeps a proposal on its profile (`ApexProfile.proposed`, with why a
 against), which the person uses or dismisses (`mako:apex-describe-use`, `mako:apex-describe-dismiss`); a dismissal is
 told to the Apex once, as an fyi of Mako's own (`tellApex`), and a proposal goes stale when the description changes.
 
-Deliberate Apexes (`contracts/apexes.ts`, `conversations/apexes.ts`): an Apex made on purpose rather than by
-starting a Fin. It's a top-level Thread with a profile in the Thread store (`apexes`, added without a number, kept
+Apexes (`contracts/apexes.ts`, `conversations/apexes.ts`): an Apex is made on purpose, never by starting a Fin (the
+Glossary above). It owns an ongoing area (Mobile app, Billing, Releases); a one-off task is a Thread, which leads Fins
+as well as an Apex does. It's a top-level Thread with a profile in the Thread store (`apexes`, added without a number, kept
 whole as JSON over what a newer build added, a field this build knows and left out cleared; `ApexProfile`: a name, a
 description of what it handles (a first line of at most 140 characters, then at most 600 of what it covers and
 doesn't, `descriptionParts`), its first line again as `purpose` for builds before descriptions (one that changed it
@@ -1495,8 +1533,8 @@ its profile written with its Session before its harness starts, `LiveStartOption
 the Threads moved into it are their own again (`ThreadStore.releaseEdge`, `origin: attached` only).
 Move into Apex (`gather`, a Thread's menu, a drag onto the Apex's row, `apex gather`) writes an `attached` edge for
 an existing top-level Thread: one Apex per Thread, and each refusal said in Mako's words (`gatherWords`: a Fin of a
-Fin, an Apex itself, archived, another Apex's, another device, not yet run here). The Apex is a deliberate one or any
-top-level Thread that leads Fins, named by its Thread's title; any Apex row of this device's is a drop target
+Fin, an Apex itself, archived, another Apex's, another device, not yet run here). The host also files a Thread under
+a top-level Thread that leads Fins, named by its title, as "Part of" does; any Apex row of this device's is a drop target
 (`data-apex-drop`, `tab-drag.ts`), lit `--fill-selected` while a Thread that can move (not an Apex, not archived) is
 over it, and Esc puts the drag back. Only what changes who reads the Thread asks the person (`gatherNeedsConfirm`): a
 Thread of another project (`other-folder`), which once confirmed keeps working in its own folder while its Apex and
@@ -1515,12 +1553,12 @@ reach it; the router doesn't offer it as Part of that Apex again, and the toast'
 and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
 Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
-for every Apex and every Fin stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
+for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
 general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Lessons an
 agent saves (`memory_save`, scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's
 layer. Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
-(`fins.forApexes`, `fins.forFins`, the same preferences Settings › Fins edits), the person's layers everywhere and in
+(`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Fins edits), the person's layers everywhere and in
 every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
 each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
 FIN-RULES.md. It reads the files the notes are made of (`mako:remembered`, `Apexes.remembered`, which lists only
@@ -1532,7 +1570,12 @@ keeps when it was saved (`youAt`, `sharedAt` in `rule-layers.json`, which an old
 know); a file's time is its own, a role's its preference edit's (`FinChoicesReading.roleRulesAt`). What's forgotten
 leaves every agent's next note, and an agent that read a layer now empty is told it no longer applies. The harnesses'
 own memory files (CLAUDE.md, a harness's memories folder) stay the person's: Mako never edits them, so they aren't
-listed. `npm run test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
+listed. The person's layers and lessons follow the account (`RulesAccount`, `tools/rules-account.ts`, on the
+ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
+(`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
+entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). `npm run
+test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
 checks the page on the mock bridge (`?mock&app=apex&memory`) and shoots it light and dark. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
 the person only when it did. The same note names its Fins the plan says nothing of, those at work and those that ended
@@ -1542,10 +1585,23 @@ since its last turn (`planGaps`): a fact it reads, never a refusal. Its files ar
 FIN-RULES.md; it isn't sent to `memory_save`. Its briefing is a standing line of its own (`apex-system`, `apexSystem`):
 the person's other Apexes here by name, handle and line, the account's other devices it can place Fins on (read in the
 background, at most every few minutes), and when work is proven (`PROOF_OF_DONE`, which every brief carries too). The digest (`apexDigest`) is computed from the roster and the plan's "Waiting on you"
-lines, never written, so an ask answered, a Fin stopped or a line checked leaves it at once. Within a deliberate
-Apex's Shiver, Fins message each other directly (`sendToSibling`: queue or steer, at most three an hour to one,
-counted in `fin_messages`); an ordinary Apex's still hand work through it (`relayed`). A Fin isn't listed `apex`.
+lines, never written, so an ask answered, a Fin stopped or a line checked leaves it at once. Within an Apex's Shiver,
+Fins message each other directly (`sendToSibling`: queue or steer, at most three an hour to one, counted in
+`fin_messages`); the Fins of a Thread that only leads hand work through it (`relayed`). A Fin isn't listed `apex`.
 `npm run test:apexes` covers the contract, the store and the service, and the engine's Shiver.
+
+How big an Apex is, said where one is made (`lib/apex-sizing.ts`): every New Apex form (the desk's, the phone's)
+says an Apex owns an ongoing area, with three examples, the person's own projects first, and that a one-off task is
+just a Thread; its description field asks "What area does this own?". Promote folder to Apex, a rail folder's menu,
+opens the same form named for the folder (editable): the new Apex is made, the folder's Threads move in as its Fins
+(`gather`, which says what stayed out), and the Apex stands where the folder stood (`promoteFolder`). The Inbox's
+Proposed suggests, never acts (`Apexes.suggestions`, `mako:apex-suggestions`, read from the edges here): "Make
+<Thread> an Apex?" for a top-level Thread, not an Apex, that started Fins on two or more days of the last two weeks,
+its card carrying the description the utility model drafts for it (the same one Make this an Apex fills in), else its
+newest Fins; and "An Apex for <project>?" when an Apex's Fins of the last two weeks worked in two or more projects,
+three or more in each, with New Apex for the second. × quiets either for good (`RoutingRecords.quiet`, kept with the
+clusters' mutes), and making the Apex does too. `test-apex-suggestions.ts` (in `test:apexes`) holds both, and `node scripts/test-apex-suggestions-ui.mjs <out>` draws the
+cards on the mock desk (`?mock&app=apex&suggest`), light and dark.
 
 Which Apex a new Thread's draft belongs to is judged by the person's utility model, never by waking an Apex
 (`contracts/routing.ts`, `conversations/routing.ts`, `mako:apex-route`): one short call on the connection Settings ›
@@ -1571,8 +1627,8 @@ terminal's session linked by the person, which `releaseEdge` lets go again), Und
 An Apex says when it was last worked (`apexWorkedAt`: the person's last message to it or a Fin of it starting, never a
 Fin's report waking it; now while a Fin works), on its row on every rail and, once it's been quiet a day, in its
 Overview, which also says "Latest work on this is in <Thread>" for a Thread the router places under it that was worked
-since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes count the ones that
-lead Fins too. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
+since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes are the ones the
+person made, as the desk's are. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
 `test-apex-belonging.ts` (in `test:apexes`) holds it; `?mock&app=apex&apexes=none&apex=quiet` and
 `scripts/phone-apex.html?apex=quiet` draw it.
 
@@ -1832,6 +1888,20 @@ keep what they held. `packages/sessions/test/held-redaction.mjs` and
 `scripts/test-project-variables.ts` cover it, and
 `scripts/prove-held-values.ts` runs an agent on the scripted model printing
 one in a scratch home.
+
+An agent that needs a value only the person has asks for it by name
+(`environment_variables` `request {names, why, scope}`, `VariableAsks`): one
+`variables` ask a set of names (`AgentAskGate`, a repeat joins it), the
+person's alone whatever the agent's access (`personOnlyAsk`, so an Apex never
+answers a Fin's). Its card, over the composer, in the Inbox and on a Fin's row
+(`FinAsk.provide`), has a secure field a name (`VariablesAsk`); Provide writes
+each as Settings does (`mako:project-variables-write`, printed at once), turns
+the project on here when it wasn't, and only then allows the ask, whose answer
+carries no value. The allow checks each name is set and tells the agent
+"Provided STRIPE_KEY" through Mako's note; Not now tells it so. The phone and a
+browser can't write a value and say where to; a cloud machine's agent is told
+the names go in Settings, since nothing carries a new value to a machine but
+the account (`test-project-variables.ts`, `test:agent-ask-ui`).
 
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
@@ -3272,6 +3342,30 @@ page reports (`PAGE_FIT_SCRIPT` in `contracts/page-frame.ts`), between
 big to be fitted, it holds 16:10 of the column. A page that loaded and
 drew nothing shows a quiet empty state at the minimum height, never a
 sliver.
+An action of the control SDK may say what it does for the person: `{say}` on
+`click`, `activate`, `setValue`, `pressKey`, `scroll`, `selectOption`,
+`navigate`, `hover` and `drag`, and on a locator's (`Said`, at most
+`SAY_CHARS`, 120). It rides the action's call beside its arguments, never in
+them: the program's runtime takes it off before the call reaches the session
+and gives it to the call's step (`ControlStep.say`, `StepLog`), so the
+running row and its step list read the caption over the call's name, and
+the live view of the tab or app shows the running call's newest caption
+over the picture. Once the call settles its steps are gone, so its row reads
+the captions the program's own source wrote as plain literals
+(`callCaptions`), its last beside the row's words. `packages/control/test/say.mjs`,
+`test-control-hibernation.ts` (a real locator click with one) and
+`test-action-captions.ts` hold it.
+`show` with a `name` versions what it shows: the host counts that name's
+shows by the Thread (`TurnMedia.version`, its own `versions` table in
+`media.db`, since an older build sharing the file writes `shown` three
+values a row), the same files again (a retried call) being the same
+version, and states `name` and `version` in `MEDIA_META`; a harness that
+drops `_meta` keeps the name from the call's arguments and the transcript
+counts its place among the name's shows. Each named card says its name and
+version, and an earlier one "v3 is newer", which jumps to the turn that
+showed it (`shownVersions`, `ShownVersion`, read only by a named card, each
+turn once). `test-turn-media.ts` and `test-show-versions-ui.mjs` (scene
+`versions` of the media shelf fixture) hold it.
 
 Every word Mako gives an agent belongs to one layer of OIR, its instruction
 layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map
@@ -3319,6 +3413,15 @@ search, and an agent that never loaded `agents_start` or `wait` ran an agent
 CLI or a sleep instead: those two, `agents_report` and `agents_send` are
 listed with `_meta` `anthropic/alwaysLoad` (`ALWAYS_LOADED_TOOLS`,
 `toolMeta`), so they're in its prompt from the first turn.
+
+No answer of Mako's floods an agent's context or meets a harness's own cap on a tool result, which cuts blindly: a
+text past 32,000 characters (`RETAINED`, `base/retained-output.ts`) is kept whole in the Thread's scratch folder
+(`<scratch>/tool-output/<tool>-<digest>.txt`, so a retried call writes the same file), and the reply is its start
+and that path (`retainText`). Every tool of the `mako` server, over HTTP and in-process, and the `computer` server's
+`js` go through it (`retainedContent` in `conversation-mcp.ts`, the folder the conversation launched with); a
+conversation with no scratch folder hears that the rest wasn't kept. A run's output keeps its own budget and
+excerpt (its errors with their lines around and its end, `presentOutput`) and points at the log it already has
+(`retainedReply`). `scripts/test-retained-output.ts` holds both servers and both transports.
 
 An Apex's turns that exist only because its Fins reported read as one row. `foldReportRuns`
 (`src/lib/report-runs.ts`) takes the transcript's turns as the timeline is about to draw them and makes each run of
@@ -3542,6 +3645,16 @@ state read-only, destructive, idempotent, and open-world behavior. Provider
 OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
+Mako keeps a list of its own (`tools/mcp-list.ts`, `<userRoot>/mcp-servers.json`,
+Settings › Integrations › MCP servers › Every harness): a server added there is
+origin provider `mako` in the registry and every harness's launch gets it
+through the same projection as another harness's portable server
+(`projectedMcpServers`), without any harness's file being written. A harness
+whose own file holds the same server loads its own; a name defined two ways is
+a conflict, projected nowhere. The list holds no secret (a server whose
+arguments or URL carry one is refused) and is read once per host, so a launch
+reads nothing more for it. `npm run test:mcp` (`test-mcp-list.ts`) holds it.
+
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
 `mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),
@@ -3569,7 +3682,7 @@ back what Mako wrote with Codex, Grok and Devin in scratch homes.
 
 Whether a harness's own route for work Mako has a tool for goes ahead is one
 decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
-`routeNativeSpawn`, `contracts/native-routing.ts`), each driver delivering it
+`spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
 as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
 command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
 hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
@@ -3589,23 +3702,37 @@ the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
 tool failed; an agent CLI's says only once `agents_start` itself refused the
 work, since an OpenCode agent asked to run one took the plainer offer at once
 (2026-11-26). A wait has no failure that sleeping or watching gets round.
-On Claude a background `Agent` (its default: anything but
-`run_in_background: false`) and a `Workflow` are refused on every Thread, not
-only an Apex's, naming `agents_start` and, for an agent, the in-turn form
-(`NativeSpawn.inTurn`); an agent the turn waits for keeps its speed on a
-Thread that isn't an Apex. A harness that decides each call declares every
-tool of its that can start an agent once, in its `nativeRouting.spawns`
-(`NativeSpawnTools`: how each call reads, or none for one that starts no
-agent), and its hook reads that table; a tool its vocabulary draws as an agent
-must be in it. agy's are `invoke_subagent`, `swarm` (its `add`; `status`,
-`models`, `model`, `kill` and `title` start none) and `run_workflow` (a Python
-script whose `agent`, `parallel` and `pipeline` start agents; it has no
-`call_tool` on Mako's launch, and the commands it runs reach no hook): an
-Apex's, its subagents', workers' and workflow agents' included, are refused
-with the same work as `agents_start` calls (`NativeSpawn.instead`: a swarm of
-N is N calls in one turn with `touches`), and an ordinary Thread's go, their
-agents in the roster. `npm run test:native-calls` and
-`test:native-routing` hold each rule and each case that must go ahead.
+A harness's own agent-starting tools never start an agent on a Thread with
+`agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
+delegation is a Fin the person can see, place, budget and read. Each driver
+enforces it as firmly as its harness allows and declares how in its
+`nativeRouting`, read on every Thread the same way, never by role: `per-call`
+refuses each call before it runs with the one message (`spawnRefusal`:
+`agents_start` in the harness's spelling, then one call per worker in this
+turn with brief.objective, brief.doneWhen, `touches` and workspace, then what
+the tool's call adds, `NativeSpawn.instead`); `at-launch` switches the tools
+off as the harness starts, where no hook can answer them; `instructions` is
+Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
+type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
+with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
+`status`, `models`, `model`, `kill` and `title` start none) and
+`run_workflow`; Devin refuses `run_subagent` through its PreToolUse hook and
+OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
+Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
+`GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
+kept `workflow` would not) and Cursor (`disallowedTools: ["task"]`) switch off
+at launch. A harness that decides each call declares every tool of its that
+can start an agent once, in its `nativeRouting.spawns` (`NativeSpawnTools`:
+how each call reads, or none for one that starts no agent), and every hook
+reads that table (`callGateAnswer`, `namedHookAnswer`, Claude's PreToolUse);
+a tool its vocabulary draws as an agent must be in it. List only what the
+model calls to delegate: compactions, summaries, side questions and title
+agents run no tool of the model's and stay as they are. A launch with no Mako
+tools routes nothing, and what runs natively is in the roster as before.
+`npm run test:native-calls` and `test:native-routing` hold each rule and each
+case that must go ahead; `test:native-routing-live` runs each harness that
+takes the scripted model on an ordinary Thread, an Apex and with no Mako
+tools, and `test:native-routing-cursor` runs Cursor against its own service.
 
 ## Browser and computer control
 
@@ -4184,7 +4311,10 @@ says it again. A restart answers its episode the same way. A sample every 15 min
 state or daemon, keeps memory, lag and what Mako did since (watches and
 streams, watcher starts, history reads, turns running, wakes) in
 `<data root>/file-events/fseventsd.jsonl` for a week. Degraded, the desk says
-so above the panes (`FileEventsNotice`) with the numbers, and Settings ›
+so in a card floating under the title bar (`FileEventsNotice`, with the host's
+link and update notices in `app-shell.tsx`'s `data-window-notices`: in the
+column, arriving after the first paint, it pushed the whole desk down) with the
+numbers, and Settings ›
 Diagnostics shows the readings and the day's samples (`FileEventsReadout`).
 "Restart it" (`mako:file-events-restart`) runs one privileged step through
 macOS's administrator password dialog (`osascript … with administrator
@@ -4286,9 +4416,24 @@ the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/
 the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
 panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws them, `--phone` as the web app does.
 
+A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git,
+pull requests and drafted commit messages go to its machine through the conversation's route (`ELSEWHERE_CALLS`), and
+its Pull requests tab's board too when it asks of that folder alone. Its shells run on the machine
+(`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
+`cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
+to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
+`terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do, and a shell typed in or
+writing within a minute is the machine's work, so it doesn't pause under the person. These calls reach a host through
+the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
+a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
+with one of this Mac's shells in its place. Open in editor opens this Mac's copy of a Thread moved from here (its
+followed worktree) and says so; with none it offers Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, and `scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+
 ## Git
 
-Every Git process Mako starts goes through `@mako/git` (`packages/git`, no Electron imports). Its `Git` class is the one spawner, and the package holds no state outside it: each host makes one in `createHost` (`hostGit`) and hands it to everything that runs Git, and a test makes its own. `run` strips repository variables (`REPOSITORY_VARIABLES`) and sets `GIT_TERMINAL_PROMPT=0` and `LC_MESSAGES=C`, and it applies timeouts, byte caps and allowed exit codes. A read (`read: true`) adds `--no-optional-locks` and takes one of the instance's six read slots; an idle one (`idle: true`) leaves two of them to reads someone waits on, and after `IDLE_READ_WAIT_MS` may take one of those two, one at a time and never ahead of a waiting read, so it can't starve. A `status` is always a read. `git diff` of the working tree rewrites the index whatever `--no-optional-locks` says, so one that only counts lines takes `NO_INDEX_REFRESH`. What sits in Git's own files (HEAD, a ref, the repository's `config`) is read from them (`files.ts`: `storedRef`, `parseGitConfig`), not asked of a process, and a folder Git said is in no repository isn't asked about again until a `.git` is above it (`Repositories`). `background: true` runs below agents through the `background` hook `hostGit` gives the instance. Stopping the host closes it (`git.close()`), which closes every repository it opened. A failure is a `GitError` whose `kind` (`not_repository`, `local_changes`, `conflicts`, `rejected`, `auth`, `moved`, …) is what callers branch on, never stderr text. Don't spawn `git` anywhere else; add the operation to the package. Worktree orchestration (`thread-worktrees.ts`, spares, `worktree-carry.ts` with APFS clonefile) is Mako's product logic in `packages/host/src/workspaces/`, on the package's runner. A Thread's checkout is of its project: started in a folder that holds several repositories without being one, it's a folder mirroring that project with a worktree of each repository inside, on one branch (`createProject`). The store keeps one `thread_worktrees` row per Thread and the repositories in `thread_worktree_repositories`; review, update, merge and the Git panels stay per repository, while removal and moving changes take the checkout whole. Which repositories a project folder holds is `projectRepositories` (folders with a `.git`, never one inside another repository, a second checkout of one already listed left out, at most 12); a Thread's start, its spares and the Changes panel all use that walk, so don't find repositories another way. A project's spare is one folder mirroring it with a locked worktree of each repository, claimed only when it holds exactly the repositories the folder has now, and placed by renaming the folder and `git worktree repair` in each repository. Settings › Worktrees lists checkouts (`worktreeCheckouts`), not repositories' worktrees.
+Every Git process Mako starts goes through `@mako/git` (`packages/git`, no Electron imports). Its `Git` class is the one spawner, and the package holds no state outside it: each host makes one in `createHost` (`hostGit`) and hands it to everything that runs Git, and a test makes its own. `run` strips repository variables (`REPOSITORY_VARIABLES`) and sets `GIT_TERMINAL_PROMPT=0` and `LC_MESSAGES=C`, and it applies timeouts, byte caps and allowed exit codes. A read (`read: true`) adds `--no-optional-locks` and takes one of the instance's six read slots; an idle one (`idle: true`) leaves two of them to reads someone waits on, and after `IDLE_READ_WAIT_MS` may take one of those two, one at a time and never ahead of a waiting read, so it can't starve. A `status` is always a read. `git diff` of the working tree rewrites the index whatever `--no-optional-locks` says, so one that only counts lines takes `NO_INDEX_REFRESH`. What sits in Git's own files (HEAD, a ref, the repository's `config`) is read from them (`files.ts`: `storedRef`, `parseGitConfig`), not asked of a process, and a folder Git said is in no repository isn't asked about again until a `.git` is above it (`Repositories`). `background: true` runs below agents through the `background` hook `hostGit` gives the instance. Stopping the host closes it (`git.close()`), which closes every repository it opened. A failure is a `GitError` whose `kind` (`not_repository`, `local_changes`, `conflicts`, `rejected`, `auth`, `moved`, …) is what callers branch on, never stderr text. Don't spawn `git` anywhere else; add the operation to the package. Worktree orchestration (`thread-worktrees.ts`, spares, `worktree-carry.ts` with APFS clonefile) is Mako's product logic in `packages/host/src/workspaces/`, on the package's runner. A Thread's checkout is of its project: started in a folder that holds several repositories without being one, it's a folder mirroring that project with a worktree of each repository inside, on one branch (`createProject`). Every new checkout also gets the project's instruction files Git doesn't check out, recipe or not, under the carry's grants (`INSTRUCTION_CARRY`): ignored ones at any depth (`CLAUDE.local.md`, `AGENTS.local.md`, an ignored `.cursor/rules`) and a project folder's own beside its repositories (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules`). A Fin started in a worktree is told in its brief which instruction files the checkout it's made from changed and didn't commit (`instructionEdits`, `instructionEditsLine`), to read there; they're never copied in, where it would commit them. The store keeps one `thread_worktrees` row per Thread and the repositories in `thread_worktree_repositories`; review, update, merge and the Git panels stay per repository, while removal and moving changes take the checkout whole. Which repositories a project folder holds is `projectRepositories` (folders with a `.git`, never one inside another repository, a second checkout of one already listed left out, at most 12); a Thread's start, its spares and the Changes panel all use that walk, so don't find repositories another way. A project's spare is one folder mirroring it with a locked worktree of each repository, claimed only when it holds exactly the repositories the folder has now, and placed by renaming the folder and `git worktree repair` in each repository. Settings › Worktrees lists checkouts (`worktreeCheckouts`), not repositories' worktrees.
 
 A move into a Thread's worktree takes only the Thread's own uncommitted changes (`workspaces/worktree-move.ts`), never a stash of the whole checkout. The attribution journal (`attribution/`, `partition`) names each changed line's last writer: the worktree gets the base plus the Thread's lines and the files it created, deleted or renamed; the main checkout keeps everyone else's. Lines that might be the Thread's (`window`, `ambiguous`, and a `window` found only after lost events, `entrySide`) and changes nobody can be named for (there before tracking, `unattributed`) stay unless the person chooses Bring these, on the move card before or on the toast after, or the Thread's agent reads them and brings them itself through the same `bringStayed`: `worktree_bring` `stayed: true` brings only the files that might be the Thread's, and a file nobody can be named for (which may be the person's own edit) comes only when the agent names it in `entries` (the plan marks each, `MovePath.unattributed`, and what came, `brought`). Put back is the agent's too (`worktree_bring` `putBack`). Every bring keeps the main checkout before it as a backup ref. An agent's adjustment is answered in its tool result, not told again on its next turn, and windows hear it (`workspace-move-adjusted`) so the card shows the move as it is. `worktree_status` in the worktree lists what's left to check (`afterMove`). An agent's move onto its own branch is its own work: it goes without a card on every tier that may write (the harness's approval of the call, where its tier asks, is the person's say) and is refused, with why, on plan, chat and deny (`WorkspaceMoves.tier`). A hunk that can't be split by line goes whole to whoever wrote most of it and is named. Without the journal nothing is attributed, so nothing moves unless brought. The move is all-or-nothing: it reads each file, checks it is what the journal holds and that the two sides add back up to it line for line, stores every version in the repository's objects, keeps the main checkout's whole state (files and index) as a commit under `refs/mako/moves/<id>` for 14 days, saves its plan (`<worktrees>/moves/<id>.json`, the receipt's `moving`), writes each file by a rename after checking it is still what it read, then reads both sides back. Anything off rolls back. A host that dies mid-move finishes it on the next start (`tidy`) when every file is as it was or as planned, and otherwise rolls back around whatever changed since. Each step is logged under `worktree-move`. `worktree_status` reports whose the main checkout's changes are; the move's result and the agent's message in the worktree say what came and what stayed. `npm run test:attribution` ends with `test-worktree-attribution-moves.ts`: three writers in one file, renames, deletes, binary and untracked files, staging, two repositories, and a process killed at each step.
 
@@ -4537,13 +4682,15 @@ counts, words and keys.
   a device frame drawn to its hardware keeps the hardware's corners.
 - **Two rails and the conversation between them; a tab is opened on purpose.**
   The right rail is on the shell like the left: `SideRail` draws one bar of
-  tabs (`SideTab`: the surface's `icon` at 16px and its name, the names going
-  but the open tab's as the bar narrows, then that one; its name and key in a
-  tooltip), a surface each in a fixed order, each with its `reading` as a small
-  count or dot after the name (files changed, pull requests open, who needs the
-  person in the attention hue, a live control), the open surface's `actions` at
-  the bar's end, and `useOffered` keeps a tab
-  away while nothing stands behind it. A touch sheet draws the same tabs as words. A reading
+  tabs (`SideTab`: the surface's `icon` at 16px, and only the open tab its
+  name after it, at any width, going first as the bar narrows; every tab's name
+  and key in a tooltip), a surface each in a fixed order, each with its
+  `reading` as a small count or dot after the icon (files changed, pull requests
+  open, who needs the person in the attention hue, a live control), the open
+  surface's `actions` at the bar's end, and `useOffered` keeps a tab
+  away while nothing stands behind it. Opening a tab takes the name with it and
+  the tabs glide to their new places by `transform` (`useTabBarFit`), so a
+  closed tab keeps its width and the bar never jumps. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a
   diff opens as a tab (`changesView` keeps Review, every diff in one scroll,
   in Settings). No Fin has a tab for starting: the Shiver card and the rail hold
@@ -4711,11 +4858,23 @@ same reach predicate the host projects into a launch,
 `packages/host/src/contracts/mcp-reach.ts`), and `#` names a numbered thing,
 any of the repository's pull requests (`usePullRequestSearch`). `$name` is
 how drafts before October 12 spelled a skill; it still reads and nothing
-offers it. Mako's managed servers wear the fin. A `/word` no skill answers
+offers it. Servers on Mako's own list wear the fin. A `/word` no skill answers
 to is a word (`/tmp` stays a path), and a slash inside a word starts
 nothing. Sentence punctuation after a token stays prose.
 `scripts/test-composer-capabilities.ts` covers the tokens, reach and
 ranking.
+The + menu's "What this agent loads" (`AgentLoadPanel`, `agentLoad` in
+`src/lib/agent-load.ts`) says, for the composer's harness, what the next
+message's agent takes in: Mako's primer and its server's instructions
+(`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers for the
+folder as the note carries them, cut to its budget (`ruleParts` over
+`mako:rule-layers`), the skills it loads itself (its name and description)
+or that are handed over only when used (`skillDelivery`), and the MCP servers
+it reaches (`reachableMcpServers`, the predicate the launch and the `/` menu
+read), each with its size in rough tokens where Mako knows it before the
+launch; a server's tools it can't. It reads the snapshots the composer
+already holds and the host's rule layers on open, nothing on a launch's
+path. `test:agent-load-ui` draws it on the mock desk, light and dark.
 
 A `/skill` reaches whichever provider answers. `packages/host/src/contracts/skill-reach.ts`
 is the one rule: a skill under the provider's own roots is `native` (the
@@ -4725,8 +4884,12 @@ message carries its body in a `skill` item that names its source, or a
 pointer above `SKILL_HANDOVER_LIMIT`), and an unknown name is `missing` and
 goes out as typed. Every provider declares `readsUniversalRoot` on its skill
 source, `false` until a live check shows the CLI loading a skill that exists
-in `.agents/skills` alone; none is verified yet, so a universal skill is
-handed over everywhere. `disable-model-invocation: true` marks a skill
+in `.agents/skills` alone: Codex, Cursor, OpenCode, Grok and Devin read it,
+Claude and Antigravity don't, so those two are handed a universal skill they
+hold no copy of. A user skill new to `~/.agents/skills`, from the account or made on this
+device, is also copied into those two harnesses' own user folders once, only
+where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
+a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
 `manual`; a typed reference is that invocation and carries it like any other.
 A body is carried once per conversation (`skills.resolve` in
 `src/state/skills.ts`), later mentions point back; the key is the
@@ -4837,11 +5000,15 @@ is under way or went wrong (`src/desk/notices.ts`), and an idle provider
 closes itself after ten minutes. A notice that no longer stands is not kept
 anywhere to be found later. The
 composer's one control row holds what a person touches every message: plus,
-the harness and model with its reasoning, Plan while it's on, send. Where and
-how the work runs (this Mac or the cloud, the project folder or its branch,
-the access level in words, coloured only for full access, the Thread's Fins
-and relations) is a quiet status line under the box, each still the control
-it was, with the context reading at its end under the send. The status line
+the harness and model with its reasoning, Plan while it's on, and at its end
+the context reading (a running Session's ring, its popover the account's
+windows and the context) beside the send it prices. The ring and the send are
+the row's fixed end: short of room, the model chip scrolls behind its fade
+first. Where and how the work runs (this Mac or the cloud, the project folder
+or its branch, the access level in words, coloured only for full access, the
+Thread's Fins and relations) is a quiet status line under the box, each still
+the control it was. The ring once stood at that line's end, under the box it
+measures, which read as stray. The status line
 gives way in a fixed order as the pane narrows (the centre can be 450px),
 found by measuring rather than a width breakpoint (`use-compact-row.ts`):
 where it runs and the access level drop to their glyphs first, the branch
@@ -4945,8 +5112,9 @@ or a Mark as unread; 45% once Done), and a trailing slot (`RowEnd`): the status 
 The branch, worktree, Sessions, setup purpose, pin, app and the Thread's handle went to the tip. The top rows are quiet with one count,
 the Inbox's in the attention hue; Pull requests and Automations say theirs in their tips, and an automation whose
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
-through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the Projects header's
-`⋯` and a right-click on the top rows. The Projects header's Filter, `+` and `⋯` show under the pointer.
+through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
+`⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
+Filter, `+` and `⋯` show under the pointer.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
@@ -4961,7 +5129,13 @@ project dragged. A project that would draw its header and nothing under it waits
 are all pinned or folded as Done. The window's own project, a pinned one, one with something working, waiting or
 unread, and one the person placed by hand stay listed; a search or a filter lists whatever it found.
 
-An Apex is a captain (Capy's pattern): its avatar is round, in its project's hue (the hue that project's own icon
+Only an Apex the person made (a profile, `useIsMadeApex`) stands in the rail's Apexes, on every surface: the desk, the
+laptop's browser, the phone's glance and its lists. A Thread that leads Fins (`useLeadsFins`) stays a Thread, among
+the Threads or under its project, with the same fold, elbows, asks and Fins count, no avatar, no drop and no Apex
+order, and its menu and Overview offer Make this an Apex; Back to a Thread moves the row back. One the person filed in
+an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
+"the Thread that started it" (or its title), never as an Apex. An Apex is a captain (Capy's pattern): its avatar is
+round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
 Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
 open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
@@ -4976,9 +5150,9 @@ its name with its time, then its project's own square icon and name and, while a
 work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
 the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation
 and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
-chip. The header's view menu: Group by (Apexes & Threads, Apexes with Fins, By project), Density (Detailed, Compact),
+chip. The header's view menu: Group by (Apexes & Threads, Show Fins, By project), Density (Detailed, Compact),
 then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
-and the filter repeat none of them. In Apexes & Threads and Apexes with Fins, a pinned Apex (Pin in its row's menu)
+and the filter repeat none of them. In Apexes & Threads and Show Fins (every row's Fins open), a pinned Apex (Pin in its row's menu)
 leaves the list for a grid of tiles at the section's top (`ApexTile`: its avatar at 34 px, its name under it, its
 row's dot in the corner giving way to its menu under the pointer; three to a row at the rail's width, ⌘1–9 counting
 them first), and opens as its row does. The Apexes header's `⋯` makes folders (`apex-section.tsx`) in a project's row
@@ -5025,9 +5199,11 @@ conversation id is fixed by that key, so a repeat or a restart reaches the same 
 Thread's turn ends (`turnEnded`, read back on each tick). One run at a time, one catch-up within
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
-delete or enable through the `automation` tool is a proposal: saved pending, carried to the person by an
-`automation-proposal` ask (person-only: an Apex can't answer it), decided from the card or Automations, its agent
-told by Mako's note; stale and expired ones apply nothing. `runWhen` asks the person's utility model
+delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
+(`workspaces/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved
+pending, carried to the person by a `proposal` ask (person-only: an Apex can't answer it; an `automation-proposal` ask
+kept before reads as one), decided from the card or Automations, its agent told by Mako's note; stale and expired ones
+apply nothing. A kind supplies only `current` (its target's fingerprint now), `apply` and its note. `runWhen` asks the person's utility model
 (`UtilityRunWhen`). The cloud account's half is `AutomationCloud` (`workspaces/automation-cloud.ts`, wire in
 `@mako/protocol/automations-cloud`): each automation that's on with a trigger the account holds is registered under its
 project's stable key (`github.com/<owner>/<name>[/<folder>]`, never a path; `cloudRegistered`, or `cloudIssue` on a
@@ -5511,7 +5687,22 @@ doesn't trust, Grok also ignores the project's MCP servers, hooks, plugins,
 agents, instructions and skills. Mako sets `x.ai/folderTrust.interactive` at
 `initialize`, so Grok asks with `_x.ai/folder_trust/request` and its own list
 of what it skips; `grok/folder-trust.ts` shows that as a card, and Grok saves
-"Trust project" itself (`test-grok-folder-trust-live.ts`). OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+"Trust project" itself (`test-grok-folder-trust-live.ts`). Grok reads a trust
+only as a session opens, so that card alone left a first conversation, and
+every Fin in a new project, without the project's AGENTS.md and CLAUDE.md.
+So Mako asks first (`AcpFolderTrust`, `GROK_FOLDER_TRUST`): before the session
+opens in a folder Grok doesn't trust that has something Grok would skip (its
+instruction files, `.grok`, `.claude`, `.cursor`, `.agents`, `.mcp.json`,
+`.envrc`; Grok asks about no other), with nothing running until the answer
+(`human-trust`; a Fin's harness waits on it, and its Apex hears it as what it
+waits on), and writes the grant to `trusted_folders.toml` as Grok does: a
+repository's main checkout, which covers its worktrees, or a Fin's folder of
+several repositories together with their project folder; a copy of a trusted
+project folder is granted unasked. Grok's own card then gets that answer. Only
+a new session is asked about: Grok keeps a session's instructions from when it
+was made, so a resumed or loaded one never reads them after a later trust, in
+its process or a new one. `npm run harness:grok-trust` proves each on the real
+build; `test-grok-folder-trust.ts` the reading. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
 admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
 model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
 Plan and custom agents retain their native policies. Existing inline fields survive the merge.
@@ -6134,6 +6325,42 @@ answered (`archivedChanged`), never as none at a sign-out, and
 archived before the list is read again. `scripts/test-thread-store.ts`
 (`manyAtOnce`), `test-account-threads.ts`, `test-cloud-conversations.ts` and
 `test-thread-lifecycle.ts` cover these.
+
+Every Thread with work its remote lacks keeps a cloud checkpoint in the account
+(`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,
+`docs/cloud-experience.md`), idle ones included and with no machine standing by:
+its checkout as a move checkpoint (a project-folder Thread's own changes, one per
+repository), its Sessions at their generations and the turns running as it was
+taken. It is taken 5 s after a tool call that wrote, at a turn's end, at a sweep
+every 15 minutes for changes made outside a turn, and as this Mac goes off
+(`machineLeaving`'s `flush`). One upload at a time, newest first, spaced by size
+but for a turn's end, 200 MB an hour at most, none in Low Power Mode or on battery
+under 20% but the flush; an unchanged checkout reuses its last capture and sends
+nothing. Files named like secrets (`namedLikeSecret`) and untracked files over
+8 MB stay here (`captureMoveCheckpoint`'s `leave`), named in the record's `left`.
+The account seals each bundle under the person's account, keeps a Thread's two
+newest records, marks its rows (`ListedSession.checkpoint`) and collects what no
+record names a day later. With the mark, `continueRefusal` lets a Thread at work,
+in the project folder or on a branch the remote lacks continue from it: its
+running turn goes on as a lost machine's (`machine-lost`, link 39), and every
+device says the checkpoint's age against the quiet (`continueFromWords`). Settings
+› Account › Handing off holds the switch (the account's default until the person
+sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
+account's `handoff-auto`), and a project's Cloud part its opt-out.
+`test-cloud-checkpoints.ts` covers the Mac's side.
+
+A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
+awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word
+(`CloudConversations.threadMachine`, `GET /v1/threads/<t>/machine`, which wakes nothing); Keep awake 1 h
+(`PUT …/machine/keep-awake`, at most `KEEP_AWAKE_MS`: an idle machine's lease runs to then, a paused one wakes for the
+press, and the time is running time); its size and machine time this week (`@mako/protocol/machine-time`,
+`GET /v1/usage/machines`); and the recipe's refresh on it (`mako:checkout-refresh*`, `CheckoutRefreshes`, the one path a
+machine's own refresh on open and wake takes too, routed to the machine as its app's calls are), with its log and Run
+setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
+how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
+(`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
+never naming a machine, and goes by itself once the Thread's next turn has run and ended. `test:cloud-machine-ui` and
+`test:machine-notice-ui` cover them.
 
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either

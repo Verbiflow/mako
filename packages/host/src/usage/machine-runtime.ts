@@ -120,7 +120,7 @@ const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", 
  * desktop follows its conversations' batches), and they come every few minutes whether or not anything works, so
  * they don't go into the Thread's stream.
  */
-const MACHINE_ONLY_EVENTS: ReadonlySet<string> = new Set(["account-usage", "harness-profile", "runtime-updates"])
+const MACHINE_ONLY_EVENTS: ReadonlySet<string> = new Set(["account-usage", "harness-profile", "harness-descriptors", "runtime-updates"])
 
 /**
  * Passing state: what a reader takes in the moment and is worth nothing after, sent as often as it changes. A Thread's
@@ -364,7 +364,7 @@ export class MachineRuntime {
         return this.#unlink(message.reason)
       case "wake":
         hostLog("machine", "the agent says the machine woke; connecting again now")
-        return this.#cloud?.reconnect()
+        return this.#woke()
       case "inspect":
         return this.#publish()
       case "sign-ins":
@@ -560,6 +560,23 @@ export class MachineRuntime {
       }
     }
     this.#installing = next().finally(() => (this.#installing = undefined))
+  }
+
+  /**
+   * The agent says the machine woke: the link is asked whether its connection survived the pause, or replaced, and once
+   * it's back the state says so (`lastWake`), which is what the agent holds the wake's chores for.
+   */
+  #woke(): void {
+    const cloud = this.#cloud
+    if (!cloud) return
+    const at = this.#now()
+    void cloud.reconnect().then((how) => {
+      if (this.#cloud !== cloud) return
+      const ms = this.#now() - at
+      this.#state.lastWake = { at: new Date(at).toISOString(), how, ms }
+      hostLog("machine", "the link is back after the wake", { how, ms })
+      this.#publish()
+    })
   }
 
   #linkTo(link: Link): void {

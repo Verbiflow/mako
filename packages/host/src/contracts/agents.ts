@@ -7,30 +7,33 @@ import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
 import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "./thread-identity.js"
-import { FinTuningSourceSchema, type FinTuningWords } from "./fin-tuning.js"
+import { FinTuningSourceSchema, ROLE_RULES_CHARS, type FinTuningWords } from "./fin-tuning.js"
 import type { FallbackStep } from "./fin-fallback.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.js"
 
 export { CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type WaitingOn }
 
 /**
- * What every person-facing string and every agent's instructions call a
- * Thread that others work for, and a Thread that works for another: an Apex
- * and its Fins. The two together are a Shiver, as sharks are. Identifiers say
- * `apex` and `shiver`; the edge's data keeps the `lead` every build reads (`ChildRole`, a
- * question's `on`), and the tree's records keep `parent` and `child`.
+ * The words for the tree (AGENTS.md, Glossary): a Thread another started or took is a Fin, a Thread and its Fins
+ * together a Shiver, as sharks are. An Apex is only one the person made to own an area (`ApexProfile`); any Thread
+ * leads its Fins, which agents' words call their lead (`LEAD_WORD`), never a person-facing noun. Identifiers say
+ * `apex` and `shiver`; the edge's data keeps the `lead` every build reads (`ChildRole`, a question's `on`), and the
+ * tree's records keep `parent` and `child`.
  */
 export const APEX_WORD = "Apex"
 export const FIN_WORD = "Fin"
 export const SHIVER_WORD = "Shiver"
+
+/** A Fin's lead as the person reads it, an Apex or not. */
+export const STARTED_IT = "the Thread that started it"
 
 /** "1 Fin", "3 Fins". */
 export function finsWord(count: number): string {
   return `${count} ${FIN_WORD}${count === 1 ? "" : "s"}`
 }
 
-/** How the transcripts of builds before the names called an Apex (`from your lead`): they still read as its words. */
-export const LEGACY_APEX_WORD = "lead"
+/** What agents' words call the Thread that started a Fin (`from your lead`), whatever it is to the person. */
+export const LEAD_WORD = "lead"
 
 /**
  * How a child came to be one: `started` through a door (`agents_start`),
@@ -41,11 +44,11 @@ export const LEGACY_APEX_WORD = "lead"
 export const ChildOriginSchema = z.enum(["started", "discovered", "linked", "attached"])
 export type ChildOrigin = z.infer<typeof ChildOriginSchema>
 
-/** What a Fin is to its Apex; `lead` makes it an Apex of its own, which digests its own Fins. */
+/** What a Fin is to the Thread that started it; `lead` starts and coordinates Fins of its own, and hears their digests. */
 export const ChildRoleSchema = z.enum(["worker", "reviewer", "verifier", "researcher", "lead"])
 export type ChildRole = z.infer<typeof ChildRoleSchema>
-/** The role of a Fin that is an Apex of its own, as stored edges, rosters and the tools' `role` keep the word. */
-export const APEX_ROLE = "lead" satisfies ChildRole
+/** The role of a Fin that leads Fins of its own, as stored edges, rosters and the tools' `role` keep the word. */
+export const LEAD_ROLE = "lead" satisfies ChildRole
 
 /**
  * Where a child runs: this Mac (`here`), another of the person's devices by
@@ -67,6 +70,19 @@ export function placeDevice(place: string | undefined): string | undefined {
 export const ORCHESTRATION_VERSION = 1
 
 /**
+ * The rules a Fin placed on another device or a cloud machine reads there, as its Apex's device read them when it
+ * placed it (`AgentsPlaceInput.rules`): the person's rules for every Fin (Settings › Fins) and its Apex's FIN-RULES.md.
+ * Where it runs, the place's own copy of either wins when it has one; these stand in where it has none (a cloud
+ * machine keeps neither). They're as they stood at the placement: the Apex's later edits reach the next Fin it places.
+ */
+export const PlacedRulesSchema = z.lazy(() => z.object({
+  forFins: z.string().max(ROLE_RULES_CHARS).optional(),
+  /** Its Apex's FIN-RULES.md, at most a rule layer's length (`RULE_LAYER_CHARS`, 8,000) and a little over. */
+  apexFins: z.string().max(8_192).optional(),
+}))
+export type PlacedRules = z.infer<typeof PlacedRulesSchema>
+
+/**
  * A Fin's Apex on another device, on the Fin's own edge: the device whose runtime its notices go to, the Apex's
  * conversation there, and the Apex's access as it started the Fin, which bounds what it answers for it.
  */
@@ -82,6 +98,8 @@ export const RemoteParentSchema = z.lazy(() => z.object({
    * device is off, and go to the device itself only when the account says it has no record of the Fin.
    */
   account: z.literal(true).optional(),
+  /** The rules its Apex's device sent with the start (`PlacedRules`), read where this device has none of its own. */
+  rules: PlacedRulesSchema.optional(),
 }))
 export type RemoteParent = z.infer<typeof RemoteParentSchema>
 
@@ -427,6 +445,8 @@ export const FinReroutedSchema = z.lazy(() => z.object({
   until: z.number().optional(),
   instead: z.string().max(320).optional(),
   account: z.string().max(320).optional(),
+  /** The limit `account` hit ("5-hour limit"), where its reading or cooldown named it; absent in a build before it. */
+  window: z.string().max(80).optional(),
   to: FinStepSchema.optional(),
   at: z.number().optional(),
   line: z.string().max(512).optional(),
@@ -474,7 +494,7 @@ export const LimitNoticeSchema = z.lazy(() => z.object({
   until: z.number().optional(),
   seen: z.literal(true).optional(),
   /** What the limit did to its tree so far, kept as it happens so a restart loses none of it: nobody reads it until it's said. */
-  gathering: z.object({ account: z.string().optional(), apex: z.string().optional(), moved: z.array(z.string()), stopped: z.number(), paused: z.number().optional() }).optional(),
+  gathering: z.object({ account: z.string().optional(), window: z.string().max(100).optional(), apex: z.string().optional(), moved: z.array(z.string()), stopped: z.number(), paused: z.number().optional() }).optional(),
 }))
 export type LimitNotice = z.infer<typeof LimitNoticeSchema>
 
@@ -486,6 +506,62 @@ export const LimitNoticeChoiceSchema = z.lazy(() => z.object({
 }))
 /** @wire z.object({ notice: z.string().min(1).max(600), place: z.string().min(1).max(1200), waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64) }) */
 export type LimitNoticeChoice = z.infer<typeof LimitNoticeChoiceSchema>
+
+/**
+ * When the person wants work a limit holds tried again, from the limit card's Wait menu: at the limit's reset (Mako's
+ * own time, as before any choice), or not before `at` ("in 1 hour", "tomorrow morning", a time they pick).
+ */
+export const LimitWaitUntilSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("reset") }),
+  z.object({ kind: z.literal("at"), at: z.number().int().positive() }),
+]))
+/** @wire z.discriminatedUnion("kind", [z.object({ kind: z.literal("reset") }), z.object({ kind: z.literal("at"), at: z.number().int().positive() })]) */
+export type LimitWaitUntil = z.infer<typeof LimitWaitUntilSchema>
+
+/** A tree's waiting Fins the person retimes from its notice: one of them, or all it showed, by the exact waits. */
+export const LimitWaitChoiceSchema = z.lazy(() => z.object({
+  notice: z.string().min(1).max(600),
+  waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64),
+}))
+/** @wire z.object({ notice: z.string().min(1).max(600), waits: z.array(z.object({ thread: z.string().uuid(), request: z.string().uuid() })).min(1).max(64) }) */
+export type LimitWaitChoice = z.infer<typeof LimitWaitChoiceSchema>
+
+/**
+ * A place the person can click to from a limit (`Agents.limitPlaces`): another account of the harness ("work"), a model
+ * connection's model on it, or their next harness. `place` is what a click names (`stepKey`): `LimitNoticeChoice.place`
+ * for a tree's notice, `agentsContinueAt`'s for a Thread.
+ */
+export interface LimitPlace {
+  place: string
+  /** As a button says it after "Continue on": "work", "Claude Code (work)", "Router on Claude Code", "Codex". */
+  label: string
+  why: "account" | "connection" | "harness"
+  harness: string
+  /** For `why: "account"`: the account's name in Settings. */
+  account?: string
+}
+
+/** What a limit holds and where the person can click to from it, best first (`fallbackOrder`); Mako moves nothing by itself. */
+export interface LimitPlaces {
+  harness: string
+  /** The account that's out, as the person reads it; absent where the harness lists none. */
+  from?: string
+  /** When it resets, where that's known. */
+  until?: number
+  /** The limit `from` hit, as every line names it ("5-hour limit", "Opus limit"), where its reading or cooldown says. */
+  window?: string
+  places: LimitPlace[]
+  /** A tree's notice: each Fin waiting on it, for "Continue on work" one at a time (one `waits` entry) or "Switch all" (every one). */
+  waits?: { thread: string; request: string; name: string }[]
+}
+
+/** Before a message goes: `account` of a harness is out of usage, until when (`null`: no reset known), and one with room. */
+export interface AccountRoom {
+  account: string
+  label: string
+  until: number | null
+  instead?: { name: string; label: string }
+}
 
 
 /**
@@ -985,8 +1061,8 @@ const NOTE_LIMIT = 8192
 /** A queued Fin's row: what it starts after, else the place it waits for. */
 export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): string {
   if (state.refused) return `Not started: ${state.refused.replace(/^It didn't start: /, "")}`
-  if (state.held) return `Not started: ${state.held} didn't finish, so its ${APEX_WORD} decides`
-  if (state.apexStopped) return `Waiting: its ${APEX_WORD} was stopped`
+  if (state.held) return `Not started: ${state.held} didn't finish, so ${STARTED_IT} decides`
+  if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
   if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
   if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`
@@ -1276,6 +1352,11 @@ export interface AgentsPlaceInput {
   mode?: StartMode
   wake?: WakeOn
   queue?: boolean
+  /**
+   * The person's rules for every Fin and the Apex's FIN-RULES.md, as its device reads them (`PlacedRules`), so the Fin
+   * reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
+   */
+  rules?: { forFins?: string; apexFins?: string }
 }
 
 export interface AgentsPlaced {

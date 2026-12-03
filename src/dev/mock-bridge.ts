@@ -1,7 +1,11 @@
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
+import { harnessLabel } from "@/lib/harness-label"
+import { movedWords } from "@mako/host/contracts/fin-fallback"
+import { limitWindowName } from "@mako/host/contracts/limit-window"
 import { mockBoard, mockPullDetail } from "@/dev/mock-board"
-import type { LimitNoticeChoice } from "@mako/host/contracts/agents"
+import type { AccountRoom, LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
+import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { fixtureHarnesses } from "./harness-fixtures"
 import type { ToolStep } from "@mako/host/contracts/tool-steps"
 import type { HarnessUpdateInfo, HarnessUpdates } from "@mako/host/contracts/harness-updates"
@@ -16,8 +20,9 @@ import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectI
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
 import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
-import type { HandOffCandidate, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, MoveCarried, ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep, ThreadHandOff, ThreadMoveStep, ThreadReturnOptions, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import { ContinueRecorder } from "@mako/host/contracts/cloud-continues"
+import type { ContinueOffer } from "@mako/protocol/continues"
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { KEEP_AWAKE_BATTERY_FLOOR, type KeepAwakeHold, type KeepAwakeSettings, type KeepAwakeState } from "@mako/host/contracts/keep-awake"
 import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -101,6 +106,7 @@ import {
   MODELS,
   SKILLS,
   TREE,
+  mockMcpListChange,
   sessions,
 } from "./mock-fixtures"
 import {
@@ -109,7 +115,9 @@ import {
   mockThreads,
 } from "./mock-runtime-fixtures"
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, RUN_THREADS } from "./mock-automations"
+import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
+import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { openAsk } from "@mako/host/contracts/children"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -205,7 +213,11 @@ const STAGED_PARTS = new Map<string, string>()
 
 const utilityChoices: UtilityWorkChoices = { commit: "auto" }
 /** Whether a fixture hands agents to the cloud as the Mac sleeps. */
-const mockHandOffOnSleep = { value: true }
+/** The fixture's hand-off choices: projects kept out of cloud checkpoints by folder. */
+type MockHandOff = { value: boolean; checkpoints: boolean; offline: boolean; off: string[] }
+const mockHandOffOnSleep: MockHandOff = { value: true, checkpoints: true, offline: false, off: [] }
+/** The fixture's hand-off settings: cloud checkpoints on (the account's default) and moving when offline off. */
+const mockHandOffSettings = (): HandOffSettings => ({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
 /**
  * Keeping the fixture's Mac awake: on, as on a new Mac. `?awake=3` has three agents at work, `?awake=lid:3` with the lid
  * held too, `?awake=battery:3` on a battery below the floor, `?awake=failed:3` with nothing held; nothing works without it.
@@ -239,6 +251,8 @@ const mockConversationSettings: MockConversationSettings = { value: { continueAf
  */
 const mockReturnOutdated = { value: new URLSearchParams(globalThis.location?.search).get("return") ?? "" }
 /** Where the fixture's project moved to, as the person chooses it in the folder chooser. */
+/** The limit a Thread's own account is out on in the accounts scene, as the host names it. */
+const MOCK_LIMIT_WINDOW = limitWindowName({ windowMinutes: 300 })
 const MOCK_MOVED_PROJECT = "/Users/you/Code/billing-api"
 const MOCK_RETURN_WORKTREE = "/Users/you/.mako/worktrees/billing-api-3f2a91c0/retry-billing-webhooks"
 
@@ -254,11 +268,25 @@ const MOCK_CONTINUE_OFFER = () => ({
   thread: MOCK_CONTINUE_THREAD,
   from: MOCK_CONTINUE_DEVICE,
   since: new Date(Date.now() - 25 * 60_000).toISOString(),
+  ...mockContinueCheckpoint(Date.now() - 25 * 60_000),
   folder: "/Users/ada/src/payments",
   repository: { url: "https://github.com/ada/payments", branch: "mako/retry-backoff" },
   sessions: [{ session: MOCK_CONTINUE_SESSION, harness: "codex", title: "Retry failed charges with backoff", freshness: { originalsAt: new Date(Date.now() - 26 * 60_000).toISOString(), behind: new URLSearchParams(globalThis.location?.search).get("continue") === "behind" } }],
 })
 const mockContinues = new ContinueRecorder()
+/**
+ * `?checkpoint=`: the Mac keeps a cloud checkpoint the continue goes on from (`@mako/protocol/device-checkpoints`):
+ * `fresh`, taken 40 s before it went quiet; `working`, 8 s before, with a turn running; `older`, 12 min before, two
+ * files left on the Mac. Without it, the branch as pushed.
+ */
+function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: true }, "checkpoint"> {
+  const scene = new URLSearchParams(globalThis.location?.search).get("checkpoint")
+  const taken = (before: number) => ({ at: new Date(since - before - 900).toISOString(), heardAt: new Date(since - before).toISOString() })
+  if (scene === "fresh") return { checkpoint: { ...taken(40_000), changed: 3, unpushed: 2, left: 0, running: false } }
+  if (scene === "working") return { checkpoint: { ...taken(8_000), changed: 5, unpushed: 0, left: 0, running: true } }
+  if (scene === "older") return { checkpoint: { ...taken(12 * 60_000), changed: 1, unpushed: 4, left: 2, leftWhy: ["secret", "too-large"], running: false } }
+  return {}
+}
 /**
  * `?harnesses=`: this Mac's harnesses against a cloud on Codex 0.164.0, OpenCode 2.1.4, Devin 3000.11.205 and Grok
  * 1.0.70, as production met them. `behind`: Codex here is older, and Mako updates it; `several`: Codex and OpenCode
@@ -514,7 +542,16 @@ export function installMockBridge() {
   let refuseNextAgentAnswer = false
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
+  const waitUntilCalls: { conversation: string; request: string; until: LimitWaitUntil; choice: LimitWaitChoice }[] = []
   let shiverLimitRoom = true
+  /** Multiple accounts' scenes (`docs/multiple-accounts.md`): the line before sending, the tree's accounts, the clicks. */
+  let mockRoom: AccountRoom | null = null
+  /** What each account's limits hold it to, as a scene sets it (`accountCooldowns`). */
+  const mockCooldowns = new Map<string, { model?: string; reading: CooldownReading }[]>()
+  let treeOnAccount = false
+  /** The host names the limit a Thread's own account is out on (`LimitPlaces.window`), as its reading or cooldown does. */
+  let limitWindowNamed = false
+  const switchCalls: { conversation: string; account: string }[] = []
   /** A Thread a limit moved, offered back at its reset (`agentsBackPlace`), as a test sets it. */
   const mockBacks = new Map<string, { label: string; at: number }>()
   const backCalls: string[] = []
@@ -634,6 +671,13 @@ export function installMockBridge() {
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: snapshot.session.id, revision: next.revision, updates: [], control: snapshot.control })) })
     }, 600)
   }
+  /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
+  if (cloudThreadScene()) {
+    const snapshot = cloudThreadSnapshot()
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(cloudThreadSummary())
+  }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
     boot.live.push(...busySummaries())
@@ -713,6 +757,29 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: APEX_CONVERSATION, revision: next.revision, updates: [], control })) })
       },
       continues: () => [...continueCalls],
+      /** What the line before sending reads: an account out until `until`, and one with room. */
+      accountRoom(room: AccountRoom | null) {
+        mockRoom = room
+        return true
+      },
+      /** A tree's limit offers another account of its harness ("work") before the next harness, with three Fins waiting. */
+      treeOnAccount(value: boolean) {
+        treeOnAccount = value
+        // The notice's count is the host's list of waits, the three the places name (`noticeWaits`).
+        setChildren((liveSnapshots.get(APEX_CONVERSATION)?.nativeAgents?.agents ?? []).map(agent => ({ ...agent, ...(agent.child && { child: { ...agent.child, ...(agent.child.limitNotice?.waiting && { limitNotice: { ...agent.child.limitNotice, waiting: { ...agent.child.limitNotice.waiting, count: value ? 3 : 2 } } }) } }) })))
+        return true
+      },
+      /** The account's reading names the limit it hit ("5-hour limit"): the host carries it to the line and the move's words. */
+      limitWindow(value: boolean) {
+        limitWindowNamed = value
+        return true
+      },
+      switches: () => [...switchCalls],
+      /** An account held by its limits, as the host's cooldown reads it; empty readings let it go. */
+      cooldown(harness: string, name: string, readings: { model?: string; reading: CooldownReading }[]) {
+        mockCooldowns.set(`${harness}:${name}`, readings)
+        return true
+      },
       /** A limit moved `conversation`; its plan resets at `at`, and the person chose wait or ask. */
       limitBack(conversation: string, label: string, at: number) {
         mockBacks.set(conversation, { label, at })
@@ -757,6 +824,7 @@ export function installMockBridge() {
         pushLive(conversation, [{ kind: "event", label, detail }])
       },
       shiverContinues: () => [...shiverContinueCalls],
+      waitChoices: () => [...waitUntilCalls],
       shiverReads: () => shiverNextCalls,
       shiverLimitRoom(value: boolean) {
         shiverLimitRoom = value
@@ -1269,16 +1337,17 @@ export function installMockBridge() {
         { id: "rule-quick", when: "Quick lookups, renames and one-line fixes", target: { harness: "cursor", settings: { model: "composer-2.5", options: { fast: true } } } },
       ],
       otherwise: { harness: "claude" },
-      // Settings › Memory's scene (`&memory`): the person's rules for every Apex and every Fin, as their account keeps them.
+      // Settings › Memory's scene (`&memory`): the person's rules for each role, as their account keeps them.
       ...(new URLSearchParams(globalThis.location?.search).has("memory") && {
         forApexes: "Keep the plan short. Say what needs me in one line, first.",
+        forLeads: "Ask me before starting more than four Fins.",
         forFins: "Open pull requests as drafts. Never merge.",
       }),
     },
     ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
-    onRunOut: "continue",
+    onRunOut: "ask",
     onRunOutChosen: true,
   }
   let mockTelemetry = { usage: true, errors: true }
@@ -1478,8 +1547,8 @@ export function installMockBridge() {
       const pending = snapshot?.control?.asks?.find((each) => each.id === ask)
       if (!snapshot?.control || !pending) return { outcome: "missing", ask } as const
       // As the host: a proposal is approved where its change is shown (its card's `decide`); its ask only declines.
-      if (pending.want.kind === "automation-proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
-      if (pending.want.kind === "automation-proposal") automationMock.decideByAsk(ask, allow)
+      if (pending.want.kind === "proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
+      if (pending.want.kind === "proposal") automationMock.decideByAsk(ask, allow)
       settleAgentAsk(conversationId, ask)
       return { outcome: "answered", ask, allow, want: pending.want } as const
     },
@@ -1521,8 +1590,8 @@ export function installMockBridge() {
       return finChoices
     },
     saveFinPolicy: async ({ rules, otherwise }) => {
-      const { forFins, forApexes } = finChoices.policy
-      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forApexes && { forApexes }) } }
+      const { forFins, forLeads, forApexes } = finChoices.policy
+      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
       return finChoices
     },
     saveRoleRules: async (role, text) => {
@@ -1981,6 +2050,10 @@ export function installMockBridge() {
       summary: `Add server to ${target.provider}`,
     }),
     applyMcpSync: async () => MCP,
+    changeMcpList: async (change) => {
+      MCP.servers = mockMcpListChange(MCP.servers, change)
+      return MCP
+    },
     discoverSkills: async () => SKILLS,
     resolveSkillReferences: async (names, harness) =>
       names.map((name) => {
@@ -2280,6 +2353,7 @@ export function installMockBridge() {
           harness: "claude",
           name: "account-work",
           email: "work@example.com",
+          plan: "team",
           dir: "~/.mako/accounts/claude/account-work",
           active: false,
           source: "mako",
@@ -2477,6 +2551,8 @@ export function installMockBridge() {
       return "reset"
     },
     accountUsagePlaces: async () => mockAccountUsage(Date.now()),
+    ...mockCloudMachine(emit),
+    accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     accountUsage: async (harness: string, name: string): Promise<AccountUsage> => {
       // Each provider answers at its own pace; Grok starts a process to ask.
       await new Promise((resolve) => setTimeout(resolve, harness === "grok" ? 1_400 : 350))
@@ -2494,6 +2570,14 @@ export function installMockBridge() {
             { usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day, scope: "Opus" },
           ],
           balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }],
+        },
+        "claude:account-team": {
+          status: "ok",
+          plan: "enterprise",
+          windows: [
+            { usedPercent: 12, windowMinutes: 300, resetsAt: now + 3 * hour + 40 * 60_000 },
+            { usedPercent: 44, windowMinutes: 10_080, resetsAt: now + 2 * day },
+          ],
         },
         "claude:account-work": mockRenewed.has("claude:account-work")
           ? {
@@ -3053,6 +3137,8 @@ export function installMockBridge() {
               return { ...request, status: request.signIn ? "held" : "queued", wake: undefined }
             case "remove":
               return { ...request, status: "canceled", signIn: undefined }
+            case "at":
+              return request.retry ? { ...request, retry: { ...request.retry, at: Math.max(input.change.at, request.retry.until ?? 0) } } : request.wake ? { ...request, wake: { ...request.wake, at: input.change.at } } : request
           }
         }),
       }
@@ -3060,6 +3146,7 @@ export function installMockBridge() {
       return next
     },
     // As the host does: a failed message's words, held until the time asked for.
+    liveContinueWithHistory: async (id: string) => liveSnapshots.get(id) ?? null,
     liveHoldUntil: async (id, requestId, input) => {
       const snapshot = liveSnapshots.get(id)
       const failed = snapshot?.requests.find((request) => request.id === input.after && request.status === "failed")
@@ -3657,11 +3744,20 @@ export function installMockBridge() {
       emit({ type: "keep-awake", state })
       return state
     },
-    handOffSettings: async (): Promise<HandOffSettings> => ({ onSleep: mockHandOffOnSleep.value }),
+    handOffSettings: async (): Promise<HandOffSettings> => mockHandOffSettings(),
     setHandOffOnSleep: async (onSleep: boolean): Promise<HandOffSettings> => {
       mockHandOffOnSleep.value = onSleep
-      emit({ type: "handoff-settings", settings: { onSleep } })
-      return { onSleep }
+      const settings = mockHandOffSettings()
+      emit({ type: "handoff-settings", settings })
+      return settings
+    },
+    changeHandOffSettings: async (change: HandOffChange): Promise<HandOffSettings> => {
+      if (change.checkpoints !== undefined) mockHandOffOnSleep.checkpoints = change.checkpoints
+      if (change.offline !== undefined) mockHandOffOnSleep.offline = change.offline
+      if (change.project) mockHandOffOnSleep.off = change.project.checkpoints ? mockHandOffOnSleep.off.filter((folder) => folder !== change.project!.folder) : [...mockHandOffOnSleep.off, change.project.folder]
+      const settings = mockHandOffSettings()
+      emit({ type: "handoff-settings", settings })
+      return settings
     },
     /** A Thread held for the account's word since this Mac went away runs here: nothing waits any more. */
     awayHeldConversations: async (): Promise<string[]> => [],
@@ -3749,10 +3845,6 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    startHarness: async (harness: string) => ({
-      run: { path: `fresh:${harness}:1`, harness, status: "running" as const },
-      cwd: "/Users/you/mako",
-    }),
     harnessTuning: async (harness: string) =>
       profiles().find((profile) => profile.id === harness) ?? {
         id: harness,
@@ -3772,6 +3864,8 @@ export function installMockBridge() {
     },
     terminalList: async () => terminalSessions,
     terminalCreate: async (options) => {
+      const refused = cloudShellRefusal(options.conversation)
+      if (refused) throw new Error(refused)
       const now = Date.now()
       const session: TerminalSession = {
         id: `mock-terminal-${terminalSessions.length + 1}`,
@@ -3783,6 +3877,7 @@ export function installMockBridge() {
         cols: options.cols,
         rows: options.rows,
         sequence: 0,
+        ...(options.conversation && { conversation: options.conversation }),
       }
       terminalSessions = [session, ...terminalSessions]
       emitTerminal({ type: "status", session })
@@ -4014,12 +4109,50 @@ export function installMockBridge() {
       const agent = liveSnapshots.get(conversation)?.nativeAgents?.agents.find(agent => agent.child?.limitNotice?.id === notice && agent.child.limitNotice.waiting)
       return shiverLimitRoom && agent?.child ? { label: "Codex", harness: "codex", choice: { notice, place: "codex", waits: [{ thread: agent.child.thread, request: agent.child.limitNotice!.waiting!.version ?? shiverWait }] } } : null
     },
+    // The host's places from a limit: a Thread's own account "personal" is out (on its 5-hour limit once the scene's
+    // reading names it), "work" has room, then Codex; a tree's the one place its notice finds (Codex), or "work" first and three Fins waiting in the
+    // accounts scene.
+    agentsLimitPlaces: async (conversation: string, notice?: string) => {
+      const harness = liveSnapshots.get(conversation)?.session.harness ?? "claude"
+      const work = { place: `${harness}:account-work`, label: "work@example.com", why: "account" as const, harness, account: "account-work" }
+      const codex = { place: "codex", label: "Codex", why: "harness" as const, harness: "codex" }
+      if (!notice) return { harness, from: "personal@example.com", ...(limitWindowNamed && { window: MOCK_LIMIT_WINDOW }), places: [work, codex] }
+      const next = await window.mako!.agentsNextPlace(conversation, notice)
+      if (!next?.choice) return null
+      // As the host lists them (`noticeWaits`): every Fin its notice counts, the first the one it's on.
+      const agents = liveSnapshots.get(conversation)?.nativeAgents?.agents ?? []
+      const carrier = agents.find(agent => agent.child?.limitNotice?.id === notice)
+      const others = agents.filter(agent => agent !== carrier && agent.child && agent.provider === carrier?.provider && agent.child.state?.kind === "idle")
+      const count = carrier?.child?.limitNotice?.waiting?.count ?? 1
+      const waits = [
+        ...next.choice.waits.map(wait => ({ ...wait, name: carrier?.title ?? "Sheet motion" })),
+        ...others.slice(0, Math.max(0, count - 1)).map((agent, index) => ({ thread: agent.child!.thread, request: `1ead1ead-0000-4000-8000-0000000000d${index}`, name: agent.title })),
+      ]
+      if (!treeOnAccount) return { harness, places: [{ place: next.harness, label: next.label, why: "harness" as const, harness: next.harness }], waits }
+      return { harness, from: "personal@example.com", places: [work, codex], waits: [...waits.slice(0, 1), { thread: "1ead1ead-0000-4000-8000-0000000000f2", request: "1ead1ead-0000-4000-8000-0000000000e2", name: "Docs pass" }, { thread: "1ead1ead-0000-4000-8000-0000000000f3", request: "1ead1ead-0000-4000-8000-0000000000e3", name: "Icon audit" }] }
+    },
+    // The click goes, and the transcript says it as the host's `continueAt` does, in the move's words (`movedWords`).
+    agentsContinueAt: async (conversation: string, _id: string, place?: string) => {
+      continueCalls.push(conversation)
+      const harness = liveSnapshots.get(conversation)?.session.harness ?? "claude"
+      const step = place === "codex" ? { why: "harness" as const, harness: "codex" } : { why: "account" as const, harness, account: "account-work", label: "work@example.com" }
+      const words = movedWords({ step, from: { harness, account: "personal@example.com" }, ...(limitWindowNamed && { window: MOCK_LIMIT_WINDOW }) }, harnessLabel, Date.now())
+      pushLive(conversation, [{ kind: "event", label: words.to, detail: words.why }])
+      return true
+    },
+    agentsSwitchAccount: async (conversation: string, _id: string, account: string) => { switchCalls.push({ conversation, account }); return true },
+    agentsAccountRoom: async () => mockRoom,
     agentsBackPlace: async (conversation: string) => mockBacks.get(conversation) ?? null,
     agentsGoBack: async (conversation: string) => {
       const back = mockBacks.get(conversation)
       if (!back || back.at > Date.now()) return false
       backCalls.push(conversation)
       mockBacks.delete(conversation)
+      return true
+    },
+    // The limit card's Wait menu: kept for the scene to read (`apexScene.waitChoices`), the wait itself left as it shows.
+    agentsWaitUntil: async (conversation: string, request: string, until: LimitWaitUntil, choice: LimitWaitChoice) => {
+      waitUntilCalls.push({ conversation, request, until, choice })
       return true
     },
     agentsContinueNext: async (conversation: string, request: string, choice?: LimitNoticeChoice) => {
@@ -4085,7 +4218,10 @@ export function installMockBridge() {
       { id: "cursor", label: "Cursor", available: true },
       { id: "vscode", label: "Visual Studio Code", available: true },
     ],
-    openInEditor: async () => {},
+    openInEditor: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     revealPath: async () => {},
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.

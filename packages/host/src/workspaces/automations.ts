@@ -10,15 +10,14 @@ import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation
 import {
   AUTOMATION_CATCH_UP_GRACE_MS,
   AUTOMATION_PAUSE_AFTER_FAILURES,
-  AUTOMATION_PROPOSAL_TTL_MS,
   AUTOMATION_QUEUE_LIMIT,
   AutomationDefinitionSchema,
-  ForwardedOutcomeSchema,
   automationBriefText,
   automationClientKey,
   automationDiff,
   automationFingerprint,
   automationOwner,
+  beforeFingerprint,
   apexNamedBy,
   branchFor,
   approvedDefinitionOf,
@@ -28,7 +27,6 @@ import {
   triggerFiresInCloud,
   triggerLive,
   type AutomationCause,
-  type AutomationChange,
   type AutomationDefinition,
   type AutomationDiffEntry,
   type AutomationDraft,
@@ -39,19 +37,20 @@ import {
   type AutomationRunNowResult,
   type AutomationRunOf,
   type AutomationHook,
-  type ForwardedOutcome,
   type AutomationsReading,
   type AutomationTemplate,
   type AutomationTrigger,
   type AutomationView,
   type ScheduleTrigger,
 } from "../contracts/automations.js"
+import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import type { AutomationStore } from "./automation-store.js"
 import { AUTOMATION_TEMPLATES } from "./automation-templates.js"
+import { ConfigProposals } from "./config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -230,9 +229,28 @@ export class Automations {
   readonly #turns = new Map<string, Promise<unknown>>()
   #stopScheduler: (() => void) | undefined
   #started: Promise<void> | undefined
+  readonly #proposals: ConfigProposals<AutomationProposal>
 
   constructor(deps: AutomationsDeps) {
     this.#deps = deps
+    this.#proposals = new ConfigProposals<AutomationProposal>({
+      name: "automation",
+      current: async (proposal) => {
+        const current = await this.#definition(proposal.project, proposal.automation)
+        return current && automationFingerprint(current)
+      },
+      apply: (proposal) => this.#apply(proposal),
+      note: decisionNote,
+      staleNote: "The automation changed after this was proposed, so approving it would undo that change. Nothing was applied.",
+      changed: async (proposal) => void (await this.#changed(proposal.project)),
+    }, deps.store, {
+      asks: deps.asks,
+      tell: deps.tell,
+      uuid: automationUuid,
+      ...(deps.relaysProposals && { relays: true }),
+      ...(deps.forward && { forward: deps.forward }),
+      now: () => this.#now(),
+    })
   }
 
   #now(): number {
@@ -871,7 +889,7 @@ export class Automations {
       }
     }
     await this.#watchRuns(now)
-    await this.#expireProposals(now)
+    await this.#proposals.expire(now)
   }
 
   async #tickProject(project: string, now: number): Promise<void> {
@@ -1060,10 +1078,10 @@ export class Automations {
    * An agent's create, update, delete or enable: saved pending, carried to the person by an ask in the agent's Thread,
    * and answered at once. A repeat of the same call (`clientKey`) is the same proposal.
    */
-  async propose(by: AutomationProposer, input: { project: string; change: AutomationChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }> {
+  async propose(by: AutomationProposer, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }> {
     await this.start()
-    const proposalId = automationUuid(`proposal\0${by.conversation}\0${input.clientKey}`)
-    const kept = this.#deps.store.proposal(proposalId)
+    const proposalId = this.#proposals.id(by.conversation, input.clientKey)
+    const kept = this.#proposals.proposal(proposalId)
     if (kept) return kept
     const { project, change } = input
     const given = input.definition === undefined ? undefined : JsonObjectSchema.safeParse(input.definition).data
@@ -1103,14 +1121,10 @@ export class Automations {
       ...(input.why?.trim() && { why: input.why.trim().slice(0, 2000) }),
       by,
       at: now,
-      expiresAt: now + AUTOMATION_PROPOSAL_TTL_MS,
+      expiresAt: now + PROPOSAL_TTL_MS,
       status: "pending",
     }
-    proposal.ask = this.#deps.asks.raise(by.conversation, { kind: "automation-proposal", proposal: proposalId, change, id, ...(name && { name: name.slice(0, 120) }), cwd: project })
-    this.#deps.store.putProposal(proposal)
-    hostLog("automations", "proposal made", { proposal: proposalId, change, automation: id })
-    await this.#changed(project)
-    return proposal
+    return this.#proposals.raise(proposal, { kind: "proposal", proposal: proposalId, of: "automation", change, target: id, ...(name && { name: name.slice(0, 120) }), cwd: project })
   }
 
   proposal(id: string): AutomationProposal | undefined {
@@ -1123,45 +1137,7 @@ export class Automations {
    */
   async decide(id: string, approve: boolean, via: "ask" | "view" = "view"): Promise<AutomationProposal> {
     await this.start()
-    const proposal = this.#deps.store.proposal(id)
-    if (!proposal) throw new Error("Mako has no such proposal.")
-    if (proposal.status !== "pending") return proposal
-    const now = this.#now()
-    if (this.#deps.relaysProposals) {
-      // Decided in the cloud Thread: the person's Mac applies it, and its agent hears once the Mac says how it went.
-      const relayed: AutomationProposal = { ...proposal, status: approve ? "approved" : "declined", decidedAt: now, relay: "awaiting" }
-      if (via === "view" && proposal.ask) this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
-      this.#deps.store.putProposal(relayed)
-      hostLog("automations", "proposal decided; its Mac applies it", { proposal: id, status: relayed.status })
-      await this.#changed(proposal.project)
-      return relayed
-    }
-    let decided: AutomationProposal = { ...proposal, status: approve ? "approved" : "declined", decidedAt: now }
-    if (approve) {
-      const current = await this.#definition(proposal.project, proposal.automation)
-      const before = proposal.before === undefined ? undefined : AutomationDefinitionSchema.safeParse(proposal.before).data
-      // What the file held when proposed: its `base`, or for an older proposal the definition it showed.
-      const base = proposal.base ?? (before && automationFingerprint(before))
-      const stale = proposal.change === "create" ? current !== undefined : !current || base === undefined || automationFingerprint(current) !== base
-      const staleNote = "The automation changed after this was proposed, so approving it would undo that change. Nothing was applied."
-      if (stale) decided = { ...decided, status: "stale", note: staleNote }
-      else {
-        // Bound to what its card showed: a file that changes between this check and the apply is refused there (an
-        // enable approves only the definition the card showed, by its fingerprint), and the proposal goes stale.
-        try {
-          await this.#apply(proposal)
-        } catch (error) {
-          hostWarn("automations", "an approved proposal wasn't applied: its automation changed as it was", { proposal: id, error: error instanceof Error ? error.message : String(error) })
-          decided = { ...decided, status: "stale", note: staleNote }
-        }
-      }
-    }
-    if (via === "view" && proposal.ask) this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
-    this.#deps.store.putProposal(decided)
-    hostLog("automations", "proposal decided", { proposal: id, status: decided.status })
-    await this.#changed(proposal.project)
-    await this.#tell(decided)
-    return this.#deps.store.proposal(id) ?? decided
+    return this.#proposals.decide(id, approve, via)
   }
 
   async #apply(proposal: AutomationProposal): Promise<void> {
@@ -1192,37 +1168,6 @@ export class Automations {
     this.#deps.store.setLocal(project, automation, { ...approve(local, after), ...(local.enabled && { nextRunAt: this.#nextRun(after, this.#now()) }) })
   }
 
-  async #expireProposals(now: number): Promise<void> {
-    for (const proposal of this.#deps.store.proposals()) {
-      if (proposal.status === "pending" && proposal.expiresAt <= now) {
-        const expired: AutomationProposal = { ...proposal, status: "expired", decidedAt: now }
-        if (proposal.ask) this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
-        this.#deps.store.putProposal(expired)
-        await this.#changed(proposal.project)
-        await this.#tell(expired)
-      } else if (proposal.status !== "pending" && proposal.told === false) await this.#tell(proposal)
-    }
-  }
-
-  /** Its agent hears the decision as Mako's note, once: a note that couldn't go is tried again at the next tick. */
-  async #tell(proposal: AutomationProposal): Promise<void> {
-    const text = decisionNote(proposal)
-    try {
-      if (proposal.from) {
-        // Its agent is in a cloud Thread: that Thread's host hears how it went, and tells it.
-        const forward = this.#deps.forward?.()
-        if (!forward) throw new Error(localWords("this Mac can't reach the cloud Thread that proposed it now"))
-        if (proposal.status === "pending") return
-        await forward.settle(proposal.from.thread, proposal.id, { status: proposal.status, ...(proposal.note && { note: proposal.note }) })
-      } else await this.#deps.tell(proposal.by.conversation, automationUuid(`proposal\0${proposal.id}\0decided`), text)
-      this.#deps.store.putProposal({ ...proposal, told: true })
-    } catch (error) {
-      hostWarn("automations", "a proposal's agent couldn't be told", { proposal: proposal.id, error: error instanceof Error ? error.message : String(error) })
-      this.#deps.store.putProposal({ ...proposal, told: false })
-    }
-    await this.#deps.store.save()
-  }
-
   /** A cloud run's start, asked by the account of this cloud Thread's host (`AutomationsDeps.cloudStart`). */
   async cloudStart(launch: JsonValue): Promise<{ harness: string; modeId: string }> {
     const start = this.#deps.cloudStart
@@ -1234,25 +1179,13 @@ export class Automations {
 
   /** On a cloud machine's host: its agents' proposals the person's Mac hasn't settled, pending or decided here. */
   forwarded(): AutomationProposal[] {
-    return this.#deps.store.proposals().filter((proposal) => proposal.status === "pending" || proposal.relay === "awaiting")
+    return this.#proposals.forwarded()
   }
 
-  /**
-   * On a cloud machine's host: how a proposal went on the person's Mac, its agent told once. A repeat (an answer the Mac
-   * lost) finds it settled and answers the same.
-   */
+  /** On a cloud machine's host: how a proposal went on the person's Mac, its agent told once. */
   async settleForwarded(id: string, outcome: ForwardedOutcome): Promise<AutomationProposal> {
     await this.start()
-    const proposal = this.#deps.store.proposal(id)
-    if (!proposal) throw new Error("Mako has no such proposal.")
-    if (proposal.relay === "settled") return proposal
-    if (proposal.ask && proposal.status === "pending") this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
-    const settled: AutomationProposal = { ...proposal, status: outcome.status, decidedAt: proposal.decidedAt ?? this.#now(), relay: "settled", ...(outcome.note && { note: outcome.note.slice(0, 1000) }) }
-    this.#deps.store.putProposal(settled)
-    hostLog("automations", "a proposal settled on its Mac", { proposal: id, status: settled.status })
-    await this.#changed(proposal.project)
-    await this.#tell(settled)
-    return this.#deps.store.proposal(id) ?? settled
+    return this.#proposals.settleForwarded(id, outcome)
   }
 
   /**
@@ -1273,18 +1206,18 @@ export class Automations {
         const current = await this.#definition(project, remote.automation)
         const shown = current && remote.change !== "create" ? (this.#approvedDefinition(this.#local(project, current)) ?? (remote.change === "delete" ? current : undefined)) : undefined
         const after = remote.change === "enable" ? (current && definitionJson(current)) : remote.after
-        const base = remote.change === "enable" ? (current && automationFingerprint(current)) : (remote.base ?? baseOf(remote.before))
+        const base = remote.change === "enable" ? (current && automationFingerprint(current)) : (remote.base ?? beforeFingerprint(remote.before))
         store.putProposal({
           id: remote.id, project, automation: remote.automation, change: remote.change,
           ...(shown && { before: definitionJson(shown) }), ...(after !== undefined && { after }), ...(base && { base }), ...(remote.why && { why: remote.why.slice(0, 2000) }),
-          by: remote.by, at: this.#now(), expiresAt: this.#now() + AUTOMATION_PROPOSAL_TTL_MS, status: "pending", from: { thread },
+          by: remote.by, at: this.#now(), expiresAt: this.#now() + PROPOSAL_TTL_MS, status: "pending", from: { thread },
         })
         hostLog("automations", "a cloud run's proposal came to this Mac", { proposal: remote.id, change: remote.change, automation: remote.automation })
         await this.#changed(project)
       }
       const now = store.proposal(remote.id)!
       // Decided here and not yet settled there: its cloud Thread hears again.
-      if (now.status !== "pending" && remote.relay !== "settled") await this.#tell(now)
+      if (now.status !== "pending" && remote.relay !== "settled") await this.#proposals.tell(now)
     }
   }
 
@@ -1298,12 +1231,6 @@ export class Automations {
 function definitionJson(definition: AutomationDefinition): JsonValue {
   const { to, ...rest } = definition
   return JsonSchema.parse(JSON.parse(JSON.stringify(to === "new" ? rest : definition)))
-}
-
-/** The fingerprint of a proposal's `before`, when it reads as a definition. */
-function baseOf(before: JsonValue | undefined): string | undefined {
-  const definition = AutomationDefinitionSchema.safeParse(before).data
-  return definition && automationFingerprint(definition)
 }
 
 /** `local` approving `definition`: its fingerprint and the definition itself, and a pause for a change cleared. */

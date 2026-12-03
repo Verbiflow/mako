@@ -11,7 +11,9 @@ import {
 import type { HarnessFeatures } from "../contracts/harness-features.js"
 import type { AccountIsolation } from "../contracts/several-accounts.js"
 import type { HarnessUsage } from "../contracts/harness-usage.js"
+import type { ProjectInstructionsCapability } from "../contracts/instruction-reach.js"
 import type { LayerCapabilities, LayerSupport } from "../contracts/mako-layer.js"
+import type { NativeRoutingCapability } from "../contracts/native-routing.js"
 import type { HarnessDefinition } from "./harness-definition.js"
 import type { DriverAbsent } from "./live-driver.js"
 
@@ -100,7 +102,20 @@ function layerCell(support: LayerSupport<string>): Capability {
   return makoLacks(support.reason)
 }
 
-const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+
+/** How Mako hands over the files a harness doesn't read itself (`InstructionHandover`), as the contract's cell ends. */
+const HANDOVER = {
+  "fallback-names": "its own `project_doc_fallback_filenames` for a folder's `CLAUDE.md`, the rest in Mako's `project-files` block",
+  "instruction-paths": "its own list of instruction files, by path, what's too long named in Mako's `project-files` block",
+  block: "Mako's `project-files` block, quoted up to 24 KiB and named past it",
+} as const satisfies Record<ProjectInstructionsCapability["via"], string>
+
+/** What a harness reads of a project's instruction files itself, and how Mako hands over the rest. */
+function projectInstructionsCell({ reads, via }: ProjectInstructionsCapability): Capability {
+  const walk = { filesystem: "every folder from the filesystem's root", repository: "the repository's root", "working-directory": "the working directory alone" }[reads.walk]
+  return implemented(`Reads ${reads.files.join(", ") || "no file"} from ${walk} down; folders below ${reads.below === "never" ? "never" : reads.below === "lazy" ? "as it touches them" : "at the start"}; @path imports ${reads.imports === "none" ? "never" : reads.imports === "every-file" ? "in every file" : "only at or below the working directory"}${reads.limit ? `; cut at ${reads.limit.bytes} bytes ${reads.limit.of === "each" ? "a file" : "in all"}` : ""}. Mako hands over the rest by ${HANDOVER[via]}.`)
+}
 
 interface FamilyAbsent { absent: "harness" | "mako"; reason: string }
 const absentFamily = <T extends object>(value: T | FamilyAbsent): value is FamilyAbsent => "absent" in value && "reason" in value
@@ -338,6 +353,13 @@ export const HARNESS_CONTRACT = {
   // ── The Mako layer
   mcp: { area: "layer", label: "Mako's MCP servers", asks: "Mako's servers beside the person's own, so the agent has Mako's tools.", declared: "`live.layer.toolServing`", proof: "`npm run harness:layer`; `test-mako-layer.ts`", read: layer("toolServing") },
   instructions: { area: "layer", label: "Mako's instructions", asks: "Mako's words in the harness's own slot, or Mako's note.", declared: "`live.layer.instructions`", proof: "`npm run harness:layer`; `test-mako-instructions.ts`", read: layer("instructions") },
+  projectInstructions: {
+    area: "layer", label: "Project instructions",
+    asks: "The project's instruction files reach the agent wherever it starts: AGENTS.md, CLAUDE.md, GEMINI.md, their imports, CLAUDE.local.md and rule folders, in the folders above, at and below the working directory.",
+    declared: "the vocabulary's `concepts.instructions`, and `live.layer.projectInstructions`",
+    proof: "`npm run harness:instructions`; `test-instruction-reach.ts`",
+    read: ({ definition }) => projectInstructionsCell(definition.live.layer.projectInstructions),
+  },
   environment: { area: "layer", label: "Thread environment", asks: "The Thread's values and Git attribution on every command the agent runs.", declared: "`live.layer.environment`", proof: "`npm run harness:layer`", read: layer("environment") },
   hooks: { area: "layer", label: "Mako's hooks", asks: "Mako's code run at the harness's own hook points.", declared: "`live.layer.hooks`", proof: "`npm run harness:layer`; `test-mako-layer.ts`", read: layer("hooks") },
   nativeTools: {
@@ -367,11 +389,11 @@ export const HARNESS_CONTRACT = {
   },
   subagents: {
     area: "agents", label: "Subagents",
-    asks: "The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`).",
+    asks: "The subagents the harness starts, observed with their progress, and its own agent-starting tools kept from starting any on every Thread with `agents_start`, an Apex's or not, as firmly as the harness allows: refused per call with words naming `agents_start` (a harness that decides each call declares every tool of its that can start an agent, `spawns`), else switched off at launch, else Mako's instructions, with the reason.",
     declared: "`live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents`",
     proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live`",
     read: ({ capabilities, definition: { live } }) => capabilities.nativeAgents.state !== "implemented" ? capabilities.nativeAgents
-      : implemented(`${capabilities.nativeAgents.via} A lead's spawns: ${live.nativeRouting.kind === "words" ? `Mako's words only (${live.nativeRouting.reason})` : live.nativeRouting.via}${live.nativeRouting.kind === "per-call" ? ` Routed per call: ${Object.keys(live.nativeRouting.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}.` : ""}`),
+      : implemented(`${capabilities.nativeAgents.via} Its own spawns, on every Thread: ${nativeRoutingText(live.nativeRouting)}`),
   },
 
   // ── Fork, rewind and attachments
@@ -465,6 +487,13 @@ export type ContractKey = keyof typeof HARNESS_CONTRACT
 export type HarnessContract = { readonly [Key in ContractKey]: Capability }
 
 export const CONTRACT_KEYS = /* SAFETY: the catalog's own keys, in its order. */ Object.keys(HARNESS_CONTRACT) as ContractKey[]
+
+/** How a harness keeps its own spawns from starting, as the contract states it: refused per call, switched off at launch, or words. */
+function nativeRoutingText(routing: NativeRoutingCapability): string {
+  if (routing.kind === "instructions") return `Mako's instructions alone (${routing.reason})`
+  const how = routing.kind === "per-call" ? `refused per call (${Object.keys(routing.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}): ` : "switched off at launch: "
+  return `${how}${routing.via}`
+}
 
 function attachment(value: { kind: string; via: string } | DriverAbsent, pathOnly?: string): Capability {
   if ("reason" in value) return driverAbsent(value)

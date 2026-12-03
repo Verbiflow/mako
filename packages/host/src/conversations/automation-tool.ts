@@ -4,8 +4,9 @@ import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
-import { PROPOSAL_ELSEWHERE, type AgentAskWant } from "../contracts/agent-asks.js"
-import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, automationDiff, isApproved, triggerWords, type AutomationCause, type AutomationChange, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
+import type { AgentAskWant } from "../contracts/agent-asks.js"
+import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, automationDiff, isApproved, triggerWords, type AutomationCause, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
+import type { ProposalChange } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
 import { AFTER_ACT, type AutomationActInput, type AutomationActResult } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
@@ -19,9 +20,8 @@ export interface AutomationToolApi {
   setEnabled(project: string, id: string, enabled: boolean): Promise<AutomationProjectReading>
   save(project: string, definition: JsonValue, replaces?: string): Promise<AutomationProjectReading>
   remove(project: string, id: string): Promise<AutomationProjectReading>
-  propose(by: { conversation: string; title?: string; harness?: string }, input: { project: string; change: AutomationChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }>
+  propose(by: { conversation: string; title?: string; harness?: string }, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }>
   proposal(id: string): AutomationProposal | undefined
-  decide(id: string, approve: boolean, via?: "ask" | "view"): Promise<AutomationProposal>
   legacyLaunched(operation: string): Promise<boolean>
 }
 
@@ -101,7 +101,7 @@ export class AutomationTool {
       this.run(change, id, project, own ? { kind: "agent", conversation: own } : { kind: "person" }, `${own ?? "person"}\0${input.clientKey}`))
   }
 
-  async #propose(automations: AutomationToolApi, caller: AgentCaller, own: string | undefined, project: string, change: AutomationChange, input: AutomationActInput): Promise<AutomationActResult> {
+  async #propose(automations: AutomationToolApi, caller: AgentCaller, own: string | undefined, project: string, change: ProposalChange, input: AutomationActInput): Promise<AutomationActResult> {
     if (!own) {
       // The person's own call (a shell outside any Thread) applies at once, as their edit in Automations does.
       if (caller.kind !== "person") return { refused: "no-thread", why: "Call it from a Thread's mako tools." }
@@ -139,19 +139,6 @@ export class AutomationTool {
     if (want.action === "run" && await this.#deps.automations()?.legacyLaunched(operation)) return
     const answer = await this.run(want.action, want.id, want.cwd, { kind: "agent", conversation: conversationId, ask: ask.id }, operation)
     if ("refused" in answer) throw new Error(answer.why)
-  }
-
-  /**
-   * An allow for an agent's proposal through its ask: refused, whatever sent it (a card, an Apex's row, a phone). A
-   * proposal is approved only where its change is shown, by `Automations.decide`.
-   */
-  async proposalAllowed(): Promise<void> {
-    throw new Error(PROPOSAL_ELSEWHERE)
-  }
-
-  /** The person declined it from its card. */
-  async proposalDeclined(want: Extract<AgentAskWant, { kind: "automation-proposal" }>): Promise<void> {
-    await this.#deps.automations()?.decide(want.proposal, false, "ask")
   }
 
   /** Run now, or the switch. A run's key makes a repeat the same run, and so the same Thread. */

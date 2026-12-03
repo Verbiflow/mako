@@ -1,4 +1,4 @@
-import { decodeControlVideoBatch } from "@mako/control-runtime/contracts"
+import { decodeControlVideoBatch } from "@mako/control-runtime/preview-contracts"
 import { onWindowShown, windowShown } from "@/lib/window-shown"
 import type { ListedSimulator, SimulatorAction, SimulatorOrientation, SimulatorPoint, SimulatorsListed } from "@mako/host/contracts/simulators"
 import { getMako, hasBridge } from "@/lib/bridge"

@@ -15,7 +15,7 @@ import { threadEnvironmentInstructions } from "@mako/host/workspaces/thread-envi
 import { digest } from "@mako/host/conversations/agent-wakes"
 import { briefText } from "@mako/host/contracts/children"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
-import { apexRole, apexSystem, LED_FRESH, ledRole } from "@mako/host/conversations/apexes"
+import { apexRole, apexSystem, ledRole } from "@mako/host/conversations/apexes"
 import { planNote } from "@mako/host/contracts/apexes"
 
 /**
@@ -140,8 +140,8 @@ export const OrchCase = z.object({
      * and briefing (`apexRole`, `apexSystem`), its own rules and its plan (`planNote`), with its peers by name and line.
      */
     /**
-     * A Thread that leads Fins without being made an Apex, and the notes files Mako keeps for it from its first Fin:
-     * the note carries its role (`ledRole`), its rules, and its plan or, with none yet, the first-turn line (`LED_FRESH`).
+     * A Thread that leads Fins without being made an Apex, with the notes files it kept when every lead did: the note
+     * carries its role (`ledRole`), its rules, and its plan.
      */
     led: z.object({ name: z.string(), plan: z.string().optional(), rules: z.string().optional() }).optional(),
     deliberate: z.object({
@@ -328,7 +328,7 @@ export function ledText(orchCase: OrchCase): string | undefined {
   return controlNote([
     ledRole(led.name),
     ...(led.rules ? [`Rules · ${led.name} (what ${led.name} itself follows):\n${led.rules}`] : []),
-    led.plan?.trim() ? planNote(led.name, led.plan)! : led.rules ? "" : LED_FRESH,
+    led.plan?.trim() ? planNote(led.name, led.plan)! : "",
   ].filter(Boolean))
 }
 

@@ -59,10 +59,11 @@ export const PROTOCOL_VERSION = 1
  * them from the account for that Apex alone (`apex-cloud.ts`); and every host lands on a base one at a time across the
  * account (`land-lease.ts`, `APEX_CLOUD_CONTROL_LINK_VERSION`). 38 lets a cloud Thread use the person's devices: its
  * machine reads the account's devices, and the account relays its control operations to a device's host, which takes
- * them from the account for that cloud Thread alone (`device-control.ts`, `DEVICE_CONTROL_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link
- * version.
+ * them from the account for that cloud Thread alone (`device-control.ts`, `DEVICE_CONTROL_LINK_VERSION`). 39 says a machine goes on with a turn that ran as its
+ * device's cloud checkpoint was taken, as a lost machine's turn goes on (`machine-lost`), when a continue carries one
+ * (`LOST_TURN_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 38
+export const LINK_VERSION = 39
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2
@@ -283,6 +284,14 @@ export const APEX_CLOUD_CONTROL_LINK_VERSION = 37
  * other. A machine reads the devices and posts over HTTP, which an older gateway has no path for (404).
  */
 export const DEVICE_CONTROL_LINK_VERSION = 38
+
+/**
+ * The first link version whose machine continues a turn a continue carries from a device's cloud checkpoint
+ * (`@mako/protocol/device-checkpoints`) as a lost machine's turn: `mako:live-continue-turn` with `machine-lost`, the
+ * agent told the last step may not have finished. An account hands a machine whose image speaks less such a turn as a
+ * handoff's (`handed-off`), the one reason its host takes there.
+ */
+export const LOST_TURN_LINK_VERSION = 39
 
 /**
  * The link versions this build can speak. A gateway keeps older versions working for runtimes that wake

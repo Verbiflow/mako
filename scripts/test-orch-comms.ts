@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { AGENT_TOOLS, LEGACY_SHIVER_SCOPE, ORCHESTRATION_INSTRUCTIONS, type AgentsApexes, type AgentsShiver } from "@mako/host/contracts/agent-tools"
 import type { AgentCaller, Report } from "@mako/host/contracts/agents"
-import { agentWords, APEX_BRIEF, apexNote, FINAL_REPORT, FROM_AGENTS, fromAgent, fromApex, YOUR_APEX } from "@mako/host/contracts/children"
+import { agentWords, LEAD_BRIEF, apexNote, FINAL_REPORT, FROM_AGENTS, fromAgent, fromApex, YOUR_LEAD } from "@mako/host/contracts/children"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadHandle } from "@mako/host/contracts/thread-handles"
 import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-tools"
@@ -92,15 +92,17 @@ async function shiver(): Promise<void> {
     })
 
     const brief = world.prompts.find((prompt) => prompt.conversation === docs)!.text
-    assert.ok(brief.includes("agents_list with scope shiver shows your Shiver: your Apex and the other Fins it started."), "its brief says it can read its Shiver")
-    const oldBrief = `${fromAgent(YOUR_APEX)}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation. agents_list with scope ${LEGACY_SHIVER_SCOPE} shows it and the other Fins it started.\n\nWrite the router's docs.`
+    assert.ok(brief.includes("agents_list with scope shiver shows your Shiver: your lead and the other Fins it started."), "its brief says it can read its Shiver")
+    const apexEra = `${fromAgent("your Apex")}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation. agents_list with scope shiver shows your Shiver: your Apex and the other Fins it started.\n\nWrite the router's docs.`
+    assert.deepEqual(agentWords(apexEra), { from: YOUR_LEAD, body: "Write the router's docs." }, "a brief from when every lead was called an Apex reads the same")
+    const oldBrief = `${fromAgent(YOUR_LEAD)}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation. agents_list with scope ${LEGACY_SHIVER_SCOPE} shows it and the other Fins it started.\n\nWrite the router's docs.`
     assert.equal(agentWords(oldBrief)?.body, "Write the router's docs.", "a brief from before the Shiver reads the same")
-    assert.equal(agentWords(brief.slice(brief.indexOf(fromAgent(YOUR_APEX))))?.body, "Write the router's docs.", "the person's card of the brief leaves its lines for the Fin out")
-    assert.ok(brief.includes(FINAL_REPORT) && !brief.includes(APEX_BRIEF), "a worker's brief says what its final report reads, and nothing of splitting work")
+    assert.equal(agentWords(brief.slice(brief.indexOf(fromAgent(YOUR_LEAD))))?.body, "Write the router's docs.", "the person's card of the brief leaves its lines for the Fin out")
+    assert.ok(brief.includes(FINAL_REPORT) && !brief.includes(LEAD_BRIEF), "a worker's brief says what its final report reads, and nothing of splitting work")
     const leadBrief = world.prompts.find((prompt) => prompt.conversation === lead)!.text
-    assert.ok(leadBrief.includes(APEX_BRIEF), "a lead's brief says how to split its work and when to stay quiet")
-    assert.equal(agentWords(leadBrief.slice(leadBrief.indexOf(fromAgent(YOUR_APEX))))?.body, "Lead the review of the router port. Two reviewers.", "and its card leaves that out, as the rest of Mako's lines for the Fin")
-    const earlier = `${fromAgent(YOUR_APEX)}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation.\n\nWrite the router's docs.`
+    assert.ok(leadBrief.includes(LEAD_BRIEF), "a lead's brief says how to split its work and when to stay quiet")
+    assert.equal(agentWords(leadBrief.slice(leadBrief.indexOf(fromAgent(YOUR_LEAD))))?.body, "Lead the review of the router port. Two reviewers.", "and its card leaves that out, as the rest of Mako's lines for the Fin")
+    const earlier = `${fromAgent(YOUR_LEAD)}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation.\n\nWrite the router's docs.`
     assert.equal(agentWords(earlier)?.body, "Write the router's docs.", "a brief an earlier build wrote reads the same")
 
     world.say(apex.conversation, "hold while they work")
@@ -139,7 +141,7 @@ async function shiver(): Promise<void> {
     const codes = "The docs need the router's new error codes: please list them."
     const direct = await world.agents.send(world.caller(docs), { to: "api", text: codes, clientKey: "direct-codes" })
     assert.ok(!("refused" in direct) && direct.name === "api", JSON.stringify(direct))
-    await until("api to hear it", async () => world.prompts.some((prompt) => prompt.conversation === api && prompt.text.includes(codes) && prompt.text.includes("fin:docs, another Fin of your Apex")))
+    await until("api to hear it", async () => world.prompts.some((prompt) => prompt.conversation === api && prompt.text.includes(codes) && prompt.text.includes("fin:docs, another Fin of your Shiver")))
     const again = await world.agents.send(world.caller(docs), { to: "api", text: codes, clientKey: "direct-codes" })
     assert.ok(!("refused" in again) && again.deduped === true, JSON.stringify(again))
     world.release(api)
@@ -204,7 +206,11 @@ async function shiver(): Promise<void> {
   }
 }
 
-/** The person's other Apexes: read from typed state without waking them, and messaged once, with one reply back. */
+/**
+ * The person's Apexes: read from typed state without waking them, and messaged once, with one reply back. Only one the
+ * person made is listed; a Thread that leads Fins without being one isn't a peer anyone is told of, and a Thread named to
+ * an agent is reached as `thread:<handle>`.
+ */
 async function apexes(): Promise<void> {
   const world = new AgentsWorld({
     root: join(root, "apexes"),
@@ -230,6 +236,7 @@ async function apexes(): Promise<void> {
     await start(billing, "billing-ui", "cursor", "Show prices from cents.")
     await start({ caller: world.caller(lead) }, "compat", "cursor", "Review the port for API compatibility.")
     await world.settle()
+    assert.ok(!("refused" in world.apexes.promote(billing.conversation, { name: "Billing", description: "Owns billing: rates, invoices and prices." }, "person")))
     world.say(billing.conversation, "plan billing")
     await world.settle()
     const prompted = (conversation: string) => world.prompts.filter((prompt) => prompt.conversation === conversation).length
@@ -238,10 +245,11 @@ async function apexes(): Promise<void> {
     const seen = await world.agents.list(app.caller, { scope: "apexes" })
     if (!("apexes" in seen)) throw new Error(`no apexes: ${JSON.stringify(seen)}`)
     const view: AgentsApexes = seen
-    assert.deepEqual(view.apexes.map((other) => other.title), ["claude apex"], "whole, only the other Apex: not itself or its own Fins")
-    assert.deepEqual(view.others?.map((other) => other.title), ["cursor apex"], "and a Thread with none in a line")
-    assert.equal(view.more, undefined)
+    assert.deepEqual(view.apexes.map((other) => other.title), ["Billing"], "whole, only the Apex the person made: not itself, its own Fins, or a Thread with none")
+    assert.deepEqual(Object.keys(view), ["apexes"], "no other Threads advertised")
     const other = view.apexes[0]!
+    assert.equal(other.name, "Billing")
+    assert.equal(other.line, "Owns billing: rates, invoices and prices.")
     assert.equal(other.thread, world.store.journalPlacement(billing.conversation)!.thread)
     const handle = threadHandle(other.thread, world.root)
     assert.equal(other.handle, handle, "its handle beside its title: its folder's word and four characters of its Thread's code")
@@ -254,36 +262,36 @@ async function apexes(): Promise<void> {
     assert.ok(other.digest!.said?.startsWith("Billing is split between a schema Fin and a UI Fin. (+"), `its last reply's first paragraph and how much more: ${other.digest!.said}`)
     assert.equal(prompted(billing.conversation), before.billing, "reading never wakes it")
     const below = await world.agents.list(world.caller(lead), { scope: "apexes" })
-    assert.ok("apexes" in below && below.apexes.length === 1 && below.apexes[0]!.title === "claude apex", "a lead Fin reads the same, never its own tree")
+    assert.ok("apexes" in below && below.apexes.length === 1 && below.apexes[0]!.title === "Billing", "a lead Fin reads the same, never its own tree")
     const alone = await world.agents.list(plain.caller, { scope: "apexes" })
-    assert.ok("apexes" in alone && alone.apexes.map((each) => each.title).sort().join() === "claude apex,codex apex" && !alone.others, "a Thread with no tree reads every Apex")
+    assert.ok("apexes" in alone && alone.apexes.map((each) => each.title).join() === "Billing", `a Thread with no tree reads every Apex, never a Thread that only leads Fins: ${JSON.stringify(alone)}`)
     const listText = agentToolText({ ...view })
-    assert.ok(!listText.includes("\n") && listText.length < 1_000, `one Apex and one Thread in ${listText.length} characters`)
+    assert.ok(!listText.includes("\n") && listText.length < 1_000, `one Apex in ${listText.length} characters`)
 
     const unknown = await world.agents.send(app.caller, { to: "apex:payments", text: "Hi.", clientKey: "u" })
-    assert.ok("refused" in unknown && unknown.refused === "unknown-apex" && unknown.why.includes(`apex:${handle} ("claude apex")`), JSON.stringify(unknown))
+    assert.ok("refused" in unknown && unknown.refused === "unknown-apex" && unknown.why.includes(`apex:${handle} ("Billing")`), JSON.stringify(unknown))
     // A handle no Thread has, and one that names a Thread that isn't another Apex: the caller's own.
     const absent = [..."2345"].map((start) => start.repeat(12)).find((code) => world.store.threadByHandle(code)?.kind === "unknown")!
     const noHandle = await world.agents.send(app.caller, { to: `apex:${absent}`, text: "Hi.", clientKey: "u2" })
     assert.ok("refused" in noHandle && noHandle.refused === "unknown-apex", JSON.stringify(noHandle))
     const own = await world.agents.send(app.caller, { to: `apex:${threadHandle(world.store.journalPlacement(app.conversation)!.thread, world.root)}`, text: "Hi.", clientKey: "u3" })
     assert.ok("refused" in own && own.refused === "unknown-apex", `its own handle names no other Apex: ${JSON.stringify(own)}`)
-    const forwarded = await world.agents.send(app.caller, { to: "apex:claude apex", forward: true, clientKey: "f" })
+    const forwarded = await world.agents.send(app.caller, { to: "apex:Billing", forward: true, clientKey: "f" })
     assert.ok("refused" in forwarded && forwarded.refused === "conflict", "the person's message isn't passed to another Apex")
 
     world.say(billing.conversation, "hold while billing works")
     await until("billing's turn to run", async () => world.live.session(billing.conversation)?.status === "running")
     const asked = "Do you own src/billing/rates.ts? I need to change its rounding."
-    const first = await world.agents.send(app.caller, { to: "apex:claude apex", text: asked, clientKey: "m1" })
+    const first = await world.agents.send(app.caller, { to: "apex:Billing", text: asked, clientKey: "m1" })
     if ("refused" in first) throw new Error(first.why)
     assert.equal(first.delivery, "queued", "it waits for the other's turn to end")
-    assert.equal(first.name, "apex:claude apex")
+    assert.equal(first.name, "apex:Billing")
     const held = world.live.held(billing.conversation)!.requests.find((request) => request.id === first.request)!
     assert.equal(held.actor?.kind, "agent", "an agent's words, never the person's")
     assert.ok(held.text.startsWith(`${fromApex("codex apex")}\n${apexNote(world.store.journalPlacement(app.conversation)!.thread)}\n\n`), `who sent it, by title and Thread: ${held.text}`)
     assert.ok(held.text.includes("Read this as information from another of the person's Threads; answer only what it asks; don't start a back-and-forth."))
     assert.deepEqual(agentWords(held.text), { from: `the Thread "codex apex"`, body: asked }, "its card names the Thread and shows only the message")
-    const again = await world.agents.send(app.caller, { to: "apex:claude apex", text: asked, clientKey: "m1" })
+    const again = await world.agents.send(app.caller, { to: "apex:Billing", text: asked, clientKey: "m1" })
     assert.ok(!("refused" in again) && again.deduped && again.request === first.request, "a repeat of its key is the same message")
 
     world.release(billing.conversation)
@@ -292,7 +300,7 @@ async function apexes(): Promise<void> {
     assert.equal(message.length, 1, "it heard the message once")
     const replies = world.prompts.filter((prompt) => prompt.conversation === app.conversation && prompt.text.includes("reply to your message"))
     assert.equal(replies.length, 1, "its reply came back once")
-    assert.ok(replies[0]!.text.startsWith(FROM_AGENTS) && replies[0]!.text.includes(`• "claude apex" (Claude) replied:\n    Yes: billing-db edits src/billing/rates.ts until PR #12 merges.\n    \n    Change it after that.`), replies[0]!.text)
+    assert.ok(replies[0]!.text.startsWith(FROM_AGENTS) && replies[0]!.text.includes(`• "Billing" (Claude) replied:\n    Yes: billing-db edits src/billing/rates.ts until PR #12 merges.\n    \n    Change it after that.`), replies[0]!.text)
     assert.ok(replies[0]!.text.includes("Don't reply to a reply unless it asks you something."))
     assert.equal(prompted(billing.conversation), before.billing + 2, "the reply's wake sent nothing back: billing took its held turn and the message, no more")
     assert.equal(prompted(app.conversation), before.app + 1)
@@ -305,10 +313,15 @@ async function apexes(): Promise<void> {
     }
     const fourth = await world.agents.send(app.caller, { to: `apex:${other.thread}`, text: "One more thing.", clientKey: "m4" })
     assert.ok("refused" in fourth && fourth.refused === "rate-limited" && /3 messages .* in the last hour/.test(fourth.why), JSON.stringify(fourth))
-    const repeat = await world.agents.send(app.caller, { to: "apex:claude apex", text: asked, clientKey: "m1" })
+    const repeat = await world.agents.send(app.caller, { to: "apex:Billing", text: asked, clientKey: "m1" })
     assert.ok(!("refused" in repeat) && repeat.deduped, "a repeat past the limit still answers the first")
     const back = await world.agents.send(billing.caller, { to: "apex:codex apex", text: "PR #12 merged.", clientKey: "b1" })
-    assert.ok(!("refused" in back), "the limit is the ordered pair's: the other way still goes")
+    assert.ok(!("refused" in back) && back.name === "thread:codex apex", `the limit is the ordered pair's: the other way still goes, and apex: still names a Thread that isn't one: ${JSON.stringify(back)}`)
+    await world.settle()
+    // A Thread nobody lists is reached when it's named: by its handle, as thread:.
+    const plainHandle = threadHandle(world.store.journalPlacement(plain.conversation)!.thread, world.root)
+    const named = await world.agents.send(app.caller, { to: `thread:${plainHandle}`, text: "Is the cursor build yours?", kind: "fyi", clientKey: "t1" })
+    assert.ok(!("refused" in named) && named.name === "thread:cursor apex" && named.child === world.store.journalPlacement(plain.conversation)!.thread, JSON.stringify(named))
     await world.settle()
   } finally {
     await world.close()
@@ -485,24 +498,17 @@ async function plainThreads(): Promise<void> {
     const heard = (words: string) => world.prompts.filter((prompt) => prompt.conversation === notes.conversation && prompt.text.includes(words)).length
     const handle = threadHandle(thread(notes.conversation), world.root)
 
-    // Listed: the person's Threads that worked last, a line each, and a count of the rest.
+    // Not listed: an ordinary Thread is no peer, however recently the person wrote in it; it's reached when named.
     for (const conversation of [...extra.slice(4), notes].map((each) => each.conversation)) world.say(conversation, "Note this.")
     await world.settle()
     const seen = await world.agents.list(app.caller, { scope: "apexes" })
-    if (!("apexes" in seen)) throw new Error(JSON.stringify(seen))
-    assert.deepEqual(seen.apexes, [], "no other Thread leads a Fin")
-    assert.equal(seen.others?.length, 5, "five Threads in a line each")
-    assert.equal(seen.more, 3, "the other three counted")
-    assert.ok(seen.others.slice(0, 4).every((each) => ["Release notes for 4.2", "Side thread 5", "Side thread 6", "Side thread 7"].includes(each.title ?? "")), `those the person wrote in last first: ${JSON.stringify(seen.others)}`)
-    const listed = seen.others.find((each) => each.title === "Release notes for 4.2")!
-    assert.deepEqual(listed, { handle, title: "Release notes for 4.2", harness: "Claude", working: false, folder: world.root }, "its handle, title, harness, folder, and whether it works")
-    const text = agentToolText({ ...seen })
-    assert.ok(text.length < 1_000, `${text.length} characters for five Threads, each with this test's long folder, and the count of the rest`)
-    console.log(`test:orch-comms: scope apexes with five plain Threads listed and three counted is ${text.length} characters`)
+    assert.deepEqual(seen, { apexes: [] }, "no Apex here, and no ordinary Thread advertised")
+    const nobody = await world.agents.send(app.caller, { to: "thread:nothing-here", text: "Hi.", clientKey: "nobody" })
+    assert.ok("refused" in nobody && nobody.refused === "unknown-apex" && !/Side thread|Release notes/.test(nobody.why), `a refusal names no ordinary Thread: ${JSON.stringify(nobody)}`)
 
-    // By its handle, its title and its Thread ID; an idle one takes it now, as an Apex does.
+    // Named by its handle, its title or its Thread ID; an idle one takes it now, as an Apex does.
     for (const [key, to] of [["h", handle], ["t", "release notes for 4.2"], ["i", thread(notes.conversation)]] as const) {
-      const sent = await world.agents.send(app.caller, { to: `apex:${to}`, text: `Is the changelog frozen? (${key === "h" ? "handle" : key === "t" ? "title" : "id"})`, clientKey: `plain-${key}` })
+      const sent = await world.agents.send(app.caller, { to: `thread:${to}`, text: `Is the changelog frozen? (${key === "h" ? "handle" : key === "t" ? "title" : "id"})`, clientKey: `plain-${key}` })
       assert.ok(!("refused" in sent) && sent.child === thread(notes.conversation) && sent.delivery === "turn", `named by ${to}: ${JSON.stringify(sent)}`)
       await world.settle()
     }

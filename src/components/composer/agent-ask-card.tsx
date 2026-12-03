@@ -1,18 +1,19 @@
 import { use, useState } from "react"
 import { AskBringBack } from "@/components/composer/ask-bring-back"
 import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
+import { VariablesAskSlot } from "@/components/composer/variables-ask-slot"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { runChoice, wantLine } from "@/lib/ask-card"
 import { useHarnessLabels } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { agentAskCard } from "@/state/agent-asks"
+import { agentAskCard, answerAgentAsk, type ProposalWant } from "@/state/agent-asks"
 import { openAutomations, showAutomation } from "@/state/automations-view"
-import type { AgentAsk } from "@mako/host/contracts/agent-asks"
+import type { AgentAsk, VariablesProvide } from "@mako/host/contracts/agent-asks"
 
 /** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
-function reviewProposal(project: string, id: string, change: string): void {
-  if (change === "create") openAutomations({ kind: "list" })
-  else showAutomation(project, id)
+function reviewProposal({ cwd, target, change }: ProposalWant): void {
+  if (change === "create" || !cwd) openAutomations({ kind: "list" })
+  else showAutomation(cwd, target)
 }
 
 const NO_ASKS: readonly AgentAsk[] = []
@@ -50,8 +51,24 @@ export function AgentAsks() {
         </>
       }
     >
-      <AgentAskBody key={ask.id} card={card} />
+      {ask.want.kind === "variables" ? (
+        <VariablesBody key={ask.id} card={card} provide={ask.want} answer={(allow) => answerAgentAsk(key, ask, allow)} />
+      ) : (
+        <AgentAskBody key={ask.id} card={card} />
+      )}
     </AskCard>
+  )
+}
+
+/** Values the agent asked for: why, then a secure field each, as every surface takes them (`VariablesAsk`). */
+function VariablesBody({ card, provide, answer }: { card: ReturnType<typeof agentAskCard>; provide: VariablesProvide; answer: (allow: boolean) => Promise<boolean> }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {[card.description, card.detail].filter(Boolean).map((words) => (
+        <p key={words} className="max-w-prose text-label text-muted-foreground">{words}</p>
+      ))}
+      <VariablesAskSlot provide={provide} allow="Provide" keep="Not now" onAnswer={answer} />
+    </div>
   )
 }
 

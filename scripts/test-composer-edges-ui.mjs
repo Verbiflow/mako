@@ -193,6 +193,69 @@ async function check() {
         placeInControls: Boolean(controls.querySelector('[data-access], [aria-label="Where it runs"], [aria-label="Project"]')),
       }
     })()`)
+  /**
+   * Where a running Session's context ring stands: inside the box, the control row's end beside the send it prices,
+   * never under the box on the status line. Short of room, the model chip scrolls behind its fade; the ring and the
+   * send stay whole.
+   */
+  const measureMeter = (at = "[data-composer]:not([data-pane-reply])") =>
+    evaluate(`(() => {
+      const composer = document.querySelector(${JSON.stringify(at)})
+      const meter = composer?.querySelector('[data-context-meter]')
+      if (!meter) return null
+      const box = composer.querySelector('.composer-box').getBoundingClientRect()
+      const routing = composer.querySelector('.composer-routing')
+      const chip = composer.querySelector('[data-model-picker]').getBoundingClientRect()
+      const send = composer.querySelector('.composer-send').getBoundingClientRect()
+      const ring = meter.getBoundingClientRect()
+      const row = routing.getBoundingClientRect()
+      return {
+        box: Math.round(box.width),
+        inBox: Boolean(meter.closest('.composer-box')),
+        inStatus: Boolean(meter.closest('[data-composer-status]')),
+        // The ring's own 32 px square, whole and inside the box.
+        whole: ring.width === 32 && ring.height === 32 && ring.left >= box.left && ring.right <= box.right,
+        // Beside the send, the two at the row's end, on one centre line.
+        beforeSend: ring.right <= send.left && send.left - ring.right <= 8,
+        centred: Math.abs((ring.top + ring.bottom) / 2 - (send.top + send.bottom) / 2) <= 0.5,
+        // The model chip is never under the ring: its row ends before the ring begins.
+        chipClear: row.right <= ring.left && chip.left >= row.left,
+        chipWhole: chip.right <= row.right + 0.5,
+        overflow: routing.dataset.overflow ?? null,
+      }
+    })()`)
+  // The Apex scene opens on a running Session.
+  await load("/?mock&app=apex", 1440, 900)
+  await until("Boolean(document.querySelector('[data-composer] .composer-box [data-context-meter]'))", "the running Session's context ring in the box")
+  const meter = await measureMeter()
+  assert.deepEqual(
+    [meter.inBox, meter.inStatus, meter.whole, meter.beforeSend, meter.centred, meter.chipClear, meter.chipWhole],
+    [true, false, true, true, true, true, true],
+    `the context ring is the control row's end, beside the send: ${JSON.stringify(meter)}`,
+  )
+  await capture("context-ring.png")
+  // The narrowest composer: a centre pane at its 450 px least (`CHAT_MIN`) leaves a 426 px box, under the 440 a
+  // narrow window gives. The ring and the send stay whole beside each other and the model chip keeps clear of them;
+  // what doesn't fit scrolls behind the row's fade, never under the ring.
+  for (const width of [440, 426]) {
+    // The window narrows until the box is that wide; a box capped at the transcript's column needs more than one step.
+    for (let step = 0; step < 6; step += 1) {
+      const box = await evaluate("document.querySelector('[data-composer]:not([data-pane-reply]) .composer-box').getBoundingClientRect().width")
+      if (Math.abs(box - width) <= 0.5) break
+      const inner = await evaluate("window.innerWidth")
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: Math.round(inner - (box - width)), height: 900, deviceScaleFactor: 2, mobile: false })
+      await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    }
+    await until("Boolean(document.querySelector('[data-composer] .composer-box [data-context-meter]'))", `the context ring at a ${width} px composer`)
+    const narrow = await measureMeter()
+    assert.ok(Math.abs(narrow.box - width) <= 1, `a ${width} px composer: ${narrow.box}`)
+    assert.deepEqual(
+      [narrow.inBox, narrow.inStatus, narrow.whole, narrow.beforeSend, narrow.centred, narrow.chipClear],
+      [true, false, true, true, true, true],
+      `at a ${width} px composer the ring stays whole beside the send, clear of the model chip: ${JSON.stringify(narrow)}`,
+    )
+    await capture(`context-ring-${width}.png`)
+  }
   await load("/?mock", 1440, 900)
   await until("Boolean(document.querySelector('.composer-box [data-composer-status], [data-composer] [data-composer-status]'))", "the existing Thread's composer")
   const existing = await measureComposer()

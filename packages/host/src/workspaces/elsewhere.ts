@@ -1,4 +1,5 @@
 import type { EncodedValue } from "../contracts/runtime-value.js"
+import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -15,7 +16,7 @@ export type ElsewhereFolder = {
    * A host call answered in that folder by the host that has it when the call is made, with its answer as that host
    * encoded it; `here` once the folder is this Mac's again (its Thread came back), for this host to answer.
    */
-  call(channel: string, args: readonly unknown[]): Promise<{ value: EncodedValue } | "here">
+  call(channel: string, args: readonly unknown[], how?: { passive?: boolean }): Promise<{ value: EncodedValue } | "here">
 }
 
 /** What a window reads and changes in its folder, answered by the host that has it. */
@@ -47,6 +48,17 @@ export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
   "mako:git-restore-discarded",
   "mako:git-commit",
   "mako:git-push",
+  // Its pull requests and a drafted commit message, from its machine's own GitHub access and models.
+  "mako:github-status",
+  "mako:pull-request",
+  "mako:pull-requests",
+  "mako:pull-request-search",
+  "mako:pull-branches",
+  "mako:create-pull",
+  "mako:merge-pull",
+  "mako:rerun-checks",
+  "mako:git-generate-message",
+  "mako:git-cancel-generation",
 ])
 
 /** A folder's app, run where the folder is: each names the folder as its first argument. */
@@ -60,22 +72,32 @@ export const ELSEWHERE_APP_CALLS: ReadonlySet<string> = new Set([
   "mako:thread-app-probe",
   "mako:thread-app-make-room",
   "mako:thread-app-take-turn",
+  // The recipe's refresh in its checkout, as the machine's controls read it and run it again.
+  "mako:checkout-refresh",
+  "mako:checkout-refresh-log",
+  "mako:checkout-refresh-run",
 ])
 
 /** Whether a window whose folder is `folder`, elsewhere, has this call answered there. */
 export function answeredElsewhere(channel: string, args: readonly unknown[], folder: string): boolean {
-  return ELSEWHERE_CALLS.has(channel) || (ELSEWHERE_APP_CALLS.has(channel) && args[0] === folder)
+  return ELSEWHERE_CALLS.has(channel) || (ELSEWHERE_APP_CALLS.has(channel) && args[0] === folder) || boardOf(channel, args, folder)
 }
 
-/** What only this Mac can do, and why it can't for a folder elsewhere. */
-export function elsewhereRefusal(channel: string, where: string): string | undefined {
-  switch (channel) {
-    case "mako:open-in-editor":
-    case "mako:reveal":
-      return localWords(`This conversation's folder is on ${where}, not this Mac, so it can't be opened here. Its files are in the Files panel.`)
-    case "mako:git-generate-message":
-      return localWords(`Commit messages are drafted from folders on this Mac. This conversation's folder is on ${where}: ask its agent to commit, or write the message.`)
-    default:
-      return undefined
-  }
+/** The Pull requests tab's board of that folder alone, which its machine reads from its clone's repository. */
+function boardOf(channel: string, args: readonly unknown[], folder: string): boolean {
+  if (channel !== "mako:project-board") return false
+  const request = BoardArgsSchema.safeParse(args)
+  return request.success && request.data[0].folders.length === 1 && request.data[0].folders[0] === folder
+}
+
+/** A board's request, as `mako:project-board`'s schema took it: the folders it reads. */
+const BoardArgsSchema = z.tuple([z.looseObject({ folders: z.array(z.string()) })])
+
+/**
+ * Why a folder elsewhere doesn't open in an editor or Finder here: this Mac keeps no copy of it (a Thread started in
+ * the cloud, or another device's). A Thread moved from here has its worktree here, following each cloud turn, and that
+ * opens. The window says it beside Bring back to edit.
+ */
+export function openElsewhereWords(where: string): string {
+  return localWords(`Its folder is on ${where}, and this Mac has no copy of it to open.`)
 }

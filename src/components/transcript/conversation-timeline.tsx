@@ -49,6 +49,8 @@ import { loadReleasedLiveTurn } from "@/state/live-history"
 import { loadReleasedThreadTurn } from "@/state/thread-viewing"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { SCROLL_WRITE_EVENT, TRANSCRIPT_END_EVENT, TranscriptEndContext } from "./transcript-end"
+import { ShownVersionsContext } from "./shown-versions-context"
+import { shownVersions } from "@/lib/shown-versions"
 import { READER_SCROLL_EVENT } from "@/lib/reader-scroll"
 import { CompactPresentationContext } from "./compact-presentation"
 import { rowChecker } from "./row-check"
@@ -393,6 +395,10 @@ function captureAnchor(
  * placeholders is somewhere among the first turns. The turns that fill the
  * pane render in full until the frame after the first paint has recorded
  * their sizes; `contain-intrinsic-size: auto` keeps them from then on.
+ *
+ * Each goes back to `content-visibility: auto` only once it's off screen. Handed back while on screen, nothing on
+ * screen moved, but Chromium counted every box in it as shifted from where it last laid it out (the whole visible
+ * answer: 0.24 of the desk's 0.33 cumulative layout shift as a window loaded), and so would the person's metrics.
  */
 function layOutEnd(node: HTMLDivElement) {
   const turns = node.querySelectorAll<HTMLElement>("[data-exchange]")
@@ -408,14 +414,22 @@ function layOutEnd(node: HTMLDivElement) {
     settling.push(turn)
     covered += turn.offsetHeight
   }
+  const offScreen = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) continue
+      entry.target.removeAttribute("data-settling")
+      offScreen.unobserve(entry.target)
+    }
+  }, { root: node })
   let frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
-      for (const turn of settling) turn.removeAttribute("data-settling")
+      for (const turn of settling) offScreen.observe(turn)
     })
   })
   return {
     release: () => {
       cancelAnimationFrame(frame)
+      offScreen.disconnect()
       for (const turn of settling) turn.removeAttribute("data-settling")
     },
     // The turns mounted above the ones that fill the pane, or fewer than none while those don't fill it yet.
@@ -2307,6 +2321,8 @@ export function ConversationTimeline({
   // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
   // navigator, memoized on its props, would otherwise draw again for each.
   const jumpTo = useCallback((id: string) => moving.current.jump(id), [])
+  // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
+  const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
   useEffect(() => {
     const move = (offset: number) => {
       const { activeTurn, exchanges, jump } = moving.current
@@ -2369,6 +2385,7 @@ export function ConversationTimeline({
 
   return (
     <TranscriptSourceContext value={sourceValue}>
+    <ShownVersionsContext value={versions}>
       <div
         ref={pane}
         className="scroll-fade-scope relative flex min-h-0 flex-1 flex-col"
@@ -2540,6 +2557,7 @@ export function ConversationTimeline({
           </div>
         )}
       </div>
+    </ShownVersionsContext>
     </TranscriptSourceContext>
   )
 }

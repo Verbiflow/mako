@@ -4,7 +4,7 @@ import { childEntry, type ChildJournal, type ChildState, type ChildThread, type 
 import { movedLine, type FallbackStep } from "@mako/host/contracts/fin-fallback"
 import { harnessLabel } from "@/lib/harness-label"
 import type { FinTuningWords } from "@mako/host/contracts/fin-tuning"
-import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_APEX } from "@mako/host/contracts/children"
+import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
 import { appendFinReports } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -113,15 +113,27 @@ const FIN_ASKS = new URLSearchParams(globalThis.location?.search).get("ask") ===
 const FIN_MOVE_ASK: ChildState = {
   kind: "blocked",
   on: "approval",
-  question: "Wants to move this Thread to the cloud (yours to answer: its Apex isn't on full access)",
+  question: "Wants to move this Thread to the cloud (yours to answer: the Thread that started it isn't on full access)",
   ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000b5", options: [{ label: "Move to the cloud" }, { label: "Keep here" }], named: true },
+}
+/**
+ * `&ask=variables`: the Apex's own agent asks for two variables of its project; `&ask=fin-variables`: its Fin "Dictation
+ * fallback" asks for one, which is the person's alone (`VariablesAsk`, `test-agent-ask-ui.mjs`).
+ */
+const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD }
+const FIN_VARIABLES = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-variables"
+const FIN_VARIABLES_ASK: ChildState = {
+  kind: "blocked",
+  on: "approval",
+  question: "Wants SPEECH_API_KEY for this project (yours to answer)",
+  ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000c5", options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD } },
 }
 
 const CHILDREN: ChildFixture[] = ([
   { name: "push-wording", title: "Quiet-hours push wording", harness: "codex", model: "gpt-5.6-sol", state: { kind: "blocked", on: "person", question: "Which tone for the quiet-hours notice? Plain or friendly?", ask: { kind: "report", id: "report:push-wording:tone", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, action: "Pick the tone the phone ships with." } }, minutes: 14, toolUses: 22, objective: "Write the quiet-hours notice the phone shows when pushes are held, in both tones, and ask which one ships." },
   { name: "sheet-motion", title: "Sheet motion on iPad", harness: "cursor", model: "composer-2.5", state: { kind: "blocked", on: "approval", question: "Approve: npm ci", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-00000000a11c", options: [{ label: "Allow once" }, { label: "Always allow" }, { label: "Reject" }] } }, minutes: 22, toolUses: 41, objective: "Make the sheet's open and close motion match the iPad's split view, on the composer branch. Done when the sheet case passes on an iPad in both themes. Report with what you changed and the shots.", said: "The sheet animates from its own height, so in split view it starts off screen. I'll measure the container instead, then run the iPad case." },
   { name: "composer-chips", title: "Composer chips on iPad", harness: "claude", model: "claude-opus-5-5", state: { kind: "working", phase: "Running the iPad cases", step: "Shell npm run test:phone" }, minutes: 18, toolUses: 64, objective: "Make the composer's chips wrap on an iPad the way they do on a Mac." },
-  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
+  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : FIN_VARIABLES ? FIN_VARIABLES_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
   { name: "token-refresh", title: "Push token refresh", harness: "grok", model: "grok-4.7", state: { kind: "blocked", on: "lead", question: "Should an expired token be dropped or retried once?" }, minutes: 9, toolUses: 12, objective: "Refresh a phone's push token when the platform rotates it, without a second registration." },
   { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
   { name: "hunks", title: "Review screen hunks", harness: "devin", model: "swe-2", state: { kind: "starting", step: "launching" }, minutes: 0.4, objective: "Read the review screen's hunks from the record instead of the file." },
@@ -133,8 +145,8 @@ const CHILDREN: ChildFixture[] = ([
 ] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
 
 /**
- * `&fins=limit`: the tree on 2026-11-05, as the host says it under continue. Cursor ran out: three of its Fins moved to
- * Claude Code, one had nowhere to go and stopped with its work unfinished. The Apex's transcript says it in one line,
+ * `&fins=limit`: the tree on 2026-11-05 once the person had clicked: Cursor ran out, they continued three of its Fins on
+ * Claude Code, and one had nowhere to go and stopped with its work unfinished. The Apex's transcript says it in one line,
  * and nothing asks the person. Its Apex moved a Fin itself too (`agents_move`): once refused, then moved.
  * `&runout=wait` (or ask): the same tree with the person's wait. Two Fins wait for Cursor's reset, and the first carries
  * the tree's one notice, with the reset and the next place.
@@ -149,13 +161,14 @@ const LIMIT_WAITS = LIMIT_SCENE && ["wait", "ask"].includes(new URLSearchParams(
 /** `&shiver=moves`: the Shiver changed outside the Apex's turns, said as lines in its transcript (`membershipLine`). */
 const MOVES_SCENE = new URLSearchParams(globalThis.location?.search).get("shiver") === "moves"
 const LIMIT_UNTIL = "Sun 12:00 AM PST"
-const LIMIT_MOVED = `Moved to Claude Code: Cursor is at its limit until ${LIMIT_UNTIL}`
+const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out, until ${LIMIT_UNTIL}`
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
-const LIMIT_RAN = `Cursor ran out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait for the reset." : "3 Fins moved to Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
+// The host's words for the tree's notice (`limitNoticeWords`), as its row reads it.
+const LIMIT_RAN = `Cursor is out until ${LIMIT_UNTIL}`
+const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for their Apex"
 /** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
 const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
-const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN}. ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
+const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN} · ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
 /** What each Fin of the scene becomes: a moved one runs on Claude Code now, and the one that couldn't stays on Cursor. */
 const LIMIT_FINS = new Map<string, (entry: NativeAgent) => NativeAgent>(LIMIT_WAITS ? [
   ["sheet-motion", (entry) => ({ ...entry, provider: "cursor", model: "composer-2.5", child: { ...entry.child!, limitNotice: LIMIT_NOTICE, state: { kind: "idle" } } })],
@@ -248,12 +261,12 @@ const RULES = new Map<string, { n?: number; when: string }>([
   ["haptics", { when: "No rule fit" }],
 ])
 /** A Fin whose Claude account ran out mid-turn and went on in the same session on the person's next one. */
-const MOVED = new Map<string, FinRerouted>([["composer-chips", movedTo({ why: "account", harness: "claude", account: "work", label: "work" }, "personal")]])
+const MOVED = new Map<string, FinRerouted>([["composer-chips", movedTo({ why: "account", harness: "claude", account: "account-work", label: "work@example.com" }, "personal@example.com")]])
 function movedTo(step: FallbackStep, account: string): FinRerouted {
   const now = Date.now()
   const until = now + 40 * 60_000
   // As the host words a harness, before a window has read the harnesses' names.
-  const line = movedLine({ step, from: { harness: step.harness, account }, until }, (harness) => (harness === "claude" ? "Claude Code" : harnessLabel(harness)), now)
+  const line = movedLine({ step, from: { harness: step.harness, account }, until, window: "5-hour limit" }, (harness) => (harness === "claude" ? "Claude Code" : harnessLabel(harness)), now)
   return { from: step.harness, account, until, to: step, at: now - 4 * 60_000, line }
 }
 const PASSED_OVER = new Map([["token-refresh", "Your Fins default for Grok, grok-4.6-mini, isn't listed by Grok anymore: it runs on Grok 4.7 instead."]])
@@ -369,18 +382,19 @@ interface BenchApexes {
   refs: ThreadRef[]
 }
 
+/** The `n`th bench Apex's Thread, Session, conversation, folder and name (`benchApexes`, and its profile in `mock-apexes.ts`). */
+export function benchApex(apex: number) {
+  const id = (group: string) => `1ead1ead-${group}-4000-8000-${String(apex + 1).padStart(12, "0")}`
+  return { thread: id("9000"), session: id("a000"), conversation: id("b000"), cwd: `/Users/you/bench-${apex % 10}`, title: `Apex ${apex + 1}` }
+}
+
 export function benchApexes(count: number, children: number): BenchApexes {
   const snapshots: LiveSnapshot[] = []
   const summaries: LiveSummary[] = []
   const refs: ThreadRef[] = []
   const at = new Date().toISOString()
   for (let apex = 0; apex < count; apex++) {
-    const id = (group: string) => `1ead1ead-${group}-4000-8000-${String(apex + 1).padStart(12, "0")}`
-    const thread = id("9000")
-    const session = id("a000")
-    const conversation = id("b000")
-    const cwd = `/Users/you/bench-${apex % 10}`
-    const title = `Apex ${apex + 1}`
+    const { thread, session, conversation, cwd, title } = benchApex(apex)
     const agents = Array.from({ length: children }, (_, index): NativeAgent => {
       const base = apexFin(index % CHILDREN.length, CHURN[(apex + index) % CHURN.length]!)
       const child = `1ead1ead-c000-4000-8${apex.toString(16).padStart(3, "0")}-${String(index + 1).padStart(12, "0")}`
@@ -410,7 +424,7 @@ export function benchApexes(count: number, children: number): BenchApexes {
 }
 
 function brief(fixture: ChildFixture): string {
-  return [fromAgent(YOUR_APEX), briefIntro(fixture.name), "", fixture.objective, "", BRIEF_CLOSE].join("\n")
+  return [fromAgent(YOUR_LEAD), briefIntro(fixture.name), "", fixture.objective, "", BRIEF_CLOSE].join("\n")
 }
 
 /** What the person wrote to the Apex that its Sheet motion Fin was for, and the Apex passed on. */
@@ -622,7 +636,7 @@ export function apexSnapshot(): LiveSnapshot {
       ...(LIMIT_SCENE ? [{ type: "event" as const, label: LIMIT_RAN, detail: LIMIT_DID }, ...(LIMIT_WAITS ? [] : APEX_MOVES)] : []),
       ...(MOVES_SCENE
         ? [
-            { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Moved to Claude Code (work)", why: "personal is at its limit until 12:31 AM" }) },
+            { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Continued on work@example.com", why: "you chose it when personal@example.com hit its 5-hour limit" }) },
             { type: "event" as const, ...membershipLine({ kind: "stopped", fin: "Haptics audit" }) },
           ]
         : []),
@@ -635,6 +649,7 @@ export function apexSnapshot(): LiveSnapshot {
       transfers: [],
       actions: [],
       ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
+      ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
     },
     nativeAgents: { agents: apexFins(), limited: false },
     // `wait=1`: its agent waits for CI on a pull request and a Fin, one met already (`TurnWaitLine`).
@@ -707,7 +722,7 @@ export function finSnapshot(index: number): LiveSnapshot {
       { type: "tool", id: `apex-fin-read-${index}`, toolKind: "read", title: "Read src/web-client/sheet.tsx", input: "{\"path\":\"src/web-client/sheet.tsx\"}", output: "export function Sheet() {}", status: "completed" },
       ...(index === SHEET_MOTION
         ? [
-          { type: "user" as const, text: `${passedOn(YOUR_APEX)}\n${ROUTED_WORDS}\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`, steeringFor: request.id, at: ROUTED_AT },
+          { type: "user" as const, text: `${passedOn(YOUR_LEAD)}\n${ROUTED_WORDS}\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`, steeringFor: request.id, at: ROUTED_AT },
           { type: "text" as const, text: "The keyboard's inset moves the container too, so I'll measure after the inset settles, then rerun the iPad case." },
         ]
         : []),

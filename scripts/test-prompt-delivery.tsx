@@ -8,7 +8,7 @@ import { stagePrompt, removePendingPrompt } from "../src/state/acp-pending"
 import { beginStart } from "../src/state/acp-start"
 import { autoContinuePending, continueTurnPrompt, foldedPromptParts, promptDelivery, recoverableRequests, recoveriesByPlace, makoPrompts, queuedNotThePerson, savedMakoPrompt, turnStopLabel, turnStops, turnWords } from "../src/state/prompt-delivery"
 import { foldedSeparator } from "@mako/host/contracts/live-conversations"
-import { FROM_AGENTS, fromAgent, YOUR_APEX } from "@mako/host/contracts/children"
+import { FROM_AGENTS, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
 import { pullWakeNote } from "@mako/host/contracts/pull-waits"
 import { APEX_NOTE_PREFIX } from "@mako/host/contracts/apexes"
 import { autoContinueCandidate, crashedChildTurn, savedContinuation } from "@mako/host/contracts/turn-continuation"
@@ -240,7 +240,7 @@ const unconfirmed: LiveRequest = { ...request, id: "88888888-8888-4888-8888-8888
   {
     // A message several went as (`foldQueued`) is drawn as its parts, each as who wrote it, live and saved alike.
     const at = Date.parse("2026-11-16T08:00:00Z")
-    const apexSays = (words: string) => `${fromAgent(YOUR_APEX)}\n${words}`
+    const apexSays = (words: string) => `${fromAgent(YOUR_LEAD)}\n${words}`
     const pullNote = pullWakeNote("acme/app#12", "https://git.example.com/acme/app/pull/12", { kind: "merged" })
     const waitWords = "Mako: the wait \"CI\" is over.\n- #412 checks: passed"
     const kinds = (text: string) => foldedPromptParts(text)?.map((part) => part.kind)
@@ -580,7 +580,7 @@ console.log("PASS: a gateway outage shows its automatic retry time and reason, w
   const queue = renderToStaticMarkup(<PromptQueue />)
   assert.equal(queue, "", "the automatic continuation isn't a second queue/status row")
   const status = renderToStaticMarkup(<ProducedNotice use={useLimitContinueNotice} />)
-  assert.match(status, /Sends at /)
+  assert.match(status, /Out until /, "the line says what's out and until when")
   assert.match(status, new RegExp(`data-usage-limit-wait="${retry.at}"`), "the line uses the host's actual due time")
   assert.doesNotMatch(status, /Resume|Send again|Not now/)
   assert.equal(renderToStaticMarkup(<ProducedNotice use={useFailureNotice} />), "", "the recovery pointer does not repeat the active wait")
@@ -643,10 +643,10 @@ console.log("PASS: explicit access refusal is immediate; exhausted ambiguous aut
 {
   // Up next names a queued message that isn't the person's by who wrote it, in a line, never as raw headers.
   assert.equal(queuedNotThePerson(`${APEX_NOTE_PREFIX}fin:readme (“README overview”) joined your Shiver. The person moved it in with its history. Read it with agents_read.`), "README overview joined the Shiver")
-  assert.equal(queuedNotThePerson(`${fromAgent(YOUR_APEX)}\nCheck the schema first.\nThen the docs.`), "From the Apex: Check the schema first.")
+  assert.equal(queuedNotThePerson(`${fromAgent(YOUR_LEAD)}\nCheck the schema first.\nThen the docs.`), "From the Thread that started it: Check the schema first.")
   assert.equal(queuedNotThePerson(`${fromAgent("schema")}\n\nDone with the migration.`), "From schema: Done with the migration.")
   assert.match(queuedNotThePerson(`${FROM_AGENTS}\n1 finished:\n  • "schema" (Codex) done:\n    Done: the schema checked.`) ?? "", /^From the Fins: 1 finished$/)
   assert.equal(queuedNotThePerson("Fix the flaky test please"), undefined, "the person's own words stay theirs")
-  for (const text of [queuedNotThePerson(`${APEX_NOTE_PREFIX}fin:a (“A”) joined your Shiver.`), queuedNotThePerson(`${fromAgent(YOUR_APEX)}\nHi`)]) assert.doesNotMatch(text ?? "", /\[mako ·/)
+  for (const text of [queuedNotThePerson(`${APEX_NOTE_PREFIX}fin:a (“A”) joined your Shiver.`), queuedNotThePerson(`${fromAgent(YOUR_LEAD)}\nHi`)]) assert.doesNotMatch(text ?? "", /\[mako ·/)
 }
 console.log("PASS: Up next names Mako's notes and agents' messages by who wrote them")

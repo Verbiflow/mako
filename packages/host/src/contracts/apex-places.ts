@@ -209,6 +209,15 @@ export function deleteApexFolder(places: ApexPlaces, id: string): ApexPlaces {
   return fittedApexPlaces({ ...places, folders: places.folders.filter((folder) => folder !== gone), loose: [...gone.apexes, ...places.loose] })
 }
 
+/**
+ * Promote folder to Apex: the folder gone, and the Apex made from it first at the top level. Its Threads are that
+ * Apex's Fins now, so they're listed under it rather than placed.
+ */
+export function promoteFolder(places: ApexPlaces, id: string, apex: string): ApexPlaces {
+  if (!places.folders.some((folder) => folder.id === id)) return places
+  return fittedApexPlaces({ ...places, folders: places.folders.filter((folder) => folder.id !== id), loose: [apex, ...places.loose.filter((thread) => thread !== apex)] })
+}
+
 export function foldApexFolder(places: ApexPlaces, id: string, folded: boolean): ApexPlaces {
   return {
     ...places,

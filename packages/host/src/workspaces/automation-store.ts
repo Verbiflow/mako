@@ -9,6 +9,7 @@ import {
   AutomationLocalSchema,
   AutomationProposalSchema,
   AutomationRunSchema,
+  beforeFingerprint,
   type AutomationLocal,
   type AutomationProposal,
   type AutomationRun,
@@ -108,7 +109,9 @@ export function readState(raw: JsonValue): StateReading {
   }
   for (const proposal of UnknownListSchema.safeParse(top.proposals).data ?? []) {
     const parsed = AutomationProposalSchema.safeParse(proposal)
-    if (parsed.success) state.proposals.push(parsed.data)
+    // One kept before proposals named their `base` is held to the definition its card showed.
+    const base = parsed.data && parsed.data.base === undefined && parsed.data.change !== "create" ? beforeFingerprint(parsed.data.before) : undefined
+    if (parsed.success) state.proposals.push(base ? { ...parsed.data, base } : parsed.data)
     else dropped.push("a proposal")
   }
   const cloud = RecordSchema.safeParse(top.cloud).data

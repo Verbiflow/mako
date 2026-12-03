@@ -18,7 +18,7 @@ A harness is one definition (`HarnessDefinition`, `packages/host/src/harnesses/h
 10. **Concepts checked against the build.** An entry in `scripts/harness-self-report.ts`, then `npm run harness:self-report -- <harness>` and `npm run harness:concepts`. Enforced by `test-harness-concepts.ts`.
 11. **Native tool definitions.** `npm run harness:native-tools -- <harness>` records the tools the harness defines, per version, or `NO_SOURCE` in `scripts/native-tools.ts` says why they can't be recorded. Enforced by `test-native-tools.ts`.
 12. **Versions.** `versions` on the `updates` source, in `<harness>/versions.ts`: `tested` (the build the session flows passed on, in one literal line the machine image reads), `oldest` proven, the vendor's feed, feature floors, and `interchangeable`, the span of builds proven to resume each other's sessions (`scripts/measure-cross-version.ts`). Installs and Update go to `tested`; a bundled runtime names its package. Enforced by `test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor`.
-13. **Pinned build.** `updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none. Enforced by `pin-harness-builds.ts --check`, `test-own-harness-builds.ts`.
+13. **Pinned build.** `updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none. Its live driver's `available` reads Mako's copy; while that copy is missing the harness is still startable (`LiveDrivers.startable`), since its start fetches it first. A new Thread starts only through the live driver. Enforced by `pin-harness-builds.ts --check`, `test-own-harness-builds.ts`, `test-startable-before-copy.ts`.
 14. **Cloud sign-in.** `cloudSignIn` on the account capability (`cloud-sign-in.ts`): `export` reads this Mac's sign-in with the refresh token withheld, `install`/`remove` place it where the harness reads it on Linux, `chain` and `mirror` for a rotating one, `unshared` for what stays. Key-taking harnesses wrap their capability in `withApiKeyAccounts`. The machine image installs `tested`. Enforced by `test-cloud-sign-ins.ts` (each adapter's round trip and the sync), `test-harness-definitions.ts` (this step), the machine image's build (every harness installed at `tested`).
 15. **Headless CLI from a shell.** Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop. Enforced by `test-native-calls.ts`, `test-harness-definitions.ts` (this step).
 16. **Failure stand-in.** A stand-in in `scripts/fixtures/native-failure-agent.mjs` that speaks enough of its protocol for setup, so its driver is tested against a process that dies. Enforced by `test:execution-ownership` (`test-native-failures.mjs` fails for a harness without one).
@@ -49,11 +49,11 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 | Opening saved history | yes | yes | yes | yes | yes | yes | yes |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.334, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Claude Code, versions: tested 2.1.335, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
 - Codex, versions: tested 0.173.0, oldest 0.142.0
 - Cursor, versions: tested 1.5.3, no oldest proven, bundled @cursor/sdk
-- OpenCode, versions: tested 2.4.3, oldest 2.0.0
-- Grok, versions: tested 1.0.98, oldest 0.2.97
+- OpenCode, versions: tested 2.4.4, oldest 2.0.0
+- Grok, versions: tested 1.0.100, oldest 0.2.97
 - Devin, versions: tested 3000.16.11, no oldest proven
 - Antigravity, versions: tested 1.5.22, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
@@ -129,8 +129,8 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | default | proven | proven | proven |
 | Sign-in | Signing in from Mako: the harness's own login, a pasted key, or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `addApiKey`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | default | proven | proven | proven |
 | Several accounts | More than one of the person's accounts of it, each login kept apart, and how. | `severalAccounts.several` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts` | proven | proven | proven | none | proven | proven | proven |
-| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | proven | default | default | none | default | default | default |
-| Limit detection | A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit. | `severalAccounts.limits` | `scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | declared |
+| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | proven | proven | proven | none | proven | proven | proven |
+| Limit detection | A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit. | `severalAccounts.limits` | `scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | proven |
 
 ### The Mako layer
 
@@ -138,6 +138,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Mako's MCP servers | Mako's servers beside the person's own, so the agent has Mako's tools. | `live.layer.toolServing` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Mako's instructions | Mako's words in the harness's own slot, or Mako's note. | `live.layer.instructions` | `npm run harness:layer`; `test-mako-instructions.ts` | proven | proven | default | proven | default | default | proven |
+| Project instructions | The project's instruction files reach the agent wherever it starts: AGENTS.md, CLAUDE.md, GEMINI.md, their imports, CLAUDE.local.md and rule folders, in the folders above, at and below the working directory. | the vocabulary's `concepts.instructions`, and `live.layer.projectInstructions` | `npm run harness:instructions`; `test-instruction-reach.ts` | proven | proven | declared | proven | proven | proven | proven |
 | Thread environment | The Thread's values and Git attribution on every command the agent runs. | `live.layer.environment` | `npm run harness:layer` | proven | proven | proven | proven | proven | proven | proven |
 | Mako's hooks | Mako's code run at the harness's own hook points. | `live.layer.hooks` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Native tools Mako replaces | A native tool Mako supplies instead (subagents, worktrees, pull requests, the browser), answered per call or taken out at launch. | `live.layer.interception`, `live.layer.removal` | `test-mako-layer.ts`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
@@ -148,7 +149,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | The person's skills loaded as the harness loads them, imported and removed in its folders, and handed over in the prompt where it can't load one. | `skills`, `skillEditing` | session flows `universal-skill` | proven | proven | proven | proven | proven | proven | proven |
-| Subagents | The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`). | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
+| Subagents | The subagents the harness starts, observed with their progress, and its own agent-starting tools kept from starting any on every Thread with `agents_start`, an Apex's or not, as firmly as the harness allows: refused per call with words naming `agents_start` (a harness that decides each call declares every tool of its that can start an agent, `spawns`), else switched off at launch, else Mako's instructions, with the reason. | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
 
 ### Fork, rewind and attachments
 

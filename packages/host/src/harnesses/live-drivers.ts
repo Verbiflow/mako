@@ -6,10 +6,13 @@ import { withExecutionAdmission, type AccountAdmission } from "./execution-admis
 import { ProviderRegistry } from "./registry.js"
 import type { RuntimeFloor } from "./runtime-floor.js"
 import { runPrefetch, type PrefetchOutcome } from "./start-prefetch.js"
+import type { InstructionReach } from "../contracts/instruction-reach.js"
+import { InstructionFiles } from "../workspaces/index.js"
 
 /**
  * Every harness's live driver, each validated as it registers and handed out behind native exclusion and admission;
- * and each harness's start run ahead (`startPrefetch`), which a start of that harness stops where it still runs.
+ * and each harness's start run ahead (`startPrefetch`), which a start of that harness stops where it still runs. A
+ * start carries the project's instruction files its harness doesn't load itself (`projectFiles`).
  */
 export class LiveDrivers {
   private readonly drivers = new ProviderRegistry<AdmittedLiveDriver>()
@@ -18,6 +21,9 @@ export class LiveDrivers {
   private readonly admission: AccountAdmission
   private readonly work: HostWork
   private readonly floor: RuntimeFloor | undefined
+  private readonly instructions = new InstructionFiles()
+  /** Whether a start fetches Mako's own copy of a harness before it launches (`fetchOwnCopies`); none until bound. */
+  private fetchesOwnCopy: (provider: string) => boolean = () => false
 
   constructor(admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor) {
     this.admission = admission
@@ -30,11 +36,17 @@ export class LiveDrivers {
     const admitted = withExecutionAdmission(withNativeExclusion(driver), this.admission, this.work, this.floor)
     return this.drivers.register({
       ...admitted,
-      start: (cwd, options) => {
+      start: async (cwd, options) => {
         this.ahead.get(driver.provider)?.abort(new Error("A start of the harness began"))
-        return admitted.start(cwd, options)
+        return admitted.start(cwd, { ...options, projectInstructions: options.projectInstructions ?? await this.projectFiles(driver.provider, cwd) })
       },
     })
+  }
+
+  /** The project's instruction files around `cwd` that `provider` doesn't load itself, as its layer declares it reads them. */
+  async projectFiles(provider: string, cwd: string): Promise<InstructionReach | undefined> {
+    const capability = this.drivers.get(provider)?.layer.projectInstructions
+    return capability && this.instructions.reach(cwd, capability)
   }
 
   /**
@@ -61,6 +73,24 @@ export class LiveDrivers {
     const began = performance.now()
     await signedIn(env)
     return { ms: Math.round(performance.now() - began) }
+  }
+
+  /**
+   * Binds what a start does where Mako runs its own copy of a harness: it fetches that copy first, or waits for a fetch
+   * under way (`RuntimeUpdates.ready`), so a copy that isn't in place yet never stops a start.
+   */
+  fetchOwnCopies(fetches: (provider: string) => boolean): void {
+    this.fetchesOwnCopy = fetches
+  }
+
+  /**
+   * Whether a new session of `provider` can start here: its driver runs now, or its start fetches Mako's copy of it
+   * first. What a start, a handoff and the window's descriptors are judged by; `available` alone says whether the
+   * harness runs this moment, which a warm-up or a reopen without a start reads.
+   */
+  startable(provider: string, appPath: string): boolean {
+    const driver = this.drivers.get(provider)
+    return driver !== undefined && (driver.available(appPath) || this.fetchesOwnCopy(provider))
   }
 
   get(provider: string): AdmittedLiveDriver | undefined {

@@ -16,6 +16,9 @@ import { HarnessAccounts } from "@/components/identity/account-usage"
 import { useProviders } from "@/state/providers"
 import { accountIdentity, isSignedOut } from "@/lib/account-identity"
 import { cn } from "@/lib/utils"
+import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/components/ui/menu"
+import { prefsStore, setPref, usePrefs } from "@/state/prefs"
+import { accountLabel, WARN_AT_PERCENT_LEFT } from "@/lib/account-health"
 
 /**
  * One harness's logins inside its Settings → Agents row: the same account
@@ -59,11 +62,12 @@ export function ProviderAccounts({
           group={group}
           heading={false}
           quietUsage
-          actions={(account) =>
-            selectable && account.source === "mako" && !account.missing && !account.removing ? (
-              <AccountActions account={account} renewable={addable && account.authType !== "api"} />
-            ) : null
-          }
+          actions={(account) => account.missing || account.removing ? null : (
+            <>
+              <WarnAtMenu account={account} />
+              {selectable && account.source === "mako" ? <AccountActions account={account} renewable={addable && account.authType !== "api"} /> : null}
+            </>
+          )}
         />
       ) : null}
       {!addable && hint ? (
@@ -110,11 +114,46 @@ export function ProviderAccounts({
       {provider.apiKey && <ApiKeyForm harness={providerId} label={provider.label} />}
       {selectable && several ? (
         <p className="text-label leading-relaxed text-faint">
-          Sessions switch to the selected account with their next message,
-          or when the work they're doing ends.
+          New Threads start on the selected account. A Thread stays on the
+          account it runs on; move one from its model picker, or with one click
+          when its account runs out.
         </p>
       ) : null}
     </div>
+  )
+}
+
+const WARN_CHOICES = [5, 10, 25, 50] as const
+
+/**
+ * "Warn me at N% left" for one account: the line above the composer and the accounts table say it's near its limit
+ * from then on. A tenth left unless the person picks another; kept on this device.
+ */
+function WarnAtMenu({ account }: { account: ProviderAccount }) {
+  const key = usageKey(account.harness, account.name)
+  const chosen = usePrefs((state) => state.accountWarnAt[key])
+  const at = chosen ?? WARN_AT_PERCENT_LEFT
+  return (
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <Action size="xs" tone="ghost" data-warn-at={at} className="font-normal text-faint">
+          Warn at {at}% left
+        </Action>
+      </MenuTrigger>
+      <MenuContent align="end" className="min-w-44">
+        <MenuLabel>Warn me when {accountLabel(account)} has</MenuLabel>
+        <MenuRadioGroup value={String(at)} onValueChange={(value) => {
+          const next = { ...prefsStore.get().accountWarnAt }
+          if (Number(value) === WARN_AT_PERCENT_LEFT) delete next[key]
+          else next[key] = Number(value)
+          setPref("accountWarnAt", next)
+        }}>
+          {WARN_CHOICES.map((choice) => (
+            <MenuRadioItem key={choice} value={String(choice)}>{`${choice}% left${choice === WARN_AT_PERCENT_LEFT ? " (default)" : ""}`}</MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   )
 }
 

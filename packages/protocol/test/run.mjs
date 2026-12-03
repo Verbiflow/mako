@@ -16,6 +16,7 @@ import { AccessChoicesAnswerSchema, AccessChoosingSchema, applyAccessChoosing, s
 import { WaitingInputSchema, WaitingMessageSchema, sameWaiting } from "../dist/waiting.js"
 import { ATTENTION_SUMMARY_FROM, ATTENTION_WORDS, AttentionKindSchema, asks, attentionFact, attentionHeadline, attentionKey, attentionLine, attentionSummary, foldedBody, needsYouWaiting, questionWaiting, requestWaiting, rowWaitingFor, factStands, noticeTag, readNotice } from "../dist/attention.js"
 import { ASKING_VERSION, CONTINUE_VERSION, FIN_STATES_VERSION, FINS_VERSION, FORKS_VERSION, BORROW_LINK_VERSION, SESSION_ORDER_VERSION } from "../dist/version.js"
+import { checkpointBundles, namedLikeSecret } from "../dist/device-checkpoints.js"
 import { CONTINUE_APPLIED_MAX, ContinueOfferSchema, ContinueStateSchema, cloudRuntimeOf, continueCloudThread, continueHandOver, continueRefusal, continueRefusalText, continueTreeCut, namedUuid as continueUuid } from "../dist/continues.js"
 import { ArchivedThreadSchema, LISTED_FINS, ListedSessionSchema, QuietDeviceSchema, ReportedSessionSchema, SessionListingsSchema, SessionsReportSchema, mayReplace, rowsForLink, sameListed } from "../dist/thread-listing.js"
 import { CHUNK_HEADER_BYTES, RecordBundleSchema, RecordConflictError, decodeChunkPack, encodeChunkPack, planRecordImport, recordChunks } from "../dist/records.js"
@@ -116,7 +117,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 38)
+    assert.equal(SUPPORTED_VERSIONS.max, 39)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -2556,6 +2557,28 @@ describe("a Session continued in the cloud while its device is off", () => {
     assert.equal(ContinueOfferSchema.parse({ offer: false, why: "working", detail: "x" }).why, "working")
   })
 
+  test("a cloud checkpoint lifts working, no-worktree and no-repository, and nothing else", () => {
+    const kept = { at: "2026-10-24T20:09:20.000Z", heardAt: "2026-10-24T20:09:21.000Z" }
+    const at = (changes) => { const each = { ...row, ...changes, checkpoint: kept }; return continueRefusal(each, [each], quiet) }
+    assert.equal(at({ state: "working" }), undefined, "a Thread at work goes on from it, its turn continued as uncertain")
+    assert.equal(at({ worktree: undefined }), undefined, "one in the project folder goes on on its own branch")
+    assert.equal(at({ repository: { url: row.repository.url } }), undefined, "one whose branch the origin lacks goes on over its default, the commits in the bundle")
+    assert.equal(at({ repository: undefined }), "no-repository", "with no remote at all there's nothing to clone")
+    assert.equal(at({ state: "waiting" }), "waiting", "a question only its device can answer still keeps it")
+    assert.equal(at({ capture: { path: "/x.jsonl" } }), "not-mako")
+    const tab = { ...row, session: "7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918", state: "working" }
+    assert.equal(continueRefusal({ ...row, checkpoint: kept }, [{ ...row, checkpoint: kept }, tab], quiet), undefined, "any row of its Thread saying the account keeps one is enough")
+    assert.equal(ListedSessionSchema.parse({ ...row, checkpoint: { at: "soon" } }).checkpoint, undefined, "a mark this build can't read is passed over, never the row")
+    const offered = ContinueOfferSchema.parse({ offer: true, thread: row.thread, from: mac, since: quiet[0].since, folder: "/w", repository: row.repository, sessions: [{ session: row.session, harness: "codex", freshness: { behind: false } }], checkpoint: { ...kept, changed: 3, unpushed: 2, left: 1, leftWhy: ["too-large"], running: true } })
+    assert.equal(offered.offer && offered.checkpoint?.unpushed, 2)
+  })
+
+  test("a checkpoint never carries a file named like a secret", () => {
+    for (const path of [".env", "app/.env.local", "certs/server.pem", "id_ed25519", "deploy.key", ".npmrc", "credentials.json", "service-account-prod.json"]) assert.equal(namedLikeSecret(path), true, path)
+    for (const path of [".env.example", "id_ed25519.pub", "src/key.ts", "keys.json", "README.md", "env.ts"]) assert.equal(namedLikeSecret(path), false, path)
+    assert.deepEqual(checkpointBundles({ checkpoint: { sha256: "a".repeat(64) }, others: [{ checkpoint: { sha256: "b".repeat(64) } }] }), ["a".repeat(64), "b".repeat(64)])
+  })
+
   test("a Thread in a tree of agents moves only when that wouldn't cut the tree: an Apex stays with its Fins that haven't ended, a Fin with its Apex", () => {
     const fin = (name, state) => ({ thread: `0a0a0a0a-0000-4000-8000-${name.padEnd(12, "0").slice(0, 12).replace(/[^0-9a-f]/g, "a")}`, name, harness: "claude", state, startedAt: "2026-10-24T20:00:00.000Z" })
     // The rule itself, for whoever weighs a move: the device that holds the tree, and the account for a quiet one.
@@ -2575,13 +2598,13 @@ describe("a Session continued in the cloud while its device is off", () => {
     assert.equal(MoveTreeSchema.safeParse({ fins: Array.from({ length: 873 }, () => ({})) }).success, false, "a tree carries at most as many Fins as one has open")
     assert.equal(treeCutWords({ kind: "open-fins", open: 2 }), "This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.")
     assert.equal(treeCutWords({ kind: "open-fins", open: 1 }), "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.")
-    assert.equal(treeCutWords({ kind: "fin", apex: "Ship the importer" }), 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on this Mac, so it stays where its Apex is.')
-    assert.equal(treeCutWords({ kind: "fin" }), "This Thread is a Fin. It reports to its Apex on this Mac, so it stays where its Apex is.")
-    assert.equal(treeCutWords({ kind: "fin", away: true }), "This Thread is a Fin of an Apex on another device. Its reports reach its Apex from this Mac, so it stays here.")
+    assert.equal(treeCutWords({ kind: "fin", apex: "Ship the importer" }), 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.')
+    assert.equal(treeCutWords({ kind: "fin" }), "This Thread is a Fin. It reports to the Thread that started it on this Mac, so it stays where that Thread is.")
+    assert.equal(treeCutWords({ kind: "fin", away: true }), "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here.")
     // Said of a Mac from another device, by its name.
     assert.equal(treeCutWords({ kind: "open-fins", open: 2 }, "Ana's MacBook"), "This Thread leads 2 Fins that haven't ended, and their reports reach it only on Ana's MacBook. It can move once they finish or are stopped.")
-    assert.equal(treeCutWords({ kind: "fin", apex: "Ship the importer" }, "Ana's MacBook"), 'This Thread is one of "Ship the importer"\'s Fins. It reports to its Apex on Ana\'s MacBook, so it stays where its Apex is.')
-    assert.equal(treeCutWords({ kind: "fin", away: true }, "Ana's MacBook"), "This Thread is a Fin of an Apex on another device. Its reports reach its Apex from Ana's MacBook, so it stays there.")
+    assert.equal(treeCutWords({ kind: "fin", apex: "Ship the importer" }, "Ana's MacBook"), 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on Ana\'s MacBook, so it stays where that Thread is.')
+    assert.equal(treeCutWords({ kind: "fin", away: true }, "Ana's MacBook"), "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from Ana's MacBook, so it stays there.")
 
     // Continue in the cloud, by the account's list alone: an Apex's row says its Fins, and names its Fins' Threads.
     const idle = fin("idle", { kind: "idle" })

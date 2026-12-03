@@ -141,6 +141,8 @@ export class NativeRequests {
       case "resume":
         this.update({ ...request, status: "queued" })
         break
+      case "at":
+        throw new Error("This message isn't waiting for a time.")
       case "edit":
         this.update({
           ...request,

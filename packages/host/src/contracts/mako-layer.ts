@@ -1,4 +1,5 @@
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "./mcp-reach.js"
+import type { InstructionReach, ProjectInstructionsCapability } from "./instruction-reach.js"
 import type { RoutedThread } from "./native-routing.js"
 
 /**
@@ -17,6 +18,8 @@ import type { RoutedThread } from "./native-routing.js"
  *   beside the person's own;
  * - Mako's instructions (`MakoLayer.instructions`), in the harness's own slot
  *   or Mako's note, with what its reach leaves Mako to say (`carriedBlocks`);
+ * - the project's instruction files the harness doesn't load itself
+ *   (`instruction-reach.ts`), by its own switch or in Mako's words;
  * - the Thread's environment, its `MAKO_*` values and the attribution hooks
  *   Git reads from `GIT_CONFIG_*` (`applyLayerEnvironment`), on the harness's
  *   process, so every command it runs has them;
@@ -76,6 +79,8 @@ export const INSTRUCTION_BLOCKS = {
   unchecked: { cadence: "session" },
   /** The person's standing rules for every Fin and every Apex (`roleRuleLines`): standing lines of Mako's note, read once and again when they change. */
   "person-rules": { cadence: "session" },
+  /** The project's instruction files the harness doesn't load itself, quoted or named (`instructionReach`). */
+  "project-files": { cadence: "session" },
 } as const satisfies Record<string, { cadence: "session" | "per-message" }>
 export type InstructionBlockId = keyof typeof INSTRUCTION_BLOCKS
 
@@ -98,8 +103,8 @@ export interface LayerServer {
  * usual one: the tool stays offered, and when the agent uses it a short note
  * names Mako's tool and why, and the agent decides. `intercept` refuses the
  * call, and `remove` takes the tool out at launch: only where using the
- * native tool is clearly wrong for this launch, such as an Apex starting
- * work the person can't see.
+ * native tool is clearly wrong for this launch, such as a harness starting
+ * agents the person can't see.
  */
 export interface Replacement {
   native: NativeCapability
@@ -111,6 +116,8 @@ export interface MakoLayer {
   instructions: readonly InstructionBlock[]
   servers: readonly LayerServer[]
   replaces: readonly Replacement[]
+  /** The project's instruction files for the harness's own switch (`InstructionReach`); the rest are the `project-files` block. */
+  projectFiles: Pick<InstructionReach, "fallbackNames" | "paths">
   /** The person's own harness setup (settings, instruction files, skills, hooks, MCP) loads as it would without Mako. */
   keepsPersonSetup: true
 }
@@ -162,6 +169,8 @@ export interface LayerCapabilities {
   /** Declaring Mako's subagents, so asking for one lands on Mako's primitive without a refusal. */
   subagents: LayerSupport<"declared">
   hooks: LayerSupport<"sdk-hooks" | "config-hooks" | "plugin" | "client-hooks">
+  /** How it reads a project's instruction files (its vocabulary's `concepts.instructions`), and how it takes the ones it doesn't. */
+  projectInstructions: ProjectInstructionsCapability
   /** Must stay `kept`: Mako's layer never drops the person's own harness setup. */
   personSetup: "kept"
   /**

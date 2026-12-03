@@ -2,6 +2,7 @@ import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 import { ORCHESTRATION_INSTRUCTIONS } from "./agent-tools.js"
 import type { InstructionBlock, LayerCapabilities } from "./mako-layer.js"
 import { NATIVE_OVERRIDE } from "./native-calls.js"
+import { PERSON_ORDER } from "./oir.js"
 import type { RoutedThread } from "./native-routing.js"
 
 /**
@@ -55,6 +56,8 @@ function routes(thread: PrimerThread): string {
 }
 
 export const POLICY = [
+  // The OIR order (`OIR_LAYERS`): turn, person, policy, then role.
+  `When instructions disagree, the earlier wins: the person's latest message; ${PERSON_ORDER.join("; ")}; these lines; your Apex's rules (rules:apex, rules:apex-fins).`,
   "Do this Thread's own Git work yourself with Mako's tools: moving onto its branch, bringing or putting back what a move left, committing, pushing, updating from main, and opening or updating its pull request. Never ask the person to do in the app what a tool does; ask them only for a decision that is theirs, with your question tool, or agents_report if you're a Fin.",
   "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work.",
   "Mako credits itself on each commit and pull request made here: add no Co-authored-by trailer or \"Generated with\" line for yourself or your harness.",
@@ -134,7 +137,7 @@ export function primerText(thread: PrimerThread): string {
 /** Mako's Fin as a subagent a harness can declare: asking it for "a subagent" for durable work starts one. */
 export const FIN_SUBAGENT = {
   name: "fin",
-  description: "Background, parallel, durable or writing work, as a Mako Fin the person can open and steer. Use it instead of a general-purpose subagent for anything but a quick read-only look you wait for.",
+  description: "Any work for a subagent, as a Mako Fin the person can open and steer: every other agent type is refused here.",
   prompt: "You hand this work to Mako. Call agents_start once, with the task as the brief: its objective, what done means, its boundaries, and anything the task names. Don't do the work yourself and don't call another tool. Return what agents_start answered: the Fin's name and state.",
   tools: ["agents_start"],
 } as const

@@ -19,8 +19,10 @@ export type RecoveryAction =
   | { kind: "sign-in" }
   /** Compact the conversation, then send the message again once that finished. */
   | { kind: "compact" }
-  /** Start a new thread with this message: the only way past a history the model refuses. */
+  /** Start a new thread with this message. */
   | { kind: "fresh" }
+  /** Go on in a new session of the same harness and account, the whole conversation handed over: past a history the model refuses. */
+  | { kind: "history" }
   | { kind: "settings"; section: "agents" | "mcp" }
   | { kind: "restore" }
   | { kind: "copy" }
@@ -126,7 +128,7 @@ export function requestRecovery(
   else if (failed && (request.failure === "auth" || request.failure === "sign-in-check")) primary = { kind: "sign-in" }
   else if (failed && request.failure === "permission") primary = settings
   else if (failed && request.failure === "context-exhausted") primary = resend ?? (context.canCompact ? { kind: "compact" } : fresh)
-  else if (failed && request.failure === "transcript-rejected") primary = fresh
+  else if (failed && request.failure === "transcript-rejected") primary = { kind: "history" }
   else if (resend) primary = resend
   else if (settings) primary = settings
   else if (failed && request.failure === "missing-folder") primary = { kind: "copy" }
@@ -231,7 +233,7 @@ function recoveryGuidance(
           ? `Compacting the conversation makes room for ${agent} to take it again.`
           : `A new thread with this message gives ${agent} room to start over.`
     case "transcript-rejected":
-      return `${agent}'s model refuses this session's history, so sending again won't help; a new thread starts clean and this one stays readable.`
+      return `${agent}'s model refuses this session's history, so sending again won't help; continuing hands this conversation to a new session, here in this Thread.`
     case "plan":
       return `Pick a model the plan covers, or another ${agent} account, in Settings › Agents & accounts.`
     case "wrong-account":
@@ -271,6 +273,8 @@ export function recoveryLabel(action: RecoveryAction): string {
       return "Compact and retry"
     case "fresh":
       return "Use in new thread"
+    case "history":
+      return "Continue with history"
     case "settings":
       return action.section === "mcp" ? "MCP settings" : "Agents settings"
     case "restore":

@@ -1,6 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { appendFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
 import { runSuite } from "./lib/run-suite.mjs"
 
 /**
@@ -54,7 +56,8 @@ export const STEPS = [
   [6, "npm run test:journal-writer"],
   // The renderer's and the live state's own suites, in Node without a window, and the web client's build.
   [4, "npm run build -w @mako/web-client"],
-  // What the desk loads before it draws: no Office viewer, and within its byte budget (builds the renderer in memory).
+  // What the desk loads before it draws and before its first paint: no Office viewer, each within its byte budget
+  // (builds the renderer in memory).
   [15, "node scripts/check-desk-start-set.mjs"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
@@ -765,6 +768,9 @@ function install(need) {
 
 // Parts run their scripts' tools as npm would, from the repository's own bin.
 process.env.PATH = `${new URL("../node_modules/.bin", import.meta.url).pathname}:${process.env.PATH}`
+// Every Electron a part starts on a Linux runner composites in software from the start: there's no GL, and Chromium's
+// fall back from its GPU process refused a renderer's shared images, failing a screenshot (`electron-software-gl.mjs`).
+if (process.platform === "linux") process.env.ELECTRON_OVERRIDE_DIST_PATH = softwareGlElectron(join(process.env.RUNNER_TEMP ?? tmpdir(), "mako-electron-software-gl"))
 /** Each build once a shard, shared by its lanes; a failed one is tried again by the next part that needs it. */
 const building = new Map([...BUILT].map((build) => [build, Promise.resolve(0)]))
 function build(command) {

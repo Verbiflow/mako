@@ -6,6 +6,8 @@ import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
+import { VariablesAsk } from "@/components/composer/variables-ask"
+import { agentAskWords } from "@mako/host/contracts/agent-asks"
 import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { FinMark } from "@/components/stage/child-tabs"
@@ -17,7 +19,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { ASK_TOUCH, runChoice, type AskCard as AskWords } from "@/lib/ask-card"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { agentAskCard } from "@/state/agent-asks"
+import { agentAskCard, answerAgentAsk } from "@/state/agent-asks"
 import { checkPlan, openNewApex, planKey, takeProposedDescription, type PlanAsk } from "@/state/apexes"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { inboxView } from "@/state/inbox-view"
@@ -25,6 +27,7 @@ import { muteCluster } from "@/state/routing"
 import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing"
 import { automations, proposalById, useAutomations } from "@/state/automations"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
+import { continueNext, limitPlaces } from "@/state/limit-moves"
 import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
 import { setupAskCard } from "@/state/setup"
 
@@ -38,7 +41,7 @@ const PRIMARY = "bg-foreground text-background hover:opacity-90"
 const QUIET = "bg-fill-hover text-foreground hover:bg-fill-selected"
 
 /** An answer button with the number key that picks it (`data-inbox-choice`), the one to take first filled. */
-function Choice({ n, primary, answer, disabled, title, onClick, children }: { n: number; primary?: boolean; answer: string | number; disabled: boolean; title?: string; onClick: () => void; children: ReactNode }) {
+export function Choice({ n, primary, answer, disabled, title, onClick, children }: { n: number; primary?: boolean; answer: string | number; disabled: boolean; title?: string; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" data-inbox-answer={answer} data-inbox-choice={n <= 9 ? n : undefined} title={title} disabled={disabled} onClick={onClick} className={cn(BUTTON, ASK_TOUCH, primary ? PRIMARY : QUIET)}>
       {n <= 9 ? <Keys keys={[String(n)]} inverted={primary} /> : null}
@@ -52,7 +55,7 @@ function questionOf(item: InboxAsk): string {
   return item.kind === "fin" ? item.ask.question : item.question
 }
 
-/** Where the ask stands, after its Thread's title: the Apex, then the harness. */
+/** Where the ask stands, after its Thread's title: the Thread that started it, then the harness. */
 function contextOf(item: InboxAsk): string {
   const apex = item.kind === "fin" || item.kind === "approval" ? item.apex?.title : undefined
   return [apex, item.harness ? harnessLabel(item.harness) : undefined].filter(Boolean).join(" · ")
@@ -144,8 +147,17 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
       </div>
       {selected && item.kind === "fin" && item.ask.ask.action ? <p className="pl-7 text-label text-faint">{item.ask.ask.action}</p> : null}
       {selected ? (
-        item.kind === "agent-ask" && item.ask.want.kind === "automation-proposal" ? (
+        item.kind === "agent-ask" && item.ask.want.kind === "proposal" ? (
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
+        ) : item.kind === "agent-ask" && item.ask.want.kind === "variables" ? (
+          <div data-ask-answers className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
+            <p className="max-w-prose text-label text-muted-foreground">{agentAskWords(item.ask.want, "").detail}</p>
+            <VariablesAsk provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
+          </div>
+        ) : item.kind === "fin" && item.ask.ask.provide ? (
+          <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
+            <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
+          </div>
         ) : (
           <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
             {item.kind === "fin" ? (
@@ -181,8 +193,39 @@ function AskChoices({ card, sending, setSending }: { card: AskWords; sending: bo
   )
 }
 
+/**
+ * A limit's notice for a tree: its Fins go on by themselves at the reset, and one click moves every waiting Fin to the
+ * place with room now ("Switch all to work"), the same click its Shiver card offers.
+ */
+function LimitAnswers({ item }: { item: FinInboxItem }) {
+  const notice = item.ask.ask.id
+  const [places, setPlaces] = useState<Awaited<ReturnType<typeof limitPlaces>>>()
+  const [sending, setSending] = useState(false)
+  const waiting = item.ask.limit?.waiting
+  useEffect(() => {
+    let current = true
+    void limitPlaces(item.apex.conversation, notice).then((found) => { if (current) setPlaces(found) })
+    return () => { current = false }
+  }, [item.apex.conversation, notice, waiting?.count, waiting?.at])
+  const first = places?.places.find((place) => place.why === "account") ?? places?.places[0]
+  const waits = places?.waits ?? []
+  return (
+    <>
+      <span className="text-label text-muted-foreground">{waiting?.resets ? "They go on by themselves at the reset." : "They try again by themselves."}</span>
+      {first && waits.length ? (
+        <Choice n={1} answer="switch-all" primary disabled={sending} onClick={() => {
+          setSending(true)
+          void continueNext(item.apex.conversation, { notice, place: first.place, waits: waits.map(({ thread, request }) => ({ thread, request })) }).finally(() => setSending(false))
+        }}>
+          {waits.length > 1 ? `Switch all to ${first.label}` : `Continue on ${first.label}`}
+        </Choice>
+      ) : null}
+    </>
+  )
+}
+
 function FinAnswers({ item, sending, send }: { item: FinInboxItem; sending: boolean; send: (answer: FinAnswer) => void }) {
-  if (item.ask.limit?.waiting) return <span className="text-label text-muted-foreground">Continues by itself. Open the Thread to use another account or harness now.</span>
+  if (item.ask.limit?.waiting) return <LimitAnswers item={item} />
   if (item.ask.ask.kind === "approval") {
     const words = approvalWords(item.ask.ask)
     return (
@@ -263,11 +306,11 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
 }
 
 /**
- * An agent's automation proposal: what it changes, read from the proposal Automations holds, and decided as there
+ * An agent's proposal: what it changes, read from the proposal where its kind keeps it (Automations), and decided as there
  * (`decide`, which settles its ask too). Until the proposal is read, the ask's own answers.
  */
 function ProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
-  const want = item.ask.want.kind === "automation-proposal" ? item.ask.want : undefined
+  const want = item.ask.want.kind === "proposal" && item.ask.want.of === "automation" ? item.ask.want : undefined
   const proposal = useAutomations((state) => (want ? proposalById(state, want.proposal) : undefined))
   useEffect(() => {
     if (want && !proposal) void automations.load(true)

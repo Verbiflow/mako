@@ -1,4 +1,5 @@
-import { HostFailureError, ProviderFailureError, providerTextEvidence } from "../../../contracts/provider-failure.js"
+import { HostFailureError, ProviderFailureError, providerTextEvidence, usageLimitWords } from "../../../contracts/provider-failure.js"
+import type { ProviderFailureEvidence } from "../../../contracts/provider-failure-evidence.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { ProviderStartupWatch, type StartupWatchOptions } from "../../provider-startup.js"
 import { mkdirSync, readFileSync } from "node:fs"
@@ -39,6 +40,22 @@ function refusedField(error: z.ZodError): string {
   return issue ? `${issue.path.join(".") || "line"}: ${issue.code}` : "line"
 }
 
+/** The codes a Cursor run or call names a rate limit by: Connect's `resource_exhausted`, and the SDK's own spellings of one. */
+const RATE_LIMIT_CODES = /^(?:resource_exhausted|rate[_-]?limit(?:ed|[_-]exceeded)?|too[_-]many[_-]requests|usage[_-]limit(?:[_-](?:reached|exceeded))?|quota[_-]exceeded)$/i
+/** A code that says the plan ran out rather than the service's per-minute rate. */
+const PLAN_CODES = /usage|quota/i
+
+/**
+ * A rate limit as Cursor's SDK names it (its `RateLimitError`, wire kind `rate-limit`, or a run's error code): the
+ * plan's usage limit (its words, or a usage or quota code) as a native limit, else the service's throttle. Undefined
+ * when it's no rate limit, so the words decide as for any failure.
+ */
+export function cursorLimitEvidence(error: { message: string; code?: string | undefined; kind?: SdkWireError["kind"] }): ProviderFailureEvidence | undefined {
+  const code = error.code ?? ""
+  if (error.kind !== "rate-limit" && !RATE_LIMIT_CODES.test(code)) return undefined
+  return usageLimitWords(error.message) || PLAN_CODES.test(code) ? { kind: "rate-limited", source: "native-limit" } : { kind: "rate-limited", source: "native-error" }
+}
+
 /** A failure the child reported, carrying the SDK's own classification. */
 export class CursorSdkError extends ProviderFailureError {
   readonly kind: SdkWireError["kind"]
@@ -46,7 +63,7 @@ export class CursorSdkError extends ProviderFailureError {
   readonly networkCauses: SdkWireError["networkCauses"]
   readonly retryable: boolean
   constructor(error: SdkWireError) {
-    super(error.message, error.kind === "configuration" ? { kind: "unknown", source: "host" } : providerTextEvidence(error.message))
+    super(error.message, error.kind === "configuration" ? { kind: "unknown", source: "host" } : cursorLimitEvidence(error) ?? providerTextEvidence(error.message))
     this.name = "CursorSdkError"
     this.kind = error.kind
     this.networkCauses = error.networkCauses

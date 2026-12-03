@@ -2,6 +2,7 @@ import type { ProviderFailureEvidence } from "./provider-failure-evidence.js"
 import type { LiveRequest } from "./live-conversations.js"
 import { resetWords } from "./account-usage.js"
 import { limitReset } from "./limit-reset.js"
+import { cooldownStep, limitKind, THROTTLE_OUTLIVES_MS, type LimitKind } from "./limit-cooldown.js"
 import { permanentFailure, type ProviderFailureKind } from "./provider-failure.js"
 
 /**
@@ -24,6 +25,37 @@ export interface RequestRetry {
   reason: string
   /** When its usage limit says it resets: it goes then, not on the steps, however many days off that is. */
   until?: number
+  /**
+   * A rate limit's kind (`limitKind`): a plan's waits for its reset, or steps back on `COOLDOWN_STEPS_MS` with none,
+   * and never gives up; a throttle goes on the delivery steps until it outlives `THROTTLE_OUTLIVES_MS`, then is the
+   * plan's. Absent on an older build's row, which reads as the plan's.
+   */
+  limit?: LimitKind
+  /** The plan's steps taken with no reset, from 1 (`cooldownStep`). */
+  step?: number
+  /**
+   * The person's own time from the limit card's Wait menu ("in 1 hour", "tomorrow morning"): it goes then, and nothing
+   * sends it sooner, not an early reset (`roomBack`) nor a refusal's next attempt, only their own Try now. `planned` is
+   * Mako's time it replaced, which choosing "at the reset" puts back (`retimed`).
+   */
+  chosen?: number
+  planned?: number
+}
+
+/**
+ * `retry` with the person's choice of when it goes (`LimitWaitUntil`): at `at`, never before a reset its limit named
+ * (as a queued message's "at" edit, `QueuedPromptEdit`), and never sooner than chosen, replacing any choice before it;
+ * or at the reset, Mako's own time again (the one the first choice replaced, or the reset with its margin).
+ */
+export function retimed(retry: RequestRetry, until: { kind: "reset" } | { kind: "at"; at: number }, now: number): RequestRetry {
+  const own: RequestRetry = { ...retry }
+  delete own.chosen
+  delete own.planned
+  const mako = retry.planned ?? retry.at
+  const reset = retry.until !== undefined && retry.until > now ? retry.until + RESET_MARGIN_MS : undefined
+  if (until.kind === "reset") return { ...own, at: reset ?? mako }
+  const at = Math.max(until.at, reset ?? 0)
+  return { ...own, at, chosen: at, planned: mako }
 }
 
 /** The waits between attempts, the last repeating: a limit that names no reset is tried every ten minutes until it clears. */
@@ -39,12 +71,14 @@ export const QUICK_RETRY_MS = 1_500
 export const QUICK_RETRIES = 3
 
 /**
- * How long each cause is waited out before Mako stops and the message fails with its card. A usage limit resets
- * within hours, so a rate limit is waited for six; a service, a network or a start that stays broken an hour is
- * something the person should hear about; a session open elsewhere for half an hour is theirs, not a passing hold.
+ * How long each cause is waited out before Mako stops and the message fails with its card. A plan's limit is never
+ * given up on: it lifts at its reset, and until then the message waits with the person's one-click ways on above the
+ * composer (a throttle outliving its few minutes becomes the plan's, `THROTTLE_OUTLIVES_MS`). A service, a network or
+ * a start that stays broken an hour is something the person should hear about; a session open elsewhere for half an
+ * hour is theirs, not a passing hold.
  */
 export const GIVE_UP_MS = {
-  "rate-limited": 6 * 60 * 60_000,
+  "rate-limited": Number.POSITIVE_INFINITY,
   "provider-unavailable": 60 * 60_000,
   network: 60 * 60_000,
   "launch-stalled": 60 * 60_000,
@@ -81,19 +115,46 @@ export const RESET_MARGIN_MS = 30_000
 /**
  * The attempt after `previous` for `cause` (`quick`: sooner, for a check that only timed out), or undefined when Mako stops waiting (`GIVE_UP_MS`) and the message fails.
  * A limit whose words say when it resets (`limitReset`) goes once, then, rather than knocking until it does. That reset
- * is read once and stands for the whole wait: words such as "Try again in 3 hours" read later every time, so reading
- * them again would renew it forever. The bound then counts from the reset, so one three days off is no failure, and
- * one that never lifts ends.
+ * is read once and stands while it's ahead: words such as "Try again in 3 hours" read later every time, so reading
+ * them again before it would renew it forever, and a wait already set is never shortened. Refused again once it has
+ * passed, a fresh refusal's later reset is waited for in turn. A plan's limit with no reset steps back on
+ * `COOLDOWN_STEPS_MS`; a throttle (`limitKind`) goes on the delivery steps until it outlives its few minutes.
+ * `evidence`: the refusal's own (a native word for a plan's limit says it's the plan's whatever its text).
  */
-export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause, reason: string, now: number, resetsAt?: number, quick = false): RequestRetry | undefined {
+export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause, reason: string, now: number, resetsAt?: number, quick = false, evidence?: ProviderFailureEvidence): RequestRetry | undefined {
   const since = previous?.since ?? now
-  const reset = previous?.until ?? (cause === "rate-limited" ? resetsAt ?? limitReset(reason, now) : undefined)
-  if (now - (reset ?? since) >= GIVE_UP_MS[cause]) return undefined
+  const kept = previous?.until
+  const fresh = cause === "rate-limited" ? resetsAt ?? limitReset(reason, now) : undefined
+  const reset = kept !== undefined && (kept > now || fresh === undefined || fresh <= kept) ? kept : fresh
+  // A throttle is timed from its own first refusal, not from an outage before it.
+  const limit = cause === "rate-limited" ? retryLimit(previous, reason, now, previous?.cause === "rate-limited" ? since : now, fresh, evidence) : undefined
+  if (limit !== "plan" && now - (reset ?? since) >= GIVE_UP_MS[cause]) return undefined
   const attempt = (previous?.attempt ?? 0) + 1
   // The quick attempts come first and don't use up the steps: the fourth timeout in a row waits the first step.
   const step = quick ? attempt - QUICK_RETRIES : attempt
-  const wait = step < 1 ? QUICK_RETRY_MS : RETRY_STEPS_MS[Math.min(step, RETRY_STEPS_MS.length) - 1]!
-  return { at: cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait, attempt, since, cause, reason: reason.slice(0, 2_000), ...(reset !== undefined && { until: reset }) }
+  // The plan's steps count only waits with no reset ahead: one for a reset doesn't use a step up.
+  const stepped = previous?.cause === "rate-limited" && previous.limit !== "throttle" ? previous.step ?? 0 : 0
+  const planStep = limit !== "plan" ? undefined : reset !== undefined && reset > now ? (stepped || undefined) : stepped + 1
+  const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : step < 1 ? QUICK_RETRY_MS : RETRY_STEPS_MS[Math.min(step, RETRY_STEPS_MS.length) - 1]!
+  const at = cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait
+  // A time the person chose that's still ahead stands: their Try now went sooner, and was refused.
+  const chosen = previous?.chosen !== undefined && previous.chosen > now ? previous.chosen : undefined
+  return {
+    at: chosen !== undefined ? Math.max(at, chosen) : at,
+    ...(chosen !== undefined && { chosen, planned: at }),
+    attempt, since, cause, reason: reason.slice(0, 2_000),
+    ...(reset !== undefined && { until: reset }),
+    ...(limit && { limit }),
+    ...(planStep !== undefined && { step: planStep }),
+  }
+}
+
+/** A rate limit's kind for its next attempt: a plan's stays the plan's, and a throttle that has outlived its few minutes becomes one. */
+function retryLimit(previous: RequestRetry | undefined, reason: string, now: number, since: number, resetsAt: number | undefined, evidence: ProviderFailureEvidence | undefined): LimitKind {
+  // An older build's row says no kind: it was waited out as a limit, and goes on as the plan's.
+  if (previous?.cause === "rate-limited" && previous.limit !== "throttle") return "plan"
+  if (now - since >= THROTTLE_OUTLIVES_MS) return "plan"
+  return limitKind(reason, now, resetsAt, evidence)
 }
 
 /** An ambiguous authentication failure gets a sign-in check once its service retry budget is spent; not proof of sign-out. */
@@ -138,21 +199,28 @@ export function resting(request: LiveRequest, cause: RetryCause | undefined, now
  * What a failure leaves of `request`, waiting: its next attempt, or a digest at rest. A digest resting stays resting,
  * since a retry from nothing would start the budget again; undefined when it fails.
  */
-export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, reason: string, now: number, resetsAt?: number, quick = false): LiveRequest | undefined {
-  const retry = cause && !request.digest?.resting ? nextRetry(request.retry, cause, reason, now, resetsAt, quick) : undefined
+export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, reason: string, now: number, resetsAt?: number, quick = false, evidence?: ProviderFailureEvidence): LiveRequest | undefined {
+  const retry = cause && !request.digest?.resting ? nextRetry(request.retry, cause, reason, now, resetsAt, quick, evidence) : undefined
+  // An Apex's digest of its Fins' news waits for a limit as long as a limit was ever waited for, then rests: it goes with
+  // the next turn that can run, on any harness, and tries by itself hourly (`resting`). A message the person reads
+  // waits on, with the one-click ways on above the composer.
+  if (retry && unheardDigest(request) && retry.cause === "rate-limited" && now - (retry.until ?? retry.since) >= DIGEST_LIMIT_REST_MS) return resting(request, cause, now)
   return retry ? { ...request, status: "held", retry } : resting(request, cause, now)
 }
+
+/** How long a digest of Fins' news waits on a limit before it rests (`waitsAgain`). */
+export const DIGEST_LIMIT_REST_MS = 6 * 60 * 60_000
 
 /**
  * The queued messages a failure left, held to go again (`nextRetry`), or
  * undefined when Mako stops waiting for one of them, so they fail together
  * as before.
  */
-export function holdForRetry(requests: readonly LiveRequest[], cause: RetryCause, reason: string, now: number, quick = false): LiveRequest[] | undefined {
+export function holdForRetry(requests: readonly LiveRequest[], cause: RetryCause, reason: string, now: number, quick = false, evidence?: ProviderFailureEvidence): LiveRequest[] | undefined {
   const next = new Map<string, LiveRequest>()
   for (const request of requests) {
     if (request.status !== "queued") continue
-    const held = waitsAgain(request, cause, reason, now, undefined, quick)
+    const held = waitsAgain(request, cause, reason, now, undefined, quick, evidence)
     if (!held) return undefined
     next.set(request.id, held)
   }
@@ -172,10 +240,11 @@ export function waitsForReset(retry: Pick<RequestRetry, "at" | "until">): boolea
 }
 
 /** The queue row's line for a message that goes again by itself: what holds it, in the harness's name. */
-export function retryWords(retry: Pick<RequestRetry, "cause" | "until">, harness: string, now = Date.now()): string {
+export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit">, harness: string, now = Date.now()): string {
   switch (retry.cause) {
     case "rate-limited":
-      return retry.until === undefined || retry.until <= now ? `${harness} is at capacity or its usage limit` : `${harness} is at its usage limit until ${resetWords(retry.until, now)}`
+      if (retry.until !== undefined && retry.until > now) return `${harness} is at its usage limit until ${resetWords(retry.until, now)}`
+      return retry.limit === "throttle" ? `${harness} is rate-limited for a moment` : retry.limit === "plan" ? `${harness} is at its usage limit` : `${harness} is at capacity or its usage limit`
     case "provider-unavailable":
       return `${harness}'s service failed on its side`
     case "network":

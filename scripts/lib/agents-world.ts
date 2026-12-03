@@ -1,4 +1,5 @@
 import { threadHistoryTools } from "@mako/host/conversations/thread-history"
+import { launchContext } from "@mako/host/base/execution-context"
 import { ProviderFailureError, providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import type { ProviderFailureEvidence } from "@mako/host/contracts/provider-failure-evidence"
 import { randomUUID } from "node:crypto"
@@ -46,6 +47,8 @@ class WithoutRoomWatch extends HostJobs {
 
 /** The six harnesses, as an Apex or a child runs on them here: each a scripted driver, two of them steering at the next step as Claude's and OpenCode's do. */
 export const HARNESSES = ["claude", "codex", "cursor", "grok", "opencode", "devin"] as const
+/** Every harness a Thread here can start a Fin on: the six, and Antigravity, which per-harness cases don't run on. */
+const STARTABLE = [...HARNESSES, "antigravity"] as const
 /**
  * The harnesses a test's per-harness cases run on: all six, or those `MAKO_TEST_HARNESSES` names (comma-separated), so
  * CI can spread one test's harnesses over several shards. A test still pairs harnesses from all six.
@@ -96,6 +99,8 @@ export type Script = (turn: ScriptedTurn) => Promise<string> | string
 export interface WorldAccount {
   name: string
   spentUntil?: number | null
+  /** The limit it's out on, as its reading or cooldown names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
+  window?: string
 }
 
 /** One launch of a harness's session as admission resolved it: the account it ran on, and the native session it resumed. */
@@ -116,8 +121,6 @@ export interface WorldOptions {
    * so a script written for one turn per Fin keeps its subject.
    */
   reportAsks?: boolean
-  /** Whether a Thread that leads Fins keeps notes files (`ApexesDeps.ledNotes`). Off unless true, so a turn's words are what each test reads. */
-  ledNotes?: boolean
   /** Scripted native facts, never a provider/model call. Ordinary fixtures represent a killed, unfinished run. */
   nativeTurn?: NativeTurnReader | false
   nativeInspection?: Extract<ProviderLiveDriver["resume"], { kind: "native" }>["inspect"]
@@ -278,7 +281,11 @@ export interface WorldOptions {
   checkoutOf?: AgentsDeps["checkoutOf"]
   /** Cloud Fins open on this host (`AgentsDeps.cloudFins`): absent, `place: cloud` is refused as it ships. */
   cloudFins?: AgentsDeps["cloudFins"]
+  /** The cloud's bounds as the account's last reading says them (`AgentsDeps.cloudLimits`). */
+  cloudLimits?: AgentsDeps["cloudLimits"]
   verifySource?: AgentsDeps["verifySource"]
+  /** The instruction files a Fin's worktree lacks of the checkout it's made from (`AgentsDeps.instructionEdits`). */
+  instructionEdits?: AgentsDeps["instructionEdits"]
   /** The most access a Fin placed here from another device may have (`AgentsDeps.placedCeiling`). */
   placedCeiling?: AgentsDeps["placedCeiling"]
   /**
@@ -359,7 +366,7 @@ export class AgentsWorld {
     this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now() })
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
-    const drivers = new Map<string, AdmittedLiveDriver>(HARNESSES.map((harness) => {
+    const drivers = new Map<string, AdmittedLiveDriver>(STARTABLE.map((harness) => {
       const driver = this.options.real?.[harness] ?? this.driver(harness)
       return [harness, admission ? withExecutionAdmission(driver, admission) : driver]
     }))
@@ -424,12 +431,12 @@ export class AgentsWorld {
         // As `mako:live-start` does: a Fin's worktree and profile are prepared, then a stopped one writes no edge. Each
         // host starts on its own conversations: a start the last one left preparing never reaches the next host's.
         await this.options.preparing?.(options)
-        if (options.parent && !options.resume && !agents.startWanted(options.parent.op)) throw new Error("Its Apex stopped it before it started.")
+        if (options.parent && !options.resume && !agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
         // Parsed as the host parses it, so what a schema drops never reaches the start here either.
         await live.start(...this.inputs.of("mako:live-start").parse([harness, cwd, options]))
         await this.options.replying?.(options)
       },
-      harnesses: () => HARNESSES,
+      harnesses: () => STARTABLE,
       runs: () => this.options.catalog !== undefined,
       harnessLabel: (harness) => harness[0]!.toUpperCase() + harness.slice(1),
       modes: (harness) => drivers.get(harness)?.modes,
@@ -452,6 +459,7 @@ export class AgentsWorld {
           ...(account.spentUntil !== undefined && { spent: { until: account.spentUntil } }),
           }))
         },
+        limitWindow: async (harness: string, account: string) => this.options.accounts?.[harness]?.find((each) => each.name === account)?.window,
         connections: async (harness: string) => this.options.connections?.[harness] ?? [],
         accountContinuation: (harness: string) => this.options.continuation?.[harness] ?? { kind: "resumes" as const, via: "Scripted model" },
         ...(this.options.runOut && { runOut: this.options.runOut }),
@@ -492,7 +500,9 @@ export class AgentsWorld {
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
+      ...(this.options.cloudLimits && { cloudLimits: this.options.cloudLimits }),
       ...(this.options.verifySource && { verifySource: this.options.verifySource }),
+      ...(this.options.instructionEdits && { instructionEdits: this.options.instructionEdits }),
       ...(this.options.placedCeiling && { placedCeiling: this.options.placedCeiling }),
       ...(this.options.standing && { standing: this.options.standing }),
       ...(this.options.price && { price: this.options.price }),
@@ -509,7 +519,6 @@ export class AgentsWorld {
         await live.start(harness, cwd, options)
       },
       archived: (conversation) => this.archived.has(conversation),
-      ledNotes: this.options.ledNotes === true,
       userRoot: join(this.root, "user"),
       emit: (event) => this.events.push(event),
     })
@@ -759,6 +768,8 @@ export class AgentsWorld {
         // What the harness says goes through the callback its start was given, fenced as a real driver's is (`driverEvents`).
         this.emits.set(options.conversationId, options.emit)
         const started: Partial<LiveSessionState> = options.resume ? { nativeId: options.resume, ...(options.threadPath && { nativePath: options.threadPath }) } : {}
+        // The account it launched on, as a real driver's session says it (`launchContext`).
+        if (launched) started.executionContext = launchContext("scripted", { kind: "unavailable", reason: "Scripted model" }, { name: launched.account.name })
         // A harness that goes on in another folder says the folder it was started in.
         if (this.options.elsewhere) started.cwd = _cwd
         return state(options.conversationId, started)
@@ -855,7 +866,7 @@ export function noConversations(shown: (conversation: string) => void): AgentsDe
   return {
     session: () => undefined, held: () => undefined, atWork: () => false, resumeHeld: none, stopHolds: () => 0, rewriteWaiting: () => false, wakeDue: () => [], snapshot: () => null, editQueued: none, switchSettled: none, stopMark: () => 0, pinnedAccount: () => undefined, submit: none,
     act: async () => none(), switching: () => false, cancel: async () => {}, continueTurn: none, leftUnsettled: () => false, leftSignInHold: () => false, turnCut: () => false, waitingOn: () => undefined, workOf: () => undefined, pendingAsk: () => undefined, permission: async () => none(), steersAtStep: () => false, steering: () => undefined, interrupt: none,
-    turnReply: () => undefined, connectedSession: () => null, nativeIds: () => [], childrenChanged: shown, recordDirect: () => false, recordNote: () => false, rewordWaiting: () => false, adoptPin: () => {}, readIn: async () => true, listed: () => [],
+    turnReply: () => undefined, connectedSession: () => null, nativeIds: () => [], childrenChanged: shown, recordDirect: () => false, recordNote: () => false, rewordWaiting: () => false, retimeLimitWait: () => [], adoptPin: () => {}, readIn: async () => true, listed: () => [],
   }
 }
 

@@ -3,9 +3,9 @@ import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { useApex, usePlanNeedsCount } from "@/state/apexes"
-import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon } from "lucide-react"
-import { APEX_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
+import { openPromoteApex, promoteOffered, useApex, usePlanNeedsCount } from "@/state/apexes"
+import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
+import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice, STARTED_IT } from "@mako/host/contracts/agents"
 import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -55,10 +55,12 @@ import { useAcp } from "@/state/acp-state"
 import { FinSharingLine } from "./fin-sharing-line"
 
 /**
- * An Apex's Overview, what its right rail opens on: who needs the person, who works, who waits, who failed and who's
- * done, then the tree's open pull requests. A section draws only while it holds something, its first rows until it's
- * opened further, and each reads its own Fins from the roster the window holds (`useOverviewSection`): a Fin's step
- * draws that Fin's row, and a token streaming anywhere draws nothing here.
+ * The Overview of an Apex or of a Thread with Fins, what its right rail opens on: who needs the person, who works, who
+ * waits, who failed and who's done, then the tree's open pull requests. A section draws only while it holds something,
+ * its first rows until it's opened further, and each reads its own Fins from the roster the window holds
+ * (`useOverviewSection`): a Fin's step draws that Fin's row, and a token streaming anywhere draws nothing here. Only an
+ * Apex the person made has its header, New, Between and the digest's words; a Thread with Fins is offered Make this an
+ * Apex instead.
  */
 export function ApexOverview({
   thread,
@@ -69,7 +71,7 @@ export function ApexOverview({
   onOpen,
 }: {
   thread: string | undefined
-  /** The Apex's conversation: its host answers the asks and stops the Fins, and its composer is the one addressed. */
+  /** The Thread's conversation: its host answers the asks and stops the Fins, and its composer is the one addressed. */
   conversation: string | undefined
   apexTitle: string
   scroller: RefObject<HTMLDivElement | null>
@@ -80,7 +82,7 @@ export function ApexOverview({
   const deliberate = useApex(thread)
   const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
-  // Whoever keeps a plan: a deliberate Apex, or this Thread once it leads Fins.
+  // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
   const keeper = deliberate ?? (thread && counts.total ? { thread, name: apexTitle } : undefined)
   const planNeedsCount = usePlanNeedsCount(keeper)
   const stopAll = () => {
@@ -96,7 +98,7 @@ export function ApexOverview({
           <button
             type="button"
             onClick={stopAll}
-            title={`Stop ${finsWord(stoppable)} under ${apexTitle}; the ${APEX_WORD} keeps running`}
+            title={`Stop ${finsWord(stoppable)} under ${apexTitle}; ${deliberate ? deliberate.name : "the Thread"} keeps running`}
             className="pressable -mr-1.5 ml-auto shrink-0 px-1.5 py-0.5 text-label text-faint hover:bg-fill-hover hover:text-foreground"
           >
             Stop all
@@ -121,11 +123,28 @@ export function ApexOverview({
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
+      {!deliberate && conversation && counts.total > 0 && promoteOffered() ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
       {deliberate ? <PlanSection apex={deliberate} /> : thread && counts.total ? <PlanSection apex={{ thread, name: apexTitle }} /> : null}
       {deliberate ? <RulesSection apex={deliberate} /> : thread && counts.total ? <RulesSection apex={{ thread, name: apexTitle }} /> : null}
     </section>
+  )
+}
+
+/** A Thread with Fins, not an Apex: the one way to make it one, in the Overview's own row language. */
+function PromoteLine({ conversation, title }: { conversation: string; title: string }) {
+  return (
+    <button
+      type="button"
+      data-overview-promote
+      title={`Give it a name, a description and a place in your ${APEX_WORD}es`}
+      onClick={() => openPromoteApex(conversation, title)}
+      className="pressable mt-1 flex h-7 w-full items-center gap-1.5 px-2 text-left text-label text-faint hover:bg-fill-hover hover:text-foreground"
+    >
+      <ApexMark className="size-3 shrink-0" />
+      Make this an {APEX_WORD}…
+    </button>
   )
 }
 
@@ -268,17 +287,16 @@ const FinRow = memo(function FinRow({
   const ticked = useTickingText(ticking, (now) => (ticking ? (childLine(state, now) ?? "") : ""))
   const said = needs ? askWords(ask) : ticking ? ticked : childLine(state)
   const lead = ask?.on === "lead"
-  const line = (lead && said ? `Asking its ${APEX_WORD}: ${said}` : said) || childWord(state)
+  const line = (lead && said ? `Asks ${STARTED_IT}: ${said}` : said) || childWord(state)
   const where = agent.child?.place === "cloud" ? "cloud" : placeDevice(agent.child?.place)
   const tip = [
     childWord(state),
     harnessLabel(agent.provider),
     agent.runsOn ? finTuningLine(agent.runsOn) : agent.model,
-    agent.role === APEX_ROLE ? APEX_WORD : undefined,
     agent.usage?.toolUses !== undefined ? `${agent.usage.toolUses} ${agent.usage.toolUses === 1 ? "tool use" : "tool uses"}` : undefined,
     agent.runsOn?.rule ? `started by your rule: ${agent.runsOn.rule}` : undefined,
     agent.child?.proceed ? `started on files another ${FIN_WORD} edits: ${agent.child.proceed}` : undefined,
-    // Where it runs when that isn't here, and why Mako put it there when its Apex named no place.
+    // Where it runs when that isn't here, and why Mako put it there when the Thread that started it named no place.
     where ? (agent.child?.placedBecause ? `ran ${agent.child.placedBecause}` : `on ${where}`) : undefined,
   ].filter(Boolean).join(" · ")
   const exit = useExit<HTMLDivElement>(`overview-fin:${group}:${agent.nativeId}`)
@@ -317,7 +335,7 @@ const FinRow = memo(function FinRow({
         </button>
       </FinContextMenu>
       {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
-      {agent.role === APEX_ROLE && agent.child ? <SubApexFold thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
+      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
   )
 })
@@ -330,8 +348,8 @@ function FinAnswers({ agent, conversation, apexTitle }: { agent: NativeAgent; co
   return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
 }
 
-/** A Fin that is an Apex of its own: its Fins fold under it, closed until asked, counted as its badge counts them. */
-function SubApexFold({ thread, conversation, apexTitle, onOpen }: { thread: string; conversation: string | undefined; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
+/** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */
+function FinsOfFin({ thread, conversation, apexTitle, onOpen }: { thread: string; conversation: string | undefined; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
   const children = useOverviewChildren(thread)
   const [open, setOpen] = useState(false)
   if (!children.length) return null
@@ -344,7 +362,7 @@ function SubApexFold({ thread, conversation, apexTitle, onOpen }: { thread: stri
         className="pressable ml-[1.75rem] flex items-center gap-1 px-1.5 py-0.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
       >
         <ChevronRightIcon className={cn("size-3 transition-transform duration-150", open && "rotate-90")} />
-        <ApexMark className="size-3" />
+        <ListTreeIcon aria-hidden className="size-3" />
         {finsWord(children.length)}
       </button>
       <ExitScene scene={open ? "open" : "folded"}>

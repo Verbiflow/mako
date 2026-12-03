@@ -1,4 +1,4 @@
-import { settingsForSend, threadSettingsTarget, currentSettingsTarget } from "@/state/composer-settings"
+import { settingsForSend, threadSettingsTarget } from "@/state/composer-settings"
 import { applyLiveSnapshot, readContinuation, readLive } from "@/state/live-recovery"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -14,7 +14,6 @@ import {
   removeOptimisticReply,
 } from "@/state/thread-queue"
 import { threadsStore } from "@/state/thread-store"
-import { harnessLabel } from "@/lib/harness-label"
 import { toast } from "sonner"
 
 
@@ -232,28 +231,6 @@ export const threadContinuationActions = {
       }
     }
     return ok
-  },
-
-  /**
-   * A new conversation on another harness, straight from the composer. The
-   * CLI runs headlessly in the active workspace; when its session file
-   * appears, the conversation opens here and the reply bar carries the next
-   * turn. Same chat column, different agent — which is the whole idea.
-   */
-  async startNew(harness: string, prompt: string) {
-    if (!hasBridge()) return false
-    try {
-      const options = await settingsForSend(currentSettingsTarget(harness))
-      await getMako().startHarness(harness, prompt, options)
-      toast(`${harnessLabel(harness)} is on it`, {
-        description:
-          "Its native session will appear in the conversation list when the provider saves it.",
-      })
-      return true
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
-      return false
-    }
   },
 
   /**

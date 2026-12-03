@@ -92,7 +92,7 @@ console.log("childState: a done report's question is its open decision, on the A
   const working = childState(edge(), { source: "live", working: true, step: "Shell gh pr merge 371" }, { latest: decided, answered: { by: "person", answer: "Merge", ask: decided.id, at: AT + 1 } })
   assert.deepEqual(working, { kind: "working", step: "Shell gh pr merge 371", answered: { by: "person", answer: "Merge" } })
   assert.equal(childLine(working), "You answered: Merge", "the person's answer, until its next state")
-  assert.equal(childLine({ kind: "working", answered: { by: "lead", answer: "Merge" } }), "Apex answered: Merge")
+  assert.equal(childLine({ kind: "working", answered: { by: "lead", answer: "Merge" } }), "The Thread that started it answered: Merge")
   const progressed = childState(edge(), { source: "live", working: true }, { latest: { ...report("progress", { question: undefined }), summary: "Merging.", at: AT + 2 }, answered: { by: "person", answer: "Merge", ask: decided.id, at: AT + 1 } })
   assert.deepEqual(progressed, { kind: "working", phase: "Merging." }, "a report after the answer is past it")
   const stopped = childState(edge({}, AT + 3), { source: "live" }, { latest: decided })

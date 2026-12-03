@@ -89,7 +89,22 @@ function isPrivateEntry(name: string): boolean {
  * from the watched store: an archive would move its rollout out of Mako's
  * sight and a rename would land in the account's own log.
  */
-const SHARED_DIRECTORIES = ["sessions", "archived_sessions"]
+const SHARED_DIRECTORIES = ["sessions", "archived_sessions", "thread-writer-locks", "mcp-oauth-locks", "skills"]
+/**
+ * The databases Codex keeps beside its sessions on its tested build (0.173.0): which threads it has and their names,
+ * goals and queues, their history, memories and logs. Each is made in the person's home before an account's Codex
+ * could make one of its own, so every account reads and writes the one; a resume under another account finds the
+ * thread's goal, queue and name where it left them. SQLite opens an empty file as a new database, and follows the
+ * link to keep its journal beside the one file.
+ */
+const SHARED_STORES = ["state_5.sqlite", "goals_1.sqlite", "queue_1.sqlite", "thread_history_1.sqlite", "memories_1.sqlite", "logs_2.sqlite"]
+const SQLITE_COMPANIONS = ["-wal", "-shm"]
+/**
+ * Where Codex keeps one writer per thread: a file lock per thread, which a second process resuming the thread finds
+ * held ("already has an active writer"). An account with a folder of its own here wouldn't see another account's
+ * lock, and two accounts would write one rollout at once (0.173.0, `scripts/prove-codex-account-switch.ts`).
+ */
+const WRITER_LOCKS = "thread-writer-locks"
 const NAME_LOG = "session_index.jsonl"
 
 /** Links an account's Codex home to the real one, adopting what it archived or named on its own. */
@@ -100,6 +115,10 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     )
   )
   await appendFile(join(realHome, NAME_LOG), "")
+  await adoptStores(realHome, dir)
+  for (const store of SHARED_STORES)
+    if (!existsSync(join(realHome, store))) await publishFile(join(realHome, store), "", { mode: 0o600, exclusive: true, foreignFolder: true }).catch(() => undefined)
+  await shareWriterLocks(dir)
   await adoptArchive(realHome, dir)
   await adoptNameLog(realHome, dir)
   const entries = await readdir(realHome)
@@ -108,6 +127,34 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
     dir,
     entries.filter((name) => !isPrivateEntry(name))
   )
+}
+
+/**
+ * A database an account's Codex made of its own while the person's home had none (before these were made there
+ * first, or one a newer Codex adds) moves there with its journal, and is linked: the next account to run finds it.
+ * One the person's home has too stays the account's own; the two can't be merged.
+ */
+async function adoptStores(realHome: string, dir: string): Promise<void> {
+  for (const name of await readdir(dir).catch((): string[] => [])) {
+    if (!name.endsWith(".sqlite") || isPrivateEntry(name)) continue
+    const own = join(dir, name)
+    if (!(await lstat(own).catch(() => null))?.isFile() || existsSync(join(realHome, name))) continue
+    for (const suffix of SQLITE_COMPANIONS)
+      if ((await lstat(own + suffix).catch(() => null))?.isFile()) await rename(own + suffix, join(realHome, name + suffix))
+    await rename(own, join(realHome, name))
+  }
+}
+
+/**
+ * An account that made its own writer locks before they were shared gives them up for the shared folder: a lock held
+ * there stays held by the process that holds it, which keeps its file open, until it ends.
+ */
+async function shareWriterLocks(dir: string): Promise<void> {
+  const own = join(dir, WRITER_LOCKS)
+  if (!(await lstat(own).catch(() => null))?.isDirectory()) return
+  const aside = join(dir, `${WRITER_LOCKS}.before-shared`)
+  await rm(aside, { recursive: true, force: true })
+  await rename(own, aside)
 }
 
 /** A rollout archived while the account's own folder stood keeps it until the next launch. */
@@ -265,24 +312,58 @@ async function captureAccount(root: AccountRoot, name: string): Promise<void> {
 }
 
 /**
- * Codex's ChatGPT sign-in into a profile whose private config keeps auth in
- * its own file: a new empty one, or one Mako keeps whose login expired,
- * which Codex replaces in place.
+ * Where a sign-in for `name` runs: a throwaway Codex home beside the accounts, never listed (its name starts with a
+ * dot), linked to nothing and keeping its sign-in in its own file. `codex login` there can't reach the person's
+ * `~/.codex` or the account's linked entries; only its `auth.json` is taken, once it has signed in
+ * (`landLogin`).
+ */
+function loginHome(root: AccountRoot, name: string): string {
+  root.dir("codex", name)
+  return join(root.provider("codex"), `.login-${name}`)
+}
+
+/** A fresh throwaway home for `name`'s sign-in, configured from `sourceHome` with the file store. */
+async function stageLogin(root: AccountRoot, name: string, sourceHome: string, oauth: true | "openai-key"): Promise<string> {
+  const staging = loginHome(root, name)
+  await rm(staging, { recursive: true, force: true })
+  await mkdir(staging, { recursive: true, mode: 0o700 })
+  await managedCodexConfig(sourceHome, staging, oauth)
+  return staging
+}
+
+/**
+ * Takes the sign-in a throwaway home holds into the account, and removes the throwaway. Throws while Codex hasn't
+ * written one there. Once landed, landing again changes nothing.
+ */
+async function landLogin(root: AccountRoot, name: string): Promise<void> {
+  const staging = loginHome(root, name)
+  const dir = root.dir("codex", name)
+  const credentials = await readFile(join(staging, "auth.json"), "utf8").catch(() => null)
+  if (credentials === null && !existsSync(staging) && existsSync(join(dir, "auth.json"))) return
+  if (credentials === null || !hasCredentials(credentials)) throw new Error("Codex hasn't finished signing in yet.")
+  await publishFile(join(dir, "auth.json"), credentials, { mode: 0o600 })
+  await chmod(join(dir, "auth.json"), 0o600)
+  await rm(staging, { recursive: true, force: true })
+}
+
+/**
+ * Codex's ChatGPT sign-in for a profile: a new empty one, or one Mako keeps whose login expired. Either way the CLI
+ * signs in inside a throwaway home (`loginHome`), so a sign-in that never finishes leaves the account as it was and
+ * the person's own login untouched; `confirmAccountLogin` takes its `auth.json` into the account.
  */
 async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLoginTarget): Promise<AccountLoginLaunch> {
   const executable = await resolveCodexExecutable()
   if (!executable) throw new Error("Codex isn't installed. Install it, then sign in.")
-  const command = (dir: string): AccountLoginLaunch => {
+  const command = (staging: string): AccountLoginLaunch => {
     const env = childProcessEnv(process.env)
     for (const key of [...AUTH_ENV, ...ROUTING_ENV]) delete env[key]
-    env.CODEX_HOME = dir
+    env.CODEX_HOME = staging
     return { kind: "command", executable, args: ["login"], statusArgs: ["login", "status"], env }
   }
   if (renew) {
     const dir = root.dir("codex", name)
     if (!existsSync(dir)) throw new Error("That Codex account is gone. Refresh to see your accounts.")
-    await managedCodexConfig(await managedAccountHome(dir, join(homedir(), HOME), "sessions"), dir, true)
-    return command(dir)
+    return command(await stageLogin(root, name, await managedAccountHome(dir, join(homedir(), HOME), "sessions"), true))
   }
   const dir = root.dir("codex", cleanAccountName(name))
   const home = join(homedir(), HOME)
@@ -293,14 +374,19 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
     await recordAccountHome(dir, home)
     await managedCodexConfig(home, dir, true)
     await shareHome(home, dir)
-    return command(dir)
-  } catch (error) { await rm(dir, { recursive: true, force: true }); throw error }
+    return command(await stageLogin(root, name, home, true))
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true })
+    await rm(loginHome(root, name), { recursive: true, force: true })
+    throw error
+  }
 }
 
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {
   if (name === "default")
     throw new Error("The default account is the CLI's own login")
   await rm(root.dir("codex", name), { recursive: true, force: true })
+  await rm(loginHome(root, name), { recursive: true, force: true })
   return {}
 }
 
@@ -529,19 +615,22 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         await shareHome(home, dir)
         const env = childProcessEnv(process.env)
         for (const variable of [...AUTH_ENV, ...ROUTING_ENV]) delete env[variable]
-        env.CODEX_HOME = dir
+        env.CODEX_HOME = await stageLogin(root, name, home, "openai-key")
         const executable = await resolveCodexExecutable(env, executables)
         if (!executable) throw new Error("Install Codex to add an API key.")
         await runDiscovery(processes, executable, ["login", "--with-api-key"], env, key + "\n")
-        if (!hasCredentials(await readFile(join(dir, "auth.json"), "utf8"))) throw new Error("Codex did not save the key.")
+        await landLogin(root, name).catch(() => { throw new Error("Codex did not save the key.") })
         await clearLoginPending(dir)
       } catch (error) {
         await rm(dir, { recursive: true, force: true })
+        await rm(loginHome(root, name), { recursive: true, force: true })
         throw error
       }
     },
     captureAccount: (name) => captureAccount(root, name),
     prepareAccountLogin: (target) => prepareAccountLogin(root, target),
+    confirmAccountLogin: (target) => landLogin(root, target.name),
+    abandonAccountLogin: async (target) => { await rm(loginHome(root, target.name), { recursive: true, force: true }) },
     removeAccount: (name) => removeAccount(root, name),
     accountEnv: (selection, base) => accountEnv(root, selection, base),
     selectedAccount: (selection, env) =>

@@ -3,6 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
 import { applyPreferenceWrites, laterEdit, type Preferences } from "@mako/protocol/preferences"
 import { PreferenceStore, type AccountPreferences } from "@mako/host/harnesses/preferences"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
@@ -208,17 +211,55 @@ test("when a plan runs out: one choice on the account, with the switch older bui
   await preferences.sync()
   assert.equal(cloud.held()["limits.onRunOut"]?.value, "wait")
   assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its Fins too")
+  // An older web client may still send continue: Mako never moves work by itself, so it's ask, held for older builds too.
   fins.chooseRunOut("continue")
   await preferences.sync()
-  assert.equal(cloud.held()["limits.onRunOut"]?.value, "continue")
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value ?? undefined, undefined, "continue is the older build's switch on")
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its work too")
   fins.mirror()
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "continue", "mirrored for a host sharing the file")
-  assert.equal("moveOnLimit" in JSON.parse(readFileSync(file, "utf8")), false)
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "ask", "mirrored for a host sharing the file")
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false)
 
-  // An older build on another Mac turns its switch off: that holds work here too, as ask.
-  preferences.heard(cloud.elsewhere("fins.moveOnLimit", false, Date.now()), false)
+  // An older build on another Mac turns its switch back on: this host reads ask, and puts the switch off again.
+  preferences.heard(cloud.elsewhere("fins.moveOnLimit", null, Date.now()), false)
   assert.equal(fins.reading().onRunOut, "ask")
+  fins.retireContinue()
+  await preferences.sync()
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "retired again")
+})
+
+test("an account that still says continue, or nothing, reads ask, and is written so older builds stop moving work too", async () => {
+  for (const before of ["continue", undefined] as const) {
+    const cloud = account()
+    const root = scratch()
+    const file = join(root, "fin-defaults.json")
+    writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ...(before && { onRunOut: before }) })}\n`)
+    const preferences = store(root, cloud)
+    const fins = new FinDefaultsStore(file, preferences)
+    fins.offerFromFile()
+    await preferences.sync()
+    assert.equal(fins.reading().onRunOut, "ask", `${before ?? "unset"} reads ask`)
+    fins.retireContinue()
+    await preferences.sync()
+    assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
+    assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false)
+    const at = preferences.editedAt("limits.onRunOut")!
+    // Written as an edit just after the one it replaces, never as now: a later choice elsewhere still wins.
+    assert.ok(at < Date.now() - 1_000, "not the person's own edit of now")
+    fins.retireContinue()
+    assert.equal(preferences.editedAt("limits.onRunOut"), at, "done once")
+  }
+  // Wait stays wait.
+  const cloud = account()
+  const root = scratch()
+  const file = join(root, "fin-defaults.json")
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "wait", moveOnLimit: false })}\n`)
+  const preferences = store(root, cloud)
+  const fins = new FinDefaultsStore(file, preferences)
+  fins.offerFromFile()
+  fins.retireContinue()
+  await preferences.sync()
+  assert.equal(fins.reading().onRunOut, "wait")
 })
 
 test("two hosts of one user (the app and a profile) sharing the files: each reads the other's mirror as a mirror, never as an edit", async () => {
@@ -299,4 +340,39 @@ test("a second Mac takes the keyboard's chords and each harness's model defaults
   const third = store(scratch(), cloud)
   await third.sync()
   assert.equal(third.value("keybindings"), undefined)
+})
+
+test("a cloud machine reads its person's preferences through its gateway link, never writing, and its Fins hear the person's Fin rules", async () => {
+  const machine = "m-00000000000000c3"
+  const answer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" }, "fins.forApexes": { value: "Ask before four Fins.", at: 6, op: "o-2" } }, revision: 4 }
+  const heard: Array<{ method: string; path: string; authorization?: string }> = []
+  let gone = false
+  const server = createServer((request, response) => {
+    heard.push({ method: request.method ?? "", path: request.url ?? "", ...request.headers.authorization && { authorization: request.headers.authorization } })
+    if (gone) return void response.writeHead(404).end()
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
+    const { port } = server.address() as AddressInfo
+    let link: { gatewayUrl: string; machine: string; credential: string } | null = null
+    assert.equal(machinePreferences(() => link), undefined, "unlinked, it has no account to read, as a Mac signed out")
+    link = { gatewayUrl: `http://127.0.0.1:${port}`, machine, credential: "mmc_test" }
+    const root = scratch()
+    const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => machinePreferences(() => link), announce: () => {} })
+    preferences.change("theme", "dark")
+    await preferences.sync()
+    assert.ok(heard.length > 0, "it reads the account")
+    assert.deepEqual(new Set(heard.map(({ method, path, authorization }) => `${method} ${path} ${authorization}`)), new Set([`GET ${machinePreferencesPath(machine)} Bearer mmc_test`]), "only reads, on its own credential: nothing written")
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.")
+    assert.equal(preferences.value("theme"), "dark", "an edit on the machine stays the machine's")
+    const fins = new FinDefaultsStore(join(root, "fin-defaults.json"), preferences)
+    assert.deepEqual([fins.reading().policy.forFins, fins.reading().policy.forApexes], ["Run the tests you touch.", "Ask before four Fins."], "what its Fins and Apexes read")
+    gone = true
+    await preferences.sync()
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.", "a cloud from before, with no such route, leaves what was read")
+  } finally {
+    server.close()
+  }
 })

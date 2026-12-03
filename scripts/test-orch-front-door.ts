@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FRONT_DOOR_GUIDANCE, FRONT_DOOR_LISTED, frontDoorNote, type FrontDoorChild } from "@mako/host/contracts/agent-tools"
 import { CONTEXT_COMPACTED } from "@mako/host/contracts/native-activity"
-import { agentWords, PASSED_ON_NOTE, passedOn, routedCall, YOUR_APEX } from "@mako/host/contracts/children"
+import { agentWords, PASSED_ON_NOTE, passedOn, routedCall, YOUR_LEAD } from "@mako/host/contracts/children"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
@@ -23,7 +23,7 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  * wrote in.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-orch-front-door-"))
-const APEX_LINE = "You're this Thread's Apex"
+const APEX_LINE = "You lead these Fins"
 
 async function until(what: string, done: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -86,7 +86,7 @@ async function forwardsToTheRightChild(): Promise<void> {
     const passed = promptsOf(world, android)
     assert.equal(passed.length, 2, "its brief, then the person's message as its next turn")
     const read = agentWords(spoken(passed[1]!.text))
-    assert.deepEqual(read, { from: "your Apex", body: words, passedOn: {} }, "word for word, marked as the person's, passed on by the Apex")
+    assert.deepEqual(read, { from: "your lead", body: words, passedOn: {} }, "word for word, marked as the person's, passed on by the Apex")
     assert.equal(promptsOf(world, ios).length, iosBefore, "the other child hears nothing")
     assert.equal(world.store.edges().children(world.store.journalPlacement(apex.conversation)!.thread).length, 2, "no new child: the finished one took it in its own Thread")
     assert.equal(world.agents.diagnostics().routes.forwarded, 1)
@@ -110,13 +110,13 @@ async function repeatsStopsAndOwnWords(): Promise<void> {
     assert.equal(again.deduped, true)
     await world.settle()
     const passed = promptsOf(world, android).at(-1)!.text
-    assert.equal(spoken(passed), `${passedOn(YOUR_APEX)}\nTell android to rebase on main.\n\n${PASSED_ON_NOTE}\nMain moved an hour ago.`)
+    assert.equal(spoken(passed), `${passedOn(YOUR_LEAD)}\nTell android to rebase on main.\n\n${PASSED_ON_NOTE}\nMain moved an hour ago.`)
     assert.deepEqual(agentWords(spoken(passed))?.passedOn, { added: "Main moved an hour ago." })
     assert.equal(promptsOf(world, android).length, 2, "once")
     const own = await world.agents.send(apex.caller, { to: "ios", text: "Pause after the share sheet lands.", clientKey: "k2" })
     assert.ok(!("refused" in own))
     await world.settle()
-    assert.deepEqual(agentWords(spoken(promptsOf(world, ios).at(-1)!.text)), { from: "your Apex", body: "Pause after the share sheet lands." })
+    assert.deepEqual(agentWords(spoken(promptsOf(world, ios).at(-1)!.text)), { from: "your lead", body: "Pause after the share sheet lands." })
     const empty = await world.agents.send(apex.caller, { to: "ios", clientKey: "k3" })
     assert.equal("refused" in empty && empty.refused, "conflict", "neither words nor forward")
     await world.agents.stop(apex.caller, { child: "ios" })
@@ -448,7 +448,7 @@ async function routingGuidanceCadence(): Promise<void> {
   let refuse = false
   const world = new AgentsWorld({
     root: join(root, "routing-cadence"),
-    policy: () => ({ rules: [], forApexes: rules }),
+    policy: () => ({ rules: [], forLeads: rules }),
     refusePrompt: () => {
       if (!refuse) return undefined
       refuse = false

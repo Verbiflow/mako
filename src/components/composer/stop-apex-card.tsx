@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { SquareIcon } from "lucide-react"
-import { APEX_WORD, finsWord } from "@mako/host/contracts/agents"
+import { finsWord } from "@mako/host/contracts/agents"
 import { Action } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { cn } from "@/lib/utils"
@@ -59,7 +59,7 @@ export function StopApexCard({ thread, phone, onApex, onAll, onClose }: { thread
     <div
       ref={card}
       role="dialog"
-      aria-label={`Stop the ${APEX_WORD}`}
+      aria-label="Stop the Thread"
       data-stop-apex
       data-fin-counts={rollupLabel(counts)}
       className={cn(
@@ -74,9 +74,9 @@ export function StopApexCard({ thread, phone, onApex, onAll, onClose }: { thread
       </div>
       <div className="grid grid-cols-2 gap-1.5">
         <Action size={phone ? "md" : "sm"} tone="tonal" autoFocus onClick={onApex} className={phone ? "h-10" : undefined}>
-          Stop the {APEX_WORD} only
+          Stop the Thread only
         </Action>
-        <Action size={phone ? "md" : "sm"} tone="danger" onClick={onAll} title={`Stop the ${APEX_WORD} and ${finsWord(working + others)}`} className={phone ? "h-10" : undefined}>
+        <Action size={phone ? "md" : "sm"} tone="danger" onClick={onAll} title={`Stop the Thread and ${finsWord(working + others)}`} className={phone ? "h-10" : undefined}>
           <SquareIcon className="size-2.5 fill-current" strokeWidth={0} />
           Stop all
         </Action>

@@ -12,9 +12,9 @@ import {
   type AutomationRun,
   type AutomationRunStatus,
   type AutomationTrigger,
-  type ForwardedOutcome,
 } from "../contracts/automations.js"
 import type { FinTarget } from "../contracts/fin-tuning.js"
+import type { ForwardedOutcome } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { AutomationClaims, Automations } from "./automations.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -86,23 +86,6 @@ export interface AutomationCloudDeps {
 /** How long after a cloud run ends its Thread's host is still asked for its agent's proposals. */
 export const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
 const ForwardedSchema = z.array(AutomationProposalSchema).max(200)
-
-/** `text` without its leading and trailing slashes, in one pass (a regular expression here backtracks on long runs of `/`). */
-function trimSlashes(text: string): string {
-  let start = 0
-  let end = text.length
-  while (start < end && text[start] === "/") start++
-  while (end > start && text[end - 1] === "/") end--
-  return text.slice(start, end)
-}
-
-/** A project's stable key: `github.com/<owner>/<name>` lowercased, then the folder in the repository, if any. */
-export function projectKey(githubUrl: string, prefix: string): string | undefined {
-  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(githubUrl.trim())
-  if (!match) return undefined
-  const folder = trimSlashes(prefix.trim())
-  return `github.com/${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}${folder ? `/${folder}` : ""}`
-}
 
 /** Whether the account holds one of its triggers: a cloud kind, or a schedule that runs in the cloud or not only here. */
 export function wantsCloud(definition: AutomationDefinition): boolean {

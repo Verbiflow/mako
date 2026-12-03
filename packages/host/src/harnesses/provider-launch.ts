@@ -7,7 +7,7 @@ import { hostLog } from "../base/host-log.js"
 export type ProviderLaunchPhase =
   | "launch" | "configuration" | "account" | "runtime-discovery"
   | "mcp-preparation" | "observation" | "spawn" | "handshake"
-  | "authentication" | "human-sign-in" | "model-discovery"
+  | "authentication" | "human-sign-in" | "human-trust" | "model-discovery"
   | "session-open" | "session-resume" | "session-fork" | "settings"
   | "sdk-load" | "sdk-initialization" | "identity"
   /** A process spawned ahead, taken as the session's (Cursor's SDK child). */
@@ -88,7 +88,7 @@ export class ProviderLaunchTrace {
     const startedAt = this.now()
     const identity = { ...this.identity, attempt: this.attempt, step: this.nextStep++, phase }
     this.report({ ...identity, elapsedMs: startedAt - this.startedAt,
-      state: phase === "human-sign-in" ? "waiting" : "started" })
+      state: phase === "human-sign-in" || phase === "human-trust" ? "waiting" : "started" })
     // The whole launch spans its phases; naming it too would crowd them out of a hold's list.
     const done = phase === "launch" ? undefined : this.work.begin(`launch ${this.identity.provider} ${this.identity.conversation.slice(0, 8)}: ${phase}`)
     return failure => {

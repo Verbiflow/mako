@@ -72,7 +72,7 @@ export const installDevin: ProviderModule = (host, context) => {
         refusal: "`quota_exhausted`, which ends a turn without failing it, so the reading at its limit is what holds work.",
         reading: "Each account's daily and weekly quota from its plan status, read with its key.",
         scopes: "The daily and weekly windows are both the account's.",
-        throttle: "Not told apart yet.",
+        throttle: "`quota_exhausted` is the plan's; a 429 without a usage limit's words is a throttle, waited out on the delivery steps (`limitKind`).",
       },
     },
     unique: [],

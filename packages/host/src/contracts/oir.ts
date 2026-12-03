@@ -29,7 +29,7 @@ export interface OirLayer {
  */
 export const OIR_LAYERS: readonly OirLayer[] = [
   { id: "turn", job: "What the person asked in this message.", source: "the person", cadence: "message" },
-  { id: "person", job: "The person's own harness setup: AGENTS.md, CLAUDE.md, skills, hooks, MCP servers, and their rules and memories in Mako. Mako never edits or copies their files.", source: "the harness's own files; `apex rules`, `memory_save` (conversations/apexes.ts)", cadence: "harness" },
+  { id: "person", job: "The person's own harness setup: AGENTS.md, CLAUDE.md, skills, hooks, MCP servers, and their rules and memories in Mako, in the order `PERSON_ORDER` gives. Mako never edits their files.", source: "the harness's own files; `apex rules`, `memory_save` (conversations/apexes.ts)", cadence: "harness" },
   { id: "policy", job: "The rules every Thread keeps: do its own Git work with tools, merge only when asked, no secrets, report only what ran.", source: "contracts/primer.ts POLICY", cadence: "session" },
   { id: "role", job: "What this Thread is to others: an Apex's role, plan and Fins, a Fin's brief and report rule, the front door's roster.", source: "conversations/apexes.ts, contracts/children.ts, conversations/agents.ts (front door)", cadence: "standing" },
   { id: "routes", job: "Which Mako tool to prefer over a native route, one line per family: worktrees and Git, pull requests, the app, Fins, the computer and browser, media, history.", source: "contracts/primer.ts routes", cadence: "session" },
@@ -38,6 +38,16 @@ export const OIR_LAYERS: readonly OirLayer[] = [
   { id: "tools", job: "How each tool is called and what it answers: its description, fields, errors and results.", source: "each tool's definition (contracts/agent-tools.ts, contracts/thread-tools.ts, workspaces/tools.ts, …)", cadence: "listing" },
   { id: "calls", job: "A note when the agent takes a native route Mako has a tool for, naming the call to make; a refusal only where the native route is clearly wrong.", source: "contracts/native-calls.ts", cadence: "call" },
 ]
+
+/**
+ * Who wins inside the `person` layer, first first, as the standing lines of Mako's note name them: what they set for
+ * this folder, then the project's own files, then what they set for everything.
+ */
+export const PERSON_ORDER = [
+  "their rules for this folder in Mako's note (rules:you-folder, rules:folder)",
+  "the project's instruction files (AGENTS.md, CLAUDE.md and the like, a nearer folder's first)",
+  "their other rules in Mako's note (rules:you, fin-rules, apex-rules)",
+] as const
 
 /** How one layer reaches the model on a harness, or why it doesn't. */
 export type OirCarrier = { kind: "slot" | "note" | "server" | "listing" | "hook" | "harness"; how: string } | { kind: "missing"; reason: string }
@@ -62,7 +72,7 @@ export function oirCarriers(capabilities: LayerCapabilities): OirCarriers {
   const shown = capabilities.serverInstructions
   return {
     turn: { kind: "harness", how: "the person's message" },
-    person: { kind: "harness", how: "the harness loads its own setup; Mako's rules and memories ride in its note" },
+    person: { kind: "harness", how: "the harness loads its own setup, and the project's instruction files it doesn't read go beside Mako's blocks (`instructionReach`); Mako's rules and memories ride in its note" },
     policy: blocks,
     role: { kind: "note", how: "standing lines of Mako's note, and a Fin's brief as its first message" },
     routes: blocks,

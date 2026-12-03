@@ -72,6 +72,7 @@ import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, lon
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
+import { underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
 import { LinkCredential } from "./link-credential.js"
@@ -750,8 +751,8 @@ export class SessionCatalog {
    * store keeps with each capture, so the backfill knows a session it holds
    * as it stands now without reading it.
    */
-  stampOf(path: string): string | null {
-    const entry = this.byPath.get(path)
+  stampOf(asked: string): string | null {
+    const entry = this.byPath.get(this.listedPath(asked))
     return entry?.ref ? `n:${entry.bytes}:${entry.mtimeMs}:${entry.revision ?? ""}` : null
   }
 
@@ -946,7 +947,8 @@ export class SessionCatalog {
    * Full translation of one session, via whichever store owns its path. `background` when nobody waits on it: a large
    * record's decode goes after every one someone waits on (`DecodeAside`).
    */
-  async open(path: string, trackForFollow = true, background = false): Promise<Thread | null> {
+  async open(asked: string, trackForFollow = true, background = false): Promise<Thread | null> {
+    const path = this.listedPath(asked)
     const served = await this.served(path, background)
     if (!served) return null
     const thread = served.decoded ?? served.view.thread()
@@ -1032,8 +1034,9 @@ export class SessionCatalog {
    * store holds its records, so the session can be read back from them
    * whatever its harness does with its own.
    */
-  async hold(path: string): Promise<boolean> {
+  async hold(asked: string): Promise<boolean> {
     if (!this.records) return false
+    const path = this.listedPath(asked)
     const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
     if (!ref || ref.archived) return false
     return this.records.hold(ref)
@@ -1050,7 +1053,8 @@ export class SessionCatalog {
    * version of the harness here: an older one than the newest that wrote the
    * records gets nothing written (`outdated`, `restoreGate`).
    */
-  restoreKept(path: string, installed?: string | InstalledReading | null): Promise<KeptRestore> {
+  restoreKept(asked: string, installed?: string | InstalledReading | null): Promise<KeptRestore> {
+    const path = this.listedPath(asked)
     const key = `${path}\0${JSON.stringify(installed ?? null)}`
     const running = this.restoring.get(key)
     if (running) return running
@@ -1323,11 +1327,12 @@ export class SessionCatalog {
   }
 
   async page(
-    path: string,
+    asked: string,
     before?: number,
     limit = 100,
     options: ThreadPageOptions = {}
   ): Promise<ThreadPage | null> {
+    const path = this.listedPath(asked)
     if (options.preview) return this.preview(path, limit, options)
     const served = options.asOf !== undefined ? await this.restored(path, options.asOf) : options.stale ? await this.stale(path) : await this.served(path)
     if (!served) return null
@@ -1406,8 +1411,8 @@ export class SessionCatalog {
   }
 
   /** One entry whole, by id, for what a trimmed page left out. */
-  async entry(path: string, id: string): Promise<Entry | null> {
-    return (await this.served(path))?.view.entry(id) ?? null
+  async entry(asked: string, id: string): Promise<Entry | null> {
+    return (await this.served(this.listedPath(asked)))?.view.entry(id) ?? null
   }
 
   /**
@@ -1416,7 +1421,8 @@ export class SessionCatalog {
    * session. No parts for an entry that names no record (one the archive
    * kept from an earlier build); null when the session or the entry is gone.
    */
-  async original(path: string, id: string): Promise<EntryOriginal | null> {
+  async original(asked: string, id: string): Promise<EntryOriginal | null> {
+    const path = this.listedPath(asked)
     const entry = await this.entry(path, id)
     if (!entry) return null
     if (!entry.record) return { kept: false, parts: [] }
@@ -1589,7 +1595,7 @@ export class SessionCatalog {
    * follows from there. Returns an unsubscribe.
    */
   follow(
-    path: string,
+    asked: string,
     fromByte: number,
     onEntries: (
       entries: Entry[],
@@ -1598,6 +1604,7 @@ export class SessionCatalog {
     ) => void,
     onReload?: () => void
   ): () => void {
+    const path = this.listedPath(asked)
     const provider = this.ownerOf(path)
     const served = this.opened.get(path)
     const opened = served?.throughByte === fromByte ? served : null
@@ -1685,8 +1692,9 @@ export class SessionCatalog {
    * and drop it from the catalog. Refuses a path no provider owns or one it
    * cannot remove.
    */
-  async remove(path: string): Promise<boolean> {
+  async remove(asked: string): Promise<boolean> {
     if (this.readOnly) throw new ReadOnlyStoreError("The session catalog")
+    const path = this.listedPath(asked)
     const provider = this.ownerOf(path)
     if (!provider) return false
     const ref = this.byPath.get(path)?.ref
@@ -2086,9 +2094,10 @@ export class SessionCatalog {
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to send.")
     const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
     // Side by side: captures take the store's turn one at a time, and the pushes overlap on the network.
-    return settledAll(paths.map(async (path): Promise<SentRecords> => {
+    return settledAll(paths.map(async (asked): Promise<SentRecords> => {
+      const path = this.listedPath(asked)
       const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
-      if (!ref) throw new Error(`No session is listed at ${path}.`)
+      if (!ref) throw new Error(`No session is listed at ${asked}.`)
       if (!(await this.hold(path))) throw new Error(`Mako couldn't take ${ref.harness}'s session ${ref.nativeId} into its records whole, so it can't be sent.`)
       const report = await sync.push(ref.harness, ref.nativeId)
       return { harness: ref.harness, nativeId: ref.nativeId, ...report, holdings: store.holdings(ref.harness, ref.nativeId) }
@@ -2322,6 +2331,18 @@ export class SessionCatalog {
     clearTimeout(this.pollTimer)
     this.pollTimer = null
     this.ensurePolling()
+  }
+
+  /**
+   * The path the catalog lists a session at, for one named through a link into a harness's store: an account's own
+   * folder links the harness's session store (`underRoots`), and a session running under that account names its path
+   * through the link, which no root's prefix matches. Every lookup by a path someone hands the catalog goes through
+   * here, so the session is the one listed, held, sent and restored under the root's name. A path already under a root,
+   * or one under none read through its links, stays as it is.
+   */
+  private listedPath(path: string): string {
+    if (this.ownerOf(path)) return path
+    return underRoots(path, this.providers.flatMap((provider) => provider.roots())) ?? path
   }
 
   private ownerOf(path: string): SessionProvider | null {
@@ -2785,7 +2806,8 @@ export class SessionCatalog {
    * the session, the same reader links them in its records read back
    * (`keptChildren`), at the paths they had.
    */
-  async children(path: string): Promise<ChildTranscripts | null> {
+  async children(asked: string): Promise<ChildTranscripts | null> {
+    const path = this.listedPath(asked)
     const provider = this.ownerOf(path)
     const kept = this.archive?.childrenOf(path) ?? []
     let ref = this.byPath.get(path)?.ref ?? this.keptRecordRows().get(path) ?? this.archive?.kept(path)

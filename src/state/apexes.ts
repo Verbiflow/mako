@@ -77,7 +77,16 @@ export async function loadApexes(): Promise<void> {
   applyApexes(await getMako().apexes())
 }
 
-/** A Thread's deliberate Apex profile, or undefined for a Thread that isn't one. */
+/** Whether the person made this Thread an Apex: its profile alone. Leading Fins makes none (`useLeadsFins`). */
+export function isMadeApex(thread: string | undefined): boolean {
+  return thread !== undefined && apexesStore.get().byThread[thread] !== undefined
+}
+
+export function useIsMadeApex(thread: string | undefined): boolean {
+  return useApexes((state) => thread !== undefined && state.byThread[thread] !== undefined)
+}
+
+/** A Thread's Apex profile, or undefined for a Thread the person hasn't made one. */
 export function useApex(thread: string | undefined): ApexEntry | undefined {
   return useApexes((state) => (thread ? state.byThread[thread] : undefined))
 }
@@ -259,18 +268,35 @@ export function forgetRoute(draft: string): void {
   routeDismissedStore.set((state) => ({ drafts: Object.fromEntries(Object.entries(state.drafts).filter(([key]) => key !== draft)) }))
 }
 
-/** The New Apex form, or Make this an Apex for one conversation, while it's open. */
-/** `cluster`: made from a cluster of unowned work (`ClusterProposal`): its name, and its key for the drafted description. */
-export type ApexDialog = { mode: "new"; folder?: string; cluster?: { key: string; name: string } } | { mode: "promote"; conversation: string; name: string } | null
+/**
+ * The New Apex form, Make this an Apex for one conversation, or Promote folder to Apex for a rail folder, while it's
+ * open. `cluster`: made from a cluster of unowned work (`ClusterProposal`): its name, and its key for the drafted
+ * description. `suggestion`: from an Inbox suggestion, whose key goes quiet once the Apex is made.
+ */
+export type ApexDialog =
+  | { mode: "new"; folder?: string; cluster?: { key: string; name: string }; suggestion?: string; name?: string }
+  | { mode: "promote"; conversation: string; name: string; suggestion?: string }
+  | { mode: "promote-folder"; folder: { id: string; name: string; threads: readonly string[]; project?: string } }
+  | null
 export const apexDialogStore = createStore<{ open: ApexDialog }>({ open: null })
 export const useApexDialog = createHook(apexDialogStore)
 
-export function openNewApex(folder?: string, cluster?: { key: string; name: string }): void {
-  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }) } })
+export function openNewApex(folder?: string, cluster?: { key: string; name: string }, from?: { suggestion: string; name: string }): void {
+  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }), ...(from && { suggestion: from.suggestion, name: from.name }) } })
 }
 
-export function openPromoteApex(conversation: string, name: string): void {
-  apexDialogStore.set({ open: { mode: "promote", conversation, name } })
+/** Whether this window can open the Make this an Apex form: the desk's alone, a browser has none. */
+export function promoteOffered(): boolean {
+  return hasBridge()
+}
+
+export function openPromoteApex(conversation: string, name: string, suggestion?: string): void {
+  apexDialogStore.set({ open: { mode: "promote", conversation, name, ...(suggestion && { suggestion }) } })
+}
+
+/** Promote folder to Apex: a new Apex named for the folder, its Threads moved in as its Fins. */
+export function openPromoteFolder(folder: { id: string; name: string; threads: readonly string[]; project?: string }): void {
+  apexDialogStore.set({ open: { mode: "promote-folder", folder } })
 }
 
 export function closeApexDialog(): void {

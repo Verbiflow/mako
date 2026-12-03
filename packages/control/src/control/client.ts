@@ -49,6 +49,7 @@ import type {
   CdpCommandResult,
 } from "../browser/protocol.js"
 import type { JsonObject, JsonValue } from "../json.js"
+import { SAY_CHARS, StepSaySchema } from "../program/steps.js"
 
 export type ControlCall = (
   action: string,
@@ -575,6 +576,17 @@ const pointSchema = z
   })
   .strict()
 const clickOptionsSchema = pointerOperationSchema.omit({ kind: true, at: true })
+const SaySchema = StepSaySchema.optional()
+/**
+ * What an action says it does, in a few words the person reads: over their live view of the tab or app while it runs,
+ * and as that action's line in the transcript ("Open the billing page"). Never required.
+ */
+export type Said = { say?: string }
+/** An action's caption as its call carries it, checked: the program's runtime takes it off before the call goes on. */
+function sayOf(said: Said | undefined): Said {
+  const say = controlInput(SaySchema.safeParse(said?.say), "say", `Use a few words the person reads, at most ${SAY_CHARS} characters: {say:"Open the billing page"}.`)
+  return say ? { say } : {}
+}
 export type Point = z.infer<typeof pointSchema>
 const CHORD_MODIFIERS = new Set(["cmd", "meta", "ctrl", "control", "alt", "option", "shift"])
 /** "Shift+Tab", "Meta+," or "Control+Shift+K": modifiers, then the one key they hold. */
@@ -658,10 +670,12 @@ export class ControlHandle {
     return this.call("capabilities", { target: this.target })
   }
   protected async perform(
-    operation: z.input<typeof ControlOperationSchema>
+    operation: z.input<typeof ControlOperationSchema>,
+    said?: Said
   ): Promise<ExecutionReceipt> {
     const receipt = ExecutionReceiptSchema.parse(
       await this.call("dispatch", {
+        ...sayOf(said),
         target: this.target,
         operation: controlInput(
           ControlOperationSchema.safeParse(operation),
@@ -672,21 +686,22 @@ export class ControlHandle {
     )
     return presented(receipt, () => receiptText(operation, receipt))
   }
-  setValue(ref: string, value: string) {
-    return this.perform({ kind: "set-text", ref, text: value })
+  setValue(ref: string, value: string, said: Said = {}) {
+    return this.perform({ kind: "set-text", ref, text: value }, said)
   }
   click(
     at: string | Point,
-    options: { button?: "left" | "right" | "middle"; count?: number } = {}
+    options: { button?: "left" | "right" | "middle"; count?: number } & Said = {}
   ) {
+    const { say, ...pointer } = options
     const click = controlInput(
-      clickOptionsSchema.safeParse(options),
+      clickOptionsSchema.safeParse(pointer),
       "click options",
       'Use {button:"right",count:1}; button is left/right/middle, count is 1–3.'
     )
     const reference = z.string().safeParse(at)
     if (reference.success && click.button === "left" && click.count === 1)
-      return this.activate(reference.data)
+      return this.activate(reference.data, { say })
     return this.perform({
       kind: "pointer",
       at: reference.success
@@ -697,29 +712,31 @@ export class ControlHandle {
             "Use an observed ref string or {x:100,y:80,view:shot.view} from this target’s latest screenshot."
           ),
       ...click,
-    })
+    }, { say })
   }
-  activate(ref: string) {
-    return this.perform({ kind: "activate", ref })
+  activate(ref: string, said: Said = {}) {
+    return this.perform({ kind: "activate", ref }, said)
   }
-  pressKey(key: string, options: { modifiers?: string[]; ref?: string } = {}) {
+  pressKey(key: string, options: { modifiers?: string[]; ref?: string } & Said = {}) {
+    const { say, ...press } = options
     const chord = keyChord(key)
     return this.perform({
       kind: "press-key",
-      ...options,
+      ...press,
       key: chord.key,
-      ...(chord.modifiers.length > 0 && { modifiers: [...(options.modifiers ?? []), ...chord.modifiers] }),
-    })
+      ...(chord.modifiers.length > 0 && { modifiers: [...(press.modifiers ?? []), ...chord.modifiers] }),
+    }, { say })
   }
   scroll(delta: {
     deltaX?: number
     deltaY?: number
     at?: { ref: string } | Point
-  }) {
-    return this.perform({ kind: "scroll", ...delta })
+  } & Said) {
+    const { say, ...scroll } = delta
+    return this.perform({ kind: "scroll", ...scroll }, { say })
   }
-  selectOption(ref: string, option: { value: string } | { label: string }) {
-    return this.perform({ kind: "select-option", ref, ...option })
+  selectOption(ref: string, option: { value: string } | { label: string }, said: Said = {}) {
+    return this.perform({ kind: "select-option", ref, ...option }, said)
   }
   events(options: { after?: number; limit?: number } = {}) {
     return this.call("events", { target: this.target, ...options })
@@ -875,18 +892,18 @@ export class ControlLocator {
     return node.ref
   }
   async click(
-    options: { button?: "left" | "right" | "middle"; count?: number } = {}
+    options: { button?: "left" | "right" | "middle"; count?: number } & Said = {}
   ) {
     return this.handle.click(await this.resolve(), options)
   }
-  async setValue(value: string) {
-    return this.handle.setValue(await this.resolve(), value)
+  async setValue(value: string, said: Said = {}) {
+    return this.handle.setValue(await this.resolve(), value, said)
   }
-  async pressKey(key: string, options: { modifiers?: string[] } = {}) {
+  async pressKey(key: string, options: { modifiers?: string[] } & Said = {}) {
     return this.handle.pressKey(key, { ...options, ref: await this.resolve() })
   }
-  async selectOption(option: { value: string } | { label: string }) {
-    return this.handle.selectOption(await this.resolve(), option)
+  async selectOption(option: { value: string } | { label: string }, said: Said = {}) {
+    return this.handle.selectOption(await this.resolve(), option, said)
   }
   async screenshot(
     options: {
@@ -912,14 +929,14 @@ export class ControlLocator {
       )
     return this.handle
   }
-  async hover() {
+  async hover(said: Said = {}) {
     const tab = this.tab("hover")
-    return tab.hover(await this.resolve())
+    return tab.hover(await this.resolve(), said)
   }
   /** Drags this element onto another locator, an observed ref or a point.
    * Two locators resolve from one observation, since each observation
    * replaces the tab's refs. */
-  async dragTo(target: ControlLocator | string | Point, options: { steps?: number; modifiers?: string[] } = {}) {
+  async dragTo(target: ControlLocator | string | Point, options: { steps?: number; modifiers?: string[] } & Said = {}) {
     const tab = this.tab("dragTo")
     if (!(target instanceof ControlLocator)) return tab.drag(await this.resolve(), target, options)
     const view = await tab.observe({ max: 1000 })
@@ -988,8 +1005,9 @@ export class TabHandle extends ControlHandle {
     const { kind: _kind, ...target } = PageTargetSchema.parse(this.target)
     return target
   }
-  raw(name: string, args: JsonObject = {}) {
+  raw(name: string, args: JsonObject = {}, said?: Said) {
     return this.call("page", {
+      ...sayOf(said),
       name,
       args: { ...args, target: this.pageTarget() },
     })
@@ -999,9 +1017,10 @@ export class TabHandle extends ControlHandle {
     options: {
       waitUntil?: "load" | "domcontentloaded" | "commit"
       timeoutMs?: number
-    } = {}
+    } & Said = {}
   ) {
-    return this.raw("navigate", { url, ...options })
+    const { say, ...navigation } = options
+    return this.raw("navigate", { url, ...navigation }, { say })
   }
   async screenshot(options: JsonObject = {}) {
     return screenshotValue(await this.call("capture", { target: this.target, options }))
@@ -1032,21 +1051,22 @@ export class TabHandle extends ControlHandle {
     if (!inspection.success || !(value instanceof Object) || Array.isArray(value)) return value
     return presented(value, () => inspectionText(inspection.data, options))
   }
-  private async dispatched(action: string, args: JsonObject) {
-    const result = await this.raw(action, args)
+  private async dispatched(action: string, args: JsonObject, said?: Said) {
+    const result = await this.raw(action, args, said)
     const subject = [args.ref, ...[args.at, args.from, args.to].map((at) => RefAtSchema.safeParse(at).data?.ref ?? (at && JSON.stringify(at)))]
     return presented(
       { status: "dispatched" as const, action, verification: "not-requested" as const, result },
       () => `dispatched ${[action, ...subject.filter(Boolean)].join(" ")}${result !== null && result !== undefined ? ` · result ${JSON.stringify(result)}` : ""}`
     )
   }
-  hover(at: string | Point) {
-    return this.dispatched("hover", { at: pointerAt(at) })
+  hover(at: string | Point, said: Said = {}) {
+    return this.dispatched("hover", { at: pointerAt(at) }, said)
   }
   /** Presses at `from`, moves in steps and releases at `to`; handles native
    * HTML5 drag and drop as well as pointer-event drags. */
-  drag(from: string | Point, to: string | Point, options: { steps?: number; modifiers?: string[] } = {}) {
-    return this.dispatched("drag", { from: pointerAt(from), to: pointerAt(to), ...options })
+  drag(from: string | Point, to: string | Point, options: { steps?: number; modifiers?: string[] } & Said = {}) {
+    const { say, ...drag } = options
+    return this.dispatched("drag", { from: pointerAt(from), to: pointerAt(to), ...drag }, { say })
   }
   scrollIntoView(ref: string) {
     return this.dispatched("scrollIntoView", { ref })

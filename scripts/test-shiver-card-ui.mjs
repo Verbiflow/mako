@@ -872,7 +872,7 @@ async function checkPage({ window, page, shots, base }) {
   await evaluate(`${WAKE}.querySelector('[data-turn-fold] > button').click(); true`)
   await until(`${WAKE}.querySelectorAll(':is([data-fin-report], [data-report-line])').length === 6`, "the line opens every report")
   // A decision left to the Apex isn't the person's to pick: its options aren't drawn as buttons that do nothing.
-  const settled = await evaluate(`[...${WAKE}.querySelectorAll('[data-fin-report]')].filter((node) => node.innerText.includes('asks its Apex')).map((node) => node.querySelectorAll('[data-fin-report-option]').length)`)
+  const settled = await evaluate(`[...${WAKE}.querySelectorAll('[data-fin-report]')].filter((node) => node.innerText.includes('asks the Thread that started it')).map((node) => node.querySelectorAll('[data-fin-report-option]').length)`)
   assert.deepEqual(settled, [0], `an Apex's decision shows no inert options: ${JSON.stringify(settled)}`)
   await capture("shiver-update-shown")
   // Answered in the card, its line says it was asked and what the answer was, with nothing left to press.
@@ -972,7 +972,11 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run of reports")
-  const phoneRun = await evaluate(`(() => { const run = ${RUN}; run.scrollIntoView({ block: 'center' }); return { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 } })()`)
+  // Scrolled to and drawn before it's read: a turn off screen is skipped (`content-visibility: auto`), and its words
+  // read as nothing until it's on screen again.
+  await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
+  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  const phoneRun = await evaluate(`(() => { const run = ${RUN}; return { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 } })()`)
   assert.match(phoneRun.line, /1 failed · 5 finished$/, `the phone's row says the same: ${phoneRun.line}`)
   assert.ok(phoneRun.kept >= 1 && !phoneRun.wide, `its named reports fit the phone's width: ${JSON.stringify(phoneRun)}`)
   await both("afternoon-run-phone")
@@ -1023,7 +1027,9 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&last=wake&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run above the newest wake")
-  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); last.scrollIntoView({ block: 'end' }); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
+  await evaluate("[...document.querySelectorAll('[data-exchange]')].at(-1).scrollIntoView({ block: 'end' }); true")
+  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
   assert.equal(phoneNewest.turns, 4, "the phone folds the same four")
   assert.ok(!phoneNewest.lastIsRun && phoneNewest.last.includes("Push wording's tone is yours to pick"), `and reads the Apex's last words as a turn: ${JSON.stringify(phoneNewest).slice(0, 200)}`)
   await both("afternoon-newest-stands-phone")
@@ -1039,7 +1045,7 @@ async function checkPage({ window, page, shots, base }) {
   const leadUpdate = await evaluate(READ)
   console.log("LEAD UPDATE", JSON.stringify(leadUpdate))
   assert.equal(leadUpdate.open.length, 2, `the person's ask and the Apex's open decision stay open: ${JSON.stringify(leadUpdate.open)}`)
-  assert.ok(leadUpdate.open.some((text) => text.includes("Pull to refresh") && text.includes("asks its Apex")), "the Apex's decision is one of them")
+  assert.ok(leadUpdate.open.some((text) => text.includes("Pull to refresh") && text.includes("asks the Thread that started it")), "the Apex's decision is one of them")
   assert.match(leadUpdate.line ?? "", /^4 Fins finished/, `the finished ones fold without it: ${leadUpdate.line}`)
   await page.sendInputEvent({ type: "mouseWheel", x: 800, y: 400, deltaX: 0, deltaY: 1200 })
   await new Promise((done) => setTimeout(done, 200))
@@ -1106,10 +1112,17 @@ async function checkPage({ window, page, shots, base }) {
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row, moves")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await evaluate("window.apexScene.setRunning(false); true")
-  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /moved to Claude Code|stopped by you/.test(node.innerText))"
+  // Found by their text, drawn or not: a line in a turn off screen is skipped, and `innerText` reads nothing there.
+  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\.com|stopped by you/.test(node.textContent))"
   await until(`${membership}.length === 2`, "the Shiver's membership lines")
-  const lines = await evaluate(`${membership}.map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`)
-  assert.match(lines[0], /^Composer chips on iPad moved to Claude Code \(work\)/, `a move names the Fin and where: ${lines[0]}`)
+  // Each read as it's drawn, on screen.
+  const lines = []
+  for (const index of [0, 1]) {
+    await evaluate(`${membership}[${index}].scrollIntoView({ block: 'center' }); true`)
+    await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    lines.push(await evaluate(`${membership}[${index}].innerText.replace(/\\s+/g, ' ').trim()`))
+  }
+  assert.match(lines[0], /^Composer chips on iPad continued on work@example\.com/, `a move names the Fin and where: ${lines[0]}`)
   assert.match(lines[1], /^Haptics audit stopped by you/, `the person's stop names the Fin: ${lines[1]}`)
   await capture("membership-lines")
   window.setContentSize(390, 844)

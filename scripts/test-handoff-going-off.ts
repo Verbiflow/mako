@@ -765,7 +765,7 @@ try {
     assert.ok(h.world.live.snapshot(idle.apex)?.nativeAgents?.agents.some((agent) => agent.child && agent.state.kind === "waiting"), "the idle Fin sits open in its Apex's roster")
     assert.deepEqual(atWorkNow(), [], "an Apex whose only Fin sits idle isn't at work, and nor is the Fin: nothing to hand off")
     assert.match(h.cloudMoves.treeKeeps(idle.apex) ?? "", /^This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac\. It can move once that Fin finishes or is stopped\.$/)
-    assert.equal(h.cloudMoves.treeKeeps(idle.fin), 'This Thread is one of "Idle lead"\'s Fins. It reports to its Apex on this Mac, so it stays where its Apex is.')
+    assert.equal(h.cloudMoves.treeKeeps(idle.fin), 'This Thread is one of "Idle lead"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.')
     assert.equal(h.cloudMoves.treeKeeps(plain), undefined)
     await h.working(plain)
     await h.working(busy.apex)

@@ -4,7 +4,8 @@ import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { betweenStateWords, betweenTime, DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type Memory, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
-import { stoodFor } from "@mako/host/contracts/children"
+import { capitalized, stoodFor } from "@mako/host/contracts/children"
+import { ROLE_READERS, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { OverviewHeading } from "@/components/inspector/apex-overview"
 import { useTickingText } from "@/components/ui/second-clock"
@@ -412,7 +413,7 @@ function OwnRulesSection({ apex }: { apex: NotesKeeper }) {
     }
   }, [apex.thread, as, changed])
   const sent = reading?.parts.reduce((sum, part) => sum + part.sent, 0) ?? 0
-  const whole = reading ? [reading.role, ...reading.parts.map((part) => part.text)].filter(Boolean).join("\n\n") : ""
+  const whole = reading ? [...(reading.roles ?? []).map((each) => each.text), ...reading.parts.map((part) => part.text)].filter(Boolean).join("\n\n") : ""
   return (
     <div data-overview-section="rules">
       <OverviewHeading id="rules" label="Rules" count={reading?.parts.filter((part) => part.text).length ?? 0} folded={folded} onToggle={() => toggleOverviewOpened(key)} />
@@ -422,7 +423,7 @@ function OwnRulesSection({ apex }: { apex: NotesKeeper }) {
             <span className="text-label text-faint">Preview as</span>
             <Segmented label="Preview as" value={as} onChange={setAs} options={[{ value: "apex", label: apex.name }, { value: "fin", label: `One of its ${FIN_WORD}s` }]} />
           </div>
-          {reading.role ? <RoleLine as={as} text={reading.role} /> : null}
+          {reading.roles?.map((each) => <RoleLine key={each.role} role={each.role} text={each.text} />)}
           {reading.parts.map((part) => (
             <LayerRow key={part.layer} part={part} words={reading.texts[part.layer] ?? ""} memories={reading.memories.filter((memory) => memoryLayer(memory) === part.layer)} at={{ thread: apex.thread, ...(reading.folder && { folder: reading.folder }) }} />
           ))}
@@ -439,11 +440,11 @@ function memoryLayer(memory: Memory): RuleLayer {
   return memory.scope
 }
 
-/** Settings › Fins' rules for every Apex or every Fin: their own line, shown here read-only. */
-function RoleLine({ as, text }: { as: "apex" | "fin"; text: string }) {
+/** Settings › Fins' rules for one role this reader is: their own line, shown here read-only. */
+function RoleLine({ role, text }: { role: RoleRules; text: string }) {
   return (
     <div className="flex flex-col px-2 py-1.5">
-      <span className="text-ui text-foreground">{as === "apex" ? "Every Apex" : `Every ${FIN_WORD}`}</span>
+      <span className="text-ui text-foreground">{capitalized(ROLE_READERS[role])}</span>
       <span className="text-label text-faint">From Settings › Fins</span>
       <span className="mt-1 line-clamp-3 text-label whitespace-pre-wrap text-muted-foreground">{text}</span>
     </div>
@@ -511,8 +512,8 @@ const PLACEHOLDERS = {
   you: "How you like work done, everywhere: tone, reviews, what never to do",
   "you-folder": "How you like work done in this folder",
   folder: "What every Thread here follows: commands, checks, conventions",
-  apex: "What this Apex follows: what to report, what never to do",
-  "apex-fins": "What every Fin of this Apex follows each turn",
+  apex: "What it follows: what to report, what never to do",
+  "apex-fins": "What every Fin it starts follows each turn",
 } as const satisfies Record<RuleLayer, string>
 
 /** Whether a description as typed fits its room: its line and what's below it each within theirs. */

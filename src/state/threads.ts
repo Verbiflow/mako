@@ -232,7 +232,8 @@ export function applyThreads(list: ThreadRef[], loaded = true, moved?: { path: s
 // headless native path. A restart rides the reconnect banner instead.
 let staleHostWarned = false
 
-async function harnessDescriptors(): Promise<HarnessDescriptor[]> {
+/** The host's descriptors, or null when it couldn't answer: what the window holds then stays, never an empty list. */
+async function harnessDescriptors(): Promise<HarnessDescriptor[] | null> {
   try {
     return await getMako().harnessDescriptors()
   } catch (error) {
@@ -247,7 +248,7 @@ async function harnessDescriptors(): Promise<HarnessDescriptor[]> {
         "The connected Mako host is running an older build — restart it to pick up the current one."
       )
     }
-    return []
+    return null
   }
 }
 
@@ -260,7 +261,8 @@ const threadCatalogActions = {
    */
   async refreshCapabilities() {
     if (!hasBridge()) return
-    threadsStore.set({ descriptors: await harnessDescriptors() })
+    const descriptors = await harnessDescriptors()
+    if (descriptors) threadsStore.set({ descriptors })
   },
 
   async load() {
@@ -271,7 +273,7 @@ const threadCatalogActions = {
       .nativeRequests()
       .catch(() => [])
       .then((nativeRequests) => threadsStore.set({ nativeRequests }))
-    const [raw, descriptors]: [ThreadCatalogResponse, HarnessDescriptor[]] =
+    const [raw, descriptors]: [ThreadCatalogResponse, HarnessDescriptor[] | null] =
       await Promise.all([
         getMako().threads().catch(unavailableThreadCatalog),
         harnessDescriptors(),
@@ -279,7 +281,7 @@ const threadCatalogActions = {
     // An engine one vintage older answers with a bare array; treat it as
     // ready rather than spinning forever against the shape difference.
     const result = normalizeThreadCatalog(raw)
-    threadsStore.set({ descriptors })
+    if (descriptors) threadsStore.set({ descriptors })
     applyThreads(result.threads, result.ready)
     if (result.activity) threadsStore.set({ externalActivity: result.activity })
     // The catalog scans for a moment at boot, and its "here is the list"

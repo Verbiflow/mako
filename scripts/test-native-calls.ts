@@ -220,7 +220,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   const Answer = z.object({ hookSpecificOutput: z.object({ permissionDecision: z.string().optional(), additionalContext: z.string().optional() }) })
   const claude = (conversation: string, command: string) => {
     const hook: PreToolUseHookInput = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, tool_use_id: "u", session_id: "s", transcript_path: "/t", cwd: worktree }
-    const routed = claudeRoutedCall({ calls: () => inWorktree, teams: false, conversation, notes }, hook)
+    const routed = claudeRoutedCall({ spawns: false, calls: () => inWorktree, conversation, notes }, hook)
     return routed && Answer.parse(routed).hookSpecificOutput
   }
   assert.match(claude("a", "gh pr checks 926")?.additionalContext ?? "", /pull_request_status/, "the first gh pr checks hears the note")
@@ -257,7 +257,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   const Answer = z.object({ hookSpecificOutput: z.object({ permissionDecision: z.string().optional(), permissionDecisionReason: z.string().optional(), additionalContext: z.string().optional() }) })
   const answer = (tool: string, input: JsonObject) => {
     const hook: PreToolUseHookInput = { hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "u", session_id: "s", transcript_path: "/t", cwd: worktree }
-    const routed = claudeRoutedCall({ calls: () => inWorktree, teams: false, conversation: "c" }, hook)
+    const routed = claudeRoutedCall({ spawns: false, calls: () => inWorktree, conversation: "c" }, hook)
     return routed && Answer.parse(routed).hookSpecificOutput
   }
   const denied = answer("Bash", { command: "gh pr merge --squash" })
@@ -381,7 +381,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     await writeFile(join(root, "devin", "config.json"), JSON.stringify({ theme: "dark", hooks: { PreToolUse: [{ matcher: "^edit$", hooks: [{ type: "command", command: "mine" }] }] } }))
     const servers = [{ type: "http" as const, name: "mako", url: "http://127.0.0.1:4100/mako", headers: [{ name: "Authorization", value: "Bearer t0k" }] }]
     const env: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }
-    const dispose = await prepareDevinMcp(servers, env, false, true)
+    const dispose = await prepareDevinMcp(servers, env, true)
     const written = z.object({ theme: z.string(), hooks: z.record(z.string(), z.array(z.object({ matcher: z.string(), hooks: z.array(z.object({ command: z.string() })) }))) }).parse(JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8")))
     assert.equal(written.theme, "dark")
     assert.equal(written.hooks.PreToolUse?.[0]?.hooks[0]?.command, "mine", "the person's hook stays first")

@@ -47,9 +47,9 @@ for (const rule of [
   "end your turn: Mako wakes you",
   "`decides`",
   // #827's reporting rules: what's ready for review or waits on someone is a result, and a turn ending on progress is one.
-  "Ready for review, or waiting on your Apex or the person, is done with an `action`, never progress",
+  "Ready for review, or waiting on your lead or the person, is done with an `action`, never progress",
   "progress is for a turn that goes on",
-  "a turn ending on progress nothing will wake tells your Apex it ended unfinished",
+  "a turn ending on progress nothing will wake tells your lead it ended unfinished",
   "`mode: \"wait\"`",
   "If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   "an agent CLI with nohup, which can't report or ask",
@@ -57,7 +57,7 @@ for (const rule of [
 ]) assert.ok(MAKO_INSTRUCTIONS.includes(rule), `the instructions say ${JSON.stringify(rule.slice(0, 60))}`)
 // Grok reads only the start: every Fin rule and the wait rule sit inside its cut.
 const grokSees = MAKO_INSTRUCTIONS.slice(0, GROK_INSTRUCTIONS_CUT)
-for (const rule of ["call `agents_report`", "Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, not your harness's own subagent tool", "never gh --watch"])
+for (const rule of ["call `agents_report`", "Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, never your harness's own subagent tools", "never gh --watch"])
   assert.ok(grokSees.includes(rule), `Grok's cut keeps ${JSON.stringify(rule)}`)
 
 // Each fact once: the routes are the primer's, the follow-up rule the Fin's brief's and agents_report's.

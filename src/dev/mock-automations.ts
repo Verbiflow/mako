@@ -516,7 +516,7 @@ export function automationSnapshots(): LiveSnapshot[] {
     snapshot(t.sentry, 6, "Investigate Sentry issue 5523.", "Caused by 9f1e2d0. Which words should checkout say without a plan?"),
     snapshot(t.byHand, 8, "Run the automation now.", "Nothing to fix this time."),
     snapshot(t.proposer, 7, "The nightly triage takes too long. Can it be faster without missing failures?", "Sonnet matched Opus on the last five runs in a third of the time. I proposed the change; it's waiting for you in Automations.", [
-      { id: PROPOSAL_ASK, at: NOW - 35 * MINUTE, want: { kind: "automation-proposal", proposal: "p-triage-faster", change: "update", id: "nightly-ci-triage", name: "Nightly CI triage", cwd: CWD } },
+      { id: PROPOSAL_ASK, at: NOW - 35 * MINUTE, want: { kind: "proposal", proposal: "p-triage-faster", of: "automation", change: "update", target: "nightly-ci-triage", name: "Nightly CI triage", cwd: CWD } },
     ], 40 * MINUTE),
   ]
 }

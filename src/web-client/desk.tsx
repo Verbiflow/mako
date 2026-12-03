@@ -1,4 +1,4 @@
-import { useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
+import { useAccountRoomNotice, useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
 import { BOARD_MAX_FOLDERS } from "@mako/host/contracts/project-pulls"
 import { PullsPageView } from "@/components/pulls/pulls-page"
 import { revealFolder } from "@/state/rail-ranks"
@@ -31,6 +31,7 @@ import { IconAction, Keys } from "@/components/ui/kit"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { MenuItem } from "@/components/ui/menu"
 import { ConfirmHost } from "@/components/ui/confirm-host"
+import { WaitAtSlot } from "@/components/composer/wait-at-slot"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { commands, formatChord, keysFor, matchesChord, registerCommands } from "@/extend/commands"
 import { registerNotice } from "@/extend/notices"
@@ -169,6 +170,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   useEffect(() => registerNotice("stale-send", useStaleSendNotice, -11), [])
   useEffect(() => registerNotice("limit-continue", useLimitContinueNotice, -4), [])
   useEffect(() => registerNotice("limit-back", useLimitBackNotice, -4), [])
+  useEffect(() => registerNotice("account-room", useAccountRoomNotice, -4), [])
 
   return (
     <AskBringBack value={askBringBack}>
@@ -220,6 +222,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
       </div>
       <CommandPalette threads={paletteRows} settings={loadWebSettings} />
       <ConfirmHost />
+      <WaitAtSlot />
     </div>
     </TooltipProvider>
     </AskBringBack>
