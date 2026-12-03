@@ -74,9 +74,17 @@ function hold(key: string, comments: readonly DiffComment[]): void {
 
 const reading = new Map<string, Promise<void>>()
 
-/** Reads an owner's comments from the host; a read under way is joined. */
+let following = false
+
+/** Reads an owner's comments from the host; a read under way is joined. From the first read on, follows the host's word that comments changed. */
 export function loadComments(owner: DiffCommentOwner): Promise<void> {
   if (!hasBridge()) return Promise.resolve()
+  if (!following) {
+    following = true
+    getMako().onEvent((event) => {
+      if (event.type === "diff-comments-changed") diffCommentsChanged(event.owner)
+    })
+  }
   const key = ownerKey(owner)
   const known = reading.get(key)
   if (known) return known
@@ -95,7 +103,7 @@ export function loadComments(owner: DiffCommentOwner): Promise<void> {
 }
 
 /** The host says an owner's comments changed: read again when this window shows them. */
-export function diffCommentsChanged(owner: DiffCommentOwner): void {
+function diffCommentsChanged(owner: DiffCommentOwner): void {
   if (ownerKey(owner) in reviewStore.get().held) void loadComments(owner)
 }
 

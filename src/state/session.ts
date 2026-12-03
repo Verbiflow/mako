@@ -335,11 +335,6 @@ function apply(event: HostEvent) {
     void loadWorktrees()
     return
   }
-  if (event.type === "diff-comments-changed") {
-    // Read where comments are drawn: the review store loads with the Changes panel, never before the first paint.
-    void import("@/state/review").then(({ diffCommentsChanged }) => diffCommentsChanged(event.owner))
-    return
-  }
   if (event.type === "github-changed") {
     const { root, branch } = githubStore.get()
     if (root) void github.refresh(root, branch)

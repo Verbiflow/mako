@@ -2898,9 +2898,9 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z.union([
-          z.literal("read"),
-          z.literal("remove"),
           z.literal("add"),
+          z.literal("remove"),
+          z.literal("read"),
         ]),
         ssh: z.string().optional(),
         name: z.string().optional(),
@@ -3533,8 +3533,8 @@ const inputs = {
           place: z.string(),
           row: z.string(),
           action: z.union([
-            z.literal("stop"),
             z.literal("add"),
+            z.literal("stop"),
             z.literal("keep"),
             z.literal("retry"),
             z.literal("send"),
