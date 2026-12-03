@@ -25,7 +25,7 @@ if (process.versions.electron) {
   })
 } else {
   const { createServer } = await import("vite")
-  const root = testScratch("mako-cloud-desk-ui-")
+  const root = testScratch("mako-desk-elsewhere-ui-")
   const server = await createServer({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
@@ -33,7 +33,7 @@ if (process.versions.electron) {
     server: { host: "127.0.0.1", port: 0 },
   })
   await server.listen()
-  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-cloud-desk-check", main: fileURLToPath(import.meta.url) }))
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-desk-elsewhere-check", main: fileURLToPath(import.meta.url) }))
   const shots = process.env.MAKO_UI_SHOTS ?? root
   await mkdir(shots, { recursive: true })
   await mkdir(join(root, "home"), { recursive: true })
