@@ -730,7 +730,8 @@ export class AgentsWorld {
         steering: {
           kind: "supported" as const,
           lands: "step" as const,
-          hears: "at its next step",
+          // What a driver that doesn't say otherwise is heard as: at its next step, once its command returns.
+          hears: this.options.steering?.[harness]?.lands === "interrupt" ? "at once, cutting what it's running now short" : "at its next step, once what it's running now returns",
           ...this.options.steering?.[harness],
           via: "Scripted model",
           steer: async (id: string, input: { text: string }): Promise<ProviderSteerResult> => {
