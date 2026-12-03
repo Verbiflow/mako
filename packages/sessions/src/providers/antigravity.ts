@@ -555,6 +555,26 @@ export function agyCallSteps(stores: Pick<NativeStores, "open">, path: string, a
   return found
 }
 const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
+/**
+ * The calls one conversation's database records, one row's at a time (`agyStoredCalls`): its steps', as saved history
+ * reads them, and with `generations` its generations' too. A call recorded both ways carries the same ids: a caller
+ * counting them keys each by its first. A generation's row repeats its step's call with its whole request, megabytes.
+ */
+export function* agyConversationCalls(stores: Pick<NativeStores, "open">, path: string, generations = true): Generator<AgyStoredCall[]> {
+  const db = stores.open(path)
+  try {
+    const tables = new Set(tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).map(({ name }) => name))
+    const sources = [["steps", "step", "SELECT metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY idx"],
+      ["gen_metadata", "generation", "SELECT data FROM gen_metadata ORDER BY idx"]] as const
+    for (const [table, row, query] of sources) {
+      if (!tables.has(table) || (row === "generation" && !generations)) continue
+      for (const raw of db.prepare(query).iterate()) {
+        const blob = metadataRow.safeParse(raw).data?.data
+        if (blob) yield agyStoredCalls(blob, row)
+      }
+    }
+  } finally { db.close() }
+}
 export class AntigravityProvider implements SessionProvider {
   readonly harness = "antigravity"
   readonly displayName = "Antigravity"
@@ -685,19 +705,7 @@ export class AntigravityProvider implements SessionProvider {
    */
   *calls(path: string): Generator<AgyStoredCall[]> {
     if (!this.root(path)) return
-    const db = this.stores.open(path)
-    try {
-      const tables = new Set(tableNames.parse(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).map(({ name }) => name))
-      const sources = [["steps", "step", "SELECT metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY idx"],
-        ["gen_metadata", "generation", "SELECT data FROM gen_metadata ORDER BY idx"]] as const
-      for (const [table, row, query] of sources) {
-        if (!tables.has(table)) continue
-        for (const raw of db.prepare(query).iterate()) {
-          const blob = metadataRow.safeParse(raw).data?.data
-          if (blob) yield agyStoredCalls(blob, row)
-        }
-      }
-    } finally { db.close() }
+    yield* agyConversationCalls(this.stores, path)
   }
   async records(path: string) {
     const root = this.root(path)

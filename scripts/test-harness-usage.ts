@@ -120,8 +120,6 @@ const APART = new Map<string, Apart>([
   ["grok/rewound-turn", { apart: "saved", because: "a rewound turn leaves the conversation, but what it spent stays spent" }],
   ["grok/stopped-shell@1.0.44", { apart: "stored", because: "Grok 1.0.44 and 1.0.46 saved no spend for a turn they were stopped in, though they reported it live; 1.0.70 saves it" }],
   ["opencode/rewound-turn", { apart: "stored", because: "OpenCode deletes a reverted turn's messages, and their spend with them" }],
-  ["antigravity/subagent", { apart: "live", because: "agy 1.5.22's prompt reply counts the parent conversation's model calls only, and it sends nothing of its subagent's over ACP; the subagent's calls are its own conversation's, which history and the scanner read" }],
-  ["antigravity/subagent-wake", { apart: "live", because: "agy 1.5.22's prompt reply counts the parent conversation's model calls only, and it sends nothing of its subagent's over ACP; the subagent's calls are its own conversation's, which history and the scanner read" }],
 ])
 
 function sum(entries: readonly Entry[]): Tokens {

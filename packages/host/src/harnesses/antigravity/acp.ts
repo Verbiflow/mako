@@ -85,6 +85,7 @@ export const antigravityAcp: ProviderAcpSource = {
   accountContinuation: { kind: "new-session", reason: "Changing credentials starts a session under the new account." },
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent` calls, the subagent records agy keeps beside the conversation, their summaries and transcripts.",
+    spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
     observe: (input) => new AntigravityAgents(input) },
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
   backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends every command it left running with it: one started with `IsDaemon`, the only kind that outlives its turn, ended at once with no turn running and its call reported failed; one in the background without it holds its turn open until it ends, so cancelling the turn ends it. Closing sends `session/close`, which ends them too; agy's exit alone leaves a daemon running." },

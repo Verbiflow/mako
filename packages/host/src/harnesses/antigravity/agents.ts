@@ -3,9 +3,10 @@ import { open, readdir, readFile, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
-import { agyConversationPath, agyStepCallId, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, type AgyWorkflowOrigin } from "@mako/sessions"
+import { agyConversationCalls, agyConversationPath, agyStepCallId, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, type AgyWorkflowOrigin } from "@mako/sessions"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import type { NativeAgentObservation } from "../../contracts/native-agents.js"
+import type { TokenCounts } from "../../contracts/providers-acp.js"
 import type { AcpAgentObserver } from "../acp-source.js"
 
 /** A subagent's live transcript line agy writes as each of its steps settles (`.system_generated/logs/transcript.jsonl`). */
@@ -28,6 +29,9 @@ const stores = { open: (path: string) => openReadOnly(path, { timeout: 150 }).da
 /** The end of a transcript read for a subagent's newest step: a step is a line, and a line seldom passes this. */
 const TAIL_BYTES = 64 * 1024
 const LIMIT = 256
+/** Steps of a child's conversation read between yields to the host's event loop: a long one has thousands. */
+const ROWS_PER_YIELD = 16
+const SPENT = ["input", "output", "cacheRead", "cacheWrite", "reasoning"] as const
 
 interface Input {
   nativeId: string
@@ -36,6 +40,14 @@ interface Input {
   /** Host epoch ms the session started here: a workflow agent's conversation is no older. Now when not given. */
   since?: number
   publish(agent: NativeAgentObservation): void
+  /** What a child's calls spent since its last read (`AcpAgents.observe`'s `spent`). */
+  spent?(tokens: TokenCounts): void
+}
+
+/** What of a child's conversation has been counted: its database as last read, and the spend counted from it. */
+interface ChildSpend {
+  stamp?: string
+  counted: TokenCounts
 }
 
 /**
@@ -48,6 +60,12 @@ interface Input {
  * A workflow's agents keep no record there: each names the `run_workflow` call that made it in its own conversation's
  * metadata (`agyWorkflowOrigin`), so once the session runs a workflow, conversations made since the observer started
  * are read for it, and each agent is its call's row as a subagent is.
+ *
+ * agy's prompt reply counts the parent conversation's model calls only, and it sends nothing of a child's over ACP, so
+ * each child's spend is read here too: the calls its own conversation's steps record (`agyConversationCalls`, as saved
+ * history reads them, each once as the usage scanner keys them), read again whenever that database changes, and what
+ * each read adds handed on as `spent`. Its generations' rows, which repeat those calls with their whole requests, aren't
+ * read. A call made before the observer started was counted by the launch that made it.
  */
 export class AntigravityAgents implements AcpAgentObserver {
   private readonly input: Input
@@ -55,6 +73,7 @@ export class AntigravityAgents implements AcpAgentObserver {
   private readonly prompts = new Map<string, string>()
   private readonly emitted = new Map<string, string>()
   private readonly calls = new Map<string, string>()
+  private readonly spend = new Map<string, ChildSpend>()
   /** Since the session's first `run_workflow`: conversations looked at for the workflow run that made them, and what each said. */
   private workflows: Map<string, AgyWorkflowOrigin | null> | undefined
   private readonly since: number
@@ -138,11 +157,15 @@ export class AntigravityAgents implements AcpAgentObserver {
           if (!record) continue
           parents.push(record.conversationId)
           working = this.publish(await this.read(data, parent, record)) || working
+          // Read after its standing: an agent agy calls idle has written its calls. One that spent is read again soon, for what it wrote last.
+          working = await this.countSpend(data, record.conversationId) || working
         }
       }
       // A workflow's agents keep no record in its parent's folder: each names the run that made it in its own metadata.
-      for (const [child, origin] of await this.workflowAgents(data))
+      for (const [child, origin] of await this.workflowAgents(data)) {
         working = this.publish(await this.readWorkflow(data, child, origin)) || working
+        working = await this.countSpend(data, child) || working
+      }
     } finally {
       this.reading = false
       // A subagent's steps land in its own transcript, which nothing here watches: read again while one works.
@@ -231,6 +254,44 @@ export class AntigravityAgents implements AcpAgentObserver {
     }
   }
 
+  /**
+   * Hands on what a child's conversation spent since it was last read, its steps' calls counted as saved history
+   * counts them (each once, by its first id); whether it added any. A database that hasn't changed isn't read again, and one
+   * agy is writing is read on the next scan.
+   */
+  private async countSpend(data: string, child: string): Promise<boolean> {
+    if (!this.input.spent || this.disposed) return false
+    const path = join(data, "conversations", child + ".db")
+    const stamp = await stampOf(path)
+    const book = this.spend.get(child) ?? { counted: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+    if (!stamp || stamp === book.stamp) return false
+    const seen = new Set<string>()
+    const total: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+    let rows = 0
+    try {
+      for (const calls of agyConversationCalls(stores, path, false)) {
+        for (const { ids, at, tokens } of calls) {
+          if (ids[0] && seen.has(ids[0])) continue
+          if (ids[0]) seen.add(ids[0])
+          if (at !== undefined && at < this.since) continue
+          for (const field of SPENT) total[field] = (total[field] ?? 0) + (tokens[field] ?? 0)
+        }
+        if (++rows % ROWS_PER_YIELD === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+        if (this.disposed) return false
+      }
+    } catch { return false }
+    const added: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    for (const field of SPENT) {
+      const more = Math.max(0, (total[field] ?? 0) - (book.counted[field] ?? 0))
+      if (more) added[field] = more
+      book.counted[field] = Math.max(total[field] ?? 0, book.counted[field] ?? 0)
+    }
+    this.spend.set(child, { ...book, stamp })
+    if (!added.input && !added.output && !added.cacheRead && !added.cacheWrite) return false
+    this.input.spent(added)
+    return true
+  }
+
   /** The parent's call that started a subagent, read once from the parent's step agy names. */
   private callOf(data: string, parent: string, step: number): string | undefined {
     const key = `${parent}:${step}`
@@ -240,6 +301,15 @@ export class AntigravityAgents implements AcpAgentObserver {
     if (id) this.calls.set(key, id)
     return id
   }
+}
+
+/**
+ * A database's size and time with its write-ahead log's: what changes once agy writes to it. An empty log holds no
+ * write: a read-only open leaves one behind, stamped as it opened, which would have every read find it changed.
+ */
+async function stampOf(path: string): Promise<string | undefined> {
+  const [database, wal] = await Promise.all([stat(path).catch(() => undefined), stat(path + "-wal").catch(() => undefined)])
+  return database && `${database.size}:${database.mtimeMs}:${wal?.size ?? 0}:${wal?.size ? wal.mtimeMs : 0}`
 }
 
 async function readRecord(path: string): Promise<z.infer<typeof AgySubagentRecord> | undefined> {
