@@ -1,6 +1,8 @@
 import { toast } from "sonner"
 import { newThreadRoute } from "@mako/host/contracts/new-thread-route"
+import { localWords } from "@mako/protocol/computer-words"
 import { harnessLabel } from "@/lib/harness-label"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { HarnessDescriptor, PromptAttachment } from "@/lib/types"
 import { descriptorFor } from "@/state/descriptors"
 import { installHarness } from "@/state/harness-install"
@@ -10,8 +12,9 @@ import { threads, threadsStore } from "@/state/threads"
 export function sayUnavailable(harness: string): void {
   const label = harnessLabel(harness)
   // One id per harness: a second send says it again in place of a second notice.
-  toast.error(`${label} isn't installed on this Mac. Your message is kept.`, {
+  toast.error(localWords(`${label} isn't installed on this Mac. Your message is kept.`), {
     id: `new-thread-unavailable:${harness}`,
+    duration: ACTION_TOAST_MS,
     action: { label: `Install ${label}`, onClick: () => void installHarness(harness) },
   })
 }

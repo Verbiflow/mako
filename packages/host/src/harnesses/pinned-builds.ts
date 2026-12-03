@@ -401,7 +401,7 @@ export async function fetchOwnCopies(builds: PinnedBuilds, readings: OwnCopyRead
     const theirs = Object.values(updates).some((info) => info.provider === harness && info.theirs && info.binary)
     if (!theirs && !builds.kept(harness)) continue
     // A start that needed the copy may have begun its install first (`RuntimeUpdates.ready`): that one puts it in place.
-    const after = await readings.install(harness).catch((error: unknown) => {
+    const after = await readings.install(harness).catch((error: Error) => {
       hostWarn("harness-builds", "Mako's copy of a harness the person uses wasn't asked for", { harness, error: errorMessage({ error }) })
       return undefined
     })

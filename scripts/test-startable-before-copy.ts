@@ -46,11 +46,11 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   /** Held open while set: a download under way. */
   let gate: Promise<void> | undefined
   // SAFETY: the stand-in answers only the one call PinnedBuilds makes, a GET of a URL.
-  const fetcher = (async () => {
+  const fetcher = (async (_input: string | URL | Request) => {
     served++
     await gate
     return vendor === "up" ? new Response(bytes) : new Response("gone", { status: 404 })
-  }) as unknown as typeof fetch
+  }) as typeof fetch
   // The person's own install, which is what has the host fetch Mako's copy without being asked (`fetchOwnCopies`).
   const own = join(scratch, "theirs-fake")
   await writeFile(own, "#!/bin/sh\necho fake 1.0.0\n", { mode: 0o755 })
@@ -156,7 +156,12 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
 
 {
   // A window: opened before the copy landed, then the copy lands, then a send. The send reads the host's truth.
-  let host: HarnessDescriptor[] = PINNED.map((provider) => ({ provider, live: false } as HarnessDescriptor))
+  /** What the host says each harness can do; the route and the start read only `provider` and `live` of it. */
+  const described = (live: boolean): HarnessDescriptor[] => PINNED.map((provider) => {
+    // SAFETY: nothing on this path reads a descriptor's other fields (`newThreadRoute`, `startNewThread`).
+    return { provider, live } as HarnessDescriptor
+  })
+  let host = described(false)
   let failing = false
   const started: string[] = []
   Object.assign(globalThis, {
@@ -176,7 +181,7 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   acp.startThread = async (harness) => { started.push(harness); return true }
   threadsStore.set({ descriptors: host })
   // The copies land; the window hasn't heard (its push went to a window still loading).
-  host = PINNED.map((provider) => ({ provider, live: true } as HarnessDescriptor))
+  host = described(true)
   for (const harness of PINNED) assert.equal(await startNewThread(harness, "/repo", "hi", []), true, `${harness}'s send started`)
   assert.deepEqual(started, [...PINNED], "every send went through the live start")
   // A host that can't answer leaves what the window holds, never an empty list that routes nothing.
