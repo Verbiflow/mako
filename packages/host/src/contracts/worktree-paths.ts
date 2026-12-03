@@ -3,8 +3,20 @@ import { worktreeCheckout } from "./thread-worktrees.js"
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
 export const plainPath = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
-export const pathInside = (folder: string, path: string) =>
-  plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`)
+/** A Windows path (`D:\…`, `\\server\…`), whose folders end at `\` as well as at `/`. */
+const windowsPath = (path: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path)
+
+/** Whether a folder of `path` ends at `at`: a `/`, or a `\` in a Windows path. */
+const folderEnds = (path: string, at: number) => path[at] === "/" || (path[at] === "\\" && windowsPath(path))
+
+/** A path as folders are compared: Windows' are the same folder whatever their case (`d:\` and `D:\`). */
+const folderKey = (path: string) => (windowsPath(path) ? path.toLowerCase() : path)
+
+export const pathInside = (folder: string, path: string) => {
+  const plain = folderKey(plainPath(path))
+  const held = folderKey(plainPath(folder))
+  return plain === held || (plain.startsWith(held) && folderEnds(plain, held.length))
+}
 
 /** A Thread's checkout, for one of Mako's worktrees: the worktree, or the folder mirroring a project of several repositories. */
 export const checkoutOf = (worktree: { path: string; repoRoot?: string; project?: string }) =>
@@ -40,11 +52,13 @@ interface WorktreeFolders {
 
 const foldersOf = new WeakMap<readonly { path: string }[], WorktreeFolders>()
 
-/** The first place in the list of a folder holding `plain`, by `pathInside`'s rule: the path itself, or any stretch of it that ends before a `/`. */
+/** The first place in the list of a folder holding `plain`, by `pathInside`'s rule: the path itself, or any stretch of it that ends where a folder does. */
 function firstHolding(folders: Map<string, number>, plain: string): number | undefined {
-  let first = folders.get(plain)
-  for (let cut = plain.lastIndexOf("/"); cut >= 0; cut = cut === 0 ? -1 : plain.lastIndexOf("/", cut - 1)) {
-    const at = folders.get(plain.slice(0, cut))
+  const key = folderKey(plain)
+  let first = folders.get(key)
+  for (let cut = key.length - 1; cut >= 0; cut -= 1) {
+    if (!folderEnds(key, cut)) continue
+    const at = folders.get(key.slice(0, cut))
     if (at !== undefined && (first === undefined || at < first)) first = at
   }
   return first
@@ -64,10 +78,11 @@ export function worktreeIn<Worktree extends { path: string; repoRoot?: string; p
   if (!folders) {
     folders = { paths: new Map(), checkouts: new Map() }
     for (const [at, worktree] of worktrees.entries()) {
-      const own = plainPath(worktree.path)
+      const own = folderKey(plainPath(worktree.path))
       if (!folders.paths.has(own)) folders.paths.set(own, at)
       const checkout = checkoutOf(worktree)
-      if (checkout !== worktree.path && !folders.checkouts.has(plainPath(checkout))) folders.checkouts.set(plainPath(checkout), at)
+      const mirror = folderKey(plainPath(checkout))
+      if (checkout !== worktree.path && !folders.checkouts.has(mirror)) folders.checkouts.set(mirror, at)
     }
     foldersOf.set(worktrees, folders)
   }
