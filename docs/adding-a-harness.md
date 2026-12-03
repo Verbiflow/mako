@@ -137,8 +137,8 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Mako's MCP servers | Mako's servers beside the person's own, so the agent has Mako's tools. | `live.layer.toolServing` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Mako's instructions | Mako's words in the harness's own slot, or Mako's note. | `live.layer.instructions` | `npm run harness:layer`; `test-mako-instructions.ts` | proven | proven | default | proven | default | default | proven |
 | Thread environment | The Thread's values and Git attribution on every command the agent runs. | `live.layer.environment` | `npm run harness:layer` | proven | proven | proven | proven | proven | proven | proven |
-| Mako's hooks | Mako's code run at the harness's own hook points. | `live.layer.hooks` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | **gap** |
-| Native tools Mako replaces | A native tool Mako supplies instead (subagents, worktrees, pull requests, the browser), answered per call or taken out at launch. | `live.layer.interception`, `live.layer.removal` | `test-mako-layer.ts`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | default |
+| Mako's hooks | Mako's code run at the harness's own hook points. | `live.layer.hooks` | `npm run harness:layer`; `test-mako-layer.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Native tools Mako replaces | A native tool Mako supplies instead (subagents, worktrees, pull requests, the browser), answered per call or taken out at launch. | `live.layer.interception`, `live.layer.removal` | `test-mako-layer.ts`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
 | The person's MCP servers | The person's own MCP servers, read for the registry and edited in the harness's configuration. | `mcp`, `mcpEditing` | `test-native-authoring.ts`; `test:native-authoring-live` | proven | proven | proven | proven | proven | proven | proven |
 
 ### Skills and subagents
