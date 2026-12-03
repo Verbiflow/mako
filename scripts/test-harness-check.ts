@@ -74,7 +74,6 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   if (check.kind !== "known") throw new Error("unreachable")
   assert.deepEqual(check.ahead, [{ harness: "codex", wrote: "0.165.0", cloud: "0.164.0" }, { harness: "claude", wrote: "2.1.320", cloud: "2.1.310" }], "one entry per harness, its newest writer: Claude Code's own CLI here wrote past the cloud's bundled build too")
   assert.deepEqual(check.behind, [], "this Mac's Codex is newer than the cloud's, so nothing holds the way back")
-  const label = (harness: string) => ({ codex: "Codex", claude: "Claude Code" })[harness] ?? harness
 }
 
 // Within the span the harness proved interchangeable, the cloud's older build takes what a newer one wrote here, and
