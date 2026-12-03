@@ -133,9 +133,13 @@ export type MoveOutsideFile = z.infer<typeof MoveOutsideFileSchema>
  * Why a path the Thread used didn't come: a secret's; past the size a move carries; somewhere the other side can't hold
  * it at the same path; unreadable; or the cloud's machines are older than carries.
  */
+/** Why a path stayed behind (`MoveLeftSchema`). */
+export const MoveLeftWhySchema = z.enum(["secret", "too-large", "elsewhere", "unreadable", "folder", "older-cloud"])
+export type MoveLeftWhy = z.infer<typeof MoveLeftWhySchema>
+
 export const MoveLeftSchema = z.lazy(() => z.object({
   path: CarriedPathSchema,
-  why: z.enum(["secret", "too-large", "elsewhere", "unreadable", "folder", "older-cloud"]),
+  why: MoveLeftWhySchema,
 }).strict())
 export type MoveLeft = z.infer<typeof MoveLeftSchema>
 

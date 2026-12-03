@@ -60,7 +60,7 @@ import type { PlaceLink } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { captureFinSource, verifyFinSource } from "./fin-source.js"
+import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
@@ -651,6 +651,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
+      instructionEdits: (folder) => instructionEdits(deps.git, folder),
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
       ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
     })
@@ -1157,9 +1158,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // A failed message sent again at a time: a usage limit's reset.
   methods.handle("mako:live-hold-until", (id: string, requestId: string, input: { after: string; at: number }) =>
     live.holdUntil(id, requestId, input))
-  // A turn Mako cut short, continued here as Mako: a handoff's turn on the machine it went to, or here when it stayed.
-  // `stopped`: the background work the handoff stopped, which the continuation names for the agent.
-  methods.handle("mako:live-continue-turn", (id: string, requestId: string, input: { reason: "handed-off"; continues: string; stopped?: string[] }) =>
+  // A turn Mako cut short, continued here as Mako: a handoff's turn on the machine it went to, or here when it stayed;
+  // or one that ran as its device's cloud checkpoint was taken, on the machine a continue made of it (`machine-lost`:
+  // the agent told its last step may not have finished). `stopped`: the background work the handoff stopped.
+  methods.handle("mako:live-continue-turn", (id: string, requestId: string, input: { reason: "handed-off" | "machine-lost"; continues: string; stopped?: string[] }) =>
     live.continueTurn(id, { requestId, reason: input.reason, continues: input.continues, ...input.stopped?.length && { stopped: input.stopped }, actor: { kind: "service", name: "handoff" } }))
   methods.handle("mako:live-permission", (id: string, requestId: string, response: LivePermissionResponse) =>
     live.permission(id, requestId, response)

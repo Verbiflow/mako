@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
-import { isAbsolute, relative, resolve, sep } from "node:path"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Git } from "@mako/git"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
+import type { InstructionEdits } from "../contracts/children.js"
+import { projectRepositories } from "../git/index.js"
 
 /** Fixed failure categories, never Git output (which may contain an authenticated remote). */
 export class FinSourceError extends Error {
@@ -77,4 +79,37 @@ export async function verifyFinSource(git: Git, folder: string, input: Committed
   const under = relative(root, cwd)
   if (isAbsolute(under) || under === ".." || under.startsWith(`..${sep}`)) throw new FinSourceError("cwd")
   return cwd
+}
+
+/** The project's instruction files, as Git pathspecs at any depth: what an agent reads as the project's own rules. */
+const INSTRUCTION_PATHSPECS = [
+  "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "AGENTS.override.md", "GEMINI.md",
+  ".claude/CLAUDE.md", ".claude/CLAUDE.local.md", ".claude/rules/**", ".cursor/rules/**",
+].map((name) => `:(glob)**/${name}`)
+
+/**
+ * The instruction files a checkout has changed or new and uncommitted, which a Fin's new worktree, made from commits,
+ * won't have: named in its brief (`instructionEditsLine`) so it reads them where they are, never copied in, where it
+ * would commit them as its own. In a project folder of several repositories, each one's, by its place in the folder.
+ * Ignored ones come with the worktree (`INSTRUCTION_CARRY`). Undefined for none, or a folder Git can't read.
+ */
+export async function instructionEdits(git: Git, folder: string): Promise<InstructionEdits | undefined> {
+  const top = await git.output(folder, ["rev-parse", "--show-toplevel"]).then((text) => text.trim(), () => "")
+  const base = top || folder
+  const found = top ? { roots: [top] } : await projectRepositories(git, folder)
+  if (!("roots" in found)) return undefined
+  const files: string[] = []
+  for (const root of found.roots) {
+    const result = await git.run({ cwd: root, args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...INSTRUCTION_PATHSPECS], read: true, timeoutMs: 15_000, maxBytes: 1024 ** 2, env: { GIT_TERMINAL_PROMPT: "0" } }).catch(() => undefined)
+    if (!result || result.truncated) continue
+    const records = result.stdout.toString("utf8").split("\0")
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index]!
+      if (record.length < 4) continue
+      // A rename or copy is followed by the path it came from.
+      if (/^[RC]/.test(record)) index += 1
+      files.push(relative(base, join(root, record.slice(3))).split(sep).join("/"))
+    }
+  }
+  return files.length ? { folder: base, files: files.sort() } : undefined
 }

@@ -262,7 +262,7 @@ function endStream(fail?: ScriptedReply["fail"]): Buffer {
  * for it). Replies are never compressed: Devin 3000.10.23 refuses a
  * compressed one. `pace` and `sent` are `scriptedModel`'s, for a reply's text.
  */
-export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "reply" | "aside" | "pace" | "sent"> & {
+export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "reply" | "aside" | "pace" | "sent" | "host" | "port"> & {
   /** A request that waits for other steps before it takes its own (`Script.waits`), held until it no longer does. */
   waits?: (heard: string) => boolean
   /**
@@ -323,11 +323,12 @@ export async function scriptedWindsurf(options: Pick<ScriptedModelOptions, "repl
       response.end(endStream(answer.fail), recheck)
     })
   })
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const host = options.host ?? "127.0.0.1"
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, host, resolve))
   // SAFETY: a server listening on a TCP port reports its address as an AddressInfo.
   const { port } = server.address() as AddressInfo
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://${host}:${port}`,
     requests,
     heard: heardLog,
     release() {

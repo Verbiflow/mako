@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
+import { MoveLeftWhySchema } from "./moves.js"
 
 /**
  * What a Session's row says of a continue in the cloud (`continues.ts`): apart from the rest, which composes
@@ -38,3 +39,21 @@ export const ContinueRepositorySchema = z.lazy(() => z
   })
   .strict())
 export type ContinueRepository = z.infer<typeof ContinueRepositorySchema>
+
+/**
+ * The cloud checkpoint a continue goes on from (`@mako/protocol/device-checkpoints`), as its offer says it to the person
+ * pressing: when it was taken (by the device's clock) and heard (by the account's), how much it holds, how many paths
+ * stayed on the device and what kept the first few there, and whether a turn ran as it was taken.
+ */
+export const ContinueCheckpointSchema = z.lazy(() => z
+  .object({
+    at: z.iso.datetime(),
+    heardAt: z.iso.datetime(),
+    changed: z.number().int().nonnegative(),
+    unpushed: z.number().int().nonnegative(),
+    left: z.number().int().nonnegative(),
+    leftWhy: z.array(MoveLeftWhySchema).max(8).optional(),
+    running: z.boolean(),
+  })
+  .strip())
+export type ContinueCheckpoint = z.infer<typeof ContinueCheckpointSchema>
