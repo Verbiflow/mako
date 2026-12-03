@@ -1108,6 +1108,30 @@ export class SessionCatalog {
   }
 
   /**
+   * The row of a session this store holds and no harness here lists, kept so the catalog lists it at the path it
+   * would have here (`keptRecordRows`): one whose records came from another machine's store and that the build here
+   * may not read (`receiveRecords`' `keepOutdated`), which a conversation binds to and goes on from Mako's transcript.
+   * Undefined when a harness here lists it (its own copy, however stale, is that path's row) or nothing reads it back.
+   */
+  private async keepPulled(harness: string, nativeId: string): Promise<string | undefined> {
+    const listed = [...this.keptRecordRows().values()].find((ref) => ref.harness === harness && ref.nativeId === nativeId)
+    if (listed) return listed.path
+    const store = this.recordStore
+    const reads = this.recordReads
+    if (!store || !reads || [...this.byPath.values()].some((entry) => entry.ref?.harness === harness && entry.ref.nativeId === nativeId)) return undefined
+    const found = await reads.find(harness, nativeId).catch((error: Error) => {
+      console.warn("A received session could not be read back from its records", harness, nativeId, error.message)
+      return null
+    })
+    if (!found) return undefined
+    const path = reads.original(found.path, found.home)
+    if (!(await store.keepListing(harness, nativeId, path, JSON.stringify(railRow({ ...found.ref, path }))))) return undefined
+    this.recordRows = null
+    this.orderedRefs = null
+    return path
+  }
+
+  /**
    * The rail's rows the record store keeps of sessions their harness
    * deleted (`RecordStore.listings`), by path: each read back from the
    * store when opened. Read once, and again after the catalog forgets a
@@ -2095,7 +2119,13 @@ export class SessionCatalog {
    * it were whole. Without it, the session must at least be here. Imported records are never this store's own
    * captures, so being here, not `captured`, is the question.
    */
-  async receiveRecords(link: RecordsLink, sessions: readonly ReceivingSession[], installed: Readonly<Record<string, InstalledReading | null>> = {}): Promise<ReceivedRecords[]> {
+  async receiveRecords(link: RecordsLink, sessions: readonly ReceivingSession[], installed: Readonly<Record<string, InstalledReading | null>> = {}, { keepOutdated = false }: {
+    /**
+     * A session the build here may not read refuses nothing (an arrival's: it goes on from Mako's transcript there):
+     * its records stay kept and the others are written. Otherwise (a return's) it refuses them all, as any refusal does.
+     */
+    keepOutdated?: boolean
+  } = {}): Promise<ReceivedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly || !this.harnessStores) throw new Error("Mako keeps no records here to receive into.")
     const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
@@ -2104,6 +2134,7 @@ export class SessionCatalog {
     // a session that runs elsewhere stays listed here.
     const fresh = sessions.filter(({ harness, nativeId }) => !Object.keys(store.holdings(harness, nativeId)).length)
     const pulls: Array<{ provider: SessionProvider; harness: string; nativeId: string; pulled: SyncReport }> = []
+    const unread = new Map<(typeof pulls)[number], KeptRestore>()
     try {
       for (const { harness } of sessions) if (!this.providers.some((each) => each.harness === harness)) throw new Error(`No harness here reads ${harness}'s sessions.`)
       // Pulled side by side (each reads its chunks before it takes the store's turn), then checked in order.
@@ -2123,7 +2154,9 @@ export class SessionCatalog {
         pulls.push({ provider, harness, nativeId, pulled })
       }
       // All or nothing: every restore is asked first, writing nothing, so a refusal never leaves another of these sessions
-      // in its harness's store here, where it could run while its Thread runs elsewhere.
+      // in its harness's store here, where it could run while its Thread runs elsewhere. Where the caller keeps them
+      // (`keepOutdated`), a session the build here may not read refuses nothing: its records stay in this store, kept,
+      // and it goes on from Mako's transcript (`restoringResume`); the others are written.
       for (const each of pulls) {
         const dry = await store.restore({ harness: each.harness, nativeId: each.nativeId, home: this.recordsHome, ...ownRoots(each.provider, store.rootNames(each.harness, each.nativeId), this.streams), stores: this.harnessStores, dryRun: true, ...each.provider.fork && { fork: each.provider.fork }, ...installed[each.harness] !== undefined && { installed: installed[each.harness] } })
         const refusal: KeptRestore | undefined = dry.outdated
@@ -2134,6 +2167,10 @@ export class SessionCatalog {
               ? { kind: "refused", reason: `${each.provider.displayName} holds part of this session that Mako never saw (${dry.diverged[0]!.reason}), so nothing was restored.` }
               : undefined
         if (!refusal) continue
+        if (refusal.kind === "outdated" && keepOutdated) {
+          unread.set(each, refusal)
+          continue
+        }
         await this.forgetFresh(store, fresh)
         const others = pulls.filter((other) => other !== each).map((other): ReceivedRecords => ({
           harness: other.harness, nativeId: other.nativeId, pulled: other.pulled,
@@ -2145,7 +2182,13 @@ export class SessionCatalog {
       await this.forgetFresh(store, fresh)
       throw error
     }
-    for (const [at, { provider, harness, nativeId, pulled }] of pulls.entries()) {
+    for (const [at, each] of pulls.entries()) {
+      const { provider, harness, nativeId, pulled } = each
+      const outdated = unread.get(each)
+      if (outdated) {
+        received.push({ harness, nativeId, pulled, restored: outdated })
+        continue
+      }
       const started = performance.now()
       const report = await store.restore({ harness, nativeId, home: this.recordsHome, ...ownRoots(provider, store.rootNames(harness, nativeId), this.streams), stores: this.harnessStores, ...provider.fork && { fork: provider.fork }, ...installed[harness] !== undefined && { installed: installed[harness] } })
         .catch(async (error: Error) => {
@@ -2174,6 +2217,11 @@ export class SessionCatalog {
     this.recordRows = null
     this.orderedRefs = null
     for (const each of received) {
+      if (each.restored.kind === "outdated") {
+        const kept = await this.keepPulled(each.harness, each.nativeId)
+        if (kept) each.kept = kept
+        continue
+      }
       if (each.restored.kind !== "restored" && each.restored.kind !== "present") continue
       const listed = [...this.byPath.values()].find((entry) => entry.ref?.harness === each.harness && entry.ref.nativeId === each.nativeId)?.ref
       each.restored = listed

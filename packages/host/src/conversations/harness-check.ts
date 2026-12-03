@@ -76,8 +76,9 @@ export class HarnessCheck {
       const version = this.#options.installed(harness).version
       if (version !== null && (await (this.#options.followable?.(harness, version) ?? Promise.resolve(true)).catch(() => true))) followed.add(harness)
     }))
-    const check = weighHarnesses(held.cloud, sessions, { ...this.#options, followed })
-    return check.kind === "known" && check.ahead.length ? { ...check, refusal: aheadRefusal(check.ahead, this.#options.label) } : check
+    // A Session the cloud's build may not read moves all the same: it goes on there from Mako's transcript
+    // (`openArrivedSessions`), so `ahead` refuses nothing; the arrival logs it.
+    return weighHarnesses(held.cloud, sessions, { ...this.#options, followed })
   }
 
   /** The harnesses whose device's own build the cloud's machines run (`CloudHarnesses.follows`), or undefined when it doesn't say. */
@@ -163,16 +164,4 @@ function reaching(offer: InstalledRuntime["offer"], cloud: string, updates: Harn
   const to = updates[offer.runtimeId]?.versions?.tested
   if (to === undefined) return { offer }
   return compareVersions(to, cloud) >= 0 ? { offer, to } : { offer: { kind: "owner", owner: "Mako" } }
-}
-
-/** Why a move is refused for what's `ahead`, in the person's words: what the cloud runs, what wrote it here, and when it can go. */
-export function aheadRefusal(ahead: readonly HarnessAhead[], label: (harness: string) => string): string {
-  const [one] = ahead
-  const runs = listed(ahead.map((each) => `${label(each.harness)} ${each.cloud}`))
-  if (ahead.length === 1 && one) return `The cloud runs ${runs}, older than the ${one.wrote} that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs ${one.wrote} or newer.`
-  return `The cloud runs ${runs}, older than the ${listed(ahead.map((each) => `${label(each.harness)} ${each.wrote}`))} that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs those or newer.`
-}
-
-function listed(parts: readonly string[]): string {
-  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "")
 }

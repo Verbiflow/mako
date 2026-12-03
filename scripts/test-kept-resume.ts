@@ -254,3 +254,39 @@ console.log(`Kept resume: the rule holds on ${registeredHarnessIds().join(", ")}
   assert.equal(restorePlan(ref, writers, sdk).kind, "none", "the SDK's own agents aren't imported")
   console.log("Kept resume: a cursor-agent store newer than the SDK that imports it goes on from its transcript; an older one is imported")
 }
+
+// A native session another build wrote that's still in its harness's store here (a terminal session the person's own,
+// newer CLI wrote): Mako's own build resumes it natively within the harness's measured span, and outside it goes on from
+// Mako's transcript, saying the history moved without some detail. Nothing is offered: Mako's build moves with Mako.
+{
+  const ref: ThreadRef = { harness: "codex", nativeId: "019a-terminal", path: "/home/.codex/sessions/2026/12/02/rollout-019a-terminal.jsonl" }
+  const own = { version: "0.173.0", sole: true, interchangeable: { from: "0.165.0", through: "0.173.0" }, offer: { kind: "owner" as const, owner: "Mako" } }
+  let writers: SessionWriters = { record: ["0.180.0"], observed: [] }
+  let assessed = 0
+  const resume = restoringResume({
+    assess: async () => {
+      assessed += 1
+      return { kind: "resumable", record: "same" }
+    },
+    ref: (path) => (path === ref.path ? ref : undefined),
+    heldElsewhere: () => null,
+    installed: () => own,
+    restore: async () => assert.fail("a session its harness holds is never restored"),
+    writers: () => writers,
+    label: () => "Codex",
+  })
+  const binding = { id: ref.nativeId, provider: "codex", nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }
+  const newer = await resume(binding)
+  assert.ok(newer.kind === "closed" && newer.outdated?.wrote?.version === "0.180.0" && newer.outdated.installed === "0.173.0" && assessed === 0, `a newer build's session outside the span goes on from the transcript: ${JSON.stringify(newer)}`)
+  assert.deepEqual(newer.kind === "closed" && newer.outdated?.offer, { kind: "owner", owner: "Mako" })
+  assert.equal(restorePlan(ref, writers, own).kind, "none", "nothing is offered before the reply: no update here moves Mako's build")
+  writers = { record: ["0.170.0"], observed: [] }
+  assert.deepEqual(await resume(binding), { kind: "resumable", record: "same" }, "within the span it resumes natively, as it is")
+  writers = { record: [], observed: [] }
+  assert.deepEqual(await resume(binding), { kind: "resumable", record: "same" }, "a session nothing names the writer of resumes natively, as it always did")
+  const person = { ...own, offer: { kind: "update" as const, runtimeId: "codex", label: "Update with npm" } }
+  writers = { record: ["0.180.0"], observed: [] }
+  const theirs = restoringResume({ assess: async () => ({ kind: "resumable", record: "same" }), ref: (path) => (path === ref.path ? ref : undefined), heldElsewhere: () => null, installed: () => person, restore: async () => assert.fail("never restored"), writers: () => writers, label: () => "Codex" })
+  assert.equal((await theirs(binding)).kind, "resumable", "an install that isn't Mako's (an explicit path) is left to its harness, as before")
+  console.log("Kept resume: a session another build wrote resumes natively on Mako's own build within its span and goes on from Mako's transcript outside it")
+}

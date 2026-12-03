@@ -81,6 +81,21 @@ try {
     assert.ok(arrival.sessions.every((session) => session.opened && session.opened.ms >= 0), "each says how long its start took")
   }
 
+  // A session the build here may not read (the device's own newer CLI wrote it, outside its harness's span) doesn't
+  // refuse the move: its records stay kept and it's left unopened, to go on from Mako's transcript at its next message.
+  {
+    const move = randomUUID()
+    arrivedMove(move)
+    const { deps, order } = arriving({}, {})
+    const writtenBy = deps.receive
+    deps.receive = async (link, sessions, installed) => (await writtenBy(link, sessions, installed)).map((each) => each.harness === "codex"
+      ? { ...each, restored: { kind: "outdated", wrote: { version: "0.180.0", source: "record" }, installed: "0.173.0" } }
+      : each)
+    const arrival = await arriveMove(deps, input(move))
+    assert.deepEqual(order, ["receive", "open cursor"], "only the session the build here reads is opened")
+    assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["codex", "transcript"], ["cursor", "restored"]])
+  }
+
   // With the device's handoff: the machine's store takes the Thread under the device's IDs before any session opens,
   // so each conversation's journal joins its own Session there, in the same Thread the device's store names.
   {

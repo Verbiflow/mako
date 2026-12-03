@@ -108,6 +108,8 @@ assert.equal(restoreNotice("Claude Code", { ...outdated, offer: { kind: "owner",
 assert.equal(restoreNotice("Devin", { ...outdated, offer: { kind: "owner", owner: "Zed" } }).detail, "Update Devin through Zed to resume it here, or reply now to go on from its transcript.")
 assert.equal(restoreNotice("OpenCode", { ...outdated, offer: { kind: "manual", command: "npm i -g opencode-ai" } }).detail, "Update OpenCode from a terminal to resume it here, or reply now to go on from its transcript.")
 assert.equal(carriedBecause("Codex", outdated), "Codex 0.159.3 here is older than 0.163.0")
+// Mako's own build (no update here moves it): the line says the history moved over without some of the harness's detail.
+assert.equal(carriedBecause("Codex", { wrote: { version: "0.180.0", source: "record" }, installed: "0.173.0", offer: { kind: "owner", owner: "Mako" } }), "Codex 0.180.0 wrote it and Mako runs 0.173.0; the history moved over without some of Codex's own detail")
 // A store whose schema has no place for the rows' columns: an older build made it, so an update settles it.
 const lacking = { harness: "devin", installed: "3000.10.23", lacks: ["tool_call_state.source_node_ids"], offer: { kind: "owner" as const, owner: "Devin" } }
 assert.equal(outdatedLine("Devin", lacking), "A newer Devin wrote this session; this Mac has 3000.10.23.")

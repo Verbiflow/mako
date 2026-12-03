@@ -142,7 +142,7 @@ export type DaemonRequestFrame =
   /** Sends sessions' records to a remote store now (`SessionCatalog.sendRecords`). */
   | { id: number; op: "send-records"; link: RecordsLink; paths: string[] }
   /** Takes sessions' records from a remote store into their harnesses' stores here (`SessionCatalog.receiveRecords`). */
-  | { id: number; op: "receive-records"; link: RecordsLink; sessions: ReceivingSession[]; installed: Record<string, InstalledReading | null> }
+  | { id: number; op: "receive-records"; link: RecordsLink; sessions: ReceivingSession[]; installed: Record<string, InstalledReading | null>; keepOutdated?: boolean }
   /** Pulls sessions' records from a remote store into this one ahead of a move (`SessionCatalog.stageRecords`). */
   | { id: number; op: "stage-records"; link: RecordsLink; sessions: ReceivingSession[] }
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
@@ -379,6 +379,8 @@ const ReceiveRecordsSchema = z.object({
   link: RecordsLinkSchema,
   sessions: z.array(ReceivingSessionSchema),
   installed: z.record(z.string(), InstalledReadingSchema.nullable()),
+  /** A session the build here may not read stays kept and refuses nothing (`SessionCatalog.receiveRecords`). */
+  keepOutdated: z.boolean().optional(),
 })
 const StageRecordsSchema = z.object({ link: RecordsLinkSchema, sessions: z.array(ReceivingSessionSchema) })
 const VerifyHeldRequest = z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST) })
