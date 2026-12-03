@@ -124,11 +124,12 @@ export const HARNESS_CONTRACT = {
   moveFolder: {
     area: "sessions", label: "Resume in another folder",
     asks: "The same session going on in another folder, as a Thread's move into its worktree needs; without it the move forks the conversation with its history.",
-    declared: "`live.resume.elsewhere`",
-    proof: "a `test-<harness>-relocate-live.ts` run, named in `elsewhere.verified`",
+    declared: "`live.resume.elsewhere`, or `live.resume.staysPut` where it was measured not to",
+    proof: "a `test-<harness>-relocate-live.ts` run, named in `elsewhere.verified` or `staysPut.verified`",
     read: ({ definition: { live } }) => live.resume.kind !== "native" ? driverAbsent(live.resume)
       : live.resume.elsewhere ? implemented(`${live.resume.elsewhere.via} Verified: ${live.resume.elsewhere.verified}`)
-        : byDefault("Not verified against the harness, so a move into another folder forks the conversation with its history."),
+        : live.resume.staysPut ? harnessLacks(`${live.resume.staysPut.reason} A move into another folder forks the conversation with its history. Verified: ${live.resume.staysPut.verified}`)
+          : byDefault("Not verified against the harness, so a move into another folder forks the conversation with its history."),
   },
   crossDevice: {
     area: "sessions", label: "Resume on another device",
