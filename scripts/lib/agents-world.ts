@@ -281,8 +281,6 @@ export interface WorldOptions {
   checkoutOf?: AgentsDeps["checkoutOf"]
   /** Cloud Fins open on this host (`AgentsDeps.cloudFins`): absent, `place: cloud` is refused as it ships. */
   cloudFins?: AgentsDeps["cloudFins"]
-  /** The cloud's bounds as the account's last reading says them (`AgentsDeps.cloudLimits`). */
-  cloudLimits?: AgentsDeps["cloudLimits"]
   verifySource?: AgentsDeps["verifySource"]
   /** The instruction files a Fin's worktree lacks of the checkout it's made from (`AgentsDeps.instructionEdits`). */
   instructionEdits?: AgentsDeps["instructionEdits"]
@@ -500,7 +498,6 @@ export class AgentsWorld {
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
-      ...(this.options.cloudLimits && { cloudLimits: this.options.cloudLimits }),
       ...(this.options.verifySource && { verifySource: this.options.verifySource }),
       ...(this.options.instructionEdits && { instructionEdits: this.options.instructionEdits }),
       ...(this.options.placedCeiling && { placedCeiling: this.options.placedCeiling }),

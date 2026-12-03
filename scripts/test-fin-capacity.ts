@@ -320,7 +320,6 @@ console.log("fin capacity: each machine's number from its hardware and its Fins'
   assert.equal(cloudFinLimits(CloudFinStatusSchema.parse(base), noon).spentTodayCents, 20)
   assert.equal(cloudFinLimits(base, noon).reservedTodayCents, 40)
   assert.equal(cloudFinLimits(base, noon).atOnce, 2)
-  assert.equal(cloudFinLimits(base, noon).running, 1, "the machines running, as the reading says, for agents_status")
   assert.equal(cloudFinLimits(undefined, noon).atOnce, 0)
   assert.equal(cloudFinLimits({ ...base, unavailable: "usage" }, noon).atOnce, 0)
   // Past midnight UTC the day's spend starts over, before the next reading arrives: yesterday's full ceiling holds no Fin back.

@@ -615,11 +615,8 @@ export interface AgentsStatus {
   fins: Rollup
   /** Why the queued ones wait, by reason. */
   waits?: Partial<Record<StatusWait, number>>
-  /**
-   * This tree's Fins at work of its running budget, the person's Fins at work on this device of how many run at once,
-   * and, once Fins may start in the cloud, the account's machines running of how many its plan and spend ceiling allow.
-   */
-  room: { tree: { running: number; of: number }; here?: { working: number; of: number }; machines?: { running: number; of: number } }
+  /** This tree's Fins at work of its running budget, and the person's Fins at work on this device of how many run at once. */
+  room: { tree: { running: number; of: number }; here?: { working: number; of: number } }
   /** The Fins named: compact names those that need someone, work, wait or failed; `detail`, every one. */
   list: StatusFin[]
   /** Fins left out of `list`: idle and done ones, and past `STATUS_LISTED`. */
@@ -1012,7 +1009,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_status",
       description: [
-        `How your work stands, in one cheap read: your ${FIN_WORD}s by state (needs someone, working, queued with why: a slot, a usage limit's reset, a device, Fins it starts after; idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room and the cloud's machines; what your ${SHIVER_WORD} spent by model and billing route (subscription or API); how much each harness has left before it runs out; and your own context left.`,
+        `How your work stands, in one cheap read: your ${FIN_WORD}s by state (needs someone, working, queued with why: a slot, a usage limit's reset, a device, Fins it starts after; idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room; what your ${SHIVER_WORD} spent by model and billing route (subscription or API); how much each harness has left before it runs out; and your own context left.`,
         `Call it before planning more ${FIN_WORD}s (start where there's room, on a harness with headroom) and when asked how it's going. Reading wakes nobody; reports wake you, so never poll it.`,
       ].join(" "),
       fields: {
