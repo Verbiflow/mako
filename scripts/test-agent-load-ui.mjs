@@ -7,7 +7,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 // The composer's "What this agent loads" on the mock desk (scripts/live-workflow.html): from the + menu, Mako's own
 // words, the person's rules for this folder, the skills and the MCP servers the composer's harness reaches, each with
-// its size where Mako knows it, and Back to the menu. Screenshots, light and dark, stay in the printed folder.
+// its size where Mako knows it, and Back to the menu. Screenshots, light and dark, go to MAKO_LOAD_SHOTS when it names a folder.
 if (process.versions.electron) {
   const { app } = await import("electron")
   void check().then(() => app.exit(0)).catch((error) => {
@@ -16,7 +16,7 @@ if (process.versions.electron) {
   })
 } else {
   const { createServer } = await import("vite")
-  const root = testScratch("mako-agent-load-ui-")
+  const root = testScratch("mako-agent-load-ui-", { given: process.env.MAKO_LOAD_SHOTS })
   const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false } })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-agent-load-check", main: fileURLToPath(import.meta.url) }))
