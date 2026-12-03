@@ -310,7 +310,8 @@ try {
     const tree = w.store.journalPlacement(apex.conversation)!.thread
     await until("the episode's notice, once gathered", () => w.store.limitNotice(tree) !== undefined, 10_000)
     const notice = w.store.limitNotice(tree)!
-    assert.match(notice.line, /1 Fin waits for the reset/, `${choice}: ${notice.line}`)
+    // The tree's notice as its row reads: who is out until when, the window it hit, and the Fins its rows list.
+    assert.match(notice.line, /^personal is out until .+ · it hit its weekly limit · 1 Fin waits$/, `${choice}: ${notice.line}`)
     assert.equal(w.agents.personAsk(apex.conversation), undefined, `${choice}: no question in the row's line`)
     const shown = w.agents.roster(apex.conversation).find((agent) => agent.child?.limitNotice?.waiting)?.child?.limitNotice
     assert.ok(shown, `${choice}: the notice stands, waiting, for its card`)

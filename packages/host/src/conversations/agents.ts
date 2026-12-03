@@ -665,6 +665,16 @@ interface Apex {
  */
 export const PLACED_CEILING: AccessTier = "auto"
 
+/** What a Fin's or its Apex's reading says of the limit it hit, for its tree's notice (`noteLimit`). */
+interface NotedLimit {
+  harness: string
+  /** The account at its limit, as the person reads it. */
+  account?: string
+  until?: number
+  /** The limit it hit ("5-hour limit"), where a reading or cooldown names it (`FinMoves.window`). */
+  window?: string
+}
+
 /** What a limit moves on: a Fin, by its edge, or the Apex at the top of a tree, which has none. */
 interface Mover {
   thread: string
@@ -3964,11 +3974,16 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** Only current, local, Mako-owned usage waits in this exact tree episode. Closed/Stop/external work never joins. */
   private noticeWaits(conversation: string, id: string) {
-    const store = this.store()
-    const placed = store?.journalPlacement(conversation)
+    const placed = this.store()?.journalPlacement(conversation)
     const root = placed && this.rootOf(placed.thread)
     const notice = root && this.standingNotice(root)
-    if (!store || !placed || placed.thread !== root || !notice || notice.id !== id) return []
+    return notice && notice.id === id ? this.episodeWaits(conversation, root, notice) : []
+  }
+
+  /** The waits of tree `root`, placed in `conversation`, on `notice`'s harness and reset: said or still gathering. */
+  private episodeWaits(conversation: string, root: string, notice: Pick<LimitNotice, "harness" | "until">) {
+    const store = this.store()
+    if (!store || store.journalPlacement(conversation)?.thread !== root) return []
     return treeEdges(store.edges(), root).flatMap(edge => {
       const heldIn = this.conversationOf(edge.child)
       if (!heldIn || !edge.asked.access || edge.closedAt !== undefined || (edge.run && !edge.run.ended) || this.inTurn(heldIn)) return []
@@ -6132,7 +6147,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.deps.live.recordNote(apexConversation, said.label, said.detail)
       }
       // The tree's line says an Apex's move, and more: its own line only when that line has been said already.
-      if (!this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) }, where) || edge) this.deps.live.recordNote(conversation, words.to, words.why)
+      if (!this.noteMove(mover, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }), ...(window && { window }) }, where) || edge) this.deps.live.recordNote(conversation, words.to, words.why)
       hostLog("agents", "a Thread at its limit goes on where the person chose", { thread, from: harness, why: step.why, to: step.harness })
       if (edge) {
         this.forget(edge.parent)
@@ -6163,10 +6178,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (this.limitAsked.size > 512) this.limitAsked.clear()
     this.limitAsked.add(key)
     const pinned = this.deps.live.pinnedAccount(conversation, harness)
-    void this.moves!.accounts(harness, pinned, true).then((accounts) => {
+    const model = this.settingsOf(conversation)?.model
+    const moves = this.moves!
+    void moves.accounts(harness, pinned, true).then(async (accounts) => {
       const from = accounts.find((account) => account.name === pinned) ?? accounts.find((account) => account.active)
       const until = wait.retry?.until ?? from?.spent?.until ?? undefined
-      if (!this.stopped) this.noteLimit(edge.child, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }) }, undefined, false, true)
+      const window = from && await moves.window(harness, from.name, model, until)
+      if (!this.stopped) this.noteLimit(edge.child, { harness, ...(from && { account: from.label }), ...(until !== undefined && { until }), ...(window && { window }) }, undefined, false, true)
     })
   }
 
@@ -6176,15 +6194,15 @@ export class Agents implements AgentOperations, ConversationChildren {
    * one with nowhere to go. One notice per account and reset (`episodeId`). Kept as it happens, in the same step as
    * the move: a host that stops while it gathers leaves it to the next (`resume`).
    */
-  private noteLimit(fin: string, limit: { harness: string; account?: string; until?: number }, to?: string, apex = false, held = false): boolean {
+  private noteLimit(fin: string, limit: NotedLimit, to?: string, apex = false, held = false): boolean {
     const store = this.store()
     if (!store) return false
-    const { harness, account, until } = limit
+    const { harness, account, until, window } = limit
     const root = this.rootOf(fin)
     const now = this.now()
     // The episode's notice whichever reading of its reset came first: the Fins' from words, the Apex's to the millisecond.
     const id = this.limits.get(root)?.id ?? episodeId(store.limitNoticesOf(root), limit, now)
-    const first = { id, fin, harness, line: "", at: now, ...(until !== undefined && { until }), gathering: { ...(account && { account }), moved: [], stopped: 0 } }
+    const first = { id, fin, harness, line: "", at: now, ...(until !== undefined && { until }), gathering: { ...(account && { account }), ...(window && { window }), moved: [], stopped: 0 } }
     if (!store.gatherLimitNotice(root, first, to, apex, held)) {
       // Said already, and put away when nothing waited on it: a Fin that waits now brings it back, with the reset.
       if (held && store.standLimitNotice(root, id)) this.noticeChanged(store.edges().of(store.limitNotice(root)?.fin ?? fin))
@@ -6195,7 +6213,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** A limit's mark on the tree's notice from `mover`: an Apex's, which has no roster entry of its own, on its first Fin's. False when the notice was said already. */
-  private noteMove(mover: Mover, limit: { harness: string; account?: string; until?: number }, to?: string): boolean {
+  private noteMove(mover: Mover, limit: NotedLimit, to?: string): boolean {
     if (mover.edge) return this.noteLimit(mover.edge.child, limit, to)
     const carrier = this.store()?.edges().children(mover.thread)[0]
     return carrier ? this.noteLimit(carrier.child, limit, to, true) : false
@@ -6214,13 +6232,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store || this.stopped) return
     const notice = store.limitNotices().find((each) => each.root === root && each.notice.id === id)?.notice
     if (!notice?.gathering) return
-    const { harness, until, fin, gathering: { account, moved, stopped, apex, paused } } = notice
+    const { harness, until, fin, gathering: { account, window, moved, stopped, apex, paused } } = notice
     const now = this.now()
     const conversation = this.conversationOf(root)
+    // The Fins that wait, from the list the notice's rows draw (`noticeWaits`), so its line and its rows count the same.
+    const waits = conversation ? this.episodeWaits(conversation, root, notice).length : 0
     // What's on its way and what's held in a digest that hasn't gone, which already counts as delivered.
     const held = (conversation ? this.deps.live.held(conversation)?.requests ?? [] : []).filter((request) => request.status === "queued" || request.status === "held").flatMap((request) => request.digest?.notices ?? [])
     const waiting = store.undeliveredReports().filter(({ report }) => report.status !== "progress" && this.rootOf(report.child) === root).length + held.filter((notice) => notice.report.status !== "progress").length
-    const words = limitNoticeWords({ harness, ...(account && { account }), ...(until !== undefined && { until }), ...(apex && { apex }), moved, stopped, ...(paused && { paused }), waiting }, (name) => this.deps.harnessLabel(name), now)
+    const words = limitNoticeWords({ harness, ...(account && { account }), ...(until !== undefined && { until }), ...(window && { window }), ...(apex && { apex }), moved, stopped, ...(waits && { paused: waits }), waiting }, (name) => this.deps.harnessLabel(name), now)
     const line = limitNoticeLine(words)
     if (!store.sayLimitNotice(root, id, line)) return
     // `moved` counts Fins: an Apex's own move is `apex`, so one that moved alone logs moved=0.

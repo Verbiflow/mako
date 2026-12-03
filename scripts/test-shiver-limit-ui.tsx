@@ -4,8 +4,8 @@ import { LimitNoticeRow } from "../src/components/viewer/limit-notice"
 import type { PersonAsk } from "../src/state/fin-asks"
 
 const ask: PersonAsk = { fin: "21111111-1111-4111-8111-111111111111", title: "Usage", harness: "claude",
-  question: "Claude Code ran out until Tue 1:00 PM PST. 2 Fins wait for the reset.", ask: { kind: "report", id: "limit:fixture", options: [] },
-  limit: { id: "limit:fixture", harness: "claude", line: "Claude Code ran out until Tue 1:00 PM PST. 2 Fins wait for the reset.", waiting: { count: 2, at: 1_900_000_000_000, resets: true } } }
+  question: "Claude Code is out until Tue 1:00 PM PST · 2 Fins wait", ask: { kind: "report", id: "limit:fixture", options: [] },
+  limit: { id: "limit:fixture", harness: "claude", line: "Claude Code is out until Tue 1:00 PM PST · 2 Fins wait", waiting: { count: 2, at: 1_900_000_000_000, resets: true } } }
 const draw = (value: PersonAsk) => renderToStaticMarkup(<LimitNoticeRow apex="fixture" ask={value} compact={false} />)
 const held = draw(ask)
 assert.match(held, /data-limit-auto="1900000000000"/)
