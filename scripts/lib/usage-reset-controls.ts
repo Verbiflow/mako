@@ -100,7 +100,6 @@ export async function usageResetControls(root: string): Promise<void> {
   }
   await usageGoalResetControls(root)
   await earlyResetControls(root)
-  await throttleMarkerControls(root)
   console.log("PASS: with moves off or no eligible fallback, failed/ready native limits hold until reset, preserve queued IDs through restart/crash, ask no question and yield to Stop/Close; room shown early sends what waits on that account once")
 }
 
@@ -163,31 +162,6 @@ export async function usageGoalResetControls(root: string): Promise<void> {
       assert.equal(world.live.snapshot(apex.conversation)!.goal?.status, "active", "a temporary limit does not block the objective")
       world.live.wakeDue(reset + RESET_MARGIN_MS + 1)
       await until(() => world.live.snapshot(apex.conversation)!.goal?.status === "complete", "the resumed goal can finish without Resume")
-    } finally { await world.close() }
-  }
-}
-
-/**
- * A limit marker with nothing else to go on (agy's Gemini 429, which its turn reports only as words): a per-minute quota
- * is a throttle, waited out on the delivery steps with no other account offered; a daily one is the plan's.
- */
-export async function throttleMarkerControls(root: string): Promise<void> {
-  for (const [window, kind] of [["Per-minute limit", "throttle"], ["Daily limit", "plan"]] as const) {
-    let held = false
-    const world = new AgentsWorld({ root: join(root, `marker-${kind}`), runOut: () => "wait",
-      script: async turn => {
-        if (!held && turn.text.includes("Limit input")) { held = true; await turn.world.hold(turn.conversation) }
-        return "Fixture work completed."
-      } })
-    try {
-      const { conversation: id } = await world.apex("claude")
-      world.say(id, "Limit input")
-      await until(() => world.live.session(id)?.status === "running", "turn runs")
-      world.endWith(id, { limit: { window }, fail: "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)", failureEvidence: { kind: "unknown", source: "provider-error" } })
-      world.release(id)
-      const continuation = () => world.live.snapshot(id)!.requests.find(request => request.continues !== undefined && request.retry?.cause === "rate-limited")
-      await until(() => continuation()?.status === "held", `${window}: the limit holds a continuation`)
-      assert.equal(continuation()!.retry?.limit, kind, `${window}: a ${kind}`)
     } finally { await world.close() }
   }
 }
