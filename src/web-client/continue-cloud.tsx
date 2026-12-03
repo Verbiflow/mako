@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
-import { AlertTriangleIcon, CloudIcon, GitBranchIcon, HistoryIcon, LaptopIcon, MessageSquareIcon, RotateCwIcon } from "lucide-react"
+import { AlertTriangleIcon, CloudIcon, FileIcon, GitBranchIcon, HistoryIcon, LaptopIcon, MessageSquareIcon, RotateCwIcon } from "lucide-react"
 import type { ContinueOffer } from "@mako/protocol/continues"
 import { copyAge } from "@/lib/format"
 import { useAccountList } from "./account-list"
 import { useWebClient, type WebClient } from "./client"
-import { continueWords } from "@mako/host/contracts/cloud-continues"
+import { continueFromWords, continueWords } from "@mako/host/contracts/cloud-continues"
 import { askContinueOffer, startContinue, useContinueChoice } from "./continue-actions"
 import { lastSeen } from "./diagnosis"
 import type { MoveMac } from "./move-actions"
@@ -81,6 +81,7 @@ export function ContinueSheet({ open, thread, session, mac, onDismiss, onContinu
   const behind = ready?.sessions.some((each) => each.freshness.behind) ?? false
   const sent = ready?.sessions.flatMap((each) => (each.freshness.originalsAt ? [Date.parse(each.freshness.originalsAt)] : [])) ?? []
   const refused = offer && "offer" in offer && !offer.offer ? offer.detail : offer && "failed" in offer ? offer.failed : undefined
+  const from = ready?.checkpoint ? continueFromWords(mac.name, ready.checkpoint, ready.since) : undefined
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Continue in the cloud?">
       <div className="web-move-ask" data-continue-ask={ready ? "ready" : refused ? "refused" : "asking"}>
@@ -91,8 +92,26 @@ export function ContinueSheet({ open, thread, session, mac, onDismiss, onContinu
         <ul className="web-continue-facts">
           <li>
             <GitBranchIcon className="size-4" />
-            <span>{ready?.repository.branch ? <><span className="font-mono text-foreground">{ready.repository.branch}</span>, as pushed to GitHub. Changes on {mac.name} that weren't pushed stay there.</> : <span className="web-continue-pending">Its branch, as pushed to GitHub</span>}</span>
+            <span data-continue-from={ready?.checkpoint ? "checkpoint" : "pushed"}>
+              {ready?.checkpoint ? (
+                <>
+                  {from!.from} {from!.after}
+                </>
+              ) : ready?.repository.branch ? (
+                <>
+                  <span className="font-mono text-foreground">{ready.repository.branch}</span>, as pushed to GitHub. Changes on {mac.name} that weren't pushed stay there.
+                </>
+              ) : (
+                <span className="web-continue-pending">Its branch, as pushed to GitHub</span>
+              )}
+            </span>
           </li>
+          {from?.left ? (
+            <li>
+              <FileIcon className="size-4" />
+              <span>{from.left}</span>
+            </li>
+          ) : null}
           <li>
             <HistoryIcon className="size-4" />
             <span>{ready ? `Its ${ready.sessions.length === 1 ? "session" : `${ready.sessions.length} sessions`}, as ${mac.name} last sent ${ready.sessions.length === 1 ? "it" : "them"}${sent.length ? ` ${copyAge(Math.min(...sent), now)}` : ""}.` : <span className="web-continue-pending">Its sessions, as {mac.name} last sent them</span>}</span>

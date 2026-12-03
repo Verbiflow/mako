@@ -6225,6 +6225,29 @@ archived before the list is read again. `scripts/test-thread-store.ts`
 (`manyAtOnce`), `test-account-threads.ts`, `test-cloud-conversations.ts` and
 `test-thread-lifecycle.ts` cover these.
 
+Every Thread with work its remote lacks keeps a cloud checkpoint in the account
+(`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,
+`docs/cloud-experience.md`), idle ones included and with no machine standing by:
+its checkout as a move checkpoint (a project-folder Thread's own changes, one per
+repository), its Sessions at their generations and the turns running as it was
+taken. It is taken 5 s after a tool call that wrote, at a turn's end, at a sweep
+every 15 minutes for changes made outside a turn, and as this Mac goes off
+(`machineLeaving`'s `flush`). One upload at a time, newest first, spaced by size
+but for a turn's end, 200 MB an hour at most, none in Low Power Mode or on battery
+under 20% but the flush; an unchanged checkout reuses its last capture and sends
+nothing. Files named like secrets (`namedLikeSecret`) and untracked files over
+8 MB stay here (`captureMoveCheckpoint`'s `leave`), named in the record's `left`.
+The account seals each bundle under the person's account, keeps a Thread's two
+newest records, marks its rows (`ListedSession.checkpoint`) and collects what no
+record names a day later. With the mark, `continueRefusal` lets a Thread at work,
+in the project folder or on a branch the remote lacks continue from it: its
+running turn goes on as a lost machine's (`machine-lost`, link 39), and every
+device says the checkpoint's age against the quiet (`continueFromWords`). Settings
+› Account › Handing off holds the switch (the account's default until the person
+sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
+account's `handoff-auto`), and a project's Cloud part its opt-out.
+`test-cloud-checkpoints.ts` covers the Mac's side.
+
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either
 the oldest excess or any one idle for ten minutes, or for its harness's own

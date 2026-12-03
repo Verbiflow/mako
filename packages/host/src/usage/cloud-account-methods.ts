@@ -1,3 +1,4 @@
+import type { DeviceCheckpoint, DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -175,6 +176,15 @@ export interface CloudAccount {
   /** The size the account holds for a device checkpoint's hash; null when it holds none. */
   deviceCheckpointBytes?(sha256: string): Promise<number | null>
   readDeviceCheckpoint?(sha256: string, file: string): Promise<void>
+  /** A cloud checkpoint's bundle and a Thread's record of it (`@mako/protocol/device-checkpoints`, `CloudCheckpoints`). */
+  sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
+  keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
+  dropCloudCheckpoint?(thread: string): Promise<void>
+  /** Whether the account keeps cloud checkpoints of idle Threads unless the person said; undefined from a cloud before them. */
+  checkpointPolicy?(): Promise<boolean | undefined>
+  /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
+  autoContinue?(): Promise<boolean | undefined>
+  setAutoContinue?(on: boolean): Promise<boolean>
   /** A cloud Thread's return to this Mac, step by step (`CloudAccounts.beginReturn` and the rest). */
   beginReturn(threadId: string, move: string, to?: "archive"): Promise<ReturnState>
   releaseReturn(threadId: string, move: string, departure: ReturnDeparture): Promise<ReturnState>
@@ -652,6 +662,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     sendDeviceCheckpoint: (checkpoint, file) => cloud.sendDeviceCheckpoint(checkpoint, file),
     deviceCheckpointBytes: (sha256) => cloud.deviceCheckpointBytes(sha256),
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
+    sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
+    keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
+    dropCloudCheckpoint: (thread) => cloud.dropCloudCheckpoint(thread),
+    checkpointPolicy: () => cloud.checkpointPolicy(),
+    autoContinue: () => cloud.autoContinue(),
+    setAutoContinue: (on) => cloud.setAutoContinue(on),
     beginReturn: (threadId, move, to) => cloud.beginReturn(threadId, move, to),
     releaseReturn: (threadId, move, departure) => cloud.releaseReturn(threadId, move, departure),
     cancelReturn: (threadId, move, reason) => cloud.cancelReturn(threadId, move, reason),

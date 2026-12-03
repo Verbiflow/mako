@@ -132,7 +132,7 @@ device that went quiet without a note: two minutes after the account marks it qu
 limit), each Thread that was working, and each that a message is waiting for, continues from its newest checkpoint as
 if pressed. A device back before then cancels it. Off by default: it moves work without a press.
 
-**Built:** not yet.
+**Built:** the protocol (`@mako/protocol/device-checkpoints`, `ListedSession.checkpoint`, the offer's checkpoint, link 39 for a lost turn), the Mac's uploader (`conversations/cloud-checkpoints.ts`: triggers, spacing, budget, power, secrets and large files left), the continue words on the desk and the web (`continueFromWords`), and the switches in Settings › Account › Handing off and each project's Cloud part. The account's half (records, sealing, collection, limits, continue and offline continue from a record, `CHECKPOINTS_DEFAULT`) is in the service. Differences from the design: the per-account key is derived from the environment's sealing key, not a new secret; a metered network isn't read yet (macOS says it only through `NWPathMonitor`, which the host can't reach); increments are not built.
 
 ## 2. A cloud start says what stays behind, and can bring it
 

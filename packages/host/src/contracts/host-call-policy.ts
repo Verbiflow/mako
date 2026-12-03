@@ -523,6 +523,8 @@ const replays = [
   "mako:handoff",
   /** Setting the same choice again leaves the same choice. */
   "mako:handoff-settings-set",
+  /** Setting the same choices again leaves the same choices. */
+  "mako:handoff-settings-change",
   /** Sessions let go once are let go: a repeat lets go of none. */
   "mako:handoff-run-here",
   /** The same settings saved twice are one choice. */

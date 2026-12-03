@@ -1959,6 +1959,16 @@ const inputs = {
   "mako:handoff-candidates": () => z.tuple([]),
   "mako:handoff-run-here": () => z.tuple([z.string()]),
   "mako:handoff-settings": () => z.tuple([]),
+  "mako:handoff-settings-change": () =>
+    z.tuple([
+      z.object({
+        checkpoints: z.boolean().optional(),
+        project: z
+          .object({ folder: z.string(), checkpoints: z.boolean() })
+          .optional(),
+        offline: z.boolean().optional(),
+      }),
+    ]),
   "mako:handoff-settings-set": () => z.tuple([z.boolean()]),
   "mako:harness-availability": () => z.tuple([]),
   "mako:harness-descriptors": () => z.tuple([]),
@@ -4390,6 +4400,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:handoff-candidates", "conversations"],
   ["mako:handoff-run-here", "conversations"],
   ["mako:handoff-settings", "conversations"],
+  ["mako:handoff-settings-change", "conversations"],
   ["mako:handoff-settings-set", "conversations"],
   ["mako:harness-availability", "harnesses"],
   ["mako:harness-descriptors", "harnesses"],

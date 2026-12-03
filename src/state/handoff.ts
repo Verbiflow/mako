@@ -1,4 +1,4 @@
-import type { HandOffCandidate, HandOffResult, HandOffSettings } from "@mako/host/contracts/cloud-threads"
+import type { HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings } from "@mako/host/contracts/cloud-threads"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -62,8 +62,36 @@ export const handOff = {
       handOffStore.set({ settings: before })
     }
   },
+  /**
+   * Cloud checkpoints for every project or one, or moving Threads to the cloud when this Mac goes offline, turned on
+   * or off: shown at once, and put back as it was if the host couldn't (the switch says so by where it stands).
+   */
+  async change(change: HandOffChange): Promise<void> {
+    const before = handOffStore.get().settings
+    if (before) handOffStore.set({ settings: changed(before, change) })
+    try {
+      handOffStore.set({ settings: await getMako().changeHandOffSettings(change) })
+    } catch {
+      handOffStore.set({ settings: before })
+    }
+  },
   /** The host's word on the person's choice, from any window. */
   settled(settings: HandOffSettings): void {
     handOffStore.set({ settings })
   },
+}
+
+/** The settings as a change makes them, before the host's word. */
+function changed(settings: HandOffSettings, change: HandOffChange): HandOffSettings {
+  const off = new Set(settings.checkpointsOff)
+  if (change.project) {
+    if (change.project.checkpoints) off.delete(change.project.folder)
+    else off.add(change.project.folder)
+  }
+  return {
+    ...settings,
+    ...change.checkpoints !== undefined && { checkpoints: change.checkpoints, checkpointsChosen: true as const },
+    ...change.offline !== undefined && { offline: change.offline },
+    checkpointsOff: [...off],
+  }
 }
