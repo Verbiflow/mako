@@ -3,17 +3,19 @@ import type { BetweenRow } from "@mako/host/contracts/apexes"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
-import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
+import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, benchApex, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
 import type { ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 
 /**
  * The deliberate Apexes of the mock desk (`?mock&app=apex`): the scene's Apex made one on purpose, with a purpose, a
  * plan in the six sections, its rules and its Fins' rules, and the person's layers for its folder; `&apexes=none`
- * leaves it an Apex only by its Fins, and `&apex=new` is one made a moment ago, its plan still empty.
+ * leaves it a Thread that leads Fins, `&apexes=<n>` adds that many bench Apexes (`benchApexes`), each made one too,
+ * and `&apex=new` is one made a moment ago, its plan still empty.
  */
 const SEARCH = new URLSearchParams(globalThis.location?.search)
 const SCENE = SEARCH.get("app") === "apex" && SEARCH.get("apexes") !== "none"
 const NEW = SEARCH.get("apex") === "new"
+const BENCH = Number(SEARCH.get("apexes")) || 0
 /** `&memory`: Settings › Memory's scene: more lessons, a second folder's rules, and what the Apex learned. */
 const MEMORY = SEARCH.has("memory")
 /** The second project folder `&memory` keeps rules and lessons for. */
@@ -130,7 +132,10 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         conversation: "1ead1ead-2000-4000-8000-0000000b4ck",
         folder: APEX_CWD,
         harness: "codex",
-      }] : [])]
+      }] : []), ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
+        const bench = benchApex(index)
+        return { thread: bench.thread, name: bench.title, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }
+      })]
     : []
   const plans = new Map<string, string>(SCENE ? [[APEX_THREAD, NEW ? NEW_PLAN : PLAN]] : [])
   const own = new Map<string, { apex?: string; "apex-fins"?: string }>(SCENE && !NEW ? [[APEX_THREAD, {
