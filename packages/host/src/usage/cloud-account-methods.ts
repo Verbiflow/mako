@@ -195,6 +195,8 @@ export interface CloudAccount {
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string }>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
+  /** This device's harness versions, for Threads started in the cloud (`CloudAccount.putHarnessVersions`). */
+  putHarnessVersions?(versions: Record<string, string | null>): Promise<boolean>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
   /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
@@ -651,6 +653,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     liveSent: () => cloud.liveSent(),
     devices: () => cloud.devices(),
     cloudHarnesses: () => cloud.cloudHarnesses(),
+    putHarnessVersions: (versions) => cloud.putHarnessVersions(versions),
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
     putUsageDigest: (digest) => cloud.putUsageDigest(digest),

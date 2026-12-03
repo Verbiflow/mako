@@ -5,10 +5,12 @@ on:
   pull_request:
     paths:
       - .github/actions/install-dependencies/**
+      - .github/actions/harness-builds/**
       - .github/workflows/host-linux-x64.yml
       - native/video-linux/**
       - packages/**
       - runtime/host/**
+      - scripts/fetch-harness-builds.mjs
       - scripts/lib/harness-builds.mjs
       - scripts/test-harness-builds.mjs
       - scripts/linux-host/**
@@ -56,8 +58,13 @@ jobs:
         with:
           # The host never loads Electron; the image proves it can't.
           electron: "false"
-      - name: The harness builds Mako keeps, checked by their sha256
+      - name: The harness builds Mako keeps, checked by their sha256 and laid out as their installers do
         run: npm run test:harness-builds
+      # The image lays out the harness builds Mako keeps, never the vendor's withdrawn ones: from the cache, the vendor
+      # or their kept release (harness-builds.yml), which the token reads.
+      - uses: ./.github/actions/harness-builds
+        with:
+          token: ${{ github.token }}
       - name: The record store's locks, kills and orphans on Linux
         # record-locks.mjs, record-orphans.mjs, record-backfill.mjs and record-repack.mjs in node:24 containers:
         # as is, with no /proc, with no AF_UNIX, and two containers sharing one store.

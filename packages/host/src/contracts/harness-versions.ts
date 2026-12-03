@@ -83,9 +83,9 @@ export interface HarnessVersions {
    * Builds of `tested` Mako keeps itself, for a vendor that withdraws each
    * one as it ships the next (Devin served 3000.12.57 for a day). The bump
    * pins each target's archive by the sha256 the `feed` manifest gives
-   * (`vendor/harness-builds/sources.json`), and a prerelease of this
-   * repository keeps those archives (`harness-builds.yml`): the mirror Mako's
-   * pinned-builds manifest names for the build (`docs/pinned-harness-builds.md`).
+   * (`vendor/harness-builds/sources.json`); CI keeps those archives in its
+   * cache, and the Linux host image lays them out as the vendor's installer
+   * does instead of downloading them (`scripts/linux-host/seed-harnesses.mjs`).
    * Paths are under the home, `{version}` standing for the version; a link
    * whose target starts with `~/` points into the home.
    */

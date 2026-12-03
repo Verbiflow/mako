@@ -3,6 +3,7 @@ import type { BorrowPush } from "@mako/protocol/borrow"
 import { z } from "zod"
 import { CLOUD_SIGN_IN_MAX_HARNESSES, CloudSignInSchema, type CloudSignInInstall } from "./cloud-sign-ins.js"
 import { GitHubPersonSchema } from "./github-person.js"
+import { WantedRuntimesSchema } from "./harness-runtimes.js"
 
 /**
  * On a cloud machine, the host is started by the machine's agent, which runs as root and holds what the host
@@ -122,10 +123,11 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
       secrets: z.string().regex(/^\/[^\0]*$/),
       signIns: z.array(CloudSignInSchema).max(CLOUD_SIGN_IN_MAX_HARNESSES),
       /**
-       * For each harness, the version a device of the account runs: accepted from an older agent, read by nothing. A
-       * machine runs Mako's own pinned builds (`PinnedBuilds`), whatever the account's devices run.
+       * For each harness, the version the account's device that said one last runs (the gateway's `harness-versions`),
+       * whatever sign-ins the account keeps: a Thread started in the cloud runs it (`RuntimePins.suggest`). Sent only to
+       * a machine whose image follows a device's build.
        */
-      versions: z.record(z.string(), z.unknown()).optional(),
+      versions: WantedRuntimesSchema.optional(),
     })
     .strict(),
   /** The folder the machine's Thread works in, the clone of its repository: the host's tabs and turns open there. */

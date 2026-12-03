@@ -9,8 +9,8 @@ import { join, resolve } from "node:path"
  * which npm installs with the SDK whatever the list; the SDK's JavaScript (5 MB) stays, as the host's install resolves
  * it either way. Cursor's SDK and its platform's build, which only the child its sessions run in loads: Settings'
  * install of Cursor puts the same version in a folder of Mako's (`harnesses/cursor/sdk/installed.ts`). Codex, Devin,
- * Grok and OpenCode run a CLI that install-harnesses.mjs installs only when listed: Mako's own copy of the release's
- * pinned build.
+ * Grok and OpenCode run a CLI that install-harnesses.mjs installs only when listed (Devin's kept build too,
+ * seed-harnesses.mjs).
  *
  *   node keep-harnesses.mjs <install root> [<harness>... | none]
  */

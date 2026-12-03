@@ -38,7 +38,7 @@ An app update installs only once the next release's builds are in place, so the 
 
 The Linux host image installs from the same manifest. `scripts/linux-host/install-harnesses.mjs` asks the image's host to install each harness, as Settings does, and that is now the pinned download into `~/.mako/harness-builds`. The image keeps those folders when it clears the rest of the home's Mako state. Only the machine's own platform and architecture are fetched: one archive per harness, none of npm's other variants.
 
-A cloud machine runs exactly what a Mac on the same release runs. A move installs nothing. `RuntimePins`, `prebaked.json`, `prebake-runtimes.mjs` and `seed-harnesses.mjs` are gone, and the image's build context carries no harness archives.
+A cloud machine runs exactly what a Mac on the same release runs. A move installs nothing. `RuntimePins`, `prebaked.json`, `prebake-runtimes.mjs` and `seed-harnesses.mjs` go.
 
 ## Sessions another build wrote
 
@@ -80,11 +80,11 @@ agy keeps Mako's conversations apart from its terminal CLI's already: Mako's und
 
 ## Removing the per-device path
 
-Callers moved first, then the old code went. Older builds keep reading each other on the wire.
+Callers move first, then the old code goes. Older builds keep reading each other on the wire.
 
-1. Macs no longer send their versions (`PUT /v1/accounts/:id/harness-versions`, `move-ready`'s `runtimes`) and no longer read `follows`.
-2. Machines no longer choose builds. The schemas keep the optional fields (`move-ready`'s `runtimes` and its answer's, the agent's `sign-ins` `versions`, a sign-in's `version`, the image record's `follows`), accepted from an older device, machine or cloud and read by nothing, so an older build's message still parses.
+1. Macs stop sending their versions (`PUT /v1/accounts/:id/harness-versions`, `move-ready`'s `wanted`) and stop reading `follows`.
+2. Machines stop choosing builds. The schemas keep the optional fields so an older device's request still parses, and an older Mac reading a newer image record sees no `follows`, which it already handles.
 3. The cloud keeps answering the versions route with success and drops its storage and `follows`. Its image record names the manifest's versions.
-4. `RuntimePins`, `chooseRuntime`, the runtime kits, `prebaked.json` and their tests are gone.
+4. `RuntimePins`, `chooseRuntime`, the runtime kits and their tests go.
 
-`npmRuntimeInstall` went with the kits: nothing installs from npm any more. Devin's sha256-checked archive download became the general download path. The measured spans stay as they are.
+`npmRuntimeInstall` goes with the kits: nothing installs from npm any more. Devin's sha256-checked archive download becomes the general download path. The measured spans stay as they are.

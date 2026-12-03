@@ -17,8 +17,8 @@ export const CloudHarnessesSchema = z.lazy(() => z.object({
   /** Each harness's version there: the version its sessions are written with, and the one a restore there weighs. */
   harnesses: z.record(z.string(), z.string()),
   /**
-   * The harnesses whose device's own build an older image's machines installed for a Thread: accepted from an older
-   * cloud, read by nothing. A machine runs Mako's own pinned builds (`PinnedBuilds`), the versions in `harnesses`.
+   * The harnesses whose builds its machines install for a Thread (each with a `runtime-kit.ts`): one runs the device's own
+   * version, or one interchangeable with it, so it's neither ahead nor behind. Absent from an image before them.
    */
   follows: z.array(z.string()).optional(),
 }))

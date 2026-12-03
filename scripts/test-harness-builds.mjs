@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fetchBuilds, keptRelease, readBuilds, sha256 } from "./lib/harness-builds.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
@@ -8,7 +8,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
 /**
  * The harness builds Mako keeps (scripts/lib/harness-builds.mjs): a kept copy whose checksum matches is used as
  * is, else the vendor's bytes are fetched and checked; bytes that aren't the pinned build are refused, and a build
- * in neither place fails saying the vendor withdrew it and to move the pin. The repository's own pins name every field.
+ * in neither place fails saying the vendor withdrew it and to move the pin. Then seed-harnesses.mjs lays one out
+ * under a home as the vendor's installer does. The repository's own pins name every field.
  *
  *   node scripts/test-harness-builds.mjs
  */
@@ -47,5 +48,19 @@ const root = testScratch("mako-harness-builds-")
   await assert.rejects(fetchBuilds([build], join(root, "other"), async (_url, file) => writeFile(file, "not the build"), async (_kept, file) => writeFile(file, "nor this")), /served other bytes than its pinned sha256/)
   await assert.rejects(fetchBuilds([build], join(root, "gone"), withdrawn, async () => { throw new Error("release not found") }),
     /devin 9\.9\.9 \(devin-9\.9\.9-target\.tar\.gz\) is in no kept copy: https:\/\/example\.invalid\/devin\.tar\.gz didn't serve it \(curl: \(22\) The requested URL returned error: 403\); release harness-builds-devin-9\.9\.9 didn't serve it \(release not found\)\. Publish it with the harness-builds workflow/)
-  console.log("PASS: kept harness builds come from a checked copy, the vendor's checked bytes or their kept release, and say where each was missing")
+
+  // Laid out as Devin's installer lays it: the build, `current`, the link on PATH and its distribution marker.
+  await writeFile(join(downloads, "sources.json"), JSON.stringify({ builds: [build, { ...build, target: "another-target", archive: "absent.tar.gz" }] }))
+  const home = join(root, "home")
+  await mkdir(home)
+  execFileSync(process.execPath, ["scripts/linux-host/seed-harnesses.mjs", downloads], { env: { ...process.env, HOME: home } })
+  assert.equal(execFileSync(join(home, ".local/bin/devin"), { encoding: "utf8" }).trim(), "devin 9.9.9")
+  assert.equal(await readlink(join(home, ".local/share/devin/cli/_versions/current")), "9.9.9")
+  assert.equal(await readFile(join(home, ".local/share/devin/cli/_versions/9.9.9/distribution"), "utf8"), "curl-bash\n")
+  // A harness the image isn't given is left out.
+  const without = join(root, "without")
+  await mkdir(without)
+  execFileSync(process.execPath, ["scripts/linux-host/seed-harnesses.mjs", downloads, "opencode"], { env: { ...process.env, HOME: without } })
+  await assert.rejects(readFile(join(without, ".local/bin/devin")))
+  console.log("PASS: kept harness builds come from a checked copy, the vendor's checked bytes or their kept release, say where each was missing, and lay out as the vendor's installer does")
 }

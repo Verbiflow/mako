@@ -31,8 +31,10 @@ export const CloudSignInSchema = z.lazy(() => z
     /** The adapter's own shape of the credential, refresh token withheld. */
     payload: z.record(z.string(), z.json()),
     /**
-     * The version of the harness a device of the account runs: accepted from an older cloud, read by nothing. A
-     * machine runs Mako's own pinned builds (`PinnedBuilds`); a device never sends it with a sign-in.
+     * The version of the harness the account's device that last said so runs (`PUT …/harness-versions`): a Thread
+     * started in the cloud runs it on its machine where the image's isn't interchangeable with it
+     * (`RuntimePins.suggest`), so it comes back to that device without an update. Given only to a machine that follows
+     * its device's build; a device never sends it with a sign-in.
      */
     version: z.string().min(1).max(64).nullable().optional(),
   })
