@@ -29,7 +29,7 @@
             "ask": {
               "request": {
                 "title": "Trust this project in Grok?",
-                "detail": "Grok ignores the MCP servers and instructions in /work/greeting until you trust it. A project's settings can run commands on this Mac, so trust only one you know.",
+                "detail": "Grok ignores the MCP servers and instructions in /work/greeting until you trust it. A project's settings can run commands on this Mac, so trust only one you know. Instructions, skills and language servers apply from the next conversation.",
                 "options": [
                   {
                     "optionId": "trust",

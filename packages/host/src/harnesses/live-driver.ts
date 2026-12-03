@@ -479,12 +479,6 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   makoInstructions?: { via: string; holds?(conversationId: string): boolean }
   /**
-   * Whether this conversation's session opened without the project's instruction files, which its harness reads only
-   * as a session opens, though it would read them now: Grok's, trusted on its own card mid-conversation. Mako hands
-   * them all over in its words then (`LiveDrivers.projectFiles`).
-   */
-  projectFilesUnread?(conversationId: string): boolean
-  /**
    * Where the harness runs Mako's code before each of its agent's tools, every
    * tool that may write included, and waits for its answer: a turn's message
    * goes at once, and its first write waits for the turn's checkpoint to hold

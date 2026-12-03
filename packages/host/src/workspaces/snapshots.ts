@@ -491,7 +491,6 @@ export class WorkspaceSnapshots {
     const scope = await this.scope(cwd)
     const pins = new Set<string>()
     const history = this.history
-    history?.follow?.([scope])
     const marking = history ? this.markHistory(history) : undefined
     let told = false
     if (frozen) this.waiting.set(scope, (this.waiting.get(scope) ?? 0) + 1)

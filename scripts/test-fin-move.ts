@@ -1233,16 +1233,15 @@ async function attaching(): Promise<void> {
   await f.world.close()
 }
 
-/** An Apex and a Fin read each other, a Fin its sibling and a Thread of its project, and a reference nobody carried stays refused. */
+/** An Apex and a Fin read each other, a Fin its sibling, and a Thread outside the tree stays refused. */
 async function reading(): Promise<void> {
   const f = await fixture("claude")
   await f.world.settle(40, 20_000)
   const second = await f.world.agents.start(f.apex.caller, { brief: { objective: "Next" }, name: "second", harness: "codex", cwd: f.world.root, clientKey: "second" })
   assert.ok(!("refused" in second) && second.child)
   await f.world.settle(40, 20_000)
-  // A Thread of the same project, outside the tree (another project's is held in test-thread-history.ts).
-  const neighbour = await f.world.apex("grok", "full")
-  f.world.say(neighbour.conversation, "A neighbour's matter")
+  const stranger = await f.world.apex("grok", "full")
+  f.world.say(stranger.conversation, "A private matter")
   await f.world.settle(40, 20_000)
   const tools = threadHistoryTools({
     conversations: () => f.world.live.summaries(),
@@ -1257,8 +1256,8 @@ async function reading(): Promise<void> {
   assert.match(await tools.answer(f.apex.conversation, { action: "read", thread: "fin:labels", turns: "1" }), /Label everything/, "and by name")
   assert.ok((await tools.answer(conversation, { action: "turns", thread: apexThread })).length > 0, "a Fin reads its Apex")
   assert.match(await tools.answer(conversation, { action: "read", thread: "second", turns: "1" }), /Next/, "a Fin reads the Fin beside it")
-  assert.match(await tools.answer(conversation, { action: "read", thread: f.world.store.journalPlacement(neighbour.conversation)!.thread, turns: "1" }), /A neighbour's matter/, "a Thread of the same project reads by its ID, as thread: project's search names it")
-  await assert.rejects(tools.answer(f.apex.conversation, { action: "turns", thread: "thread:grok:native-" + neighbour.conversation }), /isn't in this Thread's tree/, "a native reference no message carried stays refused")
+  await assert.rejects(tools.answer(conversation, { action: "turns", thread: f.world.store.journalPlacement(stranger.conversation)!.thread }), /isn't in this Thread's tree/, "a Thread outside the tree stays refused")
+  await assert.rejects(tools.answer(f.apex.conversation, { action: "turns", thread: "thread:grok:native-" + stranger.conversation }), /isn't in this Thread's tree/)
   // A moved Fin's history is one Thread's: its earlier turns on the harness it left read the same.
   moved(await move(f, "codex"))
   assert.match(await tools.answer(f.apex.conversation, { action: "read", thread: child, turns: "1" }), /Label everything/)

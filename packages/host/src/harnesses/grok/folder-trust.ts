@@ -21,9 +21,7 @@ import { publishFile } from "../../base/published-files.js"
  * Grok goes on without the project's config meanwhile, and waits up to 30
  * minutes for `{ outcome: "trust" }`, which it saves to
  * `~/.grok/trusted_folders.toml` before reloading the session's MCP servers,
- * plugins and hooks. Instructions and skills apply from the next session, so
- * Mako hands a session trusted this way the project's instructions in its
- * note (`ProviderLiveDriver.projectFilesUnread`).
+ * plugins and hooks. Instructions and skills apply from the next session.
  * Any other outcome leaves the folder untrusted, and Grok asks again in its
  * next process.
  *
@@ -240,8 +238,7 @@ const KIND_NAMES = new Map([
   ["skills", "skills"],
 ])
 
-/** What Grok applies only from its next session, which Mako doesn't hand over: the instructions it does. */
-const NEXT_SESSION = new Set(["skills", "lsp"])
+const NEXT_SESSION = new Set(["instructions", "skills", "lsp"])
 
 export function folderTrustRequest(params: JsonObject, home = homedir()): AcpVendorRequest | undefined {
   const parsed = FolderTrustRequestSchema.safeParse(params)
@@ -261,7 +258,7 @@ export function folderTrustRequest(params: JsonObject, home = homedir()): AcpVen
         detail: [
           `Grok ignores the ${skipped} in ${workspace} until you trust it.`,
           localWords("A project's settings can run commands on this Mac, so trust only one you know."),
-          later ? "Skills and language servers apply from the next conversation." : "",
+          later ? "Instructions, skills and language servers apply from the next conversation." : "",
         ].filter(Boolean).join(" "),
         options: [
           { optionId: "trust", name: "Trust project", kind: "allow_always" },
