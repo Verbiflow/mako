@@ -9,6 +9,7 @@ import {
   receiveControlActivity,
   watchControlPreview,
 } from "@/state/control-preview"
+import { toolStepped } from "@/state/tool-steps"
 import { installMockBridge } from "./mock-bridge"
 import "../index.css"
 
@@ -183,6 +184,14 @@ async function run() {
   receiveControlActivity({ conversationId: "one", kind: "browser", operation: "click", status: "running", target: "one", updatedAt: 3 })
   await until(() => !lastView() && frame > pausedAt && Boolean(pane.querySelector(".control-preview-rim")))
   check(panes.querySelectorAll("section").length === 1, "The next action resumes the same card in place")
+  // A running call's step that says what it does is the caption over the picture, and goes with the call.
+  toolStepped("one", { steps: [{ call: "observe", phase: "done" }, { call: "click e3", say: "Open the billing page", phase: "running" }], total: 2 })
+  await until(() => Boolean(pane.querySelector("[data-control-preview-say]")))
+  check(pane.querySelector("[data-control-preview-say]")?.textContent === "Open the billing page", "The running action's caption shows over its live view")
+  check(!pane.querySelector("[data-control-preview-rate]"), "The caption stands where the frame rate would")
+  toolStepped("one", null)
+  await until(() => !pane.querySelector("[data-control-preview-say]"))
+  check(true, "The caption goes once its call answered")
   if (source) {
     const video = panes.querySelector("video")!
     await until(() => video.videoWidth > 0)
