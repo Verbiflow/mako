@@ -7,7 +7,7 @@ import tls from "node:tls"
  *
  * Node 24 on OpenSSL 3.5 already offers it by default. Electron's Node, which runs the packaged host and the Cursor
  * SDK child, is built on BoringSSL and offers X25519 alone unless told otherwise: on 2026-12-02 Electron 43's Node
- * (24.22.1) negotiated `X25519` with Cloudflare, and `X25519MLKEM768` once these groups were set.
+ * (24.22.1) negotiated `X25519` with a TLS endpoint, and `X25519MLKEM768` once these groups were set.
  */
 export const POST_QUANTUM_TLS_GROUPS = "X25519MLKEM768:X25519:P-256:P-384"
 

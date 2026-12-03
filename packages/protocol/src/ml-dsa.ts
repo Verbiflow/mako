@@ -9,7 +9,7 @@ type Algorithm = NodeCrypto.webcrypto.Algorithm
  *
  * - Node and Electron sign and verify through `node:crypto`, whose OpenSSL or BoringSSL has ML-DSA and says nothing of it.
  *   Their WebCrypto has it too, but prints an ExperimentalWarning into the host's output the first time it's used.
- * - Everything else (workerd, a browser) uses WebCrypto's `ML-DSA-65`.
+ * - A runtime without those native operations uses WebCrypto's `ML-DSA-65`.
  *
  * The two meet on the wire only, and each verifies the other's signatures (`packages/protocol/test/device-trust.mjs`).
  */
@@ -23,9 +23,9 @@ export const ML_DSA_65_SIGNATURE_BYTES = 3_309
 /** What every ML-DSA-65 SPKI begins with: its algorithm (2.16.840.1.101.3.4.3.18) and the key's BIT STRING header. */
 const SPKI_PREFIX = Uint8Array.from([0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12, 0x03, 0x82, 0x07, 0xa1, 0x00])
 
-/** `node:crypto` where this runtime is Node's or Electron's; undefined in workerd and a browser, which use WebCrypto. */
+/** The optional Node builtin; its presence alone does not mean it supports ML-DSA. */
 function nodeCrypto(): typeof NodeCrypto | undefined {
-  // workerd answers `getBuiltinModule` too, with a `node:crypto` that has no ML-DSA; it names itself in `navigator`.
+  // Some compatibility implementations expose this builtin without its ML-DSA operations.
   if (globalThis.navigator?.userAgent === "Cloudflare-Workers") return undefined
   return globalThis.process?.getBuiltinModule?.("node:crypto")
 }
