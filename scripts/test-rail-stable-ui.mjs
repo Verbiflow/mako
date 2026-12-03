@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail's order holds from its first paint, on a desk shaped like a person's who works in many places
@@ -27,11 +26,11 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const portAt = process.argv.indexOf("--port")
   const port = portAt === -1 ? 0 : Number(process.argv[portAt + 1])
   const root = testScratch("mako-rail-stable-ui-")
-  const server = await uiVite({
+  const server = await createServer({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -59,9 +58,8 @@ async function checkWindow() {
   const base = process.env.MAKO_UI_TEST_URL
   const measureOnly = process.env.MAKO_RAIL_MEASURE === "1"
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
-  const window = atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 860)
+  const window = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const page = window.webContents
   page.debugger.attach("1.3")
   const guard = guardElectronCheck({ app, page, name: "The stable rail check", ms: 120_000 })
@@ -122,11 +120,6 @@ async function checkWindow() {
   // The pointer rests away from the rail, as on a reload: no hold.
   await window.loadURL("about:blank")
   await page.debugger.sendCommand("Page.enable")
-  // The rail's folders are its By project view, no longer its default (#1415): the window opens on it from its first
-  // paint, as a person's who chose it, and what the window saves later is kept.
-  await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", {
-    source: `try { if (location.protocol.startsWith('http') && !localStorage.getItem('mako.prefs.v1')) localStorage.setItem('mako.prefs.v1', JSON.stringify({ railGrouping: 'project', railOrganiseMigrated: true })) } catch {}`,
-  })
   await move(1200, 800)
   const first = await recordFrom(`${base}?mock&app=crowded`, "first load")
   console.log(`first load: ${first.length} distinct orders`)

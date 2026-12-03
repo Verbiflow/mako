@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Open project against the production components and the mock desk's home folder (`src/dev/mock-projects.ts`):
@@ -23,9 +22,9 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const root = testScratch("mako-open-project-ui-")
-  const server = await uiVite({
+  const server = await createServer({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -53,9 +52,8 @@ async function checkWindow() {
   const shots = process.env.MAKO_UI_SHOTS ?? join(root, "shots")
   await mkdir(shots, { recursive: true })
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
-  const window = atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 860)
+  const window = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const page = window.webContents
   page.debugger.attach("1.3")
   const guard = guardElectronCheck({ app, page, name: "The open project UI check", ms: 150_000 })
@@ -116,11 +114,10 @@ async function checkWindow() {
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ railGrouping: 'project', railWidth: 264, theme: 'dark' }))`)
   await until(`document.querySelectorAll('.thread-jump-scope [data-flip-key^="folder:"]').length >= 2`, "folders rendered")
-  // The rail's heading is its view menu (#1415) and names the way it's organised, here the one the check chose.
-  assert.equal(await evaluate(`document.querySelector('[data-rail-threads-heading]').textContent`), "By project", "the rail's view reads By project")
+  assert.equal(await evaluate(`document.querySelector('[data-rail-threads-heading]').textContent`), "Projects", "the rail's section is Projects")
   assert.equal(await evaluate(`document.querySelector('[data-rail-open-project]').getAttribute('title')`), "Open project… ⌘O")
   await capture("01-rail-projects-dark.png")
-  console.log("PASS: the rail's view reads By project and its glyph says Open project… ⌘O")
+  console.log("PASS: the rail's section is Projects and its glyph says Open project… ⌘O")
 
   // 1. ⌘O with nothing typed: Recent, On this Mac, Start something new; Enter opens the first recent project.
   await openPalette()

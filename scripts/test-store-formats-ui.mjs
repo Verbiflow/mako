@@ -5,7 +5,6 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
 
 // Shared stores a newer Mako changed, in the window, against the mock bridge, light and dark:
 //
@@ -29,11 +28,11 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const { default: electronPath } = await import("electron")
   const root = testScratch("mako-store-formats-ui-", { given: process.argv[2] })
   await mkdir(root, { recursive: true })
-  const server = await uiVite({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, watch: null, fs: { strict: false } } })
+  const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, watch: null, fs: { strict: false } } })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-store-formats-ui-check", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_STORE_FORMATS_CHECK_ROOT: root, MAKO_STORE_FORMATS_CHECK_URL: server.resolvedUrls.local[0] }
@@ -53,9 +52,8 @@ async function check() {
   const { app, BrowserWindow } = await import("electron")
   const root = process.env.MAKO_STORE_FORMATS_CHECK_ROOT
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
-  const window = atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 860)
+  const window = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   // Two themes of rail, composer, Diagnostics and a late change: well under this, even beside a whole suite.
   const guard = guardElectronCheck({ app, page: window.webContents, name: "The store formats UI check", ms: 300_000 })
   const page = window.webContents
