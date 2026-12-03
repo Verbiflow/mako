@@ -192,15 +192,7 @@ export const UNRECORDABLE = new Map<string, ReadonlyMap<ContractKey, string>>([
  * A required proof a harness doesn't have yet, each with why and what will give it. The suite fails once the proof
  * exists, so each is dropped as it lands.
  */
-export const AWAITING_PROOF = new Map<string, ReadonlyMap<ContractKey, string>>([
-  ["antigravity", new Map<ContractKey, string>([
-    ["resume", "its `resumed-turn` pair isn't recorded yet; `--process-per-session` reopens a session with `session/load` (`antigravityResume`)"],
-    ["steer", "measured on agy 1.5.22 against a scripted Gemini endpoint (its steering declaration); its `steered-shell` pair isn't recorded yet"],
-    ["interrupt", "measured on agy 1.5.22 (`stallRecovery`'s `session/cancel`); its `stopped-shell` pair isn't recorded yet"],
-    ["questions", "its `question` pair isn't recorded yet"],
-    ["images", "agy 1.5.19 advertises `promptCapabilities.image`; its `image-prompt` pair isn't recorded yet"],
-  ])],
-])
+export const AWAITING_PROOF = new Map<string, ReadonlyMap<ContractKey, string>>()
 
 /** Where one harness stands on one entry, for the checklist: its declaration, and the proof found if it's implemented. */
 export function contractCell(capability: Capability, proof: string | undefined): string {

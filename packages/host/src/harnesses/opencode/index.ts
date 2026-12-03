@@ -1,7 +1,7 @@
 import { installHarness, lacks } from "../harness-definition.js"
 import { createOpenCodeCommands, createOpenCodeMcpEditing, createOpenCodePlugins } from "./authoring.js"
 import { approvalRoot, type ProviderModule } from "../host.js"
-import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
+import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { openCodeAccountCapability } from "./accounts.js"
 import { openCodeDecoderSource } from "./decoder-source.js"
@@ -46,7 +46,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       text: implemented("Text parts, updated as they stream."),
       thinking: implemented("Reasoning parts, where the model returns them."),
       tools: implemented("Tool parts, each with its state: pending, running, completed or error."),
-      toolOutput: makoLacks("OpenCode 2.x writes a running shell's output to its own file (the part's `file`), which Mako doesn't read yet; the output shows when the call returns."),
+      toolOutput: implemented("OpenCode 2.x writes a running shell's output to its own file (`ShellInfo.file`, named on `shell.created`); the live driver reads it once a second and appends what it grew by to the call's row (`OpenCodeShellOutput`), and the call's result replaces it whole."),
     },
     models: {
       reasoning: implemented("A model's variants, read as its reasoning levels."),

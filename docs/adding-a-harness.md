@@ -67,7 +67,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Start | A new session in a folder, on the account admission chose, with the start's own work run ahead while a cloud machine boots. | `live.start`, `live.launchEnvironment`, `live.startPrefetch` | session flows `first-turn`; `test:seventh-harness` | proven | proven | proven | proven | proven | proven | proven |
-| Resume | Reopening its session in a new process, as the next message after Mako closed it does. | `live.resume` | session flows `restart`; decode pairs `resumed`, `resumed-turn` | proven | proven | proven | proven | proven | proven | declared |
+| Resume | Reopening its session in a new process, as the next message after Mako closed it does. | `live.resume` | session flows `restart`; decode pairs `resumed`, `resumed-turn` | proven | proven | proven | proven | proven | proven | proven |
 | Resume in another folder | The same session going on in another folder, as a Thread's move into its worktree needs; without it the move forks the conversation with its history. | `live.resume.elsewhere` | a `test-<harness>-relocate-live.ts` run, named in `elsewhere.verified` | proven | proven | proven | proven | proven | proven | default |
 | Resume on another device | A Thread moving between a device and a cloud machine, its session's records carried and resumed there. | `live.resume` with `accounts.cloudSignIn`; the builds each side runs are `records`' entries | `npm run test:shared-continuation`; the cloud moves proof (`moves-e2e`) | proven | proven | proven | proven | proven | proven | proven |
 | Process death mid-turn | When a prompt counts as accepted and how a process death reaches the host, so a turn whose process died is continued once. | `live.turnRecovery` | the tests `turnRecovery.tests` names; session flows `killed-turn` | proven | proven | proven | proven | proven | proven | proven |
@@ -77,10 +77,10 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Queue | Messages sent while a turn runs, held and sent in order as the next prompts. | Mako's own for every harness: the live driver's `prompt` | `scripts/test-message-queue.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Steer | A message sent into the running turn: how it reaches the agent, and when the agent hears it. | `live.steering` (`hears`, `landing`) | session flows `steer`; decode pairs `steered-shell`; `scripts/probe-steer-semantics.ts` | proven | proven | proven | proven | proven | proven | declared |
-| Interrupt and Stop | Stop ends the running turn, keeping what it did, and late events from it stay its own. | `live.cancel`, with background work as `backgroundStop` says | session flows `interrupt`; decode pairs `stopped-shell`; `test:harness-conformance` cancel | proven | proven | proven | proven | proven | proven | declared |
-| Pause and hibernate | An idle conversation's process closing, to be woken by the next message; never while a turn, approval, background task or subagent runs (`pendingWake`). | `live.resume` (`wake`), `live.idleWindow` | session flows `restart`; `scripts/test-control-hibernation.ts` | proven | proven | proven | proven | proven | proven | declared |
-| Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | **gap** |
+| Steer | A message sent into the running turn: how it reaches the agent, and when the agent hears it. | `live.steering` (`hears`, `landing`) | session flows `steer`; decode pairs `steered-shell`; `scripts/probe-steer-semantics.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Interrupt and Stop | Stop ends the running turn, keeping what it did, and late events from it stay its own. | `live.cancel`, with background work as `backgroundStop` says | session flows `interrupt`; decode pairs `stopped-shell`; `test:harness-conformance` cancel | proven | proven | proven | proven | proven | proven | proven |
+| Pause and hibernate | An idle conversation's process closing, to be woken by the next message; never while a turn, approval, background task or subagent runs (`pendingWake`). | `live.resume` (`wake`), `live.idleWindow` | session flows `restart`; `scripts/test-control-hibernation.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | proven |
 | Roster | The subagents and background tasks at work, in the Agents panel, each stopped alone where the harness can. | `live.nativeAgents`, `live.stopNativeAgent` | session flows `subagent`, `background-stop`; decode pairs `subagent`, `subagent-wake` | proven | proven | proven | proven | proven | proven | proven |
 | Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | none |
 
@@ -91,7 +91,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Text | The reply's text as it arrives. | `rendering.text` | every recording, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Thinking | The model's thinking, where the harness hands it over. | `rendering.thinking` | the recordings that show it, replayed by `test-harness-definitions.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tool calls | Each tool call drawn from the harness's vocabulary: its kind, input, status and output. | `rendering.tools`, with the vocabulary in `@mako/sessions` | decode pairs `shell-and-edit` and the rest; `audit:tools -- --unresolved`; `test-tool-identity.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Live tool output | A running command's output as it runs, before its call returns. | `rendering.toolOutput` | the recordings that show it, replayed by `test-harness-definitions.ts` | none | proven | proven | **gap** | proven | proven | proven |
+| Live tool output | A running command's output as it runs, before its call returns. | `rendering.toolOutput` | the recordings that show it, replayed by `test-harness-definitions.ts` | none | proven | proven | proven | proven | proven | proven |
 
 ### Plans and permissions
 
@@ -99,7 +99,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Plans | Planning natively, the plan on Mako's plan card, and a reply to it reaching the harness. | `live.planning` | session flows `plan`, `plan-proposed`; decode pairs `plan-mode`; `npm run probe:plan-turn` | proven | proven | proven | proven | proven | proven | proven |
 | Approvals | Asking before acting, and reporting the decision applied. | `live.approvalEvidence`, `live.modes` | `scripts/test-approval-reconciliation.ts`; `test:full-access-questions` | proven | proven | none | declared | proven | proven | declared |
-| Questions | The agent asking the person a question, answered from Mako. | `live.questions` | session flows `question`, `question-pending`; decode pairs `question` | proven | proven | none | proven | proven | proven | declared |
+| Questions | The agent asking the person a question, answered from Mako. | `live.questions` | session flows `question`, `question-pending`; decode pairs `question` | proven | proven | none | proven | proven | proven | proven |
 | Modes | Its permission modes on Mako's access ladder, switched mid-conversation. | `live.modes`, `live.modeSwitching`, `live.defaultMode` | `validateLiveDriver`; `src/dev/mock-bridge.ts` | proven | proven | no-op | proven | proven | proven | proven |
 
 ### Models
@@ -154,14 +154,14 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fork | Forking a conversation at any answer. | `live.fork` | session flows `fork`, `steered-fork` | proven | proven | proven | proven | proven | proven | declared |
 | Rewind | Files put back as they were before a turn. | `features.fileRewind` | `scripts/test-native-rewind.ts`; decode pairs `rewound-turn` | proven | proven | proven | proven | proven | proven | proven |
-| Images | An image attached to a prompt, seen by the model. | `live.attachments.images` | session flows `image`; decode pairs `image-prompt` | proven | proven | proven | proven | proven | proven | declared |
+| Images | An image attached to a prompt, seen by the model. | `live.attachments.images` | session flows `image`; decode pairs `image-prompt` | proven | proven | proven | proven | proven | proven | proven |
 | Files | Any other file attached to a prompt. | `live.attachments.files` | session flows (attachments) | declared | declared | declared | declared | declared | declared | declared |
 
 ### Records and versions
 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | declared |
+| Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Session store | Its saved sessions read into Mako's history and carried with a Thread, in every encoding and layout it writes. | the vocabulary's `storage` and the saved-history reader in `@mako/sessions` | `packages/sessions/test/record-storage.mjs`; decode pairs; `test-follow-convergence.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tested versions | The build the session flows passed on, the oldest proven, and the feed its vendor publishes to. | `updates.versions` | `test-harness-definitions.ts`; `harness:doctor` | proven | proven | proven | proven | proven | proven | proven |
 | Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | default |
@@ -208,12 +208,12 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context fill | yes | yes | yes | yes | yes | yes | yes |
 | Window size | yes | yes | yes | yes | yes | yes | yes |
-| After compaction | yes | yes | default | default | yes | default | **gap** |
+| After compaction | yes | yes | default | default | yes | default | none |
 | Context breakdown | yes | none | yes | none | none | none | none |
 | Tokens spent | yes | yes | yes | yes | yes | yes | yes |
 | Cost | yes | none | none | yes | yes | **gap** | none |
-| Missed calls | none | none | none | none | yes | none | **gap** |
-| Spend by tool | none | none | none | none | none | none | **gap** |
+| Missed calls | none | none | none | none | yes | none | none |
+| Spend by tool | none | none | none | none | none | none | none |
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |
 | Reset credits | none | yes | none | none | none | none | **gap** |
 | Balance | yes | yes | yes | none | **gap** | yes | **gap** |

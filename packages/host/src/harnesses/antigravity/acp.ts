@@ -72,7 +72,7 @@ export const antigravityAcp: ProviderAcpSource = {
   resume: antigravityResume,
   fork: { kind: "transcript", via: "Mako starts a fresh Antigravity session with the retained turns." },
   questions: { kind: "request", via: "`ask_question` asks through ACP `elicitation/create`, a form with each question's options (agy 1.5.22, the question pair)." },
-  attachments: { images: acpInlineImages("its `initialize` advertises `promptCapabilities.image` (agy 1.5.22, the image-prompt pair)."), files: ACP_FILE_LINKS },
+  attachments: { images: acpInlineImages("agy 1.5.22 takes the block and keeps its own copy of the image with the conversation (the `image-prompt` pair)."), files: ACP_FILE_LINKS },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {
