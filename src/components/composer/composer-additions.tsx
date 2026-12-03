@@ -1,13 +1,16 @@
 import { useRef, useState } from "react"
-import { AtSignIcon, BookOpenIcon, PaperclipIcon, PlugIcon, PlusIcon } from "lucide-react"
+import { AtSignIcon, BookOpenIcon, LayersIcon, PaperclipIcon, PlugIcon, PlusIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Slot } from "@/extend/slot"
 import type { ComposerControlSlotProps } from "@/extend/slots"
+import { AgentLoadPanel } from "./agent-load"
 
 const itemClass = "pressable flex min-h-9 w-full items-center gap-3 px-3 py-2 text-left text-ui text-foreground hover:bg-fill-hover focus-visible:bg-fill-hover disabled:opacity-40"
 
 export function ComposerAdditions({ onAttach, onReference, ...controls }: ComposerControlSlotProps & { onAttach(): void; onReference(sigil: "@" | "/"): void }) {
   const [open, setOpen] = useState(false)
+  // The popover's menu, or what this agent will load, in the same place.
+  const [view, setView] = useState<"menu" | "load">("menu")
   // The sigil goes into the composer, and focus with it, once the popover has closed: Radix returns focus to the trigger
   // after the exit animation, which a frame's wait didn't outlast, and the composer was left with "@" and no focus.
   const pending = useRef<"@" | "/" | undefined>(undefined)
@@ -16,13 +19,16 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
     setOpen(false)
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={(next) => {
+      setOpen(next)
+      if (!next) setView("menu")
+    }}>
       <PopoverTrigger asChild>
         <button type="button" aria-label="Add to message" disabled={controls.disabled} className="pressable flex size-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-fill-hover hover:text-foreground disabled:opacity-40">
           <PlusIcon className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={8} aria-label="Add to message" className="w-64 gap-0 p-1.5"
+      <PopoverContent side="top" align="start" sideOffset={8} aria-label="Add to message" className={view === "load" ? "w-80 gap-0 p-1.5" : "w-64 gap-0 p-1.5"}
         onCloseAutoFocus={(event) => {
           const sigil = pending.current
           if (!sigil) return
@@ -30,6 +36,7 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
           event.preventDefault()
           onReference(sigil)
         }}>
+        {view === "load" ? <AgentLoadPanel onBack={() => setView("menu")} /> : <>
         <button type="button" className={itemClass} onClick={() => { onAttach(); setOpen(false) }}>
           <PaperclipIcon className="size-4 text-muted-foreground" />Attach a file
         </button>
@@ -45,6 +52,10 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
         <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" })) }}>
           <PlugIcon className="size-4 text-muted-foreground" />Manage MCP tools
         </button>
+        <button type="button" data-add="load" className={itemClass} onClick={() => setView("load")}>
+          <LayersIcon className="size-4 text-muted-foreground" />What this agent loads
+        </button>
+        </>}
       </PopoverContent>
     </Popover>
   )
