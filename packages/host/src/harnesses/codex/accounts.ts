@@ -13,7 +13,6 @@ import {
   rm,
   rmdir,
   symlink,
-  writeFile,
 } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -117,7 +116,8 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
   )
   await appendFile(join(realHome, NAME_LOG), "")
   await adoptStores(realHome, dir)
-  for (const store of SHARED_STORES) await writeFile(join(realHome, store), "", { flag: "wx", mode: 0o600 }).catch(() => undefined)
+  for (const store of SHARED_STORES)
+    if (!existsSync(join(realHome, store))) await publishFile(join(realHome, store), "", { mode: 0o600, exclusive: true, foreignFolder: true }).catch(() => undefined)
   await shareWriterLocks(dir)
   await adoptArchive(realHome, dir)
   await adoptNameLog(realHome, dir)
