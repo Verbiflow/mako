@@ -82,7 +82,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Pause and hibernate | An idle conversation's process closing, to be woken by the next message; never while a turn, approval, background task or subagent runs (`pendingWake`). | `live.resume` (`wake`), `live.idleWindow` | session flows `restart`; `scripts/test-control-hibernation.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | proven |
 | Roster | The subagents and background tasks at work, in the Agents panel, each stopped alone where the harness can. | `live.nativeAgents`, `live.stopNativeAgent` | session flows `subagent`, `background-stop`; decode pairs `subagent`, `subagent-wake` | proven | proven | proven | proven | proven | proven | proven |
-| Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | none |
+| Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | proven |
 
 ### Streaming and rendering
 
@@ -164,7 +164,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Checkpoint | A digest of the session's source that moves when the session does, so a stale reopen is caught. | `live.resume.checkpoint` | `scripts/test-closed-record-handoff.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Session store | Its saved sessions read into Mako's history and carried with a Thread, in every encoding and layout it writes. | the vocabulary's `storage` and the saved-history reader in `@mako/sessions` | `packages/sessions/test/record-storage.mjs`; decode pairs; `test-follow-convergence.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Tested versions | The build the session flows passed on, the oldest proven, and the feed its vendor publishes to. | `updates.versions` | `test-harness-definitions.ts`; `harness:doctor` | proven | proven | proven | proven | proven | proven | proven |
-| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | default |
+| Restore across builds | Which builds take each other's records, so a Thread moves between devices on different builds; each record names the build that wrote it. | `updates.versions.interchangeable` | `scripts/measure-cross-version.ts`; `packages/sessions` restore tests | proven | proven | default | proven | proven | proven | proven |
 
 ### Install, local and cloud
 
@@ -208,7 +208,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Context fill | yes | yes | yes | yes | yes | yes | yes |
 | Window size | yes | yes | yes | yes | yes | yes | yes |
-| After compaction | yes | yes | default | default | yes | default | none |
+| After compaction | yes | yes | default | default | yes | default | default |
 | Context breakdown | yes | none | yes | none | none | none | none |
 | Tokens spent | yes | yes | yes | yes | yes | yes | yes |
 | Cost | yes | none | none | yes | yes | **gap** | none |
