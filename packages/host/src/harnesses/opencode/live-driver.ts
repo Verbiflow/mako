@@ -41,7 +41,8 @@ import { openCodeBinaryTarget } from "./updates.js"
 import { openCodeProcessProbeFor } from "./process-probe.js"
 import type { OpenCodeServers } from "./servers.js"
 import { resolveOpenCodeInstallation, openCodeExecutable, locateOpenCodeSession, verifyOpenCodeSession, OpenCodeVersions } from "./installation.js"
-import { configureOpenCodeAttachments, configureOpenCodePermissions, configureOpenCodeRouting } from "./permissions.js"
+import { configureOpenCodeAttachments, configureOpenCodePermissions } from "./permissions.js"
+import { OPENCODE_ROUTING_VERIFIED, OPENCODE_SPAWNS } from "./routing.js"
 import { opencodeLayer } from "./layer.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import {
@@ -776,7 +777,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     },
     approvalAnswerDigest: openCodeApprovalDigest,
     nativeAgents: { kind: "observed", via: "`subagent` task calls and the child sessions they start." },
-    nativeRouting: { kind: "at-launch", via: "A deny on the `subagent` permission, last in the Build and Plan agents' rules in `OPENCODE_CONFIG_CONTENT`, which removes the tool.", verified: { version: "2.2.3", how: "harness:native-tools records Build and Plan as a lead without `subagent`, where a deny on `task` left it (2026-11-01); test:native-routing-live: a lead offered none, an ordinary Thread's child ran and was observed" } },
+    nativeRouting: { kind: "per-call", via: "Mako's plugin throws on `subagent` (`task` before 2.2) before it runs, with words naming `agents_start` that the model reads as the call's error. On a launch with Mako's plugin (one routing calls).", verified: OPENCODE_ROUTING_VERIFIED, spawns: OPENCODE_SPAWNS },
     layer: opencodeLayer.capabilities,
     modelRoutes: openCodeModelRoutes,
     accountContinuation: { kind: "unsupported", reason: "OpenCode keeps one login per model provider inside the database that holds its sessions, and Mako reads them without ever choosing one (a second login of a provider would split that database), so there is no other account of it to go on under." },
@@ -870,7 +871,6 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       delete env.CLAUDE_CODE_ENTRYPOINT
       const launchAccess = openCodeLaunchAccess(options.modeId, options.launchModeId)
       configureOpenCodePermissions(env, launchAccess)
-      configureOpenCodeRouting(env, options.conversationId, options.nativeRouting)
       configureOpenCodeAttachments(env, dependencies.attachments)
       await configureOpenCodePrimer(env, instructionText(layerOf(options)) ?? SHOW_MEDIA_LINE)
       const tools = options.conversationTools

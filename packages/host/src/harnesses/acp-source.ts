@@ -48,7 +48,7 @@ export interface AcpLaunchOptions {
   access?: AccessTier
   /** The folder the process runs in, for providers whose settings depend on it. */
   cwd: string
-  /** Native routing has the Thread's own spawns off (`nativeSpawnsOff`), for the source's `nativeRouting` control. */
+  /** The launch takes the agent's own spawning out (`spawnsRemoved`), for a source whose `nativeRouting` is `at-launch`. */
   nativeSpawnsOff?: boolean
   /** The launch routes the agent's calls (`ProviderStartOptions.nativeCalls`), for a source that gates them by a hook of its own. */
   routesCalls?: boolean
@@ -315,7 +315,7 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   /** A permission request's title when the agent leaves the tool call's title out. */
   permissionTitle?(request: RequestPermissionRequest): string | undefined
   clientCapabilities?: Pick<ClientCapabilities, "_meta">
-  /** How the agent's own spawns are routed to Mako; a source with a control reads `AcpLaunchOptions.nativeSpawnsOff`. */
+  /** How the agent's own spawns go to Mako on every Thread with `agents_start`; an `at-launch` source reads `AcpLaunchOptions.nativeSpawnsOff`, a `per-call` one answers its hook. */
   nativeRouting: NativeRoutingCapability
   /** How the agent takes the Mako layer (`acpLayer`). */
   layer: LayerCapabilities

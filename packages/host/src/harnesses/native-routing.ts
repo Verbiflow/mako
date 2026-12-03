@@ -17,7 +17,7 @@ export interface NativeRoutingSources {
  */
 export function nativeRoutingReadings(host: NativeRoutingSources): Promise<NativeRoutingReading[]> {
   return Promise.all(host.liveDrivers.list().map(async ({ provider: harness, nativeRouting: routing }): Promise<NativeRoutingReading> => {
-    if (routing.kind === "words") return { harness, state: "words", via: routing.reason }
+    if (routing.kind === "instructions") return { harness, state: "instructions", via: routing.reason }
     const versions = host.updateSources.get(harness)?.versions
     const installed = versions?.bundled ? versions.tested : await host.launchReadings.read(harness)
     return { harness, state: installed === routing.verified.version ? "control" : "unverified", via: routing.via, verified: routing.verified, ...installed && { installed } }

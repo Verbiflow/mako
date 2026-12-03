@@ -8,7 +8,7 @@ export interface ClaudeLayerFragment {
   append?: string
   /** Mako's servers, beside the person's own. */
   servers: Record<string, McpHttpServerConfig>
-  /** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` for the teams the person asked for: never in an Apex, whose team is its Fins. */
+  /** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` for the teams the person asked for: never on a Thread with `agents_start`, whose team is its Fins. */
   agentTeams(requested: boolean | undefined): "1" | "0" | undefined
 }
 
@@ -18,7 +18,7 @@ export const claudeLayer: LayerAdapter<ClaudeLayerFragment> = {
     instructions: { kind: "native", via: "system-append", how: "`systemPrompt.append` on the `claude_code` preset", inUse: true },
     toolServing: { kind: "native", via: "http-mcp", how: "`mcpServers` of type http with the grant as a bearer header. The driver serves `mako` in-process when the grant has that server; `mako-computer` stays HTTP", inUse: true, verified: { version: "2.1.334", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers and its call reached Mako's server" } },
     environment: { kind: "native", via: "process-env", how: "the SDK's `env` for the Claude Code process (`claudeSdkOptions`), which its Bash tool inherits", inUse: true, verified: { version: "2.1.334", how: "`npm run harness:layer`, 2026-12-02: its shell had the Thread's values and Git's `core.hooksPath`" } },
-    removal: { kind: "native", via: "tool-list", how: "`disallowedTools` and `tools` on the query; today only agent teams are taken out, by environment", inUse: false },
+    removal: { kind: "native", via: "tool-list", how: "`disallowedTools` and `tools` on the query; today only agent teams are taken out, by environment; its spawns are refused per call instead, so the model reads where they go", inUse: false },
     interception: { kind: "native", via: "pre-tool-hook", how: "the `PreToolUse` callback, which denies a routed spawn or native call with a message naming Mako's tool", inUse: true },
     subagents: { kind: "native", via: "declared", how: "the query's `agents` definitions: a `fin` agent whose only tool is `agents_start`", inUse: true },
     hooks: { kind: "native", via: "sdk-hooks", how: "SDK hooks for transcript, compaction, attribution and routing", inUse: true },

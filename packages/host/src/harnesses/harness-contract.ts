@@ -12,6 +12,7 @@ import type { HarnessFeatures } from "../contracts/harness-features.js"
 import type { AccountIsolation } from "../contracts/several-accounts.js"
 import type { HarnessUsage } from "../contracts/harness-usage.js"
 import type { LayerCapabilities, LayerSupport } from "../contracts/mako-layer.js"
+import type { NativeRoutingCapability } from "../contracts/native-routing.js"
 import type { HarnessDefinition } from "./harness-definition.js"
 import type { DriverAbsent } from "./live-driver.js"
 
@@ -367,11 +368,11 @@ export const HARNESS_CONTRACT = {
   },
   subagents: {
     area: "agents", label: "Subagents",
-    asks: "The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`).",
+    asks: "The subagents the harness starts, observed with their progress, and its own agent-starting tools kept from starting any on every Thread with `agents_start`, an Apex's or not, as firmly as the harness allows: refused per call with words naming `agents_start` (a harness that decides each call declares every tool of its that can start an agent, `spawns`), else switched off at launch, else Mako's instructions, with the reason.",
     declared: "`live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents`",
     proof: "session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live`",
     read: ({ capabilities, definition: { live } }) => capabilities.nativeAgents.state !== "implemented" ? capabilities.nativeAgents
-      : implemented(`${capabilities.nativeAgents.via} A lead's spawns: ${live.nativeRouting.kind === "words" ? `Mako's words only (${live.nativeRouting.reason})` : live.nativeRouting.via}${live.nativeRouting.kind === "per-call" ? ` Routed per call: ${Object.keys(live.nativeRouting.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}.` : ""}`),
+      : implemented(`${capabilities.nativeAgents.via} Its own spawns, on every Thread: ${nativeRoutingText(live.nativeRouting)}`),
   },
 
   // ── Fork, rewind and attachments
@@ -465,6 +466,13 @@ export type ContractKey = keyof typeof HARNESS_CONTRACT
 export type HarnessContract = { readonly [Key in ContractKey]: Capability }
 
 export const CONTRACT_KEYS = /* SAFETY: the catalog's own keys, in its order. */ Object.keys(HARNESS_CONTRACT) as ContractKey[]
+
+/** How a harness keeps its own spawns from starting, as the contract states it: refused per call, switched off at launch, or words. */
+function nativeRoutingText(routing: NativeRoutingCapability): string {
+  if (routing.kind === "instructions") return `Mako's instructions alone (${routing.reason})`
+  const how = routing.kind === "per-call" ? `refused per call (${Object.keys(routing.spawns.tools).map((tool) => `\`${tool}\``).join(", ")}): ` : "switched off at launch: "
+  return `${how}${routing.via}`
+}
 
 function attachment(value: { kind: string; via: string } | DriverAbsent, pathOnly?: string): Capability {
   if ("reason" in value) return driverAbsent(value)

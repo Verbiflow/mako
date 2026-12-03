@@ -3569,7 +3569,7 @@ back what Mako wrote with Codex, Grok and Devin in scratch homes.
 
 Whether a harness's own route for work Mako has a tool for goes ahead is one
 decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
-`routeNativeSpawn`, `contracts/native-routing.ts`), each driver delivering it
+`spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
 as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
 command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
 hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
@@ -3589,23 +3589,37 @@ the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
 tool failed; an agent CLI's says only once `agents_start` itself refused the
 work, since an OpenCode agent asked to run one took the plainer offer at once
 (2026-11-26). A wait has no failure that sleeping or watching gets round.
-On Claude a background `Agent` (its default: anything but
-`run_in_background: false`) and a `Workflow` are refused on every Thread, not
-only an Apex's, naming `agents_start` and, for an agent, the in-turn form
-(`NativeSpawn.inTurn`); an agent the turn waits for keeps its speed on a
-Thread that isn't an Apex. A harness that decides each call declares every
-tool of its that can start an agent once, in its `nativeRouting.spawns`
-(`NativeSpawnTools`: how each call reads, or none for one that starts no
-agent), and its hook reads that table; a tool its vocabulary draws as an agent
-must be in it. agy's are `invoke_subagent`, `swarm` (its `add`; `status`,
-`models`, `model`, `kill` and `title` start none) and `run_workflow` (a Python
-script whose `agent`, `parallel` and `pipeline` start agents; it has no
-`call_tool` on Mako's launch, and the commands it runs reach no hook): an
-Apex's, its subagents', workers' and workflow agents' included, are refused
-with the same work as `agents_start` calls (`NativeSpawn.instead`: a swarm of
-N is N calls in one turn with `touches`), and an ordinary Thread's go, their
-agents in the roster. `npm run test:native-calls` and
-`test:native-routing` hold each rule and each case that must go ahead.
+A harness's own agent-starting tools never start an agent on a Thread with
+`agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
+delegation is a Fin the person can see, place, budget and read. Each driver
+enforces it as firmly as its harness allows and declares how in its
+`nativeRouting`, read on every Thread the same way, never by role: `per-call`
+refuses each call before it runs with the one message (`spawnRefusal`:
+`agents_start` in the harness's spelling, then one call per worker in this
+turn with brief.objective, brief.doneWhen, `touches` and workspace, then what
+the tool's call adds, `NativeSpawn.instead`); `at-launch` switches the tools
+off as the harness starts, where no hook can answer them; `instructions` is
+Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
+type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
+with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
+`status`, `models`, `model`, `kill` and `title` start none) and
+`run_workflow`; Devin refuses `run_subagent` through its PreToolUse hook and
+OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
+Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
+`GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
+kept `workflow` would not) and Cursor (`disallowedTools: ["task"]`) switch off
+at launch. A harness that decides each call declares every tool of its that
+can start an agent once, in its `nativeRouting.spawns` (`NativeSpawnTools`:
+how each call reads, or none for one that starts no agent), and every hook
+reads that table (`callGateAnswer`, `namedHookAnswer`, Claude's PreToolUse);
+a tool its vocabulary draws as an agent must be in it. List only what the
+model calls to delegate: compactions, summaries, side questions and title
+agents run no tool of the model's and stay as they are. A launch with no Mako
+tools routes nothing, and what runs natively is in the roster as before.
+`npm run test:native-calls` and `test:native-routing` hold each rule and each
+case that must go ahead; `test:native-routing-live` runs each harness that
+takes the scripted model on an ordinary Thread, an Apex and with no Mako
+tools, and `test:native-routing-cursor` runs Cursor against its own service.
 
 ## Browser and computer control
 
