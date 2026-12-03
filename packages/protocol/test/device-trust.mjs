@@ -97,7 +97,7 @@ describe("a call from elsewhere, checked by the device", () => {
     const cert = await signRunnerCert({ env, account, issuer: { kind: "platform", key: w.platform.id }, runner: w.runner.spki, thread: "t-cloud", apex: "apex-1", machine: "m-1", at: now - 60_000, expires: now - 60_000 + RUNNER_CERT_MOST_MS }, w.platform)
     const revoked = new Set()
     const nonces = new MemoryNonceBook(() => now)
-    const context = (over = {}) => ({ env, account, device: "mac", own: { id: w.mac.id, spki: w.mac.spki }, platform: [w.platform.spki], live: w.live, revoked: (id) => revoked.has(id), nonces, now, ...over })
+    const context = (over = {}) => ({ env, account, device: "mac", own: { id: w.mac.id, spki: w.mac.spki }, platform: [{ spki: w.platform.spki }], live: w.live, revoked: (id) => revoked.has(id), nonces, now, ...over })
     const command = { action: "exec", cmd: "ls" }
     const digest = await callDigest({ caller: { thread: "journal-1" }, command })
     const request = (over = {}) => ({ device: "mac", thread: "t-cloud", apex: "apex-1", action: "exec", digest, nonce: newNonce(), at: now, ...over })

@@ -1,4 +1,4 @@
-import { callDigest, type DeviceCallAuth } from "@mako/protocol/device-trust"
+import { callDigest, type CarriedAuth, type DeviceCallAuth } from "@mako/protocol/device-trust"
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
 
@@ -15,7 +15,10 @@ export const GRANTED_AGENT_CHANNELS: ReadonlySet<string> = new Set([
   "mako:agents-place", "mako:agents-cancel", "mako:agents-list", "mako:agents-read", "mako:agents-send", "mako:agents-answer", "mako:agents-stop", "mako:agents-move",
 ])
 
-/** What a grant is checked by in an agents call: its first argument carries `auth`; the Apex is the caller or the parent. */
+/**
+ * What a grant is checked by in an agents call: its first argument carries `auth` (P-256) or `hybrid` (with ML-DSA-65,
+ * `CarriedAuth`), the hybrid one checked when it's there; the Apex is the caller or the parent.
+ */
 export type AgentCallParts = { thread: string; auth?: DeviceCallAuth; head: { readonly [key: string]: Json }; bare: Json[] }
 
 const AuthJson = z.json()
@@ -24,23 +27,24 @@ const ApexThreadSchema = z.looseObject({ kind: z.literal("apex"), thread: z.stri
 /** A placement or its cancel: the parent names it. */
 const ParentThreadSchema = z.looseObject({ parent: z.looseObject({ thread: z.string().min(1) }) })
 
-/** The call's arguments again, its first carrying `auth`. */
-export function withAuth(parts: AgentCallParts, auth: DeviceCallAuth): Json[] {
-  return [{ ...parts.head, auth: AuthJson.parse(auth) }, ...parts.bare.slice(1)]
+/** The call's arguments again, its first carrying `auth`, `hybrid` or both. */
+export function withAuth(parts: AgentCallParts, carried: CarriedAuth): Json[] {
+  return [{ ...parts.head, ...(carried.auth && { auth: AuthJson.parse(carried.auth) }), ...(carried.hybrid && { hybrid: AuthJson.parse(carried.hybrid) }) }, ...parts.bare.slice(1)]
 }
 
 function objectOf(value: Json | undefined): { readonly [key: string]: Json } | undefined {
   return value !== null && value !== undefined && !Array.isArray(value) && value instanceof Object ? value : undefined
 }
 
-/** The Apex's Thread a call stands for, what it carries to be checked, and its arguments without that. */
+/** The Apex's Thread a call stands for, what it carries to be checked (its hybrid auth, else its P-256 one), and its arguments without either. */
 export function agentCallParts(args: readonly Json[], auth?: (value: Json | undefined) => DeviceCallAuth | undefined): AgentCallParts | undefined {
   const first = objectOf(args[0])
   if (!first) return undefined
   const thread = ApexThreadSchema.safeParse(first).data?.thread ?? ParentThreadSchema.safeParse(first).data?.parent.thread
   if (thread === undefined) return undefined
-  const { auth: carried, ...rest } = first
-  const read = auth?.(carried)
+  const { auth: legacy, hybrid, ...rest } = first
+  // A hybrid auth that doesn't read is no auth: never the P-256 one beside it.
+  const read = auth?.(hybrid !== undefined ? hybrid : legacy)
   return { thread, ...(read && { auth: read }), head: rest, bare: [rest, ...args.slice(1)] }
 }
 
