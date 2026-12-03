@@ -92,6 +92,8 @@ import {
   type FinBack,
   type LimitNotice,
   type LimitNoticeChoice,
+  type LimitWaitChoice,
+  type LimitWaitUntil,
   type LimitPlaces,
   type AccountRoom,
   queuedWords,
@@ -408,7 +410,7 @@ interface Crossing {
 
 type Live = Pick<
   LiveConversations,
-  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
+  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
 > & Partial<Pick<LiveConversations, "waitChanged" | "expect">>
 
 /** What starting a Fin in the cloud asks of the account and this device (`AgentsDeps.cloudFins`). */
@@ -1052,6 +1054,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly limitAsked = new Set<string>()
   /** The waits for a limit a move of this host is taking now (`limitMove`). */
   private readonly moving = new Set<string>()
+  /** The person's Wait-menu presses this host answered, by id, with what each did (`waitUntil`): a repeat answers the same. */
+  private readonly waitChoices = new Map<string, boolean>()
   /** The person's other places, as far as the wire goes; absent on a host that reaches none (`AgentsDeps.away`). */
   private readonly places: AgentPlaces | undefined
   /** Starts for another device whose call got no answer, so their record stays for the next ask (`launchAway`). */
@@ -6340,6 +6344,29 @@ export class Agents implements AgentOperations, ConversationChildren {
         }
       }),
     }
+  }
+
+  /**
+   * The Wait menu of a tree's limit notice, for one of its waiting Fins or all of them: when their held work goes, at the
+   * reset, in an hour, tomorrow morning or a time the person picks (`LimitWaitUntil`). `choice` is the notice and the
+   * exact waits it showed, each re-verified as `continueNext` does, so a press never retimes newer work. Each wait keeps
+   * the person's time (`retimed`), never before the reset and never sooner than chosen, early room back included; a later
+   * choice replaces it. A Thread's own wait is retimed by its queued message's "at" edit (`QueuedPromptEdit`), which
+   * keeps the time the same way (`retimeLimitWait`). `id` is the press: the same one again does nothing more. False when
+   * none of those waits stands any more.
+   */
+  waitUntil(conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice): boolean {
+    if (until.kind === "at" && !(until.at > this.now())) return false
+    const done = this.waitChoices.get(id)
+    if (done !== undefined) return done
+    let retimed = false
+    for (const item of this.noticeWaits(conversation, choice.notice)) {
+      if (!choice.waits.some(wait => wait.thread === item.edge.child && wait.request === item.wait.id)) continue
+      retimed = this.deps.live.retimeLimitWait(item.conversation, until, new Set([item.wait.id])).length > 0 || retimed
+    }
+    this.waitChoices.set(id, retimed)
+    if (this.waitChoices.size > 256) this.waitChoices.delete(this.waitChoices.keys().next().value!)
+    return retimed
   }
 
   /** An explicit press re-verifies the shown place and exact waits; it never adopts a newer request after a retry. */

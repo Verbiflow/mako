@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { classifyProviderText, permanentFailure, usageLimitWords, type ProviderFailureKind } from "@mako/host/contracts/provider-failure"
 import { limitReset } from "@mako/host/contracts/limit-reset"
-import { GIVE_UP_MS, nextRetry, RESET_MARGIN_MS, retryWords, transientCause, waitsForReset } from "@mako/host/contracts/delivery-retry"
+import { GIVE_UP_MS, nextRetry, RESET_MARGIN_MS, retimed, retryWords, transientCause, waitsForReset } from "@mako/host/contracts/delivery-retry"
 import { COOLDOWN_STEPS_MS } from "@mako/host/contracts/limit-cooldown"
 import { LiveRequestSchema } from "@mako/host/conversations/live-journal"
 
@@ -147,5 +147,20 @@ for (const words of ["You've hit your usage limit. Try again in 3 hours.", CLAUD
   for (const at of [NOW + 1_000, NOW + 10_000, reset - 1])
     assert.equal(nextRetry(retry, "rate-limited", words, at)!.until, reset, `${words}: read once, it stands until it passes`)
   assert.equal(retry.at, reset + RESET_MARGIN_MS, `${words}: it goes once, at the reset`)
+}
+// The person's own time from the Wait menu: it replaces Mako's, a refusal of their Try now keeps it, and the reset puts Mako's back.
+{
+  const reset = NOW + 2 * HOUR
+  const waiting = nextRetry(undefined, "rate-limited", "You've hit your usage limit", NOW, reset)!
+  const chosen = retimed(waiting, { kind: "at", at: NOW + 5 * HOUR }, NOW)
+  assert.deepEqual([chosen.at, chosen.chosen, chosen.planned], [NOW + 5 * HOUR, NOW + 5 * HOUR, reset + RESET_MARGIN_MS])
+  const sooner = retimed(chosen, { kind: "at", at: NOW + 3 * HOUR }, NOW)
+  assert.deepEqual([sooner.at, sooner.planned], [NOW + 3 * HOUR, reset + RESET_MARGIN_MS], "a later choice replaces it, Mako's time still kept")
+  assert.equal(retimed(chosen, { kind: "at", at: NOW + HOUR }, NOW).at, reset + RESET_MARGIN_MS, "never before the reset its limit named")
+  const refused = nextRetry(chosen, "rate-limited", "You've hit your usage limit", NOW + 10_000)!
+  assert.equal(refused.at, NOW + 5 * HOUR, "the person's Try now refused: their time stands")
+  assert.equal(retimed(chosen, { kind: "reset" }, NOW).at, reset + RESET_MARGIN_MS, "at the reset: Mako's own time")
+  assert.equal(retimed(chosen, { kind: "reset" }, NOW).chosen, undefined)
+  assert.equal(nextRetry(chosen, "rate-limited", "You've hit your usage limit", NOW + 6 * HOUR)!.chosen, undefined, "once it has passed, it holds nothing")
 }
 console.log("limit waits: a reset days off goes once at it, keeps its reset through every attempt and the journal, never shortens, takes a later one past it, and never fails")

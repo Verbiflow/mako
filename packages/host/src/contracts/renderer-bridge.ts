@@ -3,7 +3,7 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
-import type { AccountRoom, LimitNoticeChoice, LimitPlaces } from "./agents.js"
+import type { AccountRoom, LimitNoticeChoice, LimitPlaces, LimitWaitChoice, LimitWaitUntil } from "./agents.js"
 import type { ThreadScratchReport, ThreadScratchSettings } from "./thread-scratch.js"
 import type { RemoteAppDemand, RemoteAppReply, RemoteAppSnapshot } from "./remote-app.js"
 import type { FileFindResults, FileFolders, FileFoldersOptions, FileGrepOptions, FileGrepResults } from "./file-index.js"
@@ -1263,6 +1263,12 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<{ label: string; harness: string; choice?: LimitNoticeChoice } | null>("mako:agents-next-place", conversation, ...notice === undefined ? [] : [notice]),
     agentsContinueNext: (conversation: string, id: string, choice?: LimitNoticeChoice) =>
       invokeTrustedHost<boolean>("mako:agents-continue-next", conversation, id, ...choice === undefined ? [] : [choice]),
+    /**
+     * A tree's limit notice's Wait menu: when its waiting Fins (one, or all it showed) go, at the reset or not before a
+     * time (`LimitWaitUntil`). A Thread's own wait is `liveEditQueued`'s `{ kind: "at" }`. `id` names the press.
+     */
+    agentsWaitUntil: (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) =>
+      invokeTrustedHost<boolean>("mako:agents-wait-until", conversation, id, until, choice),
     /** Where a Thread a limit moved can go back to (wait or ask), and when its plan resets. */
     agentsBackPlace: (conversation: string) => invokeTrustedHost<{ label: string; at: number } | null>("mako:agents-back-place", conversation),
     /** The person's "Back to Claude" once the plan reset. */

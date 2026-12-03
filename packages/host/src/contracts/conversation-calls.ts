@@ -24,7 +24,7 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:apex-send-back",
   // What its agent asked the person is its host's to answer.
   "mako:agent-ask-answer",
-  "mako:agents-next-place", "mako:agents-continue-next", "mako:agents-back-place", "mako:agents-go-back",
+  "mako:agents-next-place", "mako:agents-continue-next", "mako:agents-wait-until", "mako:agents-back-place", "mako:agents-go-back",
   "mako:agents-limit-places", "mako:agents-continue-at", "mako:agents-switch-account",
   // A conversation's wait is kept where it runs.
   "mako:live-wait-stop",
