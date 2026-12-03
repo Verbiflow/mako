@@ -6261,6 +6261,19 @@ sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
 account's `handoff-auto`), and a project's Cloud part its opt-out.
 `test-cloud-checkpoints.ts` covers the Mac's side.
 
+A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
+awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word
+(`CloudConversations.threadMachine`, `GET /v1/threads/<t>/machine`, which wakes nothing); Keep awake 1 h
+(`PUT …/machine/keep-awake`, at most `KEEP_AWAKE_MS`: an idle machine's lease runs to then, a paused one wakes for the
+press, and the time is running time); its size and machine time this week (`@mako/protocol/machine-time`,
+`GET /v1/usage/machines`); and the recipe's refresh on it (`mako:checkout-refresh*`, `CheckoutRefreshes`, the one path a
+machine's own refresh on open and wake takes too, routed to the machine as its app's calls are), with its log and Run
+setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
+how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
+(`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
+never naming a machine, and goes by itself once the Thread's next turn has run and ended. `test:cloud-machine-ui` and
+`test:machine-notice-ui` cover them.
+
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either
 the oldest excess or any one idle for ten minutes, or for its harness's own
