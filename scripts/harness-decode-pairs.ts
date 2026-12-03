@@ -49,8 +49,7 @@ import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { AGY_KEY_DATA } from "@mako/sessions"
-import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpAgentObserver, type AcpProviderTurnObserver, type ProviderAcpSource } from "@mako/host/harnesses/acp-source"
-import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
+import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpProviderTurnObserver, type ProviderAcpSource } from "@mako/host/harnesses/acp-source"
 import { describeLeaks, literally, machineIdentity, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Substitution } from "./fixture-privacy.ts"
 import { DEVIN_APP_USER, differences, liveDrawing, PairSchema, PAIRS_FOLDER, replayDrawings, storeDrawing, storeReader, drawing, type Difference, type Known, type Pair } from "./decode-compare.ts"
 import { RpcMessage, rpcPeer, sandboxed, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
@@ -98,10 +97,6 @@ const SANDBOX = "mako-decode-pairs"
 /** Where a kept pair says the sandbox was. */
 const PAIR_ROOT = "/tmp/mako-pair"
 const TURN_MS = 120_000
-/** Two of an agent observer's reads while a child works or has just spent (`AntigravityAgents`, 1.5 s apart), and some. */
-const AGENTS_QUIET_MS = 4_000
-/** How long a recording waits for an observer to see its children stop, once the agent's own work is done. */
-const AGENTS_WORKING_MS = 30_000
 const run = promisify(execFile)
 
 /* -------------------------------------------------------------- recorders */
@@ -1383,8 +1378,6 @@ async function versionOf(command: string): Promise<string> {
 const Permission = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 /** A prompt's reply as Mako's client records it. */
 const PromptResult = z.record(z.string(), z.json())
-/** What an agent observer read of a child's spend, as Mako's ACP client records it (`AcpObservedRecord`). */
-const ObservedSpend = z.object({ observed: z.literal("spent"), tokens: z.record(z.string(), z.number()) })
 const PromptReply = z.object({ stopReason: z.enum(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]) })
 const AcpInitialized = z.object({
   agentCapabilities: z.object({
@@ -1538,37 +1531,6 @@ async function acpSession(
   }
   /** A prompt in flight: its turn's end is the prompt's, not the agent's own. */
   let waitingOn = false
-  /**
-   * The source's agent observer, as Mako's client runs one for each launch once its session is open (`acp.ts`): it
-   * hears each of the session's updates, and what it reads of a child's spend is recorded where it read it, as the
-   * client records it (`AcpObservedRecord`).
-   */
-  let agents: AcpAgentObserver | undefined
-  const agentsSeen = new Map<string, NativeAgentObservation>()
-  let spentAt = 0
-  const observeAgents = async (nativeId: string) => {
-    const spec = input.source.agents
-    if (spec.kind !== "observed") return
-    agents = await spec.observe({
-      nativeId, cwd: input.cwd, env: input.env, observedAgents: [...agentsSeen.values()],
-      publish: (agent) => agentsSeen.set(agent.nativeId, agent),
-      spent: (tokens) => {
-        spentAt = Date.now()
-        messages.push(ObservedSpend.parse({ observed: "spent", tokens }))
-      },
-    })
-  }
-  /**
-   * Until no child works, or the observer has said so long enough, and it has read nothing new for a while: its last
-   * reads of what each child spent are in. `test-harness-usage.ts` holds what it recorded to the stores.
-   */
-  const agentsSettled = async () => {
-    if (!agents) return
-    for (const started = Date.now(); ; await delay(250)) {
-      const working = [...agentsSeen.values()].some((agent) => agent.state.kind === "working")
-      if ((!working || Date.now() - started > AGENTS_WORKING_MS) && Date.now() - spentAt > AGENTS_QUIET_MS) return
-    }
-  }
   let child = spawn(executable, input.args, { cwd: input.cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"] })
   const connect = () => rpcPeer(child, {
     jsonrpc: true,
@@ -1579,13 +1541,6 @@ async function acpSession(
       if (message.method === "session/update" && opened && AcpNotified.safeParse(message.params).data?.sessionId !== opened) return
       // Recorded after what the client drew for it (a turn it opens, a marker), as `acp.ts` records it.
       if (message.id === undefined) observeOwn(message.method, params(message))
-      if (message.method === "session/update" && agents && !loading) {
-        const parsed = updates?.safeParse(message.params)
-        if (parsed?.success) {
-          // SAFETY: the SDK's own `session/update` schema accepted it.
-          agents.observe(parsed.data as SessionNotification)
-        }
-      }
       // As the client opens a turn the agent announced: at its first content while no turn runs, the cause drawn before it.
       const kind = message.method === "session/update" ? AcpUpdateKind.safeParse(message.params).data?.update.sessionUpdate : undefined
       if (kind && TURN_CONTENT.has(kind) && agentWork.opening && !waitingOn && !agentWork.running) {
@@ -1655,7 +1610,6 @@ async function acpSession(
     messages.push({ response: "session/new", result: z.record(z.string(), z.json()).parse(created) })
     const session = AcpNewSession.parse(created)
     opened = session.sessionId
-    await observeAgents(session.sessionId)
     if (input.mode) await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: input.mode })
     const own = input.mode ?? session.modes?.currentModeId
     let mode = own
@@ -1668,8 +1622,6 @@ async function acpSession(
      */
     const resume = async () => {
       await Promise.allSettled(inFlight)
-      agents?.dispose()
-      agents = undefined
       const exited = new Promise((resolve) => child.once("exit", resolve))
       if (closes) await peer.call("session/close", { sessionId: session.sessionId }).catch(() => undefined)
       child.stdin.end()
@@ -1687,7 +1639,6 @@ async function acpSession(
       const loaded = AcpLoadedSession.parse(reply)
       opening.opened = messages.length
       loads.push(loaded)
-      await observeAgents(session.sessionId)
       if (mode && loaded.modes?.currentModeId && loaded.modes.currentModeId !== mode)
         await peer.call("session/set_mode", { sessionId: session.sessionId, modeId: mode })
     }
@@ -1777,10 +1728,8 @@ async function acpSession(
     await Promise.allSettled(inFlight)
     await ownWork()
     await input.written?.(session.sessionId)
-    await agentsSettled()
     return { messages, prompts: sent, openings, loads, ...drawn.length && { drawn } }
   } finally {
-    agents?.dispose()
     peer.close()
     await stop(child)
   }

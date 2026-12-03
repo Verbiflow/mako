@@ -1999,7 +1999,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "tokens": {
         "state": "implemented",
-        "via": "Token usage on the ACP prompt response, which counts the parent conversation's calls only; each subagent's and workflow agent's calls are read from its own conversation in agy's store while the session runs."
+        "via": "Token usage on the ACP prompt response."
       },
       "cost": {
         "state": "absent",

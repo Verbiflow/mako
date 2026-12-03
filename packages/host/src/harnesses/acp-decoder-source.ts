@@ -14,10 +14,8 @@ import { RecordedObjectSchema, type DecoderEffect, type ProviderDecoderSource } 
  * live client runs, over recorded messages. A recorded message is
  * `{ method, params }` for a notification, `{ request, params }` for a
  * request the agent waits on and `{ response, result }` for the reply that
- * opened the session, and `{ observed: "spent", tokens }` for a child's spend
- * the source's agent observer read beside the wire (`AcpObservedRecord`).
- * Its kind is `session/update/<kind>` for an update, `observed/spent` for
- * the observer's read and the method otherwise.
+ * opened the session. Its kind is `session/update/<kind>` for an update and
+ * the method otherwise.
  *
  * Vendor notifications go through the provider's `decodeNotification`, as
  * the live client reads them: their notices become the markers and activity
@@ -30,17 +28,11 @@ const DECODED_UPDATES = ["user_message_chunk", "agent_message_chunk", "agent_tho
 const SILENT_UPDATES = ["available_commands_update"]
 const PERMISSION = "session/request_permission"
 const OPENINGS = ["session/new", "session/load"] as const
-const OBSERVED_SPEND = "observed/spent"
-const TokensSchema = z.object({
-  input: z.number().nonnegative(), output: z.number().nonnegative(), cacheRead: z.number().nonnegative(), cacheWrite: z.number().nonnegative(),
-  reasoning: z.number().nonnegative().optional(),
-})
 
 const RecordedSchema = z.union([
   z.object({ method: z.string(), params: RecordedObjectSchema }),
   z.object({ request: z.string(), params: RecordedObjectSchema }),
   z.object({ response: z.enum([...OPENINGS, "session/prompt", STORE_COMPACTED.response]), result: RecordedObjectSchema }),
-  z.object({ observed: z.literal("spent"), tokens: TokensSchema }),
 ])
 const NotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) })
 const PermissionSchema = z.looseObject({
@@ -67,13 +59,12 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
   const kind = (message: z.infer<typeof RecordedSchema>) => {
     if ("request" in message) return message.request
     if ("response" in message) return message.response
-    if ("observed" in message) return OBSERVED_SPEND
     if (message.method !== "session/update") return vendor(message)?.kind ?? message.method
     return `session/update/${NotificationSchema.safeParse(message.params).data?.update.sessionUpdate ?? "(none)"}`
   }
   return {
     provider: source.provider,
-    decoded: new Set([...DECODED_UPDATES.map((update) => `session/update/${update}`), PERMISSION, ...source.promptUsage ? ["session/prompt"] : [], ...source.compaction.kind === "supported" && source.compaction.completion.kind === "store" ? [STORE_COMPACTED.response] : [], ...source.agents.kind === "observed" && source.agents.spend ? [OBSERVED_SPEND] : [], ...(source.requests?.methods ?? []), ...source.modelWindow ? OPENINGS : []]),
+    decoded: new Set([...DECODED_UPDATES.map((update) => `session/update/${update}`), PERMISSION, ...source.promptUsage ? ["session/prompt"] : [], ...source.compaction.kind === "supported" && source.compaction.completion.kind === "store" ? [STORE_COMPACTED.response] : [], ...(source.requests?.methods ?? []), ...source.modelWindow ? OPENINGS : []]),
     silent: new Set([...SILENT_UPDATES.map((update) => `session/update/${update}`), ...source.modelWindow ? [] : OPENINGS]),
     kind(message) {
       const recorded = RecordedSchema.safeParse(message)
@@ -115,8 +106,6 @@ export function acpDecoderSource(source: ProviderAcpSource): ProviderDecoderSour
         decode(message): Decoded<DecoderEffect>[] {
           const recorded = RecordedSchema.safeParse(message)
           if (!recorded.success) return [decoded.unknown("(unreadable)", message, "unreadable")]
-          // As the live client counts a child's spend its observer read.
-          if ("observed" in recorded.data) return metered([{ kind: "spent", tokens: recorded.data.tokens }])
           if ("response" in recorded.data) {
             if (recorded.data.response === "session/prompt") return metered(source.promptUsage?.(recorded.data.result) ?? [])
             // As the live client marks a compaction it confirmed from the store (`liveCompact` in `acp.ts`).

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
-import { AntigravityProvider, agyConversationCalls } from "@mako/sessions"
+import { AntigravityProvider } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { AcpToolUpdate } from "@mako/sessions/acp-tool-details"
 import type { SessionUpdate } from "@agentclientprotocol/sdk"
@@ -18,29 +18,6 @@ import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { readFileSync } from "node:fs"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
-import type { TokenCounts } from "@mako/host/contracts/providers-acp"
-
-/** A conversation's steps' calls as saved history reads them, each once by its first id. */
-function storedSpend(path: string): TokenCounts {
-  const seen = new Set<string>()
-  const total: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-  for (const calls of agyConversationCalls(new NativeStores(false), path, false)) {
-    for (const { ids, tokens } of calls) {
-      if (ids[0] && seen.has(ids[0])) continue
-      if (ids[0]) seen.add(ids[0])
-      total.input += tokens.input
-      total.output += tokens.output
-      total.cacheRead += tokens.cacheRead
-      total.cacheWrite += tokens.cacheWrite
-    }
-  }
-  return total
-}
-
-function summed(spent: readonly TokenCounts[]): TokenCounts {
-  return spent.reduce((total, tokens) => ({ input: total.input + tokens.input, output: total.output + tokens.output, cacheRead: total.cacheRead + tokens.cacheRead, cacheWrite: total.cacheWrite + tokens.cacheWrite }),
-    { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
-}
 
 /** A frame as agy sends it: ACP's fields with agy's own `name`, which ACP's types don't declare. */
 function sent(fields: JsonObject): SessionUpdate & AcpToolUpdate {
@@ -106,8 +83,7 @@ try {
   // Live: the subagent is read from agy's record of it and its summary, working, then answered.
   status("CASCADE_RUN_STATUS_RUNNING")
   const seen: NativeAgentObservation[] = []
-  const spentBefore: TokenCounts[] = []
-  const observer = new AntigravityAgents({ nativeId: PARENT, env: { HOME: home }, publish: (agent) => seen.push(agent), spent: (tokens) => spentBefore.push(tokens) })
+  const observer = new AntigravityAgents({ nativeId: PARENT, env: { HOME: home }, publish: (agent) => seen.push(agent) })
   const until = async (check: () => boolean, what: string) => {
     for (const end = Date.now() + 5000; !check(); await delay(20)) assert.ok(Date.now() < end, what)
   }
@@ -130,8 +106,6 @@ try {
     status("CASCADE_RUN_STATUS_IDLE", 1)
     observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "kill", title: "Run manage_subagents", status: "in_progress", rawInput: { Action: "kill_all" }, name: "manage_subagents" }) })
     await until(() => seen.at(-1)?.state.kind === "canceled", "a killed subagent was stopped")
-    // Its calls were all made before this observer started: the launch that made them counted them.
-    assert.deepEqual(spentBefore, [], "a child's calls from before the launch aren't this launch's spend")
   } finally { observer.dispose() }
 
   // A swarm's worker is a subagent under the `swarm` call that added it, and a web search's saved row holds its answer.
@@ -157,9 +131,7 @@ try {
     // Live, the same: once the session runs a workflow, its agent is observed under the call.
     const home = join(conversations, "..", "..", "..")
     const observed: NativeAgentObservation[] = []
-    const spent: TokenCounts[] = []
-    const live = new AntigravityAgents({ nativeId: "758a1d6b-5577-459e-9100-47d592ec3318", env: { HOME: home }, since: 0, publish: (each) => observed.push(each), spent: (tokens) => spent.push(tokens) })
-    const agentPath = join(conversations, "c841993e-31bc-4a86-aac8-7d9b6e972bd7.db")
+    const live = new AntigravityAgents({ nativeId: "758a1d6b-5577-459e-9100-47d592ec3318", env: { HOME: home }, since: 0, publish: (each) => observed.push(each) })
     try {
       live.observe({ sessionId: "758a1d6b-5577-459e-9100-47d592ec3318", update: sent({ sessionUpdate: "tool_call", toolCallId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Run run_workflow", status: "in_progress",
         rawInput: { Description: "One helper answers", Script: "agent(...)", WaitMsBeforeAsync: 10000 }, name: "run_workflow" }) })
@@ -167,17 +139,6 @@ try {
       const seen = observed.at(-1)!
       assert.deepEqual({ nativeId: seen.nativeId, parent: seen.parentNativeId, toolId: seen.toolId, title: seen.title, state: seen.state.kind },
         { nativeId: "c841993e-31bc-4a86-aac8-7d9b6e972bd7", parent: "758a1d6b-5577-459e-9100-47d592ec3318", toolId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Helper", state: "completed" })
-      // What its calls spent, which agy's prompt reply leaves out, is read from its own conversation: each call once.
-      for (const end = Date.now() + 5000; !spent.length; await delay(20)) assert.ok(Date.now() < end, "the workflow agent's spend is read")
-      const stored = storedSpend(agentPath)
-      assert.ok(stored.input + stored.output > 0, "the fixture's agent made calls")
-      assert.deepEqual(summed(spent), stored, "the agent's stored calls, each counted once")
-      // A database written again with no new call adds nothing: what was counted stays counted.
-      const db = new DatabaseSync(agentPath)
-      try { db.exec("UPDATE steps SET metadata = metadata") } finally { db.close() }
-      live.observe({ sessionId: "758a1d6b-5577-459e-9100-47d592ec3318", update: sent({ sessionUpdate: "tool_call", toolCallId: "6fc6c2cf-dc4b-4556-be0e-c11f1524fe9a", title: "Run run_workflow", status: "in_progress", rawInput: {}, name: "run_workflow" }) })
-      await delay(500)
-      assert.deepEqual(summed(spent), stored, "a read that finds no new call adds nothing")
     } finally { live.dispose() }
   }]] as const) {
     const scratch = await mkdtemp(join(tmpdir(), `mako-agy-${fixture}-`))
