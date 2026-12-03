@@ -83,6 +83,7 @@ const declared: Array<{ harness: string; capabilities: LayerCapabilities }> = [
   claudeLayer, codexLayer, cursorLayer, opencodeLayer,
   { harness: "grok", capabilities: GROK_LAYER },
   { harness: "devin", capabilities: DEVIN_LAYER },
+  { harness: "antigravity", capabilities: antigravityAcp.layer },
 ]
 for (const { harness, capabilities } of declared) {
   assert.equal(capabilities.personSetup, "kept", `${harness} keeps the person's setup`)
@@ -90,8 +91,9 @@ for (const { harness, capabilities } of declared) {
   for (const [name, support] of Object.entries({ instructions, toolServing, removal, interception, subagents, hooks }))
     assert.ok(support.kind === "native" ? support.how.length > 0 : support.kind === "fallback" ? support.loses.length > 0 : support.reason.length > 0, `${harness} says how it stands on ${name}`)
 }
-assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "remove")), ["removal", "removal", "removal", "removal", "removal", "removal"])
-assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "guide")), ["guide", "guide", "guide", "guide", "guide", "guide"])
+// Antigravity has no switch for a native tool, so one Mako replaces is refused per call by its PreToolUse hook.
+assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "remove")), ["removal", "removal", "removal", "removal", "removal", "removal", "intercept"])
+assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "guide")), ["guide", "guide", "guide", "guide", "guide", "guide", "guide"])
 
 // Every registered harness, as the host installs it, declares how it takes the layer and delivers Mako's servers by
 // that declaration: an ACP agent through Mako's ACP adapter, any other through its own (`ADAPTERS`). A harness added
@@ -137,5 +139,9 @@ assert.equal(prompt.offered({ loadSession: true }), false, "an agent that offers
 assert.equal(prompt.offered({ _meta: { antigravity: { systemPrompt: { append: false } } } }), false)
 same(prompt.meta("Mako's blocks"), { antigravity: { systemPrompt: { append: "Mako's blocks" } } }, "the append rides the session request's _meta")
 assert.equal(antigravityAcp.layer.instructions.kind, "native")
+// Its hooks are a `hooks.json` of Mako's, in a folder each launch routing calls adds as a workspace.
+assert.equal(antigravityAcp.layer.hooks.kind, "native")
+assert.equal(antigravityAcp.layer.interception.kind, "native")
+assert.ok(antigravityAcp.hookWrites, "a launch whose hook gates its writes sends a turn's message at once")
 
 console.log(`mako layer: ok (${cases} launches on every adapter)`)

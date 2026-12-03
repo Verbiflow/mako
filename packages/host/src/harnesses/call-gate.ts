@@ -1,10 +1,12 @@
 import { z } from "zod"
+import type { McpServer } from "@agentclientprotocol/sdk"
+import { agyMcpName } from "@mako/sessions/harnesses"
 import { AskedCallSchema, asksNobody } from "../contracts/apexes.js"
 import { MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import type { WriteHolds } from "./write-holds.js"
 import { readOnlyCommand } from "../attribution/index.js"
-import type { JsonObject } from "../contracts/json.js"
+import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
 import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRoute, type CallThread } from "../contracts/native-calls.js"
 
@@ -100,3 +102,127 @@ export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall 
   }
   return {}
 }
+
+/**
+ * Where a launch's command hooks post: the `mako` server's own address with `/calls` in place of `/mako`, and the
+ * grant it's served with. Absent when the launch has no `mako` server.
+ */
+export function conversationCallGate(servers: readonly McpServer[]): { url: string; authorization: string } | undefined {
+  for (const server of servers) {
+    if (!("type" in server) || server.type !== "http" || server.name !== MAKO_THREAD_SERVER) continue
+    const authorization = server.headers.find(({ name }) => name.toLowerCase() === "authorization")?.value
+    const url = new URL(server.url)
+    url.pathname = url.pathname.replace(/\/mako$/, "/calls")
+    url.search = ""
+    if (authorization) return { url: url.toString(), authorization }
+  }
+  return undefined
+}
+
+/**
+ * One run of a hook that names its own event, as agy (1.5.22) sends each to the one command its `hooks.json` runs
+ * for every event (`/calls/hook`): the event, the agent's conversation (a subagent's own, under its root's), the call
+ * for a tool event, and for its Stop why its loop ended and whether background work still runs.
+ */
+const NamedHookRun = z.object({
+  hookEventName: z.string(),
+  conversationId: z.string().optional(),
+  rootConversationId: z.string().optional(),
+  cwd: z.string().optional(),
+  toolCall: z.object({ name: z.string(), args: z.object({ CommandLine: z.string().optional(), Cwd: z.string().optional() }).loose().optional() }).optional(),
+  terminationReason: z.string().optional(),
+  fullyIdle: z.boolean().optional(),
+  continuationActive: z.boolean().optional(),
+}).loose()
+type NamedHookRun = z.infer<typeof NamedHookRun>
+
+/** The call as the gate reads one (`HookCall`): an MCP tool by Mako's name for it, the shell's line and folder. */
+function namedHookCall(run: NamedHookRun): HookCall | undefined {
+  if (!run.toolCall) return undefined
+  const command = run.toolCall.args?.CommandLine
+  const workdir = run.toolCall.args?.Cwd
+  return { tool_name: agyMcpName(run.toolCall.name), tool_input: { ...command && { command }, ...workdir && { workdir } }, ...run.cwd && { cwd: run.cwd } }
+}
+
+/**
+ * Routing notes waiting for the model's next request, for a harness whose model hears a note from a hook only there
+ * (agy's PostInvocation): kept per agent, a subagent's apart from its parent's. One per host. Bounded: past `limit`
+ * agents the oldest is dropped.
+ */
+export class PendingNotes {
+  private readonly notes = new Map<string, string[]>()
+  private readonly limit: number
+
+  constructor(limit = 1_024) {
+    this.limit = limit
+  }
+
+  add(agent: string, text: string): void {
+    const notes = this.notes.get(agent) ?? []
+    if (!notes.includes(text)) notes.push(text)
+    this.notes.delete(agent)
+    this.notes.set(agent, notes)
+    if (this.notes.size > this.limit) this.notes.delete(this.notes.keys().next().value!)
+  }
+
+  take(agent: string): string[] {
+    const notes = this.notes.get(agent) ?? []
+    this.notes.delete(agent)
+    return notes
+  }
+}
+
+export interface NamedHookContext {
+  thread: CallThread
+  conversation: string
+  binding: string
+  notes: CallNotes
+  pending: PendingNotes
+  holds: Pick<WriteHolds, "beforeWrite">
+  /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
+  finStop?: () => string | undefined
+}
+
+/**
+ * What a hook that names its event prints, in agy's words, or undefined for nothing, which leaves the call to agy's own
+ * permissions and lets its turn end (`{}` would deny the call). Before a call: the routing's refusal as
+ * `{decision: "deny", reason}`, else, for a call that may write, nothing until the turn's checkpoint holds the
+ * workspace (`heldAnswer`). After a shell or MCP call: its routing note, kept for the model's next request, which
+ * PostInvocation adds as a system message. As the main agent's loop ends of itself with nothing running in the
+ * background: the Fin's ask to report, `{decision: "continue", reason}`, once a turn (`Agents.finStop`).
+ */
+export async function namedHookAnswer(body: JsonValue, context: NamedHookContext): Promise<JsonObject | undefined> {
+  const run = NamedHookRun.safeParse(body).data
+  if (!run) return undefined
+  const agent = `${context.conversation}/${run.conversationId ?? ""}`
+  switch (run.hookEventName) {
+    case "PreToolUse": {
+      const call = namedHookCall(run)
+      const answer = callGateAnswer("pre", call, context.thread, context.conversation, context.notes)
+      if (gateDenies(answer)) return { decision: "deny", reason: Refusal.safeParse(answer).data?.reason ?? "Mako's routing refused this call." }
+      await heldAnswer(context.holds, "pre", call, answer, context.binding)
+      return undefined
+    }
+    case "PostToolUse": {
+      const note = Note.safeParse(callGateAnswer("post", namedHookCall(run), context.thread, context.conversation, context.notes)).data
+      if (note) context.pending.add(agent, note.hookSpecificOutput.additionalContext)
+      return undefined
+    }
+    case "PostInvocation": {
+      const notes = context.pending.take(agent)
+      return notes.length ? { injectSteps: notes.map((text) => ({ systemMessage: { systemMessage: text } })) } : undefined
+    }
+    case "Stop": {
+      // A subagent's loop ending isn't the turn's; nor is one cancelled, failed or cut short, or one with work still running.
+      const main = run.rootConversationId === undefined || run.rootConversationId === run.conversationId
+      if (!main || run.terminationReason !== "NO_TOOL_CALL" || run.fullyIdle === false || run.continuationActive === true) return undefined
+      const reason = context.finStop?.()
+      return reason ? { decision: "continue", reason } : undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+const Note = z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) })
+const Refusal = z.object({ reason: z.string() })
