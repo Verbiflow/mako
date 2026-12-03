@@ -25,7 +25,7 @@ export interface HarnessUsage {
   window: Capability
   /** Tokens the session spent, by kind. */
   tokens: Capability
-  /** What the session cost, as the harness prices it. */
+  /** What the session cost, as the harness prices it: in USD, or in the unit it bills in (Devin's credits). */
   cost: Capability
   /** The harness says when a report left calls out, so its totals are a floor. */
   missedCalls: Capability
@@ -80,7 +80,7 @@ export const HARNESS_USAGE_ASKS = {
   compaction: "After a compaction, whether the harness says what is left (`compacted` with `after`) or the meter waits for the next reply.",
   contextBreakdown: "The live driver's `contextBreakdown`.",
   tokens: "Tokens the session spent (`spent` or `total` observations).",
-  cost: "What the session cost (`cost` or `costSpent`).",
+  cost: "What the session cost (`cost`, `costSpent`, or a running bill that outlives the process, `costTotal`), in USD or in the harness's own billing unit (credits, ACUs), never converted.",
   missedCalls: "Whether the harness says a report left calls out (`unrecorded`).",
   outsideMako: "The `usageHistory` family.",
   resetCredits: "The accounts' `useResetCredit`, offered on the account's row.",

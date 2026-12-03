@@ -48,9 +48,9 @@ const tokens = (input: number, cacheRead: number, cacheWrite: number, output: nu
 const turn = (spend: TurnSpend, index: number): LiveRequest => ({ id: `turn-${index}`, text: "", attachments: [], status: "completed", spend })
 
 /** The popover's body for one harness's reading, in a card the popover's width. */
-function Popover({ title, usage, harness, requests, sideQuestions, changes }: { title: string; usage: LiveSessionUsage; harness: string; requests: LiveRequest[]; sideQuestions?: number; changes?: ChangeCounts }) {
+function Popover({ title, usage, harness, requests, sideQuestions, changes, fixture = harness }: { title: string; usage: LiveSessionUsage; harness: string; requests: LiveRequest[]; sideQuestions?: number; changes?: ChangeCounts; fixture?: string }) {
   return (
-    <figure className="flex w-80 flex-col gap-2" data-fixture={harness}>
+    <figure className="flex w-80 flex-col gap-2" data-fixture={fixture}>
       <figcaption className="text-label text-faint">{title}</figcaption>
       <div className="bg-popover ring-1 ring-hairline shadow-md">
         <UsageDetails usage={usage} harness={harness} conversationId={`fixture-${harness}`} requests={requests} sideQuestions={sideQuestions} changes={changes} />
@@ -160,7 +160,7 @@ function Fixture() {
             usage={{ used: 124_000, size: 200_000, native: { tokens: tokens(4_100, 3_900_000, 120_000, 61_000), cost: 5.82 } }} />
           <Popover title="Devin right after a compaction it didn't measure" harness="devin" requests={devinTurns}
             usage={{ compactedFrom: 15_856, size: 262_000 }} />
-          <Popover title="Devin on a seat billed in credits: credits, never dollars" harness="devin" requests={devinCreditTurns}
+          <Popover title="Devin on a seat billed in credits: credits, never dollars" harness="devin" fixture="devin-credits" requests={devinCreditTurns}
             usage={{ used: 1_240, size: 256_000 }} />
           <Popover title="Codex: Mako's estimate, marked, with its table" harness="codex" requests={codexTurns}
             usage={{ used: 61_000, size: 400_000 }} />

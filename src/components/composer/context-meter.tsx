@@ -8,9 +8,9 @@ import { formatUsd, formatTokens } from "@/lib/format"
 import { harnessLabel } from "@/lib/harness-label"
 import type { Capability, ContextBreakdown, ContextCategory, HarnessUsage, LiveRequest, LiveSessionUsage, TokenCounts } from "@/lib/types"
 import { settledTurns, useThreadChanges } from "@/state/thread-changes"
-import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type TurnSpend, type UnitPrices } from "@mako/host/contracts/usage-ledger"
+import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type TurnSpend } from "@mako/host/contracts/usage-ledger"
 import { cn } from "@/lib/utils"
-import { billedWithDollars } from "@/lib/billed-units"
+import { billedWithDollars, billedWords } from "@/lib/billed-units"
 import { usePrefs } from "@/state/prefs"
 import { acp, useAcp } from "@/state/acp"
 import { descriptorFor } from "@/state/descriptors"
@@ -423,7 +423,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
           data-cost-estimate
         />
       ) : null}
-      {spend.last && spend.turns > 1 ? <LastTurn spend={spend.last} declared={declared} prices={prices} /> : null}
+      {spend.last && spend.turns > 1 ? <LastTurn spend={spend.last} declared={declared} /> : null}
       {spend.since?.tokens && tokens ? (
         <span className="mt-0.5 text-label text-faint" data-spend-since>
           Includes {formatTokens(total(spend.since.tokens))} tokens a subagent or background work spent since the last turn; the next turn counts them.
@@ -457,11 +457,11 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
 }
 
 /** The newest turn's spend in one line, so a costly turn stands out from the sum. */
-function LastTurn({ spend, declared, prices }: { spend: TurnSpend; declared: HarnessUsage; prices: UnitPrices }) {
+function LastTurn({ spend, declared }: { spend: TurnSpend; declared: HarnessUsage }) {
   const parts = [
     reports(declared.tokens) && spend.tokens ? `${formatTokens(total(spend.tokens))} tokens` : undefined,
     reports(declared.cost) && spend.cost !== undefined ? formatUsd(spend.cost) : spend.estimate ? `≈ ${formatUsd(spend.estimate.amount)}` : undefined,
-    reports(declared.cost) && spend.billed ? billedWithDollars({ [spend.billed.unit]: spend.billed.amount }, prices) : undefined,
+    reports(declared.cost) && spend.billed ? billedWords({ [spend.billed.unit]: spend.billed.amount }) : undefined,
   ].filter(Boolean)
   return parts.length ? <Row label="Last turn" value={parts.join(" · ")} faint /> : null
 }

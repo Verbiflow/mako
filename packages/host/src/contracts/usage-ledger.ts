@@ -38,15 +38,23 @@ export interface UnitSpend {
 }
 
 /** Spend in billing units, summed by unit; a unit nothing was billed in is absent. */
-export type BilledUnits = Partial<Record<BillingUnit, number>>
+export interface BilledUnits {
+  credits?: number
+  ACUs?: number
+}
 
 /** Adds one turn's units to a sum. */
 export function addBilled(sum: BilledUnits | undefined, spend: UnitSpend): BilledUnits {
-  return { ...sum, [spend.unit]: (sum?.[spend.unit] ?? 0) + spend.amount }
+  const next = { ...sum }
+  next[spend.unit] = (sum?.[spend.unit] ?? 0) + spend.amount
+  return next
 }
 
 /** What the person pays for one of each unit, in USD, as they set it; a unit without a price stays in its unit. */
-export type UnitPrices = Partial<Record<BillingUnit, number>>
+export interface UnitPrices {
+  credits?: number
+  ACUs?: number
+}
 
 /** Billed units in dollars at the person's prices, or undefined when any unit billed has no price. */
 export function unitDollars(billed: BilledUnits | undefined, prices: UnitPrices | undefined): number | undefined {

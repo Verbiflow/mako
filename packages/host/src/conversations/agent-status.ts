@@ -102,7 +102,12 @@ const round = (usd: number) => Math.round(usd * 10_000) / 10_000
 
 /** Billed units to the hundredth, as Devin shows its credits. */
 function roundedUnits(billed: BilledUnits): BilledUnits {
-  return Object.fromEntries(Object.entries(billed).map(([unit, amount]) => [unit, Math.round(amount * 100) / 100]))
+  const rounded: BilledUnits = {}
+  for (const unit of BILLING_UNITS) {
+    const amount = billed[unit]
+    if (amount !== undefined) rounded[unit] = Math.round(amount * 100) / 100
+  }
+  return rounded
 }
 
 /** One model's spend on one route, as conversations add to it. */
