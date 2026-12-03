@@ -72,6 +72,10 @@ try {
   mkdirSync(copy, { recursive: true })
   git(join(folder, "one"), "worktree", "add", "-q", "-b", "fin", join(copy, "one"))
   git(join(folder, "two"), "worktree", "add", "-q", "-b", "fin", join(copy, "two"))
+  assert.equal(GROK_FOLDER_TRUST.standing(copy, env).kind, "trusted", "a folder with nothing of its own Grok would skip asks nothing, as Grok asks nothing")
+  // The project folder's own instructions, which Mako carries into a Fin's copy of it.
+  writeFileSync(join(folder, "AGENTS.md"), "project rules\n")
+  writeFileSync(join(copy, "AGENTS.md"), "project rules\n")
   const untrustedCopy = GROK_FOLDER_TRUST.standing(copy, env)
   assert.ok(untrustedCopy.kind === "untrusted")
   assert.deepEqual(untrustedCopy.folders, [folder, copy], "trusting it trusts the project folder too, so the next Fin's copy asks nothing")
@@ -85,6 +89,8 @@ try {
   // A plain folder is asked about by itself.
   const plain = join(root, "plain")
   mkdirSync(plain)
+  assert.equal(GROK_FOLDER_TRUST.standing(plain, env).kind, "trusted", "an empty folder asks nothing")
+  writeFileSync(join(plain, ".mcp.json"), "{}")
   const plainStanding = GROK_FOLDER_TRUST.standing(plain, env)
   assert.ok(plainStanding.kind === "untrusted")
   assert.deepEqual(plainStanding.folders, [plain])

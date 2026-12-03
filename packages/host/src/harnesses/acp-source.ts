@@ -563,7 +563,7 @@ export interface AcpVendorRequest {
  */
 export interface AcpFolderTrust {
   /**
-   * `trusted`: the agent reads the project's files. `inherited`: the person
+   * `trusted`: the agent reads the project's files, or it has none the agent would skip. `inherited`: the person
    * trusts the project this folder is Mako's copy of (a Fin's folder of
    * several repositories), so Mako grants `folders` without asking.
    * `untrusted`: Mako asks `ask` before the session opens, and grants

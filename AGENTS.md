@@ -5481,7 +5481,9 @@ of what it skips; `grok/folder-trust.ts` shows that as a card, and Grok saves
 only as a session opens, so that card alone left a first conversation, and
 every Fin in a new project, without the project's AGENTS.md and CLAUDE.md.
 So Mako asks first (`AcpFolderTrust`, `GROK_FOLDER_TRUST`): before the session
-opens in a folder Grok doesn't trust, with nothing running until the answer
+opens in a folder Grok doesn't trust that has something Grok would skip (its
+instruction files, `.grok`, `.claude`, `.cursor`, `.agents`, `.mcp.json`,
+`.envrc`; Grok asks about no other), with nothing running until the answer
 (`human-trust`; a Fin's harness waits on it, and its Apex hears it as what it
 waits on), and writes the grant to `trusted_folders.toml` as Grok does: a
 repository's main checkout, which covers its worktrees, or a Fin's folder of

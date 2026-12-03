@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml"
 import { z } from "zod"
 import { grokHome } from "@mako/sessions"
+import { GROK_VOCABULARY } from "@mako/sessions/harnesses"
 import type { JsonObject } from "../../contracts/json.js"
 import type { AcpAsk, AcpFolderTrust, AcpVendorRequest } from "../acp-source.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -171,6 +172,17 @@ function trustAsk(project: string, home: string): AcpAsk {
   }
 }
 
+/**
+ * What Grok skips in a folder it doesn't trust, by the name it has in each of the project's folders: its instruction
+ * files and rule folders, and where its MCP servers, hooks, plugins, agents, skills, Claude Code's and Cursor's settings
+ * and `.envrc` live. Grok asks only about a folder that has some, so Mako asks only then too.
+ */
+const GATED = [
+  ...GROK_VOCABULARY.concepts.instructions.files,
+  ...GROK_VOCABULARY.concepts.instructions.rules.map((path) => path.split("/")[0]!),
+  ".grok", ".agents", ".claude", ".cursor", ".mcp.json", ".envrc",
+]
+
 /** Grok's folder trust, asked and granted by Mako (`AcpFolderTrust`). */
 export const GROK_FOLDER_TRUST: AcpFolderTrust = {
   standing(cwd, env) {
@@ -178,6 +190,8 @@ export const GROK_FOLDER_TRUST: AcpFolderTrust = {
     const folder = grokHome(env, home)
     const project = grokProjectDirs(cwd, home)
     if (grokTrustsProjectDirs(project, folder)) return { kind: "trusted" }
+    // Nothing here Grok would skip: no card, as Grok's own scan asks nothing.
+    if (!project.some((dir) => GATED.some((name) => existsSync(join(dir, name))))) return { kind: "trusted" }
     const workspace = realPath(project.at(-1) ?? cwd)
     if (!isRepositoryRoot(workspace)) {
       const original = projectOfCopy(workspace)
