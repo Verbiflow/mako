@@ -47,6 +47,7 @@ export { AccessChoiceStore, declareAccessChoiceMethods, type AccessChoicesAccoun
 export { PreferenceStore, declarePreferenceMethods, type PreferencesAccount } from "./preferences.js"
 export { FinDefaultsStore, declareFinDefaultMethods } from "./fin-defaults.js"
 export { CloudSignInSync, installCloudSignIns, type CloudSignInStore } from "./cloud-sign-ins.js"
+export { MachineAccounts } from "./machine-accounts.js"
 export type { CloudSignInPlace } from "./cloud-sign-in.js"
 export { resolveHarnessTuning } from "./harness-models.js"
 export { steerHeard, STEER_LANDS_MS } from "./live-driver.js"

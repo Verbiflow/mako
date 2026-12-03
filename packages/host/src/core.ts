@@ -38,7 +38,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -63,7 +63,7 @@ import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
 import { createHarnessHost, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, callGateAnswer, CallNotes, heldAnswer, HookCall, namedHookAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
-import type { CloudSignIn, CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
+import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
@@ -183,8 +183,11 @@ export interface Core {
   openControl(): Promise<Control>
   /** A window's call to control whose answer is known before control loads (`HostMethodsOptions.knownUnloaded`). */
   knownWithoutControl(channel: HostChannel, args: unknown[]): EncodedValue | undefined
-  /** On a cloud machine: the sign-ins its agent was given, written where each harness reads them. */
-  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace): Promise<CloudSignInInstall[]>
+  /**
+   * On a cloud machine: the sign-ins its agent was given, written where each harness reads them, and the accounts its
+   * Thread is pinned to as the agent was given them by name (`MachineAccounts`). `wanted` hears what those accounts are.
+   */
+  installCloudSignIns(signIns: readonly CloudSignIn[], place: CloudSignInPlace, accounts?: readonly CloudAccountSignIn[], wanted?: (accounts: CloudWantedAccount[]) => void): Promise<CloudSignInInstall[]>
   /** On a cloud machine: loads what every start loads, before its image's snapshot; answers what it loaded. */
   warm(): Promise<string[]>
   /** On a cloud machine: the folder its agent prepared, where every client's tabs open. */
@@ -846,6 +849,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // while the app was closed), so the wake's work, the shared sign-ins' refresh first, runs before the harness starts;
   // then the sign-ins' own wait, once there are shared sign-ins to wait for.
   let signInsInStep: (() => Promise<void>) | undefined
+  // On a cloud machine, an account a launch is pinned to is the sign-in the machine was given by that name.
+  const machineAccounts = config.machineAgentFd === undefined ? undefined : new MachineAccounts()
+  if (machineAccounts) providerHost.accounts.onMachine(machineAccounts)
   providerHost.accounts.gateLaunches(async () => {
     wake.check()
     await signInsInStep?.()
@@ -3311,8 +3317,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await tools.mcp.discover(homedir()).catch(() => undefined)
       return [...loaded, "harness versions", "MCP servers"]
     },
-    installCloudSignIns: async (signIns, place) => {
-      const installed = await installCloudSignIns(providerHost.accountCapabilities, signIns, place)
+    installCloudSignIns: async (signIns, place, accounts, wanted) => {
+      if (wanted) machineAccounts?.connect(wanted)
+      const placed = machineAccounts ? machineAccounts.given(signIns, accounts) : signIns
+      const installed = await installCloudSignIns(providerHost.accountCapabilities, placed, place)
+      machineAccounts?.installed(installed)
       machineSignIns = installed
       // What each harness can run as just changed: Settings and new Threads read it again, once no start is waiting.
       // A start reads its own harness's profile under its new sign-in itself. On a machine, sign-ins come as it

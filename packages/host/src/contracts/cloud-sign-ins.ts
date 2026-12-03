@@ -44,6 +44,38 @@ export type CloudSignIn = z.infer<typeof CloudSignInSchema>
 /** A whole sign-in, refresh token included, for Mako Cloud to keep: who it is, and the harness's own shape of it. */
 export type CloudSignInChain = Pick<CloudSignIn, "label" | "payload">
 
+/**
+ * A device's name for one of its accounts of a harness (`personal`, `work`, `key.<uuid>`): what a Thread is pinned to,
+ * and what its machine asks Mako Cloud for. Never an email.
+ */
+export const CloudAccountNameSchema = z.string().regex(/^[a-z0-9][a-z0-9@._+-]{0,159}$/)
+
+/** An account a machine's Thread is pinned to, as the machine asks for it and Mako Cloud tells devices. */
+export const CloudWantedAccountSchema = z.lazy(() => z.object({ harness: CloudSignInHarnessSchema, account: CloudAccountNameSchema }))
+export type CloudWantedAccount = z.infer<typeof CloudWantedAccountSchema>
+
+/**
+ * What a machine is given of an account its Thread is pinned to (protocol 14): the account's sign-in by name, which it
+ * runs that harness on instead of the account's one per harness; or that no device sent it yet, and whether any of
+ * the account's devices is there to (`away`: none is).
+ */
+export const CloudAccountSignInSchema = z.lazy(() => z.union([
+  z.object({ harness: CloudSignInHarnessSchema, account: CloudAccountNameSchema, label: z.string().max(200).nullable(), expiresAt: z.iso.datetime().nullable(), payload: z.record(z.string(), z.json()) }).strict(),
+  z.object({ harness: CloudSignInHarnessSchema, account: CloudAccountNameSchema, missing: z.literal(true), away: z.boolean() }).strict(),
+]))
+export type CloudAccountSignIn = z.infer<typeof CloudAccountSignInSchema>
+
+/** One of this account's devices' account sign-ins as Mako Cloud lists it: never its value. */
+export const CloudAccountListingSchema = z.lazy(() => z.object({
+  harness: CloudSignInHarnessSchema,
+  account: CloudAccountNameSchema,
+  label: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  savedAt: z.string(),
+  mine: z.boolean(),
+}))
+export type CloudAccountListing = z.infer<typeof CloudAccountListingSchema>
+
 /** A sign-in as Mako Cloud lists it, for Settings: never its value. */
 export const CloudSignInListingSchema = z.lazy(() => z.object({
   harness: CloudSignInHarnessSchema,

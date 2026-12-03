@@ -46,6 +46,7 @@ import type {
   SelectedAccount,
 } from "../contracts/accounts.js"
 import { sameLogin } from "../contracts/accounts.js"
+import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
 import { z } from "zod"
@@ -157,6 +158,7 @@ export class HarnessAccounts {
   private readonly suggestedAt = new Map<string, number>()
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
+  private machine: MachineAccounts | undefined
   private route: ((provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
@@ -494,6 +496,11 @@ export class HarnessAccounts {
     this.gate = gate
   }
 
+  /** On a cloud machine: an account a launch is pinned to is the sign-in the machine was given by that name. */
+  onMachine(machine: MachineAccounts): void {
+    this.machine = machine
+  }
+
   /**
    * What every launch's environment goes through first: pointed at Mako's own copy of the harness (`PinnedBuilds.launch`),
    * on the Mac and on a cloud machine alike, so its sessions, discoveries and sign-ins all run that build. `starting`:
@@ -523,6 +530,10 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(provider)
     if (!capability) return { env: await this.routed(provider, env), account: { name: "default" }, selection: { kind: "unavailable" } }
     const pinned = capability.mode === "selectable" && options.account !== undefined ? selectionOf(options.account) : undefined
+    // On a cloud machine an account is the sign-in the machine was given by name, in the harness's own store: the
+    // launch waits for it, or is held for it (`MachineAccounts`), and runs on that store. Never on another account.
+    const onMachine = this.machine !== undefined && pinned !== undefined && pinned !== null
+    if (onMachine) await this.machine!.pinned(provider, pinned, capability.label)
     // The lease covers only what must not race an account change in any host sharing this root: reading the selection
     // and taking the hold that keeps the account from being removed. Reading the credentials under it held every
     // other launch of the harness behind two Keychain reads.
@@ -536,14 +547,15 @@ export class HarnessAccounts {
     const { selection, hold } = capability.mode === "selectable" ? await this.mutate(provider, select) : await select()
     try {
       const name = selection ?? "default"
-      const before = options.trackCredential === false ? undefined : await capability.credentialRevision(name, env, this.revisions.holder(provider))
-      const accountEnv = await capability.accountEnv(selection, env)
+      const store = onMachine ? "default" : name
+      const before = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
+      const accountEnv = await capability.accountEnv(onMachine ? null : selection, env)
       const resolved = isApiKeyAccount(name) ? accountEnv : await this.routed(provider, accountEnv)
-      const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(name, env, this.revisions.holder(provider))
+      const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
       const launch: AccountLaunch = { env: resolved, account: capability.selectedAccount(selection, resolved), selection: capability.mode === "selectable"
         ? { kind: "selectable" as const, name: selection, ...(pinned !== undefined && { pinned: true as const }) }
-        : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name, revision } }
+        : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name: store, revision } }
       if (hold) launch.hold = hold
       return launch
     } catch (error) {
