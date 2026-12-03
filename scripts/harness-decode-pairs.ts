@@ -141,11 +141,14 @@ interface Recorder {
   secrets?: () => Promise<string[]>
   /** Scenarios the build Mako tests can't play out, each with why: what the harness no longer does. */
   cannot?: Readonly<Record<string, string>>
+  /** Its stand-in bills a reply as the harness's server does (`Scenario.bill`). */
+  bills?: true
 }
 
 /** Why `recorder` can't record `scenario`, or undefined when it can. */
 function unrecordable(recorder: Recorder, scenario: Scenario): string | undefined {
   if (scenario.captured) return scenario.captured
+  if (scenario.bill && !recorder.bills) return "its model's server reports no bill Mako's scripted stand-in can set"
   const cannot = recorder.cannot?.[scenario.name]
   if (cannot) return cannot
   for (const control of scenario.controls ?? []) {
@@ -966,6 +969,7 @@ const DEVIN_TOOLS: ToolVocabulary = {
  */
 const devin: Recorder = {
   model: { kind: "scripted", tools: DEVIN_TOOLS },
+  bills: true,
   controls: {
     steer: "driven",
     // Mako's conversation process doesn't advertise `cognition.ai/revert` (only its fork process does, `devin/fork.ts`); the pair turns it on to read what a revert writes.

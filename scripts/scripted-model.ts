@@ -31,6 +31,25 @@ export interface ScriptedReply {
   compaction?: string
   /** Milliseconds before each streamed delta of this reply, over the model's own `pace`: one answer streamed slowly. */
   pace?: number
+  /** What the server bills for this reply, for a stand-in whose server reports a bill with each one (`scripted-windsurf.ts`). */
+  bill?: Bill
+}
+
+/**
+ * A reply's bill, as Windsurf's server commits it on the last message of a
+ * reply (`GetChatMessageResponse`): credits for a seat billed in credits,
+ * ACUs for one billed in ACUs, a share of the daily quota in basis points
+ * and the overage it drew in cents for one billed by quota.
+ */
+export interface Bill {
+  /** `committed_credit_cost`. */
+  credits?: number
+  /** `committed_acu_cost`. */
+  acus?: number
+  /** `committed_quota_cost_basis_points`. */
+  quotaBasisPoints?: number
+  /** `committed_overage_cost_cents`. */
+  overageCents?: number
 }
 
 type Wire = "chat" | "messages" | "responses" | "gemini"

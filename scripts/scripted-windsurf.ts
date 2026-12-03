@@ -110,6 +110,12 @@ function varint(value: number | bigint): Buffer {
 /** A message's fields as written; an empty one is left out, as protobuf leaves out a default. */
 const write = {
   number: (no: number, value: number): Buffer => value ? Buffer.concat([varint(no * 8), varint(value)]) : Buffer.alloc(0),
+  double: (no: number, value: number): Buffer => {
+    if (!value) return Buffer.alloc(0)
+    const bytes = Buffer.alloc(8)
+    bytes.writeDoubleLE(value)
+    return Buffer.concat([varint(no * 8 + 1), bytes])
+  },
   bytes: (no: number, value: Buffer): Buffer => value.length ? Buffer.concat([varint(no * 8 + 2), varint(value.length), value]) : Buffer.alloc(0),
   text: (no: number, value: string | undefined): Buffer => write.bytes(no, Buffer.from(value ?? "", "utf8")),
 }
@@ -186,7 +192,10 @@ const SIGNATURE = "scripted"
  * A reply as `GetChatMessageResponse` messages: the ids, the reasoning in
  * `delta_thinking` (9) and then its signature (10, 21), the text in
  * `delta_text` (3), the call whole in `delta_tool_calls` (6), then the stop
- * reason (5) and usage (7: input 2, output 3), as the real server streams one.
+ * reason (5) and usage (7: input 2, output 3), as the real server streams one,
+ * with the reply's bill when it has one: `committed_credit_cost` (18),
+ * `committed_acu_cost` (22), `committed_quota_cost_basis_points` (26) and
+ * `committed_overage_cost_cents` (27).
  */
 function replyMessages(reply: ScriptedReply): ReplyMessage[] {
   const id = randomUUID()
@@ -200,7 +209,14 @@ function replyMessages(reply: ScriptedReply): ReplyMessage[] {
     messages.push({ bytes: write.bytes(6, message(write.text(1, call.id), write.text(2, call.name), write.text(3, JSON.stringify(call.arguments)))) })
   }
   const usage = message(write.number(2, USAGE.input), write.number(3, USAGE.output))
-  messages.push({ bytes: message(write.text(1, id), write.number(5, call ? FUNCTION_CALL : STOP_PATTERN), write.bytes(7, usage)) })
+  const bill = reply.bill
+  messages.push({
+    bytes: message(
+      write.text(1, id), write.number(5, call ? FUNCTION_CALL : STOP_PATTERN), write.bytes(7, usage),
+      write.number(18, bill?.credits ?? 0), write.double(22, bill?.acus ?? 0),
+      write.number(26, bill?.quotaBasisPoints ?? 0), write.number(27, bill?.overageCents ?? 0)
+    ),
+  })
   return messages
 }
 
