@@ -192,7 +192,7 @@ try {
   await turn("open the page", async (tools) => {
     staleClient = await connect(tools)
     await staleClient.js(`await control.connectBrowser("live"); state.tab = await control.openTab({browser:"live", url:${JSON.stringify(page)}}); state.note = "kept"; return true`)
-    assert.match(await staleClient.js(`await state.tab.locator({role:"button",name:"Press"}).click(); await state.tab.evaluate("window.presses")`), /\b1\b/)
+    assert.match(await staleClient.js(`await state.tab.locator({role:"button",name:"Press"}).click({say:"Press the button"}); await state.tab.evaluate("window.presses")`), /\b1\b/)
     target = await staleClient.js("JSON.stringify(state.tab.target)")
     assert.deepEqual(staleClient.documented, [true, false, false], "a new session documents itself once")
   })
@@ -202,6 +202,9 @@ try {
   assert.equal(stepEvents.at(-1)?.steps, null, "nothing is left running once the calls answered")
   const named = stepEvents.flatMap((event) => event.steps?.steps.map((step) => step.call) ?? [])
   assert.ok(named.includes("connectBrowser"), `the first cell's calls are named as they run: ${named.join(", ")}`)
+  // An action's caption (`say`) is its step's, while the action itself ran as it would without one.
+  const said = stepEvents.flatMap((event) => event.steps?.steps.flatMap((step) => step.say ? [`${step.call}: ${step.say}`] : []) ?? [])
+  assert.ok(said.some((step) => step.endsWith(": Press the button")), `the click's step says what it does: ${said.join(", ")}`)
   const firstLaunch = grants[0]!.control
   assert.ok(firstLaunch, "the first provider got the Local Control CLI")
 

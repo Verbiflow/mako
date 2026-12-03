@@ -8,6 +8,8 @@
 export interface ToolStep {
   /** "activate e12", "screenshot", "navigate". */
   call: string
+  /** What the action says it does, in the agent's words for the person: the SDK's `say`. */
+  say?: string
   phase: "running" | "done" | "failed"
   /** The same call made again and again in a row, as one step. */
   times?: number

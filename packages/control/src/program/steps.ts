@@ -8,6 +8,10 @@ export const STEPS_EVERY_MS = 250
 
 /** The longest a step's name runs, so one long call can't make a progress frame large. */
 const STEP_NAME_MAX = 80
+/** The longest caption an action may carry (`say`). */
+export const SAY_CHARS = 120
+/** An action's caption (`say`): what it does, in a few words the person reads. */
+export const StepSaySchema = z.string().trim().min(1).max(SAY_CHARS)
 
 /**
  * One call a running cell made, such as "click e12" or "screenshot", and
@@ -16,6 +20,8 @@ const STEP_NAME_MAX = 80
  */
 export const ControlStepSchema = z.lazy(() => z.object({
   call: z.string().max(STEP_NAME_MAX),
+  /** What the action says it does, in the agent's words for the person (`say`). */
+  say: StepSaySchema.optional(),
   phase: z.enum(["running", "done", "failed"]),
   times: z.number().int().min(2).optional(),
 }))
@@ -39,18 +45,18 @@ export class StepLog {
   private readonly open = new Map<number, ControlStep>()
   private total = 0
 
-  start(id: number, name: string): void {
+  start(id: number, name: string, say?: string): void {
     const call = name.length > STEP_NAME_MAX ? `${name.slice(0, STEP_NAME_MAX - 1)}…` : name
     this.total += 1
     const last = this.steps.at(-1)
-    // A call repeated once the one before it finished is the same step again.
-    if (last && last.call === call && last.phase === "done" && !this.open.size) {
+    // A call repeated once the one before it finished is the same step again, unless it says something else.
+    if (last && last.call === call && last.say === say && last.phase === "done" && !this.open.size) {
       last.times = (last.times ?? 1) + 1
       last.phase = "running"
       this.open.set(id, last)
       return
     }
-    const step: ControlStep = { call, phase: "running" }
+    const step: ControlStep = { call, ...say && { say }, phase: "running" }
     this.steps.push(step)
     if (this.steps.length > STEPS_KEPT) this.steps.shift()
     this.open.set(id, step)
