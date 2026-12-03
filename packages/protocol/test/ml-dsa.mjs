@@ -53,10 +53,10 @@ test("a builtin that imports keys but cannot sign falls back at the signing oper
   await assert.rejects(key.sign(bytes, new Uint8Array(256)))
 })
 
-test("a builtin that cannot import public keys or verify uses WebCrypto verification", async () => {
+test("a partial public-key or verification operation uses WebCrypto", async () => {
   const key = await mlDsa65Key(newMlDsa65Pkcs8())
   const signature = await key.sign(bytes, context)
-  for (const overrides of [{ createPublicKey: unavailable }, { verify: unavailable }]) {
+  for (const overrides of [{ createPublicKey: unavailable }, { createPublicKey: () => ({ asymmetricKeyType: "" }) }, { verify: unavailable }]) {
     await partial(overrides, async () => {
       assert.equal(await mlDsa65Verify(key.spki, signature, bytes, context), true)
       assert.equal(await mlDsa65Verify(key.spki, signature, new Uint8Array([1]), context), false)
