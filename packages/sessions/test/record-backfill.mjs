@@ -361,12 +361,19 @@ function rig(folder, threads, options = {}) {
     yielding.capture.wrote({ harness: "codex", nativeId: "live", path: join(folder, "live.jsonl") })
     await until(() => order.includes("live"), "the live capture to start")
     const pass = yielding.backfill.wake("start")
+    // The pass takes its lock and indexes the store's captures before its walk, which waits for the live capture
+    // before its first session. The time held counts from when the walk is under way, never from the wake: on a busy
+    // runner the lock and the index took 98 of a fixed 100 ms, and the pass waited only 2 of them (gate shard 38,
+    // 2026-12-03). The walk sets its progress and goes on to that wait in the same turn of the loop.
+    await until(() => yielding.backfill.progress?.reason === "start", "the pass to begin its walk")
+    const waiting = Date.now()
     await delay(100)
     assert.deepEqual(order, ["live"], "no backfill capture while the live one runs")
+    const heldMs = Date.now() - waiting
     release()
     await pass
     assert.equal(yielding.backfill.progress.captured, 3)
-    assert.ok(yielding.backfill.progress.yieldedMs >= 50, `the pass counts the time it yielded (${yielding.backfill.progress.yieldedMs} ms)`)
+    assert.ok(yielding.backfill.progress.yieldedMs >= heldMs, `the pass counts the time it yielded (${yielding.backfill.progress.yieldedMs} ms of the ${heldMs} ms the live capture held it)`)
     await yielding.close()
   } finally {
     await rm(folder, { recursive: true, force: true })
