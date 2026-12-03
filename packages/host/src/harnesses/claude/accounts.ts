@@ -32,7 +32,7 @@ import {
   readOptionalFile,
   cleanAccountName,
   deleteKeychain,
-  ensureSharedLinks,
+  shareEntries,
   jsonFields,
   keychainUnchangedSince,
   keychainWrittenAt,
@@ -43,6 +43,7 @@ import {
   valueFields,
   writeKeychain,
   type AccountRoot,
+  type SharedEntry,
 } from "../accounts-common.js"
 import { childProcessEnv } from "../../base/child-environment.js"
 import type { JsonValue } from "../../contracts/json.js"
@@ -102,16 +103,31 @@ function hasCredentials(contents: string): boolean {
   }
 }
 
-const SHARED_LINKS = [
-  "projects",
-  "skills",
-  "agents",
-  "commands",
-  "plugins",
-  "hooks",
-  "CLAUDE.md",
-  "settings.json",
-  "todos",
+/**
+ * What every account's config folder links to the real `~/.claude`, so only the login is the account's own
+ * (`.credentials.json` or its scoped Keychain item, and `.claude.json`, which names who signed in). `projects` is the
+ * session store: a session another account wrote resumes here because its file is the same file. `file-history` keeps a
+ * session's file checkpoints with it, so Rewind still works after it went on under another account; `todos` keeps its
+ * task list. Those three are made in the real home when it has none yet (a fresh machine), so an account never starts a
+ * store of its own.
+ *
+ * Not `CLAUDE_SECURESTORAGE_CONFIG_DIR` with the config folder itself shared: on Claude Code 2.1.335 in a scratch home
+ * (2026-12-03), with `CLAUDE_CONFIG_DIR` one folder and the secure-storage folder one per account, each account's
+ * requests did carry its own token, but `auth status` named the shared `.claude.json`'s account for both, and that file
+ * is where a sign-in writes who signed in. It splits the credentials only, not the identity beside them, so two
+ * accounts would read as one and a second sign-in would rename the first. The per-account config folder keeps both.
+ */
+export const CLAUDE_SHARED_ENTRIES: readonly SharedEntry[] = [
+  { name: "projects", store: true },
+  { name: "file-history", store: true },
+  { name: "todos", store: true },
+  { name: "skills" },
+  { name: "agents" },
+  { name: "commands" },
+  { name: "plugins" },
+  { name: "hooks" },
+  { name: "CLAUDE.md" },
+  { name: "settings.json" },
 ]
 
 /** Who signed in, from the state file: the email, and the organization and account that tell two orgs under it apart. */
@@ -240,7 +256,8 @@ function streamedWindow(type: SDKRateLimitInfo["rateLimitType"]): [number, strin
  */
 export function claudeRateLimitWindow(info: SDKRateLimitInfo): UsageWindow | null {
   const known = streamedWindow(info.rateLimitType)
-  const utilization = info.utilization
+  // Past a window on extra usage the window is spent, whatever fraction the event leaves out.
+  const utilization = info.utilization ?? (info.isUsingOverage ? 1 : undefined)
   if (!known || utilization === undefined || !Number.isFinite(utilization)) return null
   const [windowMinutes, scope] = known
   const window: UsageWindow = {
@@ -249,6 +266,8 @@ export function claudeRateLimitWindow(info: SDKRateLimitInfo): UsageWindow | nul
     resetsAt: info.resetsAt ? info.resetsAt * 1000 : null,
   }
   if (scope !== undefined) window.scope = scope
+  // Billed past its plan: another account with room is worth offering (`AccountLimitOffer.because` "overage").
+  if (info.isUsingOverage) window.overage = true
   return window
 }
 
@@ -439,6 +458,9 @@ async function captureAccount(root: AccountRoot, name: string): Promise<void> {
   let scopedLoginSaved = false
 
   try {
+    // Sessions and skills remain in the one watched store for every account, linked before anything runs in it.
+    await recordAccountHome(dir, realHome)
+    await shareEntries(realHome, dir, CLAUDE_SHARED_ENTRIES)
     // Credentials are required — an account with no keys is nothing.
     let captured = false
     const credentials = await readCredentials(env)
@@ -464,10 +486,6 @@ async function captureAccount(root: AccountRoot, name: string): Promise<void> {
         "No claude login found to capture — sign in with the CLI first"
       )
     }
-
-    // Sessions and skills remain in the one watched store for every account.
-    await recordAccountHome(dir, realHome)
-    await ensureSharedLinks(realHome, dir, SHARED_LINKS)
   } catch (error) {
     if (scopedLoginSaved) await deleteKeychain(scopedService(dir))
     await rm(dir, { recursive: true, force: true })
@@ -498,6 +516,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   if (renew) {
     const dir = root.dir("claude", name)
     if (!existsSync(dir)) throw new Error("That Claude Code account is gone. Refresh to see your accounts.")
+    await shareEntries(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
   }
   const dir = root.dir("claude", cleanAccountName(name))
@@ -508,7 +527,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   try {
     await markLoginPending(dir)
     await recordAccountHome(dir, home)
-    await ensureSharedLinks(home, dir, SHARED_LINKS)
+    await shareEntries(home, dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
   } catch (error) { await rm(dir, { recursive: true, force: true }); throw error }
 }
@@ -535,12 +554,12 @@ async function accountEnv(
       "The selected Claude Code account no longer exists. Choose another account in Settings → Agents."
     )
   env.CLAUDE_CONFIG_DIR = dir
+  await shareEntries(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
   const credentials = await readCredentials(env)
   if (!credentials || !hasCredentials(credentials))
     throw new HostFailureError("auth",
       "The selected Claude Code account is signed out. Sign in again in Settings → Agents."
     )
-  await ensureSharedLinks(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, SHARED_LINKS)
   await assertProfileSettings(dir)
   return env
 }
@@ -763,7 +782,6 @@ export async function claudeKeyEnvironment(key: string, base: NodeJS.ProcessEnv,
   const home = defaultHome(env)
   await assertProfileSettings(home)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  await mkdir(join(home, "projects"), { recursive: true, mode: 0o700 })
-  await ensureSharedLinks(home, dir, SHARED_LINKS)
+  await shareEntries(home, dir, CLAUDE_SHARED_ENTRIES)
   return { ...env, CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: "https://api.anthropic.com" }
 }
