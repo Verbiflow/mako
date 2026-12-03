@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.334"
+    "version": "2.1.335"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/6aa0e1ce-d428-4be1-863d-6f1cb3cbbb05.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/cc76eb7c-ceee-41af-83a0-31c218369eb4.jsonl",
       "known": []
     }
   ]

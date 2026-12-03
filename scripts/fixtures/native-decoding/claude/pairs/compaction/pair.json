@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.334"
+    "version": "2.1.335"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / Without reading anything, which day did notes.md name? A turn, a manual compaction, then a turn that leans on the summary.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/32ef50ea-17ef-4a6c-a1e7-d67979730d09.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/ef4db6f0-d122-4216-aebc-82079dd798bb.jsonl",
       "known": []
     }
   ]

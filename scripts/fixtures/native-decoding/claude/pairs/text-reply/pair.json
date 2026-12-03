@@ -1,0 +1,14 @@
+{
+  "harness": "claude",
+  "native": {
+    "version": "2.1.335"
+  },
+  "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
+  "stores": [
+    {
+      "reader": "claude",
+      "path": ".claude/projects/-tmp-mako-pair-project/dc4c4ebc-495b-4d08-a270-f7fe6cb81980.jsonl",
+      "known": []
+    }
+  ]
+}
