@@ -116,6 +116,8 @@ const HEAD_ASK_AGAIN_MS = 60_000
  */
 const CATALOGUED_FRESH_MS = 10 * 60_000
 /** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
+/** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
+const OPENED_PATH = z.tuple([z.string()]).rest(z.unknown())
 const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to its Apex", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
 const AUTOMATIONS_TICK_MS = 30_000
@@ -3230,7 +3232,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (tab && elsewhere) {
         // Its folder opens in an editor or Finder only where this Mac keeps a copy: the worktree of a Thread moved from
         // here, which follows each cloud turn.
-        if ((channel === "mako:open-in-editor" || channel === "mako:reveal") && typeof args[0] === "string" && within(tab.workspace, args[0])) {
+        const opened = channel === "mako:open-in-editor" || channel === "mako:reveal" ? OPENED_PATH.safeParse(args) : undefined
+        if (opened?.success && within(tab.workspace, opened.data[0])) {
           const cloudThread = await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation })
           if (cloudThread === undefined || !(await late.cloudFollow?.state(cloudThread))) throw new Error(openElsewhereWords(elsewhere.where))
         }

@@ -12,6 +12,7 @@ import { createHook } from "@/state/store"
 import { stage } from "@/state/stage"
 import { inWorkspace, terminalActions, terminalStore } from "@/state/terminal"
 import { bringBack } from "@/state/cloud-moves"
+import { localWords } from "@mako/protocol/computer-words"
 import { TerminalTabs } from "./terminal/terminal-tabs"
 import { AppOutputTabs, AppOutputView } from "./app-output"
 import { outputsOf, useThreadApp } from "@/state/thread-app"
@@ -139,8 +140,8 @@ export function TerminalPanel() {
             <Blank
               icon={<TerminalSquareIcon />}
               title="Its shell isn't on its machine yet"
-              body={`${unplaced} Bring it back to this Mac to use a shell here.`}
-              action={<Action label="Bring back to this Mac" onClick={() => void bringBack(elsewhere)} />}
+              body={`${unplaced} ${localWords("Bring it back to this Mac to use a shell here.")}`}
+              action={<Action label={localWords("Bring back to this Mac")} onClick={() => void bringBack(elsewhere)} />}
             />
           ) : (
             <Blank

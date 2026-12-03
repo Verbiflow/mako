@@ -1,4 +1,5 @@
 import type { EncodedValue } from "../contracts/runtime-value.js"
+import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -85,9 +86,12 @@ export function answeredElsewhere(channel: string, args: readonly unknown[], fol
 /** The Pull requests tab's board of that folder alone, which its machine reads from its clone's repository. */
 function boardOf(channel: string, args: readonly unknown[], folder: string): boolean {
   if (channel !== "mako:project-board") return false
-  const folders = (args[0] as { folders?: unknown } | undefined)?.folders
-  return Array.isArray(folders) && folders.length === 1 && folders[0] === folder
+  const request = BoardArgsSchema.safeParse(args)
+  return request.success && request.data[0].folders.length === 1 && request.data[0].folders[0] === folder
 }
+
+/** A board's request, as `mako:project-board`'s schema took it: the folders it reads. */
+const BoardArgsSchema = z.tuple([z.looseObject({ folders: z.array(z.string()) })])
 
 /**
  * Why a folder elsewhere doesn't open in an editor or Finder here: this Mac keeps no copy of it (a Thread started in

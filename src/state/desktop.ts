@@ -2,6 +2,8 @@ import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ExternalEditor } from "@/lib/types"
 import { store } from "@/state/session"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { localWords } from "@mako/protocol/computer-words"
 
 export const desktop = {
   available(): boolean {
@@ -43,9 +45,9 @@ export const desktop = {
       await getMako().openInEditor(path, editor)
     } catch (error) {
       if (!inCloudFolder) throw error
-      toast(error instanceof Error ? error.message : String(error), { id: `open-elsewhere-${elsewhere}`, action: { label: "Bring back to edit", onClick: () => void import("@/state/cloud-moves").then(({ bringBack }) => bringBack(elsewhere)) } })
+      toast(error instanceof Error ? error.message : String(error), { id: `open-elsewhere-${elsewhere}`, duration: ACTION_TOAST_MS, action: { label: "Bring back to edit", onClick: () => void import("@/state/cloud-moves").then(({ bringBack }) => bringBack(elsewhere)) } })
       return
     }
-    if (inCloudFolder) toast("Opened this Mac's copy, as it was after its last turn in the cloud.", { id: `open-elsewhere-${elsewhere}` })
+    if (inCloudFolder) toast(localWords("Opened this Mac's copy, as it was after its last turn in the cloud."), { id: `open-elsewhere-${elsewhere}` })
   },
 }

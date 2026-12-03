@@ -71,6 +71,7 @@ const remote = new RemoteTerminals({ folder: async (asked) => (asked === convers
 const ask = async <Answer>(channel: string, ...args: unknown[]): Promise<Answer> => {
   const answered = await remote.call(channel, args, "window-1")
   assert.ok(answered, `${channel} is a cloud shell's`)
+  // SAFETY: each call's answer is the shape its caller names: the host encoded that call's own return value.
   return decodeRuntimeValue(answered.value) as Answer
 }
 const shown = () => events.flatMap((event) => (event.type === "output" ? [event.data] : [])).join("")

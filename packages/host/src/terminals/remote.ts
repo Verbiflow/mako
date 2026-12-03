@@ -1,6 +1,9 @@
+import { z } from "zod"
+import type { Json } from "@mako/protocol"
+import { localWords } from "@mako/protocol/computer-words"
 import type { EncodedValue } from "../contracts/runtime-value.js"
 import { decodeRuntimeValue, encodeRuntimeValue } from "../contracts/runtime-value.js"
-import { TERMINAL_NOT_ON_MACHINE, TERMINAL_READ_HOLD_MS, type TerminalCreateOptions, type TerminalEvent, type TerminalRead, type TerminalSession, type TerminalSnapshot } from "../contracts/terminal.js"
+import { TERMINAL_NOT_ON_MACHINE, TERMINAL_READ_HOLD_MS, type TerminalEvent, type TerminalRead, type TerminalSession, type TerminalSnapshot } from "../contracts/terminal.js"
 import type { ElsewhereFolder } from "../workspaces/elsewhere.js"
 
 /**
@@ -27,7 +30,37 @@ export function parseRemoteTerminalId(id: string): { conversation: string; id: s
   return split > 0 ? { conversation: rest.slice(0, split), id: rest.slice(split + 1) } : undefined
 }
 
-const answer = (value: unknown): { value: EncodedValue } => ({ value: encodeRuntimeValue(value) })
+/** A terminal call's answer for a cloud shell, encoded as the host's own are. */
+export type RemoteAnswer = { value: EncodedValue }
+
+function answer<Value>(value: Value): RemoteAnswer {
+  return { value: encodeRuntimeValue(value) }
+}
+
+/** A shell as the machine's daemon describes it; this host adds its conversation and ID here. */
+const SessionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  cwd: z.string(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  status: z.enum(["running", "exited", "interrupted"]),
+  cols: z.number(),
+  rows: z.number(),
+  sequence: z.number(),
+  exitCode: z.number().optional(),
+})
+const SnapshotSchema = z.object({ session: SessionSchema, data: z.string(), sequence: z.number() })
+/** What a machine's `mako:terminal-read` answers (`TerminalRead`). */
+const ReadSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("snapshot"), snapshot: SnapshotSchema }),
+  z.object({ kind: z.literal("output"), session: SessionSchema, output: z.array(z.object({ sequence: z.number(), data: z.string() })) }),
+  z.object({ kind: z.literal("removed") }),
+])
+/** A new shell's arguments, as `mako:terminal-create`'s schema took them. */
+const CreateArgsSchema = z.tuple([z.object({ cwd: z.string(), title: z.string().optional(), cols: z.number(), rows: z.number(), conversation: z.string().optional() })])
+/** Any other terminal call's: a shell's ID first, then its own arguments, which its schema took. */
+const ShellArgsSchema = z.tuple([z.string()]).rest(z.unknown())
 
 /** Refusals a machine from before shells there answers: it has no such call, or it keeps shells to its own windows. */
 const OLDER_MACHINE = /no such call|own windows make this call/i
@@ -61,15 +94,15 @@ export class RemoteTerminals {
    * The answer to a terminal call, when it's a cloud shell's: undefined for this Mac's own, which the daemon answers.
    * `owner`: the window that asked.
    */
-  async call(channel: string, args: readonly unknown[], owner: string): Promise<{ value: EncodedValue } | undefined> {
+  async call(channel: string, args: readonly unknown[], owner: string): Promise<RemoteAnswer | undefined> {
     if (channel === "mako:terminal-create") {
-      // SAFETY: the dispatcher parsed the arguments with `mako:terminal-create`'s schema before routing.
-      const [options] = args as [TerminalCreateOptions]
-      return options.conversation ? answer(await this.#create(options.conversation, options)) : undefined
+      const [{ conversation, cwd, title, cols, rows }] = CreateArgsSchema.parse(args)
+      return conversation ? answer(await this.#create(conversation, { cwd, ...(title !== undefined && { title }), cols, rows })) : undefined
     }
-    const remote = typeof args[0] === "string" ? parseRemoteTerminalId(args[0]) : undefined
-    if (!remote) return undefined
-    const id = args[0] as string
+    const shell = ShellArgsSchema.safeParse(args)
+    const remote = shell.success ? parseRemoteTerminalId(shell.data[0]) : undefined
+    if (!shell.success || !remote) return undefined
+    const [id] = shell.data
     switch (channel) {
       case "mako:terminal-attach":
         return answer(await this.#attach(id, remote, owner))
@@ -98,14 +131,12 @@ export class RemoteTerminals {
     for (const follow of this.#follows.values()) if (follow.owner === owner) this.#stop(owner, remoteTerminalId(follow.conversation, follow.id))
   }
 
-  async #create(conversation: string, options: TerminalCreateOptions): Promise<TerminalSession> {
-    const { cwd, title, cols, rows } = options
-    const made = await this.#ask(conversation, "mako:terminal-create", [{ cwd, ...title !== undefined && { title }, cols, rows }])
-    return this.#known(conversation, made as TerminalSession)
+  async #create(conversation: string, options: { cwd: string; title?: string; cols: number; rows: number }): Promise<TerminalSession> {
+    return this.#known(conversation, SessionSchema.parse(await this.#ask(conversation, "mako:terminal-create", [options])))
   }
 
   async #attach(id: string, remote: { conversation: string; id: string }, owner: string): Promise<TerminalSnapshot> {
-    const read = (await this.#ask(remote.conversation, "mako:terminal-read", [remote.id, -1, 0])) as TerminalRead
+    const read = ReadSchema.parse(await this.#ask(remote.conversation, "mako:terminal-read", [remote.id, -1, 0]))
     if (read.kind !== "snapshot") {
       this.#forget(id)
       throw new Error("This shell has ended on its machine.")
@@ -128,7 +159,7 @@ export class RemoteTerminals {
     while (!follow.stopped && !follow.asleep) {
       let read: TerminalRead
       try {
-        read = (await this.#ask(follow.conversation, "mako:terminal-read", [follow.id, follow.sequence, TERMINAL_READ_HOLD_MS], true)) as TerminalRead
+        read = ReadSchema.parse(await this.#ask(follow.conversation, "mako:terminal-read", [follow.id, follow.sequence, TERMINAL_READ_HOLD_MS], true))
       } catch {
         // A machine asleep answers a passive read at once, and one gone quiet fails it: reading goes on from the same
         // place when typing or a resize reaches the machine, which keeps the output no read has passed.
@@ -169,7 +200,7 @@ export class RemoteTerminals {
     }
   }
 
-  async #ask(conversation: string, channel: string, args: readonly unknown[], passive = false): Promise<unknown> {
+  async #ask(conversation: string, channel: string, args: readonly unknown[], passive = false): Promise<Json | undefined> {
     const folder = await this.#deps.folder(conversation)
     if (!folder) throw new Error("This shell's Thread isn't in the cloud any more.")
     let answered: Awaited<ReturnType<ElsewhereFolder["call"]>>
@@ -181,7 +212,7 @@ export class RemoteTerminals {
     }
     if (answered === "here") {
       for (const session of this.#sessions.values()) if (session.conversation === conversation) this.#forget(session.id)
-      throw new Error("This Thread is back on this Mac, and its cloud shells ended with its machine.")
+      throw new Error(localWords("This Thread is back on this Mac, and its cloud shells ended with its machine."))
     }
     return decodeRuntimeValue(answered.value)
   }
