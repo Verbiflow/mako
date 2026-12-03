@@ -265,6 +265,10 @@ const { readdir } = await import("node:fs/promises")
 assert.deepEqual((await readdir(keptFolder, { recursive: true })).sort(), ["chart.png", "img", "img/wave.png", "index.html", "page.css", "theme.css"],
   "the page with the styles and pictures it links, and nothing else beside it")
 
+/** A result's `_meta` and its texts, as the show calls below read them. */
+const JsonMeta = z.json()
+const Texts = z.array(z.object({ text: z.string() }))
+
 // `show` over MCP: validates, keeps, and states what it showed.
 await writeFile(join(shots, "home.png"), PNG)
 const server = new McpServer({ name: "mako", version: "1.0.0" })
@@ -281,8 +285,8 @@ assert.deepEqual(stated.map((detail) => detail.type === "media" && detail.files.
 // counted by the Thread, and another name starts its own.
 const named = async (name: string) => {
   const answer = await client.callTool({ name: "show", arguments: { files: [{ path: "home.png" }], name } })
-  const [detail] = mediaDetails(z.json().parse(answer._meta ?? null))
-  return { version: detail?.type === "media" ? [detail.name, detail.version] : undefined, text: z.array(z.object({ text: z.string() })).parse(answer.content)[0]!.text }
+  const [detail] = mediaDetails(JsonMeta.parse(answer._meta ?? null))
+  return { version: detail?.type === "media" ? [detail.name, detail.version] : undefined, text: Texts.parse(answer.content)[0]!.text }
 }
 assert.deepEqual((await named("Report")).version, ["Report", 1])
 assert.deepEqual((await named("Report")).version, ["Report", 1], "the same files again are the same version")
