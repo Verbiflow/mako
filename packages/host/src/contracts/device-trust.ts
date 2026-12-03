@@ -41,23 +41,6 @@ export type DeviceGrantAskView = {
 /** The call a per-call ask shows: its action, what it runs or touches (secrets masked), its folder and the agent's reason. */
 export type DeviceCallAskView = { action: string; what: string; cwd?: string; reason: string }
 
-/** What a call does, as its line says it, by its action. */
-const CALL_WORDS = new Map([
-  ["exec", "run"],
-  ["dispatch", "run"],
-  ["files-put", "write"],
-  ["xfer-manifest", "copy from here"],
-  ["xfer-plan", "copy here"],
-  ["net-open", "connect to"],
-  ["secret-cookies", "copy"],
-  ["secret-credential", "copy"],
-])
-
-/** A per-call ask as one line, for the Inbox's row: "Wants to run npm test". */
-export function deviceAskLine(call: DeviceCallAskView): string {
-  return `Wants to ${CALL_WORDS.get(call.action) ?? "use this device:"} ${call.what}`
-}
-
 /**
  * The person's answers: a grant for this Thread or its Apex, or no. A per-call ask also takes this one call (`once`) and
  * every call from Threads elsewhere from now on (`always`, the device's `actAlways`).

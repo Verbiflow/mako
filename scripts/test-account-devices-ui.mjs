@@ -140,7 +140,7 @@ async function checkWindow() {
   const pressIn = (name, label) => evaluate(`(() => { const row = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === ${literal(name)}).closest('[data-device-row]'); [...row.querySelectorAll('button')].find((each) => each.innerText.trim() === ${literal(label)}).click(); return true })()`)
 
   // 1. Settings › Account › Devices: every device of the account, this Mac first, each with its kind, system, Mako, health and how it joined.
-  await openSettings("&cloud=signed-in&invited&hold-approval", "devices")
+  await openSettings("&cloud=signed-in&invited&hold-approval&device-call", "devices")
   await until(`document.querySelectorAll('${DEVICES} [data-device-joined]').length >= 6`, "the devices")
   const lines = await evaluate(`[...document.querySelectorAll('[data-device-joined]')].map((line) => line.textContent)`)
   assert.ok(lines.some((line) => /^Joined .+ from San Francisco, United States, through the browser$/.test(line)), JSON.stringify(lines))

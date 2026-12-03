@@ -30,7 +30,7 @@ import { answerFin, type FinAnswer } from "@/state/fin-asks"
 import { continueNext, limitPlaces } from "@/state/limit-moves"
 import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
 import { setupAskCard } from "@/state/setup"
-import { deviceAskCard } from "@/state/device-trust"
+import { deviceAskCard } from "@/state/device-ask-card"
 
 /*
  * The Inbox's rows (`inbox-view.tsx`): an ask in two lines (where it is, then its question), its answers only while

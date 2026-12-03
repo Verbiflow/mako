@@ -96,8 +96,8 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
     asks: [
       { id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() },
-      // A cloud Thread below full access, one call: the card shows it as it is, with the agent's reason.
-      { id: "ask-2", label: "Checkout flow", from: "cloud", place: "the cloud", needs: "run commands", verified: false, at: Date.now(), call: { action: "exec", what: "npm run seed -- --token=***", cwd: "~/work/shop", reason: "Seed the local database so the checkout test has products." } },
+      // `?device-call`: a cloud Thread below full access, one call; the card shows it as it is, with the agent's reason.
+      ...params.has("device-call") ? [{ id: "ask-2", from: "cloud" as const, label: "Checkout flow", place: "the cloud", needs: "run commands", verified: false, at: Date.now(), call: { action: "exec", what: "npm run seed -- --token=***", cwd: "~/work/shop", reason: "Seed the local database so the checkout test has products." } }] : [],
     ],
     pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
   }

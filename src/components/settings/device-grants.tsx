@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import type { DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import { Action, Eyebrow, ListCard, ListCardRow, Segmented } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
-import { deviceAskCard, deviceTrust, useDeviceTrust } from "@/state/device-trust"
+import { deviceAskCard } from "@/state/device-ask-card"
+import { deviceTrust, useDeviceTrust } from "@/state/device-trust"
 import { cn } from "@/lib/utils"
 
 type Mode = DeviceTrustView["mode"]
