@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import { providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import { mock } from "node:test"
 import { type UsageWindow } from "@mako/host/contracts/accounts"
-import { bindingWindow, hasReset, limitOffer, mergeWindows, nextReset } from "@mako/host/contracts/account-usage"
+import { bindingWindow, hasReset, limitOffer, mergeWindows, nextReset, spentUntil, unreadUsage } from "@mako/host/contracts/account-usage"
+import { cooledDown, cooldownReading, COOLDOWN_STEPS_MS, scopeCovers, type Refusal } from "@mako/host/contracts/limit-cooldown"
+import { AccountCooldowns, roomShown } from "@mako/host/harnesses/account-cooldowns"
 import { codexUpdatedWindows, parseCodexRateLimits, parseResetOutcome } from "@mako/host/harnesses/codex/rate-limits"
 import { resetCreditRequest } from "@mako/host/harnesses/codex/accounts"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -810,7 +812,86 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   watch(batch("failed", "ECONNRESET"))
   watch(batch("running"))
   watch({ type: "live-batch", batch: { id: "c", revision: 1, updates: [], sessionChanges: { status: "failed", error: "You've hit your usage limit." } } })
-  assert.deepEqual(ended, [["codex", true], ["codex", false], ["codex", true], ["codex", false], ["codex", false]], "unmarked host prose is not an account-limit refusal")
+  watch(batch("running"))
+  watch(batch("failed", "429 Too Many Requests"))
+  assert.deepEqual(ended, [["codex", true], ["codex", false], ["codex", true], ["codex", false], ["codex", false], ["codex", false]], "unmarked host prose is not an account-limit refusal, and a throttle offers no other account")
+}
+
+// A window scoped to a model stops only that model; an account billed by the key has room; a reading that failed doesn't.
+{
+  const now = Date.now()
+  const reset = now + 3_600_000
+  const opus: AccountUsage = { status: "ok", windows: [{ usedPercent: 40, windowMinutes: 300, resetsAt: reset }, { usedPercent: 100, windowMinutes: 10_080, resetsAt: reset, scope: "Opus" }] }
+  assert.equal(spentUntil(opus, now), undefined, "Claude's weekly Opus cap doesn't take the account out")
+  assert.deepEqual(spentUntil(opus, now, "claude-opus-4-5"), { until: reset }, "it stops Opus")
+  assert.equal(spentUntil(opus, now, "claude-sonnet-4-5"), undefined, "not Sonnet")
+  assert.equal(scopeCovers("GPT-5.3-Codex-Spark", "gpt-5.3-codex-spark"), true)
+  assert.equal(scopeCovers("Gemini 3 Pro · Requests per minute", "gemini-3-pro-preview"), true, "an agy group names its models; the bucket's name after it doesn't")
+  assert.equal(scopeCovers("Code review", "gpt-5.5"), false, "a feature's window stops no model")
+  assert.equal(unreadUsage({ status: "unavailable", detail: "Usage is billed to your API key." }), false, "a key has no plan to read, so room")
+  assert.equal(unreadUsage({ status: "error" }), true, "a failed reading may be as spent")
+  const ok = (usedPercent: number): AccountUsage => ({ status: "ok", windows: [{ usedPercent, windowMinutes: 300, resetsAt: reset }] })
+  assert.equal(limitOffer("antigravity", [{ name: "default", active: true, usage: ok(100) }, { name: "key.a", usage: { status: "unavailable" } }], now, true)?.to?.name, "key.a", "refused, a key account is offered")
+  assert.equal(limitOffer("antigravity", [{ name: "default", active: true, usage: ok(95) }, { name: "key.a", usage: { status: "unavailable" } }], now)?.to, undefined, "near a limit, a key isn't pushed")
+  assert.equal(limitOffer("antigravity", [{ name: "default", active: true, usage: ok(100) }, { name: "b", usage: ok(10) }, { name: "key.a", usage: { status: "unavailable" } }], now, true)?.to?.name, "b", "an account read to have room comes first")
+}
+
+// The cooldown: a known reset wins, no reset steps back one step a window, a set wait never shortens, evidence of room ends it.
+{
+  const now = 1_000_000
+  const refusal = (at: number, patch: Partial<Refusal> = {}): Refusal => ({ harness: "codex", account: "personal", scope: "account", kind: "plan", at, ...patch })
+  const first = cooledDown(undefined, refusal(now))
+  assert.deepEqual([first.step, first.next - now], [1, COOLDOWN_STEPS_MS[0]], "no reset: a minute")
+  assert.equal(cooledDown(first, refusal(now + 10_000)).step, 1, "a second Thread refused inside the window is the same step")
+  const second = cooledDown(first, refusal(first.next))
+  assert.deepEqual([second.step, second.next - first.next], [2, COOLDOWN_STEPS_MS[1]], "the next window steps on")
+  const reset = now + 3 * 3_600_000
+  const known = cooledDown(second, refusal(now + 20_000, { resetsAt: reset }))
+  assert.deepEqual([known.until, known.next], [reset, reset], "a known reset wins")
+  assert.equal(cooledDown(known, refusal(now + 30_000, { resetsAt: now + 3_600_000 })).until, reset, "an earlier time never shortens it")
+  assert.equal(cooledDown(known, refusal(reset + 1, { resetsAt: reset + 86_400_000 })).until, reset + 86_400_000, "past it, a later reset is taken")
+  assert.deepEqual(cooldownReading(known, now), { state: "out", until: reset })
+  assert.deepEqual(cooldownReading(first, now), { state: "checking", next: first.next })
+  const throttled = cooledDown(undefined, refusal(now, { kind: "throttle" }))
+  assert.deepEqual([throttled.step, cooldownReading(throttled, now)], [0, undefined], "a throttle doesn't step or take the account out")
+  // A reading ends it only when newer than the refusal and showing room back against what it showed then.
+  const usage = (usedPercent: number, readAt: number): Extract<AccountUsage, { status: "ok" }> => ({ status: "ok", readAt, windows: [{ usedPercent, windowMinutes: 300, resetsAt: reset }] })
+  const sawSpent = cooledDown(undefined, refusal(now, { resetsAt: reset, seen: { spent: true, resets: [reset] } }))
+  assert.equal(roomShown(sawSpent, usage(40, now - 1), now), false, "a reading from before the refusal says nothing")
+  assert.equal(roomShown(sawSpent, usage(100, now + 1), now + 1), false, "still spent")
+  assert.equal(roomShown(sawSpent, usage(40, now + 1), now + 1), true, "below its limit where it showed it spent: room back")
+  const lagged = cooledDown(undefined, refusal(now, { seen: { spent: false, resets: [reset] } }))
+  assert.equal(roomShown(lagged, usage(98, now + 1), now + 1), false, "a reading that showed room the harness refused still lags it")
+  assert.equal(roomShown(lagged, usage(3, reset + 1), reset + 1), true, "past the reset it named, it's room")
+
+  // Kept on disk for every Thread on the account; a turn that ran, or a reading with room, ends it and is heard.
+  const home = mkdtempSync(join(tmpdir(), "mako-cooldowns-"))
+  try {
+    const root = new AccountRoot(home)
+    const readers: ((harness: string, name: string, usage: Extract<AccountUsage, { status: "ok" }>) => void)[] = []
+    const cooldowns = new AccountCooldowns(root, { onReading: (reader) => { readers.push(reader); return () => undefined } })
+    const room: string[] = []
+    cooldowns.onRoom((harness, account, model) => room.push(`${harness}:${account}:${model ?? ""}`))
+    const at = Date.now()
+    const spent: AccountUsage = { status: "ok", windows: [{ usedPercent: 100, windowMinutes: 300, resetsAt: at + 3_600_000 }] }
+    await cooldowns.refused("codex", "personal", { message: "You've hit your usage limit" }, spent, at)
+    assert.equal((await cooldowns.holding("codex", "personal", undefined, at + 1))?.until, at + 3_600_000, "the reading's reset, for a refusal whose words name none")
+    assert.equal((await new AccountCooldowns(root).holding("codex", "personal", undefined, at + 1))?.until, at + 3_600_000, "a restarted host reads it")
+    await cooldowns.refused("codex", "personal", { message: "429 Too Many Requests" }, undefined, at)
+    const opusReading: AccountUsage = { status: "ok", windows: [{ usedPercent: 20, windowMinutes: 300, resetsAt: at + 3_600_000 }, { usedPercent: 100, windowMinutes: 10_080, resetsAt: at + 86_400_000, scope: "Opus" }] }
+    await cooldowns.refused("claude", "work", { message: "You've hit your Opus limit", model: "claude-opus-4-5" }, opusReading, at)
+    assert.equal(await cooldowns.holding("claude", "work", "claude-sonnet-4-5", at + 1), undefined, "a model's limit holds only that model")
+    assert.ok(await cooldowns.holding("claude", "work", "claude-opus-4-5", at + 1))
+    for (const reader of readers) reader("codex", "personal", { status: "ok", readAt: Date.now() + 1, windows: [{ usedPercent: 10, windowMinutes: 300, resetsAt: at + 3_600_000 }] })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(await cooldowns.holding("codex", "personal", undefined, Date.now()), undefined, "a reading with room ends it")
+    assert.deepEqual(room, ["codex:personal:"], "and is heard")
+    assert.equal(await cooldowns.cleared("claude", "work", "claude-opus-4-5"), true, "a turn that ran on the model ends its cooldown")
+    assert.deepEqual(room, ["codex:personal:", "claude:work:claude-opus-4-5"])
+    assert.equal(await cooldowns.cleared("claude", "work", "claude-opus-4-5"), false, "once")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 }
 
 console.log(

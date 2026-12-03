@@ -290,7 +290,7 @@ consumeStdout(context, Buffer.from(JSON.stringify({ id: "quota-response", error:
   code: -32000, message: "Native request failed", data: { codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } } },
 } }) + "\n"))
 assert.ok(rpcFailure)
-assert.deepEqual(failureEvidenceOf({ error: rpcFailure }), { kind: "rate-limited", source: "native-limit" }, "native RPC errors retain structured quota evidence before prose fallback")
+assert.deepEqual(failureEvidenceOf({ error: rpcFailure }), { kind: "rate-limited", source: "native-error" }, "native RPC errors retain structured rate-limit evidence before prose fallback: a bare 429 is the service's throttle, not the plan's limit")
 consumeStdout(context, Buffer.from(request.slice(0, 12)))
 assert.equal(requests.length, 0)
 consumeStdout(context, Buffer.from(request.slice(12)))

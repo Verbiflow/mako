@@ -14,7 +14,8 @@ const LONGEST_MS = 45 * DAY_MS
 
 const UNIT_MS = new Map([["d", DAY_MS], ["h", 60 * 60_000], ["m", 60_000], ["s", 1_000]])
 const SPAN = /(\d+)\s*(d|h|m|s)[a-z]*/gi
-const RELATIVE = /(?:try again|resets?|retry|available(?: again)?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i
+/** Each span ends at a unit's last letter, so run-together spans read too: agy's "Resets in 4m42s", "2h5m". */
+const RELATIVE = /(?:try again|resets?|retry|available(?: again)?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+)/i
 /** A count of seconds, never a clock's hour: "Retry after 3:40 PM" is a time of day (`CLOCK`). */
 const RETRY_AFTER = /retry[- ]after:?\s*(\d+)(?![\d:])\s*(s|sec|secs|seconds)?\b(?!\s*(?:am|pm)\b)/i
 const SLASH_DATE = /(?:return|back|resets?|renews?|until)\s+(?:on\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})/i

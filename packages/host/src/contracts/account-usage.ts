@@ -1,4 +1,5 @@
 import type { AccountUsage, UsageWindow } from "./accounts.js"
+import { scopeCovers } from "./limit-cooldown.js"
 
 /**
  * The window that stops the account first: the most spent one. A Codex
@@ -39,13 +40,14 @@ export function nextReset(usage: AccountUsage | undefined, now: number): number 
 /**
  * When a spent account takes work again: the latest reset among its windows
  * at their limit, since every one of them must give room back. Null while no
- * window is spent, or one that is names no reset.
+ * window is spent, or one that is names no reset. A window scoped to a model
+ * (Claude's weekly Opus cap) counts only for `model` (`scopeCovers`).
  */
-export function limitResetAt(usage: AccountUsage | undefined, now: number): number | null {
+export function limitResetAt(usage: AccountUsage | undefined, now: number, model?: string): number | null {
   if (usage?.status !== "ok") return null
   let latest: number | null = null
   for (const window of usage.windows) {
-    if (window.usedPercent < 100 || (window.resetsAt !== null && window.resetsAt <= now)) continue
+    if (window.usedPercent < 100 || (window.resetsAt !== null && window.resetsAt <= now) || !scopeCovers(window.scope, model)) continue
     if (window.resetsAt === null) return null
     if (latest === null || window.resetsAt > latest) latest = window.resetsAt
   }
@@ -54,12 +56,22 @@ export function limitResetAt(usage: AccountUsage | undefined, now: number): numb
 
 /**
  * Whether the account is at a limit now, and until when (`limitResetAt`): undefined while no window is spent, `until`
- * null when a spent one names no reset.
+ * null when a spent one names no reset. A window scoped to a model stops only that model: with `model` absent, only
+ * the account's own windows count, since a turn on another model has room (`scopeCovers`).
  */
-export function spentUntil(usage: AccountUsage | undefined, now: number): { until: number | null } | undefined {
+export function spentUntil(usage: AccountUsage | undefined, now: number, model?: string): { until: number | null } | undefined {
   if (usage?.status !== "ok") return undefined
-  const spent = usage.windows.some((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now))
-  return spent ? { until: limitResetAt(usage, now) } : undefined
+  const spent = usage.windows.some((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now) && scopeCovers(window.scope, model))
+  return spent ? { until: limitResetAt(usage, now, model) } : undefined
+}
+
+/**
+ * Whether a reading leaves nothing known of the account's room: it failed (`error`), or its sign-in can't be read
+ * (`stale-token`, `missing-credentials`), so it may be as spent. A reading `unavailable` is an account with no plan to
+ * read, billed by the token (an API key) or by a route that reports none: it has room unless it refuses.
+ */
+export function unreadUsage(usage: AccountUsage | undefined): boolean {
+  return usage !== undefined && usage.status !== "ok" && usage.status !== "unavailable"
 }
 
 /** A harness whose account in use is at its limit (`HarnessAccounts.limited`): which account, until when, and another of the harness's accounts with room. */
@@ -173,6 +185,9 @@ export function limitOffer(
     if ((room?.usedPercent ?? 0) >= LIMIT_HEADROOM_PERCENT) continue
     if (!best || (room?.usedPercent ?? 0) < (best.window?.usedPercent ?? 0)) best = { account, window: room }
   }
+  // On a refusal, an account with no plan to read (an API key) has room as far as anyone knows: offered after every one
+  // read to have it. Never near a limit: it's billed by the token, and a warning shouldn't steer work onto it.
+  if (refused) best ??= accounts.filter((account) => account !== active && !account.missing && !account.removing && account.usage?.status === "unavailable").map((account) => ({ account, window: null }))[0]
   if (!best && (refused || !window)) return null
   const side = (account: (typeof accounts)[number], window: UsageWindow | null | undefined) => ({
     name: account.name,

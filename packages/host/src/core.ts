@@ -38,7 +38,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -431,9 +431,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const spent = spendWatch(
     (id) => late.conversations?.live.session(id)?.harness,
     (harness, throttle, later) => providerHost.accounts.usage.spent(harness, throttle, later),
-    (harness, refused) => void providerHost.accounts.limitOffer(harness, refused)
-      .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
-      .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) })),
+    (harness, refused, end) => {
+      void providerHost.accounts.limitOffer(harness, refused)
+        .then((offer) => { if (offer) emit({ type: "account-limit", offer }) })
+        .catch((error) => hostWarn("accounts", "limit offer failed", { harness, error: error instanceof Error ? error.message : String(error) }))
+      // The account's cooldown, for every Thread on it: a refusal on its limit steps it, a turn that ran ends it.
+      const session = late.conversations?.live.session(end.conversation)
+      const launched = session?.executionContext?.account
+      if (launched?.kind === "configured") void noteTurnEnd(providerHost.accounts, harness, launched.name, session?.settings?.model, end)
+    },
     (event) => emit(event),
   )
   function emit(event: HostEvent, client?: string): void {
@@ -1698,6 +1704,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   trace("conversations opened")
   late.conversations = opened
+  // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
+  providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
   void late.cloud?.githubAuthorship?.().then((read) => { if (read?.bot) opened.commitAttribution.identify(read.bot) }, () => undefined)

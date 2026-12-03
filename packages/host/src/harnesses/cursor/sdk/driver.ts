@@ -28,7 +28,7 @@ import {
   type ProviderSteerResult,
 } from "../../live-driver.js"
 import type { CursorSdkAuth, CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
-import { CursorSdkClient, CursorSdkError, cursorSdkPackages } from "./client.js"
+import { CursorSdkClient, CursorSdkError, cursorLimitEvidence, cursorSdkPackages } from "./client.js"
 import { createCursorModelCache, cursorSettings, type CursorModelCache } from "./models.js"
 import { CURSOR_SDK_DEFAULT_MODE, CURSOR_SDK_MODES, isCursorSdkModeId } from "./modes.js"
 import type { CursorSdkModelSelection, CursorTurnOutcome } from "@mako/sessions/cursor-sdk-content"
@@ -313,7 +313,7 @@ function finishTurn(engine: Engine, live: Live, reported: SdkRunResult): void {
         status: "failed",
         lastStop: lost ? CONNECTION_LOST_STOP : retriesExhausted(result) ? RETRIES_EXHAUSTED_STOP : "failed",
         error: message.slice(0, 2000),
-        failureEvidence: lost ? { kind: "network", source: "host" } : providerTextEvidence(message),
+        failureEvidence: lost ? { kind: "network", source: "host" } : (result.error && cursorLimitEvidence({ message, code: result.error.code })) ?? providerTextEvidence(message),
       })
       break
     }

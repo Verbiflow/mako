@@ -179,6 +179,9 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   cause: z.enum(["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy"]),
   reason: z.string(),
   until: z.number().optional(),
+  /** A plan's limit or a throttle (`RequestRetry.limit`); an older build's row has none, and drops it. */
+  limit: z.enum(["plan", "throttle"]).optional(),
+  step: z.number().int().positive().optional(),
 }))
 
 /** One host-owned compaction incident. Original action receipts stay truthful and immutable. */

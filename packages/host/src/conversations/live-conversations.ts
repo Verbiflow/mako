@@ -80,6 +80,7 @@ import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
 import { latchedByStop } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
+import { scopeCovers } from "../contracts/limit-cooldown.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
@@ -1346,6 +1347,49 @@ export class LiveConversations {
     return soonest
   }
 
+  /**
+   * `harness`'s `account` has room again for `model` (undefined: the account's own limit, for every model): a reading
+   * shows it, or a turn ran on it (`AccountCooldowns.onRoom`). Every message held on a rate limit in a conversation on
+   * that account (its binding's pin, else the account it last launched on) goes now rather than at its reset, through
+   * the one release its time would have made (`wakeDue`), so a second word of the same room sends nothing more. The
+   * conversations read are only those holding something with a time. Returns those it sent.
+   */
+  roomBack(harness: string, account: string, model: string | undefined, now = Date.now()): string[] {
+    const woken: string[] = []
+    for (const summary of this.records.listing()) {
+      if (summary.wakeAt === undefined || summary.wakeAt <= now || summary.session.harness !== harness) continue
+      let resident: Resident | undefined
+      try {
+        resident = this.records.load(summary.session.id)
+      } catch {
+        continue
+      }
+      if (!resident || resident.closing) continue
+      const binding = activeBinding(resident)
+      const launched = resident.snapshot.session.executionContext?.account
+      const on = binding?.provider === harness ? binding.account ?? (launched?.kind === "configured" ? launched.name : undefined) : undefined
+      if (on !== account || (model !== undefined && !scopeCovers(model, resident.snapshot.session.settings?.model))) continue
+      const due = resident.snapshot.requests.filter((request) => request.status === "held" && request.pause !== "stop" && request.retry?.cause === "rate-limited" && request.retry.at > now)
+      if (!due.length) continue
+      const ids = new Set(due.map((request) => request.id))
+      const previous = resident.snapshot
+      try {
+        resident.snapshot = { ...previous, requests: previous.requests.map((request) => ids.has(request.id) && request.retry ? { ...request, retry: { ...request.retry, at: now } } : request) }
+        this.flush(resident)
+      } catch (error) {
+        resident.snapshot = previous
+        hostWarn("live", "an account's room came back, and a held message's time couldn't be moved; it goes at its reset", { conversation: summary.session.id, error: errorMessage({ error }) })
+        continue
+      }
+      woken.push(summary.session.id)
+    }
+    if (woken.length) {
+      hostLog("live", "an account's limit has room again; what waited on it goes now", { harness, conversations: woken.length })
+      this.wakeDue(now)
+    }
+    return woken
+  }
+
   wakeDue(now = Date.now()): string[] {
     const due = this.records.listing().filter((summary) => summary.wakeAt !== undefined && summary.wakeAt <= now).map((summary) => summary.session.id)
     let failed = false
@@ -1410,8 +1454,10 @@ export class LiveConversations {
     // A usage limit waited out leaves one line saying so, once, however many messages its reset sends.
     const waited = ready.map((request) => limitReset(request, previous.requests)).find((reset) => reset !== undefined)
     if (waited) {
-      const words = waitedWords(waited.until, waited.since)
-      this.recordNote(id, words.label, words.detail)
+      // A reset that came early (`roomBack`) is said at the time it came, as its room did.
+      const early = waited.until > now
+      const words = waitedWords(early ? now : waited.until, waited.since)
+      this.recordNote(id, words.label, early ? "the account had room again before its reset" : words.detail)
     }
     for (const request of ready) {
       const hold = holdOf(request)

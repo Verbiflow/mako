@@ -167,6 +167,11 @@ export class AccountRoot {
     return join(this.path, "warned", `${providerName(provider)}.json`)
   }
 
+  /** Each of a provider's accounts' cooldowns after a refusal on a limit (`contracts/limit-cooldown.ts`). */
+  cooldowns(provider: string): string {
+    return join(this.path, "cooldowns", `${providerName(provider)}.json`)
+  }
+
   /** Where a provider's removals wait, or every provider's without one. */
   removing(provider?: string): string {
     return provider === undefined ? join(this.path, "removing") : join(this.path, "removing", providerName(provider))
@@ -479,11 +484,14 @@ export async function readKeychain(
   return null
 }
 
+/** An item's attributes are read without asking anyone: past this, `security` is stuck (a locked keychain), and the read fails. */
+const KEYCHAIN_ATTRIBUTES_TIMEOUT_MS = 15_000
+
 /** When a Keychain item was last written. Reads attributes only, never the secret. */
 export async function keychainWrittenAt(service: string, account?: string): Promise<string | undefined> {
   if (!onMac()) return undefined
   try {
-    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])])
+    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])], { timeout: KEYCHAIN_ATTRIBUTES_TIMEOUT_MS })
     const stamp = /"mdat"<timedate>=0x[0-9A-F]+\s+"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z/.exec(stdout)
     return stamp ? `${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z` : undefined
   } catch {
@@ -507,7 +515,7 @@ const KEYCHAIN_STAMP_MARGIN_MS = 2_000
 export async function keychainUnchangedSince(service: string, account: string | undefined, found: boolean, readAt: number): Promise<boolean> {
   if (!onMac()) return false
   try {
-    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])])
+    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])], { timeout: KEYCHAIN_ATTRIBUTES_TIMEOUT_MS })
     const stamp = /"mdat"<timedate>=0x[0-9A-F]+\s+"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z/.exec(stdout)
     if (!found || !stamp) return false
     return Date.UTC(Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]), Number(stamp[4]), Number(stamp[5]), Number(stamp[6])) + KEYCHAIN_STAMP_MARGIN_MS <= readAt
