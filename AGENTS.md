@@ -4503,13 +4503,15 @@ counts, words and keys.
   a device frame drawn to its hardware keeps the hardware's corners.
 - **Two rails and the conversation between them; a tab is opened on purpose.**
   The right rail is on the shell like the left: `SideRail` draws one bar of
-  tabs (`SideTab`: the surface's `icon` at 16px and its name, the names going
-  but the open tab's as the bar narrows, then that one; its name and key in a
-  tooltip), a surface each in a fixed order, each with its `reading` as a small
-  count or dot after the name (files changed, pull requests open, who needs the
-  person in the attention hue, a live control), the open surface's `actions` at
-  the bar's end, and `useOffered` keeps a tab
-  away while nothing stands behind it. A touch sheet draws the same tabs as words. A reading
+  tabs (`SideTab`: the surface's `icon` at 16px, and only the open tab its
+  name after it, at any width, going first as the bar narrows; every tab's name
+  and key in a tooltip), a surface each in a fixed order, each with its
+  `reading` as a small count or dot after the icon (files changed, pull requests
+  open, who needs the person in the attention hue, a live control), the open
+  surface's `actions` at the bar's end, and `useOffered` keeps a tab
+  away while nothing stands behind it. Opening a tab takes the name with it and
+  the tabs glide to their new places by `transform` (`useTabBarFit`), so a
+  closed tab keeps its width and the bar never jumps. A touch sheet draws the same tabs as words. A reading
   selects its own fact, so a token repaints no row. Changes is a list and a
   diff opens as a tab (`changesView` keeps Review, every diff in one scroll,
   in Settings). No Fin has a tab for starting: the Shiver card and the rail hold
@@ -4911,8 +4913,9 @@ or a Mark as unread; 45% once Done), and a trailing slot (`RowEnd`): the status 
 The branch, worktree, Sessions, setup purpose, pin, app and the Thread's handle went to the tip. The top rows are quiet with one count,
 the Inbox's in the attention hue; Pull requests and Automations say theirs in their tips, and an automation whose
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
-through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the Projects header's
-`⋯` and a right-click on the top rows. The Projects header's Filter, `+` and `⋯` show under the pointer.
+through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
+`⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
+Filter, `+` and `⋯` show under the pointer.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
