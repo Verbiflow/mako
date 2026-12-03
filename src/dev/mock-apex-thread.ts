@@ -151,11 +151,12 @@ const MOVES_SCENE = new URLSearchParams(globalThis.location?.search).get("shiver
 const LIMIT_UNTIL = "Sun 12:00 AM PST"
 const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out, until ${LIMIT_UNTIL}`
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
-const LIMIT_RAN = `Cursor ran out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait for the reset." : "You continued 3 Fins on Claude Code. 1 Fin has nowhere to go. 7 reports are waiting for their Apex."
+// The host's words for the tree's notice (`limitNoticeWords`), as its row reads it.
+const LIMIT_RAN = `Cursor is out until ${LIMIT_UNTIL}`
+const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for their Apex"
 /** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
 const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
-const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN}. ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
+const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN} · ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
 /** What each Fin of the scene becomes: a moved one runs on Claude Code now, and the one that couldn't stays on Cursor. */
 const LIMIT_FINS = new Map<string, (entry: NativeAgent) => NativeAgent>(LIMIT_WAITS ? [
   ["sheet-motion", (entry) => ({ ...entry, provider: "cursor", model: "composer-2.5", child: { ...entry.child!, limitNotice: LIMIT_NOTICE, state: { kind: "idle" } } })],
