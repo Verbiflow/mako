@@ -67,10 +67,10 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     codeMode: { mako: harnessLacks("Claude Code has no code mode; each tool is its own call.") },
   },
   severalAccounts: {
-    several: { kind: "supported", isolation: { kind: "login-only", via: "A config folder per account (`CLAUDE_CONFIG_DIR`) holds its login; its `projects` and the other shared entries link the person's `~/.claude`, so every account reads one session store. A pasted key runs on a folder of its own linked the same way." } },
+    several: { kind: "supported", isolation: { kind: "login-only", via: "A config folder per account (`CLAUDE_CONFIG_DIR`) holds its login and `.claude.json`, which names who signed in; `projects`, `file-history`, `todos` and the person's skills, agents, commands, plugins, hooks, settings and CLAUDE.md link the person's `~/.claude` (`CLAUDE_SHARED_ENTRIES`), so every account reads one session store. The stores are made in `~/.claude` before the first link on a fresh machine, and a store an account made of its own is merged in once without overwriting. `CLAUDE_SECURESTORAGE_CONFIG_DIR` was tried instead on 2.1.335 and splits the token but not `.claude.json`. A pasted key runs on a folder of its own linked the same way." } },
     limits: {
       refusal: "The rate-limit error a refused turn ends with, its reset from the stream's `rate_limit_event` or the error's words.",
-      reading: "Anthropic's usage endpoint for each account: its 5-hour, weekly and per-model windows and its extra usage, amended live by `rate_limit_event`; read every five minutes while a window is open, since the person's own Claude spends it too.",
+      reading: "Anthropic's usage endpoint for each account: its 5-hour, weekly and per-model windows and its extra usage, amended live by `rate_limit_event`; read every five minutes while a window is open, since the person's own Claude spends it too. A `rate_limit_event` on extra usage marks its window spent and billed past it, which offers another account with room (`because: \"overage\"`).",
       scopes: "The 5-hour and weekly windows are the account's; the weekly Opus and Sonnet windows are one model family's.",
       throttle: "Not told apart yet: a 429 reads as the plan's limit.",
     },
