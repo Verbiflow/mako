@@ -193,18 +193,21 @@ try {
     staleClient = await connect(tools)
     await staleClient.js(`await control.connectBrowser("live"); state.tab = await control.openTab({browser:"live", url:${JSON.stringify(page)}}); state.note = "kept"; return true`)
     assert.match(await staleClient.js(`await state.tab.locator({role:"button",name:"Press"}).click({say:"Press the button"}); await state.tab.evaluate("window.presses")`), /\b1\b/)
+    // A cell whose first call says what it does: its first frame of steps carries the caption.
+    await staleClient.js(`await state.tab.scroll({deltaY:100, say:"Scroll the page"}); true`)
     target = await staleClient.js("JSON.stringify(state.tab.target)")
-    assert.deepEqual(staleClient.documented, [true, false, false], "a new session documents itself once")
+    assert.deepEqual(staleClient.documented, [true, false, false, false], "a new session documents itself once")
   })
   // Each js call's steps reach the windows as its conversation's, and each call's answer clears them.
   assert.ok(stepEvents.every((event) => event.conversationId === id), "steps are the calling conversation's")
-  assert.equal(stepEvents.filter((event) => event.steps === null).length, 3, "each of the three js calls ends its steps")
+  assert.equal(stepEvents.filter((event) => event.steps === null).length, 4, "each of the four js calls ends its steps")
   assert.equal(stepEvents.at(-1)?.steps, null, "nothing is left running once the calls answered")
   const named = stepEvents.flatMap((event) => event.steps?.steps.map((step) => step.call) ?? [])
   assert.ok(named.includes("connectBrowser"), `the first cell's calls are named as they run: ${named.join(", ")}`)
-  // An action's caption (`say`) is its step's, while the action itself ran as it would without one.
+  // An action's caption (`say`) is its step's, while the action itself ran as it would without one (the click above
+  // pressed the button with one).
   const said = stepEvents.flatMap((event) => event.steps?.steps.flatMap((step) => step.say ? [`${step.call}: ${step.say}`] : []) ?? [])
-  assert.ok(said.some((step) => step.endsWith(": Press the button")), `the click's step says what it does: ${said.join(", ")}`)
+  assert.ok(said.some((step) => step.endsWith(": Scroll the page")), `the scroll's step says what it does: ${said.join(", ") || "none"}`)
   const firstLaunch = grants[0]!.control
   assert.ok(firstLaunch, "the first provider got the Local Control CLI")
 
