@@ -265,24 +265,58 @@ async function captureAccount(root: AccountRoot, name: string): Promise<void> {
 }
 
 /**
- * Codex's ChatGPT sign-in into a profile whose private config keeps auth in
- * its own file: a new empty one, or one Mako keeps whose login expired,
- * which Codex replaces in place.
+ * Where a sign-in for `name` runs: a throwaway Codex home beside the accounts, never listed (its name starts with a
+ * dot), linked to nothing and keeping its sign-in in its own file. `codex login` there can't reach the person's
+ * `~/.codex` or the account's linked entries; only its `auth.json` is taken, once it has signed in
+ * (`landLogin`).
+ */
+function loginHome(root: AccountRoot, name: string): string {
+  root.dir("codex", name)
+  return join(root.provider("codex"), `.login-${name}`)
+}
+
+/** A fresh throwaway home for `name`'s sign-in, configured from `sourceHome` with the file store. */
+async function stageLogin(root: AccountRoot, name: string, sourceHome: string, oauth: true | "openai-key"): Promise<string> {
+  const staging = loginHome(root, name)
+  await rm(staging, { recursive: true, force: true })
+  await mkdir(staging, { recursive: true, mode: 0o700 })
+  await managedCodexConfig(sourceHome, staging, oauth)
+  return staging
+}
+
+/**
+ * Takes the sign-in a throwaway home holds into the account, and removes the throwaway. Throws while Codex hasn't
+ * written one there. Once landed, landing again changes nothing.
+ */
+async function landLogin(root: AccountRoot, name: string): Promise<void> {
+  const staging = loginHome(root, name)
+  const dir = root.dir("codex", name)
+  const credentials = await readFile(join(staging, "auth.json"), "utf8").catch(() => null)
+  if (credentials === null && !existsSync(staging) && existsSync(join(dir, "auth.json"))) return
+  if (credentials === null || !hasCredentials(credentials)) throw new Error("Codex hasn't finished signing in yet.")
+  await publishFile(join(dir, "auth.json"), credentials, { mode: 0o600 })
+  await chmod(join(dir, "auth.json"), 0o600)
+  await rm(staging, { recursive: true, force: true })
+}
+
+/**
+ * Codex's ChatGPT sign-in for a profile: a new empty one, or one Mako keeps whose login expired. Either way the CLI
+ * signs in inside a throwaway home (`loginHome`), so a sign-in that never finishes leaves the account as it was and
+ * the person's own login untouched; `confirmAccountLogin` takes its `auth.json` into the account.
  */
 async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLoginTarget): Promise<AccountLoginLaunch> {
   const executable = await resolveCodexExecutable()
   if (!executable) throw new Error("Codex isn't installed. Install it, then sign in.")
-  const command = (dir: string): AccountLoginLaunch => {
+  const command = (staging: string): AccountLoginLaunch => {
     const env = childProcessEnv(process.env)
     for (const key of [...AUTH_ENV, ...ROUTING_ENV]) delete env[key]
-    env.CODEX_HOME = dir
+    env.CODEX_HOME = staging
     return { kind: "command", executable, args: ["login"], statusArgs: ["login", "status"], env }
   }
   if (renew) {
     const dir = root.dir("codex", name)
     if (!existsSync(dir)) throw new Error("That Codex account is gone. Refresh to see your accounts.")
-    await managedCodexConfig(await managedAccountHome(dir, join(homedir(), HOME), "sessions"), dir, true)
-    return command(dir)
+    return command(await stageLogin(root, name, await managedAccountHome(dir, join(homedir(), HOME), "sessions"), true))
   }
   const dir = root.dir("codex", cleanAccountName(name))
   const home = join(homedir(), HOME)
@@ -293,14 +327,19 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
     await recordAccountHome(dir, home)
     await managedCodexConfig(home, dir, true)
     await shareHome(home, dir)
-    return command(dir)
-  } catch (error) { await rm(dir, { recursive: true, force: true }); throw error }
+    return command(await stageLogin(root, name, home, true))
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true })
+    await rm(loginHome(root, name), { recursive: true, force: true })
+    throw error
+  }
 }
 
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {
   if (name === "default")
     throw new Error("The default account is the CLI's own login")
   await rm(root.dir("codex", name), { recursive: true, force: true })
+  await rm(loginHome(root, name), { recursive: true, force: true })
   return {}
 }
 
@@ -529,19 +568,22 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
         await shareHome(home, dir)
         const env = childProcessEnv(process.env)
         for (const variable of [...AUTH_ENV, ...ROUTING_ENV]) delete env[variable]
-        env.CODEX_HOME = dir
+        env.CODEX_HOME = await stageLogin(root, name, home, "openai-key")
         const executable = await resolveCodexExecutable(env, executables)
         if (!executable) throw new Error("Install Codex to add an API key.")
         await runDiscovery(processes, executable, ["login", "--with-api-key"], env, key + "\n")
-        if (!hasCredentials(await readFile(join(dir, "auth.json"), "utf8"))) throw new Error("Codex did not save the key.")
+        await landLogin(root, name).catch(() => { throw new Error("Codex did not save the key.") })
         await clearLoginPending(dir)
       } catch (error) {
         await rm(dir, { recursive: true, force: true })
+        await rm(loginHome(root, name), { recursive: true, force: true })
         throw error
       }
     },
     captureAccount: (name) => captureAccount(root, name),
     prepareAccountLogin: (target) => prepareAccountLogin(root, target),
+    confirmAccountLogin: (target) => landLogin(root, target.name),
+    abandonAccountLogin: async (target) => { await rm(loginHome(root, target.name), { recursive: true, force: true }) },
     removeAccount: (name) => removeAccount(root, name),
     accountEnv: (selection, base) => accountEnv(root, selection, base),
     selectedAccount: (selection, env) =>

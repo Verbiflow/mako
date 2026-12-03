@@ -104,6 +104,10 @@ function processLine(context: ProtocolContext, line: string): void {
     settleRpc(context, message)
     return
   }
+  if (message.method === "thread/closed" && context.threadClosed?.size) {
+    const thread = message.params.threadId
+    if (typeof thread === "string") context.threadClosed.get(thread)?.()
+  }
   if (context.sides?.route(message.method, message.params, message.kind === "request" ? message.id : undefined)) return
   if (message.kind === "request") {
     drawRolloutOnce(context)

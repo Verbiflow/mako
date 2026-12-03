@@ -19,6 +19,8 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 
 export interface ScriptedReply {
   reasoning?: string
+  /** The reasoning's `encrypted_content`, as a Responses provider seals it for a request that asked to include it (`store: false`). */
+  sealed?: string
   text?: string
   /**
    * A function tool takes `arguments`; a freeform one (Codex's `apply_patch`) takes `input` text.
@@ -291,6 +293,8 @@ export async function scriptedModel(options: ScriptedModelOptions) {
   /** What each served response's conversation carried, for a request that continues it: a subagent's runs beside its parent's, on its own socket or the same one. */
   const chains = new Map<string, { tools?: JsonValue[]; heard: string; model?: string | undefined }>()
   server.on("upgrade", (request: IncomingMessage, socket: Duplex) => {
+    const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+    if (bearer) bearers.push(bearer)
     sockets.add(socket)
     socket.on("close", () => sockets.delete(socket))
     const path = request.url ?? "/"
@@ -502,14 +506,14 @@ interface ResponseItem {
 
 function responseItems(reply: ScriptedReply, id: string): ResponseItem[] {
   const items: ResponseItem[] = []
-  const { reasoning, text, call, compaction } = reply
+  const { reasoning, sealed, text, call, compaction } = reply
   if (compaction !== undefined) {
     const item = { type: "compaction", id: `cmp_${id}`, encrypted_content: compaction }
     items.push({ item, opened: item, deltas: () => [] })
   }
   if (reasoning) {
     const item_id = `rs_${id}`
-    const item = { type: "reasoning", id: item_id, summary: [{ type: "summary_text", text: reasoning }] }
+    const item = { type: "reasoning", id: item_id, summary: [{ type: "summary_text", text: reasoning }], ...sealed !== undefined && { encrypted_content: sealed } }
     items.push({ item, opened: { ...item, summary: [] }, deltas: (output_index): JsonObject[] => [
       { type: "response.reasoning_summary_part.added", item_id, output_index, summary_index: 0, part: { type: "summary_text", text: "" } },
       ...words(reasoning).map((delta) => ({ type: "response.reasoning_summary_text.delta", item_id, output_index, summary_index: 0, delta })),
