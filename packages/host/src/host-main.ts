@@ -8,6 +8,7 @@ import { probeRuntime, settleRuntime } from "./transport/index.js"
 import { hostLog, hostWarn, installHostLog, logsRoot } from "./base/host-log.js"
 import { installCrashReporting } from "./base/crash.js"
 import { compileCacheStatus } from "./base/compile-cache.js"
+import { preferPostQuantumTls } from "./base/tls-groups.js"
 
 /**
  * The host as a program: what belongs to the process rather than to the host
@@ -32,6 +33,8 @@ hostLog("host", "starting", {
   node: process.versions.node ?? "",
   dataRoot: environment.dataRoot,
   compileCache: compileCacheStatus(),
+  // Before any connection: the gateway's link, sign-ins, harness APIs and updates all go through it.
+  tlsGroups: preferPostQuantumTls(),
 })
 // A `mako-host` command that took the lock to read (a `status` of a build before this one, a `join` ending) lets go
 // within a moment, so it's waited out, briefly: a host polled with `status` as it started once exited as already
