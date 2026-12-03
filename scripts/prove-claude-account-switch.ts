@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
+import { z } from "zod"
 import { AccountRoot, clearLoginPending, recordAccountHome } from "@mako/host/harnesses/accounts-common"
 import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
 import { scriptedModel } from "./scripted-model.ts"
@@ -41,6 +42,10 @@ function run(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
     })
   })
 }
+
+/** The parts of an Anthropic Messages request this proof reads: each message's text and thinking blocks. */
+const Block = z.object({ type: z.string(), thinking: z.string().optional(), signature: z.string().optional(), text: z.string().optional() }).loose()
+const AnthropicRequest = z.object({ messages: z.array(z.object({ role: z.string(), content: z.union([z.string(), z.array(Block)]) }).loose()) }).loose()
 
 const THOUGHT = "personal-only-thought about the plan"
 const ANSWER = "personal-first-answer"
@@ -117,8 +122,8 @@ try {
   console.log(`work resumed it; the model heard ${secondBearers.join(", ")}`)
   assert.deepEqual(secondBearers, ["sk-ant-oat01-work"], "every request of the resumed turn carried work's token, none personal's")
   const resumed = model.heard.slice(heardBefore).at(-1) ?? ""
-  const request = JSON.parse(resumed) as { messages: { role: string; content: string | { type: string; thinking?: string; signature?: string; text?: string }[] }[] }
-  const blocks = request.messages.flatMap((message) => typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content)
+  const request = AnthropicRequest.parse(JSON.parse(resumed))
+  const blocks = request.messages.flatMap((message) => Array.isArray(message.content) ? message.content : [{ type: "text", text: message.content }])
   assert.ok(blocks.some((block) => block.type === "text" && block.text?.includes("Start the plan.")), "personal's prompt is in work's request")
   assert.ok(blocks.some((block) => block.type === "text" && block.text?.includes(ANSWER)), "and personal's answer")
   const thinking = blocks.find((block) => block.type === "thinking")

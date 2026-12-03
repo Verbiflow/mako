@@ -32,7 +32,7 @@ import {
   readOptionalFile,
   cleanAccountName,
   deleteKeychain,
-  ensureSharedLinks,
+  shareEntries,
   jsonFields,
   keychainUnchangedSince,
   keychainWrittenAt,
@@ -460,7 +460,7 @@ async function captureAccount(root: AccountRoot, name: string): Promise<void> {
   try {
     // Sessions and skills remain in the one watched store for every account, linked before anything runs in it.
     await recordAccountHome(dir, realHome)
-    await ensureSharedLinks(realHome, dir, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(realHome, dir, CLAUDE_SHARED_ENTRIES)
     // Credentials are required — an account with no keys is nothing.
     let captured = false
     const credentials = await readCredentials(env)
@@ -516,7 +516,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   if (renew) {
     const dir = root.dir("claude", name)
     if (!existsSync(dir)) throw new Error("That Claude Code account is gone. Refresh to see your accounts.")
-    await ensureSharedLinks(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
   }
   const dir = root.dir("claude", cleanAccountName(name))
@@ -527,7 +527,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   try {
     await markLoginPending(dir)
     await recordAccountHome(dir, home)
-    await ensureSharedLinks(home, dir, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(home, dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
   } catch (error) { await rm(dir, { recursive: true, force: true }); throw error }
 }
@@ -554,7 +554,7 @@ async function accountEnv(
       "The selected Claude Code account no longer exists. Choose another account in Settings → Agents."
     )
   env.CLAUDE_CONFIG_DIR = dir
-  await ensureSharedLinks(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
+  await shareEntries(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
   const credentials = await readCredentials(env)
   if (!credentials || !hasCredentials(credentials))
     throw new HostFailureError("auth",
@@ -782,6 +782,6 @@ export async function claudeKeyEnvironment(key: string, base: NodeJS.ProcessEnv,
   const home = defaultHome(env)
   await assertProfileSettings(home)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  await ensureSharedLinks(home, dir, CLAUDE_SHARED_ENTRIES)
+  await shareEntries(home, dir, CLAUDE_SHARED_ENTRIES)
   return { ...env, CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: "https://api.anthropic.com" }
 }

@@ -306,44 +306,54 @@ export interface SharedEntry {
 /**
  * Point an account home's shared entries at the real home. Re-run at every
  * spawn, because a skills directory created *after* capture should appear
- * under every account the moment it exists. A name alone links only what the
- * real home has and leaves anything the account has in its place; a
- * `SharedEntry` is made, merged and corrected as it says. A dangling link is
- * replaced either way. Nothing that fails is silent: it's logged, and the
- * next spawn tries again.
+ * under every account the moment it exists. A name links only what the real
+ * home has and leaves anything the account has in its place, except a
+ * dangling link, which is linked again (`shareEntries` makes, merges and
+ * corrects what a harness declares). Nothing that fails is silent: it's
+ * logged, and the next spawn tries again.
  */
 export async function ensureSharedLinks(
   realHome: string,
   dir: string,
-  links: readonly (string | SharedEntry)[]
+  links: readonly string[]
 ): Promise<void> {
-  for (const link of links) {
-    const entry: SharedEntry = typeof link === "string" ? { name: link } : link
-    const declared = typeof link !== "string"
-    const target = join(realHome, entry.name)
-    const at = join(dir, entry.name)
-    try {
-      if (entry.store) await mkdir(target, { recursive: true, mode: 0o700 })
-      const shared = await stat(target).catch(() => null)
-      if (!shared) continue
-      const own = await lstat(at).catch(() => null)
-      if (!own) {
-        await symlink(target, at)
-        continue
-      }
-      if (own.isSymbolicLink()) {
-        const resolved = await realpath(at).catch(() => null)
-        if (resolved !== null && resolved === (await realpath(target))) continue
-        // A link to an old home that still exists stays for a name alone; a declared entry follows the recorded home.
-        if (resolved !== null && !declared) continue
-        await relink(target, at)
-        hostLog("accounts", "an account's shared entry pointed elsewhere and was linked again", { entry: entry.name, dangling: resolved === null })
-        continue
-      }
-      if (declared && own.isDirectory() && shared.isDirectory()) await adoptDirectory(target, at)
-    } catch (error) {
-      hostWarn("accounts", "an account's shared entry couldn't be linked; the next launch tries again", { entry: entry.name, account: basename(dir), error: error instanceof Error ? error.message : String(error) })
+  for (const name of links) await shareEntry(realHome, dir, { name }, false)
+}
+
+/**
+ * Point an account home's declared shared entries at the real home (`SharedEntry`): a store made there first, a
+ * directory the account made of its own merged into the real home's once, and a link that points anywhere else (a
+ * dangling one, an old home) linked again to the home the account records. Re-run at every spawn.
+ */
+export async function shareEntries(
+  realHome: string,
+  dir: string,
+  entries: readonly SharedEntry[]
+): Promise<void> {
+  for (const entry of entries) await shareEntry(realHome, dir, entry, true)
+}
+
+async function shareEntry(realHome: string, dir: string, entry: SharedEntry, declared: boolean): Promise<void> {
+  const target = join(realHome, entry.name)
+  const at = join(dir, entry.name)
+  try {
+    if (entry.store) await mkdir(target, { recursive: true, mode: 0o700 })
+    const shared = await stat(target).catch(() => null)
+    if (!shared) return
+    const own = await lstat(at).catch(() => null)
+    if (!own) return void await symlink(target, at)
+    if (own.isSymbolicLink()) {
+      const resolved = await realpath(at).catch(() => null)
+      if (resolved !== null && resolved === (await realpath(target))) return
+      // A link to an old home that still exists stays for a name alone; a declared entry follows the recorded home.
+      if (resolved !== null && !declared) return
+      await relink(target, at)
+      hostLog("accounts", "an account's shared entry pointed elsewhere and was linked again", { entry: entry.name, dangling: resolved === null })
+      return
     }
+    if (declared && own.isDirectory() && shared.isDirectory()) await adoptDirectory(target, at)
+  } catch (error) {
+    hostWarn("accounts", "an account's shared entry couldn't be linked; the next launch tries again", { entry: entry.name, account: basename(dir), error: error instanceof Error ? error.message : String(error) })
   }
 }
 

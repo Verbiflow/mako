@@ -7,7 +7,7 @@ import { mock } from "node:test"
 import { resolveHostEnvironment } from "@mako/host/base/host-environment"
 import { createProviderHost, type ProviderHost } from "@mako/host/harnesses/host"
 import { CLAUDE_SHARED_ENTRIES, claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
-import { ensureSharedLinks } from "@mako/host/harnesses/accounts-common"
+import { ensureSharedLinks, shareEntries } from "@mako/host/harnesses/accounts-common"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
@@ -90,7 +90,7 @@ try {
     const account = join(home, "fresh", "accounts", "work")
     await mkdir(account, { recursive: true })
     // A fresh machine: no ~/.claude at all yet. Before, nothing was linked and the CLI made a store of its own in the account.
-    await ensureSharedLinks(realHome, account, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(realHome, account, CLAUDE_SHARED_ENTRIES)
     for (const store of ["projects", "file-history", "todos"]) {
       assert.ok((await lstat(join(account, store))).isSymbolicLink(), `${store} is linked on a fresh machine`)
       assert.equal(await realpath(join(account, store)), await realpath(join(realHome, store)))
@@ -109,7 +109,7 @@ try {
     await writeFile(join(realHome, "projects", "-repo", "clash.jsonl"), "shared\n")
     await mkdir(join(older, "projects", "-other"))
     await writeFile(join(older, "projects", "-other", "b.jsonl"), "b\n")
-    await ensureSharedLinks(realHome, older, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(realHome, older, CLAUDE_SHARED_ENTRIES)
     assert.ok((await lstat(join(older, "projects"))).isSymbolicLink(), "its own store became a link")
     const merged = (await readdir(join(realHome, "projects", "-repo"))).sort()
     assert.deepEqual(merged.filter((name) => !name.startsWith("clash.jsonl.")), ["a.jsonl", "clash.jsonl", "same.jsonl"])
@@ -124,9 +124,9 @@ try {
     const dangling = join(home, "fresh", "accounts", "dangling")
     await mkdir(dangling, { recursive: true })
     await symlink(join(home, "gone", "projects"), join(dangling, "projects"))
-    await ensureSharedLinks(realHome, dangling, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(realHome, dangling, CLAUDE_SHARED_ENTRIES)
     assert.equal(await realpath(join(dangling, "projects")), await realpath(join(realHome, "projects")))
-    await ensureSharedLinks(realHome, dangling, CLAUDE_SHARED_ENTRIES)
+    await shareEntries(realHome, dangling, CLAUDE_SHARED_ENTRIES)
     assert.equal(await realpath(join(dangling, "projects")), await realpath(join(realHome, "projects")))
 
     // A name alone (Codex's entries) keeps its old meaning: only what the real home has, and an entry of the account's own stays.
