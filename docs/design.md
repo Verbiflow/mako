@@ -83,30 +83,33 @@ Use these; don't redraw them.
 | Loading | `Skeleton` for a shape to come, `Shimmer` for words at work, `Spinner` only inside a control that waits |
 | A list of an Apex's Fins | the Shiver card (`viewer/shiver-card.tsx`): needs you, working, queued, failed; done and idle folded. A row's time is how long the Fin has stood as it does (`since`): a working one's current turn, never its age |
 | A row of the left rail's fixed top | `RailRow` (`rail/rail-row.tsx`): New thread, Search, Inbox and the places beside them |
-| A surface of the right rail | `SideTab` in `SideTabs` (`stage/side-tab.tsx`): one 40px bar of tabs 6px apart, each a 16px icon and its name in `text-label` medium, the open one on `--fill-selected`, the rest muted with a hover fill; a small tabular count after the name where it asks for the eye, never a sentence; as the bar narrows the names go, all but the open tab's, then that one; the tooltip its name and key; the open panel's few controls at the bar's end (`actions`); the desk's (`stage/side-rail.tsx`) and a laptop browser's (`web-client/side-rail.tsx`) alike, a touch sheet's as words |
+| A surface of the right rail | `SideTab` in `SideTabs` (`stage/side-tab.tsx`): one 40px bar of tabs 6px apart, each a 16px icon in a 32px box, the open one on `--fill-selected` with its name after its icon in `text-label` medium and no other tab named, the rest muted with a hover fill; a small tabular count after the icon (or the open tab's name) where it asks for the eye, never a sentence; as the bar narrows the open tab's name goes, then the counts; another tab opening takes the name with it and the tabs glide to their places by `transform`, so a closed tab keeps its width and the room between tabs never changes; the tooltip its name and key; the open panel's few controls at the bar's end (`actions`); the desk's (`stage/side-rail.tsx`) and a laptop browser's (`web-client/side-rail.tsx`) alike, a touch sheet's as words |
 | A panel's header in the right rail | Only where it says something the tab doesn't (Changes' branch, Setup's place): 36px, on the rail's tone, that in `text-label` on the left, its controls as `IconAction size="xs"` on the right. A panel with nothing to add has no header: its controls go to the tab bar's end (`SurfaceDefinition.actions`), and a second view is a toggle there (Pull requests' Issues), never a second bar of tabs |
 | A message | `Prompt` and `FinReports` (`transcript/`), the avatar beside the message's last line |
-| The composer | the same in every view and on every client (`composer-frame.tsx`; the web app's `web-client/composer.tsx` draws the same box, its controls a finger's size on a phone or an iPad): in the transcript's column, one square box a tone up from the pane (`--raised`), floated by a soft shadow and never outlined, its fill lifting a breath while typing, the draft, then one row of plus, harness and model with its reasoning, send; under the box a quiet status line of where and how the work runs (this Mac or the cloud, the folder or branch, the access level in words, `--caution` only for full access) and the context reading at its end |
+| The composer | the same in every view and on every client (`composer-frame.tsx`; the web app's `web-client/composer.tsx` draws the same box, its controls a finger's size on a phone or an iPad): in the transcript's column, one square box a tone up from the pane (`--raised`), floated by a soft shadow and never outlined, its fill lifting a breath while typing, the draft, then one row of plus, harness and model with its reasoning, and at its end a running Session's context ring beside the send (the two are the row's fixed end; the model chip scrolls behind its fade first); under the box a quiet status line of where and how the work runs (this Mac or the cloud, the folder or branch, the access level in words, `--caution` only for full access) |
 
 ## The rails and tabs
 
 The window is two rails on the shell and the conversation between them, the one pane on `--surface`. The right rail
 opens on one bar of tabs (`SideRail`, `SideTabs`): a surface each in a fixed order (Changes, Pull requests, Files,
-Control, Overview or Agents, Setup), each its 16px icon and its name in `text-label`, with room between them, the open
-one on a quiet fill and the rest muted, on the shell with no line under it; what the open tab shows fills the rail
-below. As the bar narrows the names go, every one but the open tab's, then that one, and the icons stay; a tab's name
-and key (⌘⇧2 onwards, in the bar's order) are its tooltip. A tab carries a small tabular count where it's worth a glance (files changed, pull
+Control, Overview or Agents, Setup), each its 16px icon with room between them, the open one on a quiet fill with its
+name after its icon in `text-label` and the rest muted, on the shell with no line under it; what the open tab shows
+fills the rail below. Only the open tab says its name, at any width; every tab's name and key (⌘⇧2 onwards, in the
+bar's order) are its tooltip. As the bar narrows the open tab's name goes, and the icons stay. Opening another tab takes
+the name with it: the tabs are laid out once at their new places and glide there (`transform`, `--duration-menu`) as
+the name fades in, so the bar never jumps, a closed tab keeps its width and the room between tabs stays the same. A tab carries a small tabular count where it's worth a glance (files changed, pull
 requests open, who needs the person in `--attention`) or a dot (a live control in `--positive`), and never the sentence
-behind it ("3 need you" is the tab's accessible name, not a line on screen); the counts go only after the names, and
-the bar never scrolls or clips. The open panel's few controls stand at the bar's right end. Changes says its lines in its own header (`+141 −246`).
+behind it ("3 need you" is the tab's accessible name, not a line on screen); a closed tab keeps its count after its icon
+(Pull requests' icon and "2"), the counts go only after the open tab's name, and the bar never scrolls or clips. The open panel's few controls stand at the bar's right end. Changes says its lines in its own header (`+141 −246`).
 Agents shows only while there's someone to show: no Fins and nothing running, no tab. Changes is a list; what's read at
 length opens as a tab in the stage.
 
 Rows were the first design: a column of them took the rail's height from what it opened, read the same as the left
 rail's list so the two sides competed, and wouldn't fit a phone's sheet. A bar of words came next, and at 14px with a
 raised box under the open tab it was the heaviest thing on screen, a second title bar. Icons alone were calm but cost a
-glance to learn; an icon with its name at the label size reads at once and stays quieter than the words were. A touch
-sheet's bar is its words at a finger's height.
+glance to learn where you were. Every tab's icon and name read at once but filled the bar with words again. The open
+tab's name alone says where you are, and the rest stay icons and their counts. A touch sheet's bar is its words at a
+finger's height.
 
 A panel under the bar is its list, with a header line only where it says something the tab can't (36px: that on the
 left in `text-label`, its controls as icons on the right). Rows are dense: 28–32px, a status glyph that carries the state,

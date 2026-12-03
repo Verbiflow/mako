@@ -14,8 +14,11 @@ import { windowRoutesStore } from "@/state/window-routes"
  * notice. The person's choices follow the account (`rail.projectIcons`), so a phone shows the same.
  */
 interface ProjectImages {
-  /** By folder: what was found, absent while unasked. */
-  byFolder: Record<string, { repository: string | null; owner: string | null }>
+  /**
+   * By folder: what was found, absent while unasked. `login` is its repository's GitHub owner whether or not that
+   * owner's picture was fetched, so a project wearing its own logo still counts as one of its owner's.
+   */
+  byFolder: Record<string, { repository: string | null; owner: string | null; login: string | null }>
   /** The person's choices, by `projectIdentity`. */
   chosen: ProjectIconChoices
 }
@@ -33,9 +36,7 @@ export function githubOwner(repository: string | null | undefined): string | und
   return owner && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(owner) ? owner : undefined
 }
 
-async function ownerImage(folder: string): Promise<string | null> {
-  const owner = githubOwner((await readProjectSettings(folder))?.cloud)
-  if (!owner) return null
+async function ownerImage(owner: string): Promise<string | null> {
   let pending = byOwner.get(owner)
   if (!pending) {
     pending = getMako().repoAvatar(owner)
@@ -45,9 +46,13 @@ async function ownerImage(folder: string): Promise<string | null> {
 }
 
 async function resolve(folder: string): Promise<void> {
-  const repository = (await getMako().projectImage(folder).catch(() => undefined)) ?? null
-  const owner = repository ? null : await ownerImage(folder).catch(() => null)
-  repoAvatarsStore.set((state) => ({ ...state, byFolder: { ...state.byFolder, [folder]: { repository, owner } } }))
+  const [repository, login] = await Promise.all([
+    getMako().projectImage(folder).then((image) => image ?? null, () => null),
+    readProjectSettings(folder).then((settings) => githubOwner(settings?.cloud) ?? null, () => null),
+  ])
+  const owner = repository || !login ? null : await ownerImage(login).catch(() => null)
+  // GitHub's logins are one owner whatever their case.
+  repoAvatarsStore.set((state) => ({ ...state, byFolder: { ...state.byFolder, [folder]: { repository, owner, login: login?.toLowerCase() ?? null } } }))
 }
 
 /** Asks for `folder`'s pictures once in this window. A window that routes holds no project of its own to ask about. */
@@ -89,10 +94,12 @@ export function useProjectIcon(name: string, folder: string | undefined): Projec
   const chosen = useProjectImages((state) => state.chosen[identity])
   const repositoryImage = useProjectImages((state) => (folder ? state.byFolder[folder]?.repository : null))
   const owner = useProjectImages((state) => (folder ? state.byFolder[folder]?.owner : null))
-  // One owner's picture on several projects tells none of them apart: only a project alone under its owner wears it.
+  // One owner's picture on several projects tells none of them apart: only a project alone under its owner wears it,
+  // counting the owner's projects that wear a logo of their own.
   const ownerShared = useProjectImages((state) => {
-    if (!owner) return false
-    for (const other in state.byFolder) if (other !== folder && state.byFolder[other]?.owner === owner) return true
+    const login = folder ? state.byFolder[folder]?.login : null
+    if (!owner || !login) return false
+    for (const other in state.byFolder) if (other !== folder && state.byFolder[other]?.login === login) return true
     return false
   })
   return chooseProjectIcon({ identity, chosen, repositoryImage, ownerImage: owner, ownerShared })

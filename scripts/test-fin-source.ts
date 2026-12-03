@@ -7,7 +7,8 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
-import { captureFinSource, checkedFinSource, FinSourceError, sealFinSource, verifyFinSource } from "@mako/host/conversations/fin-source"
+import { captureFinSource, checkedFinSource, FinSourceError, instructionEdits, sealFinSource, verifyFinSource } from "@mako/host/conversations/fin-source"
+import { agentWords, briefText } from "@mako/host/contracts/children"
 import { ORCHESTRATION_VERSION, type AgentsPlaceInput } from "@mako/host/contracts/agents"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { AgentsWorld } from "./lib/agents-world"
@@ -168,6 +169,46 @@ try {
   const old = new AgentsWorld({ root: join(root, "unsupported"), script: () => "ok" })
   try { assert.equal(old.agents.capabilities().committedSource, undefined, "hosts without the source gate advertise no support") }
   finally { await old.close() }
+  // A Fin's worktree is made from commits: the instruction files its checkout changed and didn't commit are named in its
+  // brief, for the Fin alone, and Git's ignored ones (which the worktree carries) and other changes aren't.
+  {
+    const project = join(root, "instructions"), member = join(project, "api")
+    await mkdir(join(member, "sub"), { recursive: true })
+    await mkdir(join(member, ".cursor", "rules"), { recursive: true })
+    await run(member, "init", "-q", "-b", "main")
+    await writeFile(join(member, ".gitignore"), "CLAUDE.local.md\n")
+    await writeFile(join(member, "AGENTS.md"), "committed\n")
+    await writeFile(join(member, "code.ts"), "export {}\n")
+    await run(member, "add", ".")
+    await run(member, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false", "commit", "-qm", "fixture")
+    assert.equal(await instructionEdits(git, member), undefined, "a clean checkout has none")
+    await writeFile(join(member, "AGENTS.md"), "committed\nand an edit\n")
+    await writeFile(join(member, "sub", "CLAUDE.md"), "new\n")
+    await writeFile(join(member, ".cursor", "rules", "style.mdc"), "new\n")
+    await writeFile(join(member, "CLAUDE.local.md"), "ignored, carried\n")
+    await writeFile(join(member, "code.ts"), "export const changed = 1\n")
+    assert.deepEqual(await instructionEdits(git, join(member, "sub")), { folder: member, files: [".cursor/rules/style.mdc", "AGENTS.md", "sub/CLAUDE.md"] }, "named from the repository's root, wherever the Thread is in it")
+    assert.deepEqual(await instructionEdits(git, project), { folder: project, files: ["api/.cursor/rules/style.mdc", "api/AGENTS.md", "api/sub/CLAUDE.md"] }, "a project folder's repositories by their place in it")
+    assert.equal(await instructionEdits(git, join(root, "nowhere")), undefined, "a folder Git can't read has none")
+    const edits = (await instructionEdits(git, member))!
+    const brief = briefText({ objective: "Fix the build" }, "fixer", undefined, edits)
+    assert.ok(brief.includes(`${member} has uncommitted changes to .cursor/rules/style.mdc, AGENTS.md, sub/CLAUDE.md, so your worktree has them as last committed. Read them there`))
+    assert.equal(agentWords(brief)?.body, "Fix the build", "the person's card of the brief leaves the line out")
+    assert.equal(briefText({ objective: "Fix the build" }, "fixer"), briefText({ objective: "Fix the build" }, "fixer", undefined, { folder: member, files: [] }))
+    // Through a Fin's start: only one in a worktree of its own hears it.
+    const world = new AgentsWorld({ root: join(root, "edits-world"), script: () => "ok", instructionEdits: (folder) => instructionEdits(git, folder) })
+    try {
+      const apex = await world.apex("claude", "full")
+      for (const [name, more] of [["apart", { workspace: { base: "main" } }], ["here", {}]] as const) {
+        const started = await world.agents.start(apex.caller, { brief: { objective: `Work ${name}` }, harness: "codex", name, clientKey: name, cwd: member, ...more })
+        assert.ok(!("refused" in started), JSON.stringify(started))
+      }
+      await world.settle()
+      const sent = (name: string) => world.prompts.find((prompt) => prompt.text.includes(`You're fin:${name}`))!.text
+      assert.match(sent("apart"), /Instructions not in your worktree: .* has uncommitted changes to .*AGENTS\.md/)
+      assert.doesNotMatch(sent("here"), /Instructions not in your worktree/, "a Fin in the checkout itself reads them there already")
+    } finally { await world.close() }
+  }
   console.log("Committed Fin source: actual Git publication, pinning, confinement, bounded refusals and normal placement/receipt/restart gates passed")
 } finally {
   mock.restoreAll()

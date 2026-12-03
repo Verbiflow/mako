@@ -1,0 +1,112 @@
+import { z } from "zod"
+import { PreferenceEntrySchema, type PreferenceEntry } from "./preferences.js"
+
+/**
+ * The person's rules and the lessons agents saved, as they follow the account (`docs/agent-abilities.md`, "Rules and
+ * memory follow the account"), so a Thread reads the same ones on every Mac and on a cloud machine.
+ *
+ * A project is named by its repository, never a folder's path: `github.com/<owner>/<name>` lowercased, then the folder
+ * inside the repository, if any (`projectKey`). A folder with no GitHub remote keeps its rules on its device.
+ *
+ * Each entry is kept as a preference is (`preferences.ts`): its value with when it was edited (`at`) and the edit's
+ * ID (`op`), the later edit winning (`applyPreferenceWrites`), and `null` for one removed, which stays so a device
+ * that still holds it doesn't put it back. Entries are named:
+ * - `you`: the person's rules for every Thread (a string).
+ * - `you:<project>`: theirs for one project (a string).
+ * - `shared:<project>`: the project's own, every Thread there reads (a string).
+ * - `memory:<id>`: one lesson (`AccountMemory`).
+ */
+
+/** The most characters one layer holds, as the host keeps it (`RULE_LAYER_CHARS`). */
+export const ACCOUNT_RULE_CHARS = 8_000
+/** The most entries an account keeps, removed ones included. */
+export const ACCOUNT_RULES_MAX = 4_000
+
+const PROJECT = String.raw`github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+(?:/[^\s:]+)?`
+export const ProjectKeySchema = z.string().max(300).regex(new RegExp(`^${PROJECT}$`))
+export type ProjectKey = z.infer<typeof ProjectKeySchema>
+
+const KEY = new RegExp(`^(?:you|(?:you|shared):${PROJECT}|memory:[A-Za-z0-9_-]{1,80})$`)
+export const AccountRuleKeySchema = z.string().max(320).regex(KEY)
+
+export const AccountMemorySchema = z.lazy(() => z.object({
+  scope: z.enum(["you", "you-folder", "folder"]),
+  /** The project, for `you-folder` and `folder`. */
+  project: ProjectKeySchema.optional(),
+  topic: z.string().trim().min(1).max(80),
+  lesson: z.string().trim().min(1).max(600),
+  savedAt: z.number().int().nonnegative(),
+  confirmedAt: z.number().int().nonnegative(),
+  /** The Thread whose agent saved it. */
+  by: z.uuid().optional(),
+}).strict().refine((memory) => (memory.scope === "you") === (memory.project === undefined), "A project's lesson names its project, and only it"))
+export type AccountMemory = z.infer<typeof AccountMemorySchema>
+
+const RuleTextSchema = z.string().max(ACCOUNT_RULE_CHARS)
+
+/** Whether an entry's value is what its name says it holds. */
+function entryValid(key: string, entry: PreferenceEntry): boolean {
+  if (entry.value === null) return true
+  return key.startsWith("memory:") ? AccountMemorySchema.safeParse(entry.value).success : RuleTextSchema.safeParse(entry.value).success
+}
+
+export const AccountRulesSchema = z.lazy(() => z
+  .record(AccountRuleKeySchema, PreferenceEntrySchema)
+  .refine((rules) => Object.keys(rules).length <= ACCOUNT_RULES_MAX, `At most ${ACCOUNT_RULES_MAX} rule entries`)
+  .refine((rules) => Object.entries(rules).every(([key, entry]) => entryValid(key, entry)), "Each entry holds what its name says"))
+export type AccountRules = z.infer<typeof AccountRulesSchema>
+
+/** `/v1/accounts/<account>/rules`: `GET` answers them all, `PATCH` writes those it names and answers them all. */
+export function accountRulesPath(account: string): string {
+  return `/v1/accounts/${encodeURIComponent(account)}/rules`
+}
+
+/** `GET`, and what a `PATCH` answers: every entry, and their revision, which each change raises by one. */
+export const AccountRulesAnswerSchema = z.lazy(() => z.object({ rules: AccountRulesSchema, revision: z.number().int().nonnegative() }))
+export type AccountRulesAnswer = z.infer<typeof AccountRulesAnswerSchema>
+
+/** `PATCH`: each entry named is kept where it's a later edit than the account's (`applyPreferenceWrites`). */
+export const AccountRulesWritesSchema = z.lazy(() => z.object({ rules: AccountRulesSchema }).strict())
+export type AccountRulesWrites = z.infer<typeof AccountRulesWritesSchema>
+
+/** What one project's Thread reads: the person's layers, the project's, and the lessons for either. */
+export interface ProjectRules {
+  you?: string
+  youInProject?: string
+  shared?: string
+  memories: AccountMemory[]
+}
+
+/** The part of the account's rules a Thread in `project` reads, removed entries left out. */
+export function rulesForProject(rules: AccountRules, project: ProjectKey | undefined): ProjectRules {
+  const text = (key: string): string | undefined => RuleTextSchema.min(1).safeParse(rules[key]?.value).data
+  const memories: AccountMemory[] = []
+  for (const [key, entry] of Object.entries(rules)) {
+    if (!key.startsWith("memory:") || entry.value === null) continue
+    const memory = AccountMemorySchema.safeParse(entry.value).data
+    if (memory && (memory.project === undefined || memory.project === project)) memories.push(memory)
+  }
+  return {
+    ...text("you") !== undefined && { you: text("you") },
+    ...project && text(`you:${project}`) !== undefined && { youInProject: text(`you:${project}`) },
+    ...project && text(`shared:${project}`) !== undefined && { shared: text(`shared:${project}`) },
+    memories,
+  }
+}
+
+/** A project's key from its GitHub URL and the folder inside the repository (`git rev-parse --show-prefix`). */
+export function projectKey(githubUrl: string, prefix: string): ProjectKey | undefined {
+  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(githubUrl.trim())
+  if (!match) return undefined
+  const folder = trimSlashes(prefix.trim())
+  return `github.com/${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}${folder ? `/${folder}` : ""}`
+}
+
+/** `text` without its leading and trailing slashes, in one pass (a regular expression here backtracks on long runs of `/`). */
+function trimSlashes(text: string): string {
+  let start = 0
+  let end = text.length
+  while (start < end && text[start] === "/") start++
+  while (end > start && text[end - 1] === "/") end--
+  return text.slice(start, end)
+}

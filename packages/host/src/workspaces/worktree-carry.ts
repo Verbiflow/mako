@@ -74,6 +74,25 @@ export interface OutputsCarry {
 }
 
 /**
+ * The project's own instruction files that Git doesn't check out, which every new checkout gets from the main one
+ * beside the recipe's `carry`, recipe or not: the ones Git ignores (a person's `CLAUDE.local.md`, a repository that
+ * ignores its `.cursor/rules`) and, in a project folder of several repositories, the ones beside them, outside every
+ * repository (the folder's own `CLAUDE.md` or `AGENTS.md`). Without them a Thread's agent in a worktree reads less of
+ * the project's instructions than one in the main checkout. Each name at any depth (`**`), and the folders' own names
+ * as well, for a folder Git ignores whole, which its listing names once and never walks. They come under the same
+ * grants as the recipe's carry, so a person who revoked those gets none of them either.
+ */
+export const INSTRUCTION_CARRY: readonly CarryEntry[] = [
+  "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "AGENTS.override.md", "GEMINI.md",
+  ".claude/CLAUDE.md", ".claude/CLAUDE.local.md", ".claude/rules", ".cursor/rules",
+].flatMap((name) => [`**/${name}`, ...name.includes("/") ? [name] : []]).map((path) => ({ path, link: false }))
+
+/** The recipe's carry with the project's instruction files Git doesn't check out (`INSTRUCTION_CARRY`). */
+export function withInstructionFiles(entries: readonly CarryEntry[]): CarryEntry[] {
+  return [...entries, ...INSTRUCTION_CARRY.filter((file) => !entries.some((entry) => entry.path === file.path))]
+}
+
+/**
  * Everything `.gitignore` keeps out of a checkout, with an ignored folder
  * named once and never walked: 26 ms here with 85,331 installed files, where
  * asking for "ignored by these patterns" walks every one of them (220 ms).
