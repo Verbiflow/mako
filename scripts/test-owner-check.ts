@@ -7,6 +7,7 @@ import { after, test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { Git } from "@mako/git"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
+import type { OwnerAnswer } from "@mako/protocol/handoff"
 import { continueCloudThread, type ContinueState } from "@mako/protocol/continues"
 import type { MoveAnswer } from "@mako/protocol/moves"
 import type { ListedSession, SessionListings } from "@mako/protocol/thread-listing"
@@ -21,6 +22,7 @@ import { CloudConversations } from "@mako/host/conversations/cloud-conversations
 import { CloudMoves } from "@mako/host/conversations/cloud-moves"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { ownerHold } from "@mako/host/conversations/owner-check"
+import { AwayNotes } from "@mako/host/conversations/away-notes"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { ThreadStore } from "@mako/host/threads/store"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -57,7 +59,7 @@ const mac = randomUUID()
 const phone = randomUUID()
 const accountId = randomUUID()
 
-type Fixture = { driver: ProviderLiveDriver; starts: number; prompts: Array<{ text: string; at: number }> }
+type Fixture = { driver: ProviderLiveDriver; starts: number; prompts: Array<{ text: string; at: number }>; hang: boolean }
 
 /** A harness whose turns end as soon as they start. */
 function fixture(owner: () => LiveConversations): Fixture {
@@ -65,6 +67,7 @@ function fixture(owner: () => LiveConversations): Fixture {
   const state: Fixture = {
     starts: 0,
     prompts: [],
+    hang: false,
     driver: {
       ...noCapabilities,
       resume: fixtureResume({ checkpoint: async () => "checkpoint", inspect: async () => ({ kind: "available", checkpoint: "checkpoint", strategy: "same-session" }) }),
@@ -93,7 +96,8 @@ function fixture(owner: () => LiveConversations): Fixture {
         const session = sessions.get(id)
         assert.ok(session, "a prompt goes to a started session")
         owner().observe({ type: "live-session", session: { ...session, status: "running" } })
-        owner().observe({ type: "live-session", session })
+        // A turn the host dies in the middle of: it never says it ended.
+        if (!state.hang) owner().observe({ type: "live-session", session })
       },
       permission: async () => {},
       cancel: async () => {},
@@ -129,7 +133,7 @@ function gate<Value>() {
  * A Mac with one Session at rest, its first turn done, whose account list was heard; then the Mac is away and wakes,
  * its list read waiting on `list`.
  */
-async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }) {
+async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes } = {}) {
   const folder = join(root, name)
   const threads = new ThreadStore(join(folder, "threads.sqlite"))
   let owner: LiveConversations | undefined
@@ -140,12 +144,13 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
   const fx = fixture(self)
   let router: CloudConversations | undefined
   let moves: CloudMoves | undefined
-  owner = new LiveConversations({
+  const dependencies: ConstructorParameters<typeof LiveConversations>[0] = {
     root: join(folder, "journals"), appPath: root, threads, driver: (provider) => (provider === "codex" ? fx.driver : undefined), history: async () => null, emit: () => {},
     nativePath: (session) => (session.nativeId ? join(root, "native", `${session.nativeId}.jsonl`) : undefined),
     checkpoint: async () => "checkpoint", providerIdleMs: 60_000, providerWarmLimit: 20,
-    ownerCheck: ownerHold({ account: () => router, moves: () => moves, session: (conversationId) => threads.journalPlacement(conversationId)?.session }),
-  })
+    ownerCheck: ownerHold({ account: () => router, moves: () => moves, session: (conversationId) => threads.journalPlacement(conversationId)?.session, away: (session) => options.away?.holds(session) }),
+  }
+  owner = new LiveConversations(dependencies)
   const id = randomUUID()
   const seed = randomUUID()
   await owner.start("codex", CWD, { conversationId: id, initialRequest: { id: seed, text: "seed", attachments: [] } })
@@ -262,7 +267,20 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
   await until(() => router.ownerCheck() === undefined, "the list at its start is heard")
   const request = (requestId: string): LiveRequest | undefined => self().snapshot(id)?.requests.find((each) => each.id === requestId)
   return {
-    owner, fx, router, moves, threads, id, placed, generation, row, op, cloudThread, machine, adopted, ended, request, readings,
+    get owner() {
+      return self()
+    },
+    /**
+     * This host dies mid-turn and the next starts on its journals, as after a crash: the one before is never stopped,
+     * and its turn is left dispatching.
+     */
+    crash: () => {
+      const dead = owner!
+      owner = new LiveConversations(dependencies)
+      opened.push(() => dead.stop())
+      return owner
+    },
+    fx, router, moves, threads, id, placed, generation, row, op, cloudThread, machine, adopted, ended, request, readings,
     reads: () => reads,
     accountProbes,
     reaches: () => reaches,
@@ -489,4 +507,57 @@ scenario("signed out, nothing waits", async () => {
   await router.start()
   assert.equal(router.ownerCheck(), undefined)
   router.dispose()
+})
+
+// A crash. This Mac kept a cloud checkpoint of its Thread, died mid-turn, and the account continued the Thread in the
+// cloud while it was off. The host that starts next holds the Thread's Session for the account's word (`AwayNotes.hold`,
+// from the checkpoints it kept): its own continuation of the turn the crash cut never runs here, not when the owner
+// check gives up offline, and not once the account says the cloud took it. A host that kept no checkpoint of it runs
+// that continuation here once the check gives up, as before.
+for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread the account kept a checkpoint of never runs here once the cloud took it" : "a crashed turn of a Thread with no cloud checkpoint goes on here once the check gives up", async () => {
+  let owned: OwnerAnswer = { sessions: [] }
+  const answered = gate<void>()
+  const away = new AwayNotes({
+    file: join(root, `away-${kept}.json`),
+    owner: () => async () => {
+      await answered.promise
+      return owned
+    },
+    deviceId: async () => mac,
+    join: (session, listed) => w.moves.joinContinue(session, listed),
+    released: () => undefined,
+  })
+  const w = await world(kept ? "crash-kept" : "crash-none", { check: 200, most: 1_000 }, { away })
+  w.fx.hang = true
+  const cut = randomUUID()
+  w.owner.submit(w.id, cut, "run the tests", [])
+  await until(() => w.fx.prompts.some((prompt) => prompt.text === "run the tests"), "the turn runs")
+  const prompts = w.fx.prompts.length
+  // The account continued it while this Mac was off: its list and its owner answer say the cloud has it.
+  w.answer(() => Promise.reject(new Error("The Mako cloud didn't answer")))
+  const restarted = w.crash()
+  // As the host starts: the Sessions of Threads it kept a cloud checkpoint of wait for the account's word.
+  if (kept) away.hold([{ session: w.placed.session, generation: w.generation }])
+  w.router.wake()
+  await restarted.continueRestartedInSlices()
+  const continuation = () => restarted.snapshot(w.id)?.requests.find((request) => request.continues?.requestId === cut)
+  await until(() => continuation() !== undefined || w.fx.prompts.length > prompts, "the host continues the turn the crash cut")
+  if (!kept) {
+    await until(() => w.fx.prompts.length > prompts, "with nothing kept in the account, it runs here once the check gives up", 5_000)
+    return
+  }
+  await delay(600)
+  assert.equal(w.router.ownerCheck(), undefined, "the owner check gave up: this Mac is offline")
+  assert.equal(w.fx.prompts.length, prompts, "and the continuation still waits: the account may have it")
+  assert.equal(continuation()?.status, "queued")
+  // Back online: the account says the cloud took the Session; the Mac joins that continue and runs none of it.
+  w.answer(async () => ({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 }))
+  owned = { sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }
+  answered.open()
+  await away.ask()
+  await until(() => w.ended.has(w.op), "the continue is joined")
+  assert.equal(w.threads.execution(w.placed.session)?.state, "elsewhere", "the Session runs in the cloud")
+  await delay(100)
+  assert.equal(w.fx.prompts.length, prompts, "the crashed turn never ran here")
+  assert.ok(!w.machine.some((call) => call.channel === "mako:live-continue-turn" || (call.channel === "mako:live-prompt" && String(call.args[2]).startsWith("Continue where"))), "nor did this Mac send its own continuation on: the cloud's continue has that turn")
 })

@@ -6246,7 +6246,17 @@ device says the checkpoint's age against the quiet (`continueFromWords`). Settin
 › Account › Handing off holds the switch (the account's default until the person
 sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
 account's `handoff-auto`), and a project's Cloud part its opt-out.
-`test-cloud-checkpoints.ts` covers the Mac's side.
+A turn's start sends the record again saying the turn runs (`started`, the
+record alone, no capture), so a continue goes on with a turn that wrote nothing
+before the Mac died; a continue whose checkpoint predates the turn the list says
+ran says that turn doesn't go on by itself. Nothing goes over an expensive or
+constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
+that record. Whatever stopped this Mac last, a crash included, the Sessions of
+every Thread it kept a checkpoint of wait for the account's word as the host
+starts (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
+continuation of a crashed turn never runs here once the cloud took it.
+`test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
+crash.
 
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either

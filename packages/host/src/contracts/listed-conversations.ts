@@ -105,7 +105,8 @@ export function listedContinueChoice(row: ListedSession, rows: readonly ListedSe
   const refusal = continueRefusal(row, rows, quiet)
   // With the tree a refusal is for (`open-fins`, `fin`), so its words can say how many Fins, or whose Fin.
   const tree = refusal === "open-fins" || refusal === "fin" ? continueTreeCut(row, rows) : undefined
-  return { ...refusal && { refusal }, ...tree && { tree }, ...row.continued && { continued: row.continued } }
+  const working = rows.some((each) => each.thread === row.thread && each.state === "working")
+  return { ...refusal && { refusal }, ...tree && { tree }, ...row.continued && { continued: row.continued }, ...working && { working: true as const } }
 }
 
 /** When the person last sent a listed Session a message, as its owner says it (`ReportedSession.promptedAt`), in epoch ms. */
