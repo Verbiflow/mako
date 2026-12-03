@@ -67,7 +67,8 @@ export const DEVIN_VOCABULARY = defineVocabulary({
       files: ["AGENTS.md", "agents.md", "AGENTS.local.md", "AGENT.md", ".windsurfrules", "CLAUDE.md"],
       rules: [".devin/rules", ".windsurf/rules", ".cursor/rules"],
       user: ["~/.config/devin/AGENTS.md", "~/.devin/rules", "~/.devin/global_rules.md", "~/.claude/CLAUDE.md"],
-      order: "The workspace root down to the working directory, a subdirectory's files when the agent touches it; .devin/global_rules.md over .windsurf's; each always-on rule capped at 32 KiB. read_config_from turns off each other tool's files.",
+      order: "The workspace root down to the working directory, a subdirectory's files when the agent touches it; .devin/global_rules.md over .windsurf's; each always-on rule capped at 32 KiB. read_config_from turns off each other tool's files. Not CLAUDE.local.md, .claude/rules, ~/.claude/rules or @path imports (3000.16.11).",
+      walk: "repository", below: "lazy", imports: "none", limit: { bytes: 32 * 1024, of: "each" },
     },
     hooks: {
       config: [".devin/hooks.v1.json", ".devin/config.json", ".devin/config.local.json", ".claude/settings.json", ".claude/settings.local.json", "~/.config/devin/config.json", "~/.claude.json", "~/.claude/settings.json", "~/.claude/settings.local.json"],

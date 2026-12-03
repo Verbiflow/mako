@@ -61,9 +61,10 @@ export const GROK_VOCABULARY = defineVocabulary({
     },
     instructions: {
       files: ["Agents.md", "Claude.md", "CLAUDE.md", "CLAUDE.local.md", "AGENT.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/CLAUDE.local.md"],
-      rules: [".grok/rules", ".claude/rules", ".cursor/rules"],
-      user: ["~/.grok/rules", "~/.claude/rules", "~/.cursor/rules"],
-      order: "Home first (Grok, Claude, Cursor), then the repo root down to the working directory, every match loaded and deeper ones winning; project files need folder trust.",
+      rules: [".grok/rules", ".claude/rules"],
+      user: ["~/.grok/rules", "~/.claude/CLAUDE.md", "~/.claude/rules", "~/.cursor/rules"],
+      order: "Home first (Grok, Claude, Cursor), then the repo root down to the working directory, every match loaded and deeper ones winning; project files need folder trust. Files .gitignore ignores are skipped, so a personal CLAUDE.local.md isn't read; never a folder below the working directory, nor @path imports, nor a project's .cursor/rules/*.mdc though its docs list them (1.0.100).",
+      walk: "repository", below: "never", imports: "none", skipsIgnored: true, trusted: true,
     },
     hooks: {
       config: ["~/.grok/hooks", ".grok/hooks", "~/.grok/config.toml", "~/.grok/disabled-hooks", "~/.claude/settings.json", "~/.claude/settings.local.json", ".claude/settings.json", ".claude/settings.local.json", "~/.cursor/hooks.json", ".cursor/hooks.json"],
