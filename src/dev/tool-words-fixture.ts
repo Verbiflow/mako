@@ -31,6 +31,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "pull_request_status", args: {}, output: `branch: mako/tool-words\npullRequest:\n  number: 374\n  url: ${PULL}\n  merge: GitHub would merge it now` },
   { tool: "pull_request_rerun", args: {}, output: "Re-running the failed jobs of 1 GitHub Actions run on the pushed commit. pull_request_status shows them as they go." },
   { tool: "pull_request_merge", args: {}, output: "Merged #374 into main (squash). The branch is kept." },
+  { tool: "diff_comments", args: { action: "add", path: "src/net/retry.ts", line: 42, body: "This retries a 4xx too." }, output: "Added comment c1 on src/net/retry.ts:42. The person sees it in the Changes pane." },
   { tool: "thread_history", args: { action: "search", query: "exit code" }, output: "hits: []" },
   { tool: "show", args: { files: [{ path: "/fixture/mako/docs/rows-after.png", caption: "The rows after" }] }, output: "Shown to the person in your reply: rows-after.png. Don't embed these again." },
   { tool: "worktree_status", args: {}, output: "editsIn: this Thread's worktree" },

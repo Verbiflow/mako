@@ -62,7 +62,8 @@ async function check() {
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
         await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
-        throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
+        const held = await evaluate("import('/src/state/review.ts').then(({ reviewStore }) => JSON.stringify({ held: Object.keys(reviewStore.get().held), comments: reviewStore.get().comments.length }))").catch(() => "")
+        throw new Error(`Timed out waiting for ${what} (comments held: ${held})${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await pause(40)
     }
@@ -89,8 +90,11 @@ async function check() {
   }
   const comments = () => evaluate("import('/src/state/review.ts').then(({ reviewStore }) => reviewStore.get().comments.map(({ id, by, resolved, body, owner }) => ({ id, by, resolved: Boolean(resolved), body, owner })))")
 
-  await window.loadURL(`${new URL("?mock&comments=review", process.env.MAKO_UI_URL)}`)
-  await until("Boolean(document.querySelector('[data-composer]'))", "the desk")
+  // The Apex scene's Thread is a live conversation working in the mock checkout, as a Thread on the desk is.
+  await window.loadURL(`${new URL("?mock&app=apex&comments=review", process.env.MAKO_UI_URL)}`)
+  await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
+  await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+  await until("Boolean(document.querySelector('[data-composer]'))", "the Thread's composer")
   // Review: every file's diff in one scroll, where comments sit between the lines.
   await evaluate("import('/src/state/prefs.ts').then(({ setPref }) => setPref('changesView', 'review'))")
   if (await evaluate("Boolean(document.querySelector('[aria-label=\"Show the right sidebar\"]'))")) await evaluate("document.querySelector('[aria-label=\"Show the right sidebar\"]').click(); true")

@@ -100,6 +100,8 @@ export function diffCommentsChanged(owner: DiffCommentOwner): void {
 }
 
 async function write(owner: DiffCommentOwner, change: DiffCommentWrite): Promise<void> {
+  // A page with no host (a check of the components alone) keeps what it shows.
+  if (!hasBridge()) return
   const key = ownerKey(owner)
   try {
     hold(key, await getMako().diffCommentWrite(owner, change))
@@ -136,7 +138,7 @@ function adoptKept(): Promise<void> {
     } catch {
       parsed = undefined
     }
-    const kept = z.array(z.unknown()).safeParse(parsed).data?.flatMap((entry) => {
+    const kept = KeptListSchema.safeParse(parsed).data?.flatMap((entry) => {
       const comment = KeptSchema.safeParse(entry)
       return comment.success ? [comment.data] : []
     }) ?? []
@@ -152,6 +154,7 @@ function adoptKept(): Promise<void> {
   return adopting
 }
 
+const KeptListSchema = z.array(z.unknown())
 const KeptSchema = z.object({
   id: z.string().min(1).max(64),
   workspace: z.string().min(1),

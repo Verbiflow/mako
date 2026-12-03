@@ -23,6 +23,7 @@ import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
  * `diff_comments` tool an agent lists, adds and resolves with, on a real repository through the `mako` server.
  */
 
+const ContentSchema = z.array(z.object({ text: z.string() }))
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mako-diff-comments-")))
 const repo = join(scratch, "repo")
 const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" })
@@ -96,13 +97,9 @@ try {
   assert.equal(hostCallReplay("mako:diff-comments"), "read")
   assert.equal(hostCallReplay("mako:diff-comment-write"), "replay")
   let read: ((owner: DiffCommentOwner) => Promise<DiffComment[]>) | undefined
-  declareDiffCommentMethods({
-    handle: (channel, listener) => {
-      if (channel !== "mako:diff-comments") return
-      // SAFETY: the listener declared for `mako:diff-comments` takes an owner and answers its comments.
-      read = listener as (owner: DiffCommentOwner) => Promise<DiffComment[]>
-    },
-  }, store)
+  const table = { handle: (channel: string, handler: (owner: DiffCommentOwner) => Promise<DiffComment[]>) => { if (channel === "mako:diff-comments") read = handler } }
+  // SAFETY: a method table is `handle` to whoever declares on it; `mako:diff-comments` takes an owner and answers its comments.
+  declareDiffCommentMethods(table as never, store)
   assert.ok(read, "declared")
   const reading = read
   await assert.rejects(withHostClient("gateway:browser", () => reading(folder)), /on its own device/)
@@ -126,7 +123,7 @@ try {
     assert.ok(tool, "listed on the mako server")
     const call = async (args: Record<string, string | number>) => {
       const result = await agent.callTool({ name: "diff_comments", arguments: args })
-      return { error: result.isError === true, text: z.array(z.object({ text: z.string() })).parse(result.content)[0]!.text }
+      return { error: result.isError === true, text: ContentSchema.parse(result.content)[0]!.text }
     }
     let answer = await call({ action: "list" })
     assert.match(answer.text, /^1 open, 0 resolved\./)
