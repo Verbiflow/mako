@@ -97,8 +97,9 @@ assert.equal((await standing(DEVIN_LAYER))["server"], MAKO_SERVER_INSTRUCTIONS, 
 assert.equal((await standing(claudeLayer.capabilities))["server"], undefined, "a harness that reads the server hears them there only")
 // Antigravity lists a server's tools and leaves its instructions in a file the model reads only if it chooses
 // (`<appDataDir>/mcp/<server>/instructions.md`, agy 1.5.19 and 1.5.22): its own slot carries them beside Mako's blocks.
+// Its PreToolUse hook answers its calls as they're made, so it hears no `unchecked` rules.
 assert.equal(antigravityAcp.layer.serverInstructions?.kind, "unread")
-assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server", "unchecked"])
+assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server"])
 // Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
 assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
 const grokNote = (await standing(GROK_LAYER))["server"]
