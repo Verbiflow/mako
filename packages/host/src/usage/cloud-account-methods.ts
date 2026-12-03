@@ -33,7 +33,7 @@ import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
-import type { CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState } from "../contracts/cloud-sign-ins.js"
+import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
@@ -294,9 +294,12 @@ export interface CloudAccount {
 export interface HarnessSignInStore {
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
-  list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number }>
+  list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }>
   put(signIn: CloudSignIn): Promise<void>
   remove(harness: CloudSignInHarness): Promise<void>
+  /** One of this Mac's accounts of a harness, by its name here, for the machines whose Thread is pinned to it. */
+  putAccount(harness: CloudSignInHarness, account: string, signIn: CloudSignIn): Promise<void>
+  removeAccount(harness: CloudSignInHarness, account: string): Promise<void>
   share(harness: CloudSignInHarness, chain: CloudSignInChain): Promise<CloudShareOutcome>
   pull(harness: CloudSignInHarness): Promise<CloudSharedChain | null>
   refresh(harness: CloudSignInHarness): Promise<CloudSharedChain | null>

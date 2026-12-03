@@ -208,7 +208,7 @@ try {
   // The machine: a launch pinned to that account asks for it, waits for it, and runs on it; never on another account.
   home = machine.home
   process.env.HOME = machine.home
-  const pinned = harnessesOn(new AccountRoot(join(machine.home, ".mako-pinned")))
+  const pinned = harnessesOn(machineRoot)
   const machineAccounts = new MachineAccounts()
   pinned.accounts.onMachine(machineAccounts)
   const told: CloudWantedAccount[][] = []
