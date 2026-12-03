@@ -18,7 +18,7 @@ import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDet
 import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
 import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatuses } from "../git/index.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
-import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
+import { carryOutputs, outputNames, removeBelowAgents, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
 import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, untrackedLines, type Git } from "@mako/git"
 import { locateGitDir } from "../base/checkout-location.js"
 import { CommitAnswers, WorktreeSummaryCache, type HeldPoint, type HeldSummary, type SummaryMemory } from "./worktree-summary-cache.js"
@@ -184,7 +184,7 @@ export interface PreparedWorktree {
   cwd: string
   path: string
   branch: string
-  /** Files carried from the main checkout: what the recipe's `carry` names, and the instruction files Git doesn't check out. */
+  /** Files the recipe's `carry` names, copied from the main checkout. */
   copied: number
   tookMs: number
   /** Taken from a checkout made ahead of time rather than checked out on the send. */
@@ -390,9 +390,7 @@ class SharedPasses<T> {
  * What else a new checkout gets from the main one is the project's recipe's
  * to say, not Mako's: the files its `carry` names, before the agent starts,
  * and its install steps' `outputs` in the background (`carryOutputs`).
- * Without a recipe, a worktree has what Git checks out and the project's
- * instruction files Git doesn't (`INSTRUCTION_CARRY`), so its agent reads
- * the instructions an agent in the main checkout reads.
+ * Without a recipe, a worktree has what Git checks out and nothing more.
  *
  * The send takes a spare checkout when the project has one ready, and the
  * project's spares are topped up behind it (`WorktreeSpares`).
@@ -2844,7 +2842,7 @@ export class ThreadWorktreeService {
       await this.git.output(receipt.path, ["checkout", "-q", receipt.branch])
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
     if (recipe?.carry?.length) onStep?.("carry")
-    const { copied } = await this.borrowing.carry(conversationId, receipt.repoRoot, receipt.path, withInstructionFiles(recipe?.carry ?? []))
+    const { copied } = await this.borrowing.carry(conversationId, receipt.repoRoot, receipt.path, recipe?.carry ?? [])
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
     if (spare) ready.spare = true
     await this.save(ready)
@@ -2857,9 +2855,8 @@ export class ThreadWorktreeService {
    * A Thread's checkout of a project folder that isn't a repository but
    * holds some: a folder under `{root}/{project}-{hash}` mirroring it, with
    * each repository's worktree at the same place inside, all on the
-   * Thread's branch. What lies outside the repositories isn't checked out
-   * but for the folder's instruction files (`INSTRUCTION_CARRY`); the
-   * project's recipe's `carry` names what else a Thread needs of it.
+   * Thread's branch. What lies outside the repositories isn't checked out;
+   * the project's recipe's `carry` names what a Thread needs of it.
    */
   private async createProject(conversationId: string, source: string, name: string | undefined, from: WorktreeFrom, began: number, onStep?: (step: WorktreeStep) => void, existing?: Receipt, exactBranch?: string): Promise<Receipt> {
     let receipt = existing
@@ -2930,7 +2927,7 @@ export class ThreadWorktreeService {
     })
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
     if (recipe?.carry?.length) onStep?.("carry")
-    const { copied } = await this.borrowing.carry(conversationId, source, receipt.path, withInstructionFiles(recipe?.carry ?? []))
+    const { copied } = await this.borrowing.carry(conversationId, source, receipt.path, recipe?.carry ?? [])
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
     if (spare) ready.spare = true
     await this.save(ready)

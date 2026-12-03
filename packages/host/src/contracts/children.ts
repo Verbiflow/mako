@@ -218,25 +218,8 @@ export const FINAL_REPORT = "Your final report reads: Outcome / PR / Needs / Cos
  */
 export const PROOF_OF_DONE = "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording."
 
-/** The instruction files a checkout has changed and not committed (`instructionEdits`), by their place in it. */
-export interface InstructionEdits {
-  folder: string
-  files: string[]
-}
-
-/** Heads a brief's line for its Fin alone, naming what its worktree lacks of the project's instructions: the card leaves it out. */
-const INSTRUCTION_EDITS_HEAD = "Instructions not in your worktree: "
-
-/**
- * A Fin's worktree is made from commits, so it lacks the instruction files its project's checkout has changed and not
- * committed. They're named, never copied in, where the Fin would commit them as its own.
- */
-export function instructionEditsLine(edits: InstructionEdits): string {
-  return `${INSTRUCTION_EDITS_HEAD}${edits.folder} has uncommitted changes to ${edits.files.join(", ")}, so your worktree has them as last committed. Read them there before you start: they're the project's instructions as they stand. Don't copy them into your worktree.`
-}
-
 /** What a Fin's first turn reads: who asked, as an agent's words, and everything it knows of the work; a lead's, how it splits its work. */
-export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits): string {
+export function briefText(brief: Brief, name: string, role?: ChildRole): string {
   const lines = [
     fromAgent(YOUR_APEX),
     briefIntro(name),
@@ -245,7 +228,6 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
   ]
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
-  if (edits?.files.length) lines.push("", instructionEditsLine(edits))
   lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
   if (role === APEX_ROLE) lines.push("", APEX_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
@@ -288,7 +270,7 @@ export function agentWords(text: string): AgentWords | undefined {
   const body = words
     .slice(header[0].length)
     .split("\n")
-    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== LEGACY_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== APEX_BRIEF && !EARLIER_APEX_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
+    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== LEGACY_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== APEX_BRIEF && !EARLIER_APEX_BRIEFS.has(line) && !briefIntroLine(line) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
     .join("\n")
     .trim()
   return { from: spoken(header[1]!), body, ...(reports.length && { reports }) }

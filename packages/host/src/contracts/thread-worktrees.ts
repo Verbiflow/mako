@@ -45,7 +45,7 @@ export interface WorktreeStartReceipt {
   from: string | null
   adopted: boolean
   tookMs: number
-  /** Files carried from the main checkout: what the project's recipe names, and the instruction files Git doesn't check out. */
+  /** Files the project's recipe copies from the main checkout. */
   copied: number
   /** Taken from a checkout made ahead of time. */
   spare: boolean

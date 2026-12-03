@@ -9,7 +9,7 @@ import { HostJobs } from "@mako/host/base/host-jobs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -849,11 +849,6 @@ const api = repository("suite/api")
 git(api, "commit", "--allow-empty", "-q", "-m", "second")
 writeFileSync(join(suite, "notes.md"), "shared notes\n")
 writeFileSync(join(suite, "scratch.txt"), "not carried\n")
-// The folder's own instruction files, outside every repository, come along with no recipe naming them.
-writeFileSync(join(suite, "CLAUDE.md"), "the folder's rules\n")
-writeFileSync(join(suite, "AGENTS.md"), "the folder's agents\n")
-mkdirSync(join(suite, ".cursor", "rules"), { recursive: true })
-writeFileSync(join(suite, ".cursor", "rules", "style.mdc"), "rule\n")
 recipe = RecipeSchema.parse({ carry: ["app/.env", "api/.env.*", "notes.md"] })
 const suiteId = randomUUID()
 const suiteCheckout = await worktrees.prepare(suiteId, suite, "Rename the account API")
@@ -870,9 +865,7 @@ assert.equal(readFileSync(join(suiteCheckout.path, "app", ".env"), "utf8"), "API
 assert.equal(readFileSync(join(suiteCheckout.path, "api", ".env.local"), "utf8"), "LOCAL=1\n")
 assert.equal(readFileSync(join(suiteCheckout.path, "notes.md"), "utf8"), "shared notes\n", "and files outside every repository")
 assert.equal(existsSync(join(suiteCheckout.path, "scratch.txt")), false, "a loose file the recipe doesn't name stays behind")
-for (const [file, text] of [["CLAUDE.md", "the folder's rules\n"], ["AGENTS.md", "the folder's agents\n"], [".cursor/rules/style.mdc", "rule\n"]])
-  assert.equal(readFileSync(join(suiteCheckout.path, file), "utf8"), text, `the folder's ${file} came along`)
-assert.equal(suiteCheckout.copied, 6)
+assert.equal(suiteCheckout.copied, 3)
 assert.equal(await mirroredProject(suiteCheckout.path), suite, "the checkout names the project it mirrors")
 assert.equal(await projectRoot(gitRunner, suiteCheckout.path), suite)
 assert.equal(await recipePath(gitRunner, join(root, "recipes"), suiteCheckout.path), await recipePath(gitRunner, join(root, "recipes"), suite), "and reads the project's recipe")
@@ -1506,36 +1499,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   await automatic.settled()
 }
 
-// With no recipe, a worktree still gets the project's instruction files Git ignores, at any depth, from the main
-// checkout: what an agent there reads of the project's instructions, an agent here reads too.
-{
-  const notes = repository("notes")
-  appendFileSync(join(notes, ".gitignore"), "CLAUDE.local.md\nAGENTS.local.md\n.claude/CLAUDE.local.md\n.cursor/\n")
-  writeFileSync(join(notes, "AGENTS.md"), "committed\n")
-  git(notes, "add", ".gitignore", "AGENTS.md")
-  git(notes, "commit", "-q", "-m", "instructions")
-  mkdirSync(join(notes, ".claude"))
-  mkdirSync(join(notes, ".cursor", "rules"), { recursive: true })
-  writeFileSync(join(notes, "CLAUDE.local.md"), "mine\n")
-  writeFileSync(join(notes, "web", "AGENTS.local.md"), "nested\n")
-  writeFileSync(join(notes, ".claude", "CLAUDE.local.md"), "also mine\n")
-  writeFileSync(join(notes, ".cursor", "rules", "style.mdc"), "rule\n")
-  writeFileSync(join(notes, ".cursor", "mcp.json"), "{}\n")
-  const kept = recipe
-  recipe = undefined
-  const noting = service()
-  const noted = await noting.prepare(randomUUID(), notes, "Read the notes")
-  recipe = kept
-  for (const [file, text] of [["CLAUDE.local.md", "mine\n"], ["web/AGENTS.local.md", "nested\n"], [".claude/CLAUDE.local.md", "also mine\n"], [".cursor/rules/style.mdc", "rule\n"]])
-    assert.equal(readFileSync(join(noted.path, file), "utf8"), text, `${file} came along`)
-  assert.equal(existsSync(join(noted.path, ".cursor", "mcp.json")), false, "only the rules of an ignored folder")
-  assert.equal(existsSync(join(noted.path, ".env")), false, "and nothing a recipe would name")
-  assert.equal(noted.copied, 4)
-  assert.equal(git(noted.path, "status", "--porcelain"), "", "nothing came along that Git would commit")
-  await noting.settled()
-}
-
 await worktrees.settled()
 threads.close()
 rmSync(root, { recursive: true, force: true })
-console.log("thread worktrees: names, subfolder, the recipe's carry and install outputs at any depth, one per conversation, attach, resume, in-use, dirty, branch kept, outside removal, spares (fill, claim, catch up, outputs that no longer fit their inputs, two hosts, orphans, idle), install records that travel only when the main checkout's proves them, virtual environments refused, credentials carried as copies and named at save, legacy secrets read as carry, carry links (a folder of links, a file link, made the worktree's own by worktree_bring, tracked paths refused), big copied folders measured with a link suggested, writes through links told from each checkout's own, a path inside an ignored folder, no recipe means nothing extra, inventory (landed, squashed, empty, dirty, in use, size), summaries (each answer following commits, one pass at a time shared by everyone who asked during the last), review (committed, renamed, untracked, diffs), merge (dirty, conflict, main dirty, merged), continue (moved staged, repeated, kept stash, drifted, one per Thread, joining it, abandoned, cut short, checkout busy), same names at once, loose worktrees, detached and mid-rebase removal, stale staging, the instruction files Git ignores with no recipe, a project folder of several repositories (one checkout mirroring it, its own instruction files, carry by project path, spares mirroring it taken whole and caught up per repository, spares replaced when its repositories change, a linked worktree beside its repository left out, one store row, per-repository review, fork joining, removal together, changes moved per repository, abandoned whole, on one branch it names), refusals")
+console.log("thread worktrees: names, subfolder, the recipe's carry and install outputs at any depth, one per conversation, attach, resume, in-use, dirty, branch kept, outside removal, spares (fill, claim, catch up, outputs that no longer fit their inputs, two hosts, orphans, idle), install records that travel only when the main checkout's proves them, virtual environments refused, credentials carried as copies and named at save, legacy secrets read as carry, carry links (a folder of links, a file link, made the worktree's own by worktree_bring, tracked paths refused), big copied folders measured with a link suggested, writes through links told from each checkout's own, a path inside an ignored folder, no recipe means nothing extra, inventory (landed, squashed, empty, dirty, in use, size), summaries (each answer following commits, one pass at a time shared by everyone who asked during the last), review (committed, renamed, untracked, diffs), merge (dirty, conflict, main dirty, merged), continue (moved staged, repeated, kept stash, drifted, one per Thread, joining it, abandoned, cut short, checkout busy), same names at once, loose worktrees, detached and mid-rebase removal, stale staging, a project folder of several repositories (one checkout mirroring it, carry by project path, spares mirroring it taken whole and caught up per repository, spares replaced when its repositories change, a linked worktree beside its repository left out, one store row, per-repository review, fork joining, removal together, changes moved per repository, abandoned whole, on one branch it names), refusals")
