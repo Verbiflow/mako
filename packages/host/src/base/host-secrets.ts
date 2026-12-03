@@ -5,7 +5,7 @@ import type { HostEnvironment } from "./host-environment.js"
 import { hostWarn } from "./host-log.js"
 import { processKeychain } from "./keychain.js"
 import { nodePlatform, onMac } from "./platform.js"
-import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretKey, type SecretKind, type Secrets } from "./secrets.js"
+import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
 import { chromiumSafeStorage, keychainReachable, type LegacySafeStorage } from "./secure-storage.js"
 import { keychainWrappingKeys, type WrappingKeys } from "./wrapping-keys.js"
 import { GrantedSecrets } from "./secret-grants.js"
@@ -90,28 +90,43 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
   const wrapped = wrappedKey(path, { wrapping, safeStorage, migrate: false })
   const handed = handedKey(path)
   const own = keyFile === undefined ? undefined : fileKey(keyFile)
+  let received = false
   const key: SecretKey = own
     ? {
         available: async () => true,
-        key: async (create) => ((await wrapping.available()) ? wrapped.key(create) : own.key(create)),
+        key: async (create, id) => ((await wrapping.available()) ? wrapped.key(create, id) : own.key(create, id)),
       }
     : {
-        available: async () => handed.held() || (await wrapping.available()),
-        async key(create) {
-          if (!handed.held() && (await wrapping.available())) await handed.arrival(handoverUntil - Date.now())
-          if (handed.held() || !(await wrapping.available())) return handed.key(create)
-          return wrapped.key(create)
+        available: async () => received || (await handed.held()) || (await wrapping.available()),
+        async key(create, id) {
+          if (!(await handed.held()) && (received || (await wrapping.available()))) await handed.arrival(received ? HANDOVER_GRACE_MS : handoverUntil - Date.now())
+          if (received && !(await handed.held())) throw new SecretLocked("unavailable")
+          if ((await handed.held()) || !(await wrapping.available())) return handed.key(create, id)
+          return wrapped.key(create, id)
         },
       }
+  key.withLock = async <T>(work: () => Promise<T>, needsKey = true): Promise<T> => {
+    if (!needsKey) return wrapped.withLock(work)
+    if (own && !(await wrapping.available())) return work()
+    for (;;) {
+      // Never wait for a desktop handover holding the lock the desktop needs to open/rotate its key.
+      const expected = await key.key(false)
+      const result = await wrapped.withLock(async () => (expected === null || (await wrapped.matches(expected)))
+        ? { state: "done" as const, value: await work() }
+        : { state: "retry" as const })
+      if (result.state === "done") return result.value
+    }
+  }
   return {
     secrets: new GrantedSecrets(adoptingLegacy(fileSecrets(join(userRoot, "secrets"), aesSealer(key)), {
       encryption: safeStorage,
       ...legacyFiles(legacy),
     }), join(userRoot, "borrowing")),
     handover: {
-      wanted: async () => !handed.held(),
+      wanted: async () => !(await handed.held()),
       async offer(value) {
         await handed.offer(value)
+        received = true
         // Behind the answer, so the desktop isn't kept waiting on this binary's keychain; on a copy, since the caller
         // clears its buffer once the offer is taken.
         if (!own) void wrapped.adopt(Buffer.from(value)).catch((error: Error) => hostWarn("secrets", "the handed data key couldn't be wrapped for this host", { reason: error.message }))

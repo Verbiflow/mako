@@ -207,6 +207,7 @@ export function memorySecrets({
 export interface SecretSealer {
   readonly format: "aes-256-gcm" | "plain"
   available(): Promise<boolean>
+  withLock?<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
   seal(value: string, context: string): Promise<string>
   open(sealed: string, context: string): Promise<string>
 }
@@ -215,13 +216,26 @@ export interface SecretSealer {
 export interface SecretKey {
   available(): Promise<boolean>
   /** The 32-byte key; with `create`, made on first use. `null` when none exists and `create` is false. */
-  key(create: boolean): Promise<Buffer | null>
+  key(create: boolean, id?: string): Promise<Buffer | null>
+  /** Serialize the whole record operation with data-key changes, including rotation. */
+  withLock?<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
 }
 
-export function aesSealer(source: SecretKey): SecretSealer {
+/** A public identifier for a random 256-bit data key, never its value. */
+export function keyId(key: Buffer): string {
+  return createHash("sha256").update("mako-data-key\0").update(key).digest("base64url")
+}
+
+export function aesSealer(source: SecretKey, { identify = false }: { identify?: boolean } = {}): SecretSealer {
+  const withLock = source.withLock
   return {
     format: "aes-256-gcm",
     available: () => source.available(),
+    ...(withLock && { withLock: <T>(work: () => Promise<T>, needsKey = true) => withLock(async () => {
+      // A desktop may rotate while resolving the key. Do so before loading a record.
+      if (needsKey) await source.key(false)
+      return work()
+    }, needsKey) }),
     async seal(value, context) {
       const key = await source.key(true)
       if (!key) throw new SecretUnavailable()
@@ -229,15 +243,18 @@ export function aesSealer(source: SecretKey): SecretSealer {
       const cipher = createCipheriv("aes-256-gcm", key, iv)
       cipher.setAAD(Buffer.from(context))
       const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
-      return [iv, cipher.getAuthTag(), data]
+      return (identify ? `${keyId(key)}:` : "") + [iv, cipher.getAuthTag(), data]
         .map((part) => part.toString("base64url"))
         .join(".")
     },
     async open(sealed, context) {
       if (!(await source.available())) throw new SecretLocked("unavailable")
-      const key = await source.key(false)
-      if (!key) throw new SecretLocked("unreadable")
-      const [iv, tag, data, ...extra] = sealed
+      const separator = sealed.indexOf(":")
+      const id = separator < 0 ? undefined : sealed.slice(0, separator)
+      if (id !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(id)) throw new SecretLocked("unreadable")
+      const key = await source.key(false, id)
+      if (!key || (id !== undefined && keyId(key) !== id)) throw new SecretLocked("unreadable")
+      const [iv, tag, data, ...extra] = (separator < 0 ? sealed : sealed.slice(separator + 1))
         .split(".")
         .map((part) => Buffer.from(part, "base64url"))
       if (
@@ -336,8 +353,9 @@ export function secretGrantId({ kind, name, version }: Pick<SecretListing, "kind
 
 /**
  * Format 1 sealed under the store's own context; format 2 under borrowing's one seal, as every value Mako lends is.
- * This build reads both and writes `SECRET_WRITE_FORMAT`, and never rewrites a record it reads: the store is shared by
- * the installed app, development hosts and an app rolled back, and builds before this one read format 1 only.
+ * This build reads both and writes `SECRET_WRITE_FORMAT`. Ordinary reads leave records unchanged; the one-time
+ * data-key rotation re-seals them under the same format/context and preserves every listing field. Rotated seals
+ * carry a key-id prefix so a killed sweep can distinguish the two generations.
  */
 export const SECRET_READ_FORMATS = [1, 2] as const
 /**
@@ -421,11 +439,10 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
       await rm(temporary, { force: true })
     }
   }
-  return {
+  const secrets: Secrets = {
     durable: () => sealer.available(),
     async read(kind, name) {
       checked(kind, name)
-      await writes
       let stored: FileRecord | null
       try {
         stored = await load(kind, name)
@@ -441,16 +458,15 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
     async write(kind, name, value, options = {}) {
       const record = written(kind, name, value, options)
       if (!(await sealer.available())) throw new SecretUnavailable()
-      await queued(() => put(record))
+      await put(record)
       return record
     },
     async delete(kind, name) {
       checked(kind, name)
-      await queued(() => rm(pathOf(kind, name), { force: true }))
+      await rm(pathOf(kind, name), { force: true })
     },
     async list(kind) {
       KindSchema.parse(kind)
-      await writes
       const directory = join(root, kind)
       const files = await readdir(directory, { recursive: true }).catch(
         () => []
@@ -466,6 +482,61 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
       }
       return found.sort((a, b) => a.name.localeCompare(b.name))
     },
+  }
+  const locked = <T>(work: () => Promise<T>, needsKey = true) => sealer.withLock ? sealer.withLock(work, needsKey) : work()
+  return {
+    durable: secrets.durable,
+    read: (kind, name) => queued(async () => {
+      checked(kind, name)
+      // An absent record needs no keychain. Check only existence here; its contents are loaded under the lock.
+      try { await stat(pathOf(kind, name)) }
+      catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+        throw new SecretLocked("unreadable")
+      }
+      return locked(() => secrets.read(kind, name))
+    }),
+    write: (kind, name, value, options) => queued(() => locked(() => secrets.write(kind, name, value, options))),
+    delete: (kind, name) => queued(() => locked(() => secrets.delete(kind, name), false)),
+    list: (kind) => queued(() => locked(() => secrets.list(kind), false)),
+  }
+}
+
+/**
+ * Re-seal a store under its data-key lock. Both keys must already be durable.
+ * An atomic rename advances one record; its key id makes a repeated sweep safe.
+ * Keep every listing field, particularly the version grants and leases name.
+ */
+export async function rotateSecretRecords(root: string, previous: Buffer, next: Buffer, checkpoint: (step: string) => Promise<void>): Promise<void> {
+  const id = keyId(next)
+  const sealer = aesSealer({ available: async () => true, key: async (_create, wanted) => wanted === id ? next : previous })
+  const writer = aesSealer({ available: async () => true, key: async () => next }, { identify: true })
+  for (const kind of SECRET_KINDS) {
+    const directory = join(root, kind)
+    let files: string[]
+    try { files = await readdir(directory, { recursive: true }) }
+    catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue
+      throw error
+    }
+    for (const file of files.sort()) {
+      if (!file.endsWith(".json")) continue
+      const path = join(directory, file)
+      if ((await stat(path)).size > MAX_FILE_BYTES) throw new SecretLocked("unreadable")
+      const record = FileRecordSchema.parse(JSON.parse(await readFile(path, "utf8")))
+      if (record.kind !== kind || `${record.name}.json` !== file.split(sep).join("/") || record.sealer !== "aes-256-gcm") throw new SecretLocked("unreadable")
+      const context = sealContext(record, record.format)
+      // Authenticate even an already-moved record before retiring the previous key.
+      const value = await sealer.open(record.sealed, context)
+      if (record.sealed.startsWith(`${id}:`)) continue
+      const temporary = `${path}.rotation.tmp`
+      try {
+        await writeFile(temporary, JSON.stringify({ ...record, sealed: await writer.seal(value, context) }), { mode: 0o600 })
+        await checkpoint(`record-ready:${kind}/${record.name}`)
+        await rename(temporary, path)
+        await checkpoint(`record-moved:${kind}/${record.name}`)
+      } finally { await rm(temporary, { force: true }) }
+    }
   }
 }
 

@@ -87,7 +87,7 @@ try {
   const shut = fileSecrets(join(root, "shut"), aesSealer(keyed(join(root, "shut", "data-key"), closed)))
   assert.equal(await shut.durable(), false)
   await assert.rejects(shut.write("saved-key", "cursor", "v"), SecretUnavailable)
-  assert.deepEqual(await readdir(join(root, "shut")).catch(() => []), [], "a refused write leaves nothing behind")
+  assert.deepEqual((await readdir(join(root, "shut")).catch(() => [])).filter((name) => name !== "data-key.lock"), [], "a refused write leaves no key or record behind")
 
   // The Mac's records on disk.
   {
@@ -104,7 +104,7 @@ try {
     assert.equal(text.includes("the-real-value"), false, "the value is sealed")
     assert.match(text, /"name":"cursor"/, "what it's for stays readable")
     const keyFile = JSON.parse(await readFile(join(directory, "data-key"), "utf8"))
-    assert.deepEqual(Object.keys(keyFile).sort(), ["format", "id", "wraps"])
+    assert.deepEqual(Object.keys(keyFile).sort(), ["format", "id", "rotation", "wraps"])
     assert.equal(keyFile.format, 2)
     assert.deepEqual(keyFile.wraps.map((entry: { holder: string }) => entry.holder), [standInHolder("desktop")], "wrapped once, for the binary that made it")
     // The wrap is AES-256-GCM under the 32 random bytes the keychain item holds, bound to the key's id and its holder.

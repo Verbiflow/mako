@@ -164,7 +164,7 @@ try {
   assert.equal((await updated.secrets.read("saved-key", "cursor"))?.value, "from-an-older-build", "every secret reads after the move")
   const moved = JSON.parse(await readFile(dataKeyPath(olderRoot), "utf8"))
   assert.equal(moved.format, 2, "the desktop moved the store as it opened it")
-  assert.equal(moved.id, keyId(olderKey), "the same data key")
+  assert.notEqual(moved.id, keyId(olderKey), "the desktop rotated the data key")
   assert.equal("wrapped" in moved, false, "no safeStorage copy is left")
 
   console.log("Secret key handover: a Node-mode host is locked until the desktop hands its key over the private socket; a fresh store's key made by the desktop; an older store moved by the desktop as it hands the key over; wrong or malformed offers refused; successors handed the key with no window; keychain hosts never offered it; one keychain ask per window after a refusal; an unanswered prompt doesn't hold the window; older hosts left alone")

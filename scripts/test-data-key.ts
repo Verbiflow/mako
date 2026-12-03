@@ -23,7 +23,7 @@ import { standInHolder, standInKeychain, standInSafeStorage, standInWrapping, ty
 const run = promisify(execFile)
 const root = await mkdtemp(join(tmpdir(), "mako-data-key-"))
 const isLocked = (reason: "unavailable" | "unreadable") => ({ name: "SecretLocked", reason })
-const FileSchema = z.object({ format: z.literal(2), id: z.string(), wraps: z.array(z.object({ holder: z.string(), iv: z.string(), sealed: z.string() })) })
+const FileSchema = z.object({ format: z.literal(2), id: z.string(), wraps: z.array(z.object({ holder: z.string(), iv: z.string(), sealed: z.string() })) }).passthrough()
 const RacerSchema = z.object({ binary: z.string(), id: z.string() })
 /** What a build before format 2 parsed the data key file with. */
 const OlderKeyFileSchema = z.object({ format: z.literal(1), id: z.string(), wrapped: z.string().min(1) })
@@ -90,12 +90,13 @@ try {
     const stop = followHostLog((line) => { if (line.scope === "secrets") heard.push(line) })
     const desktop = opened(path, chain, "desktop", { safeStorage })
     const decryptsBefore = safeStorage.decrypts
-    assert.ok((await desktop.key(false))?.equals(original), "the same data key: nothing is re-sealed")
+    const rotated = await desktop.key(false)
+    assert.ok(rotated && !rotated.equals(original), "a new data key: every record is re-sealed")
     stop()
     assert.equal(safeStorage.decrypts - decryptsBefore, 1, "safeStorage is read once, for the move")
-    assert.deepEqual(heard.map((line) => line.message), ["data key moved to AES-256-GCM"])
+    assert.deepEqual(heard.map((line) => line.message), ["data key rotated to AES-256-GCM"])
     const file = await readFile2(path)
-    assert.equal(file.id, keyId(original))
+    assert.equal(file.id, keyId(rotated))
     assert.deepEqual(file.wraps.map((entry) => entry.holder), [standInHolder("desktop")])
 
     // After the move nothing reads safeStorage: a closed one, or none at all, changes nothing.
@@ -110,8 +111,8 @@ try {
 
     // The handed key: the host takes it, then wraps it for itself, so on its own later it asks nothing of the desktop's item.
     const handed = handedKey(path)
-    await handed.offer(original)
-    await opened(path, chain, "helper").adopt(original)
+    await handed.offer(rotated)
+    await opened(path, chain, "helper").adopt(rotated)
     assert.deepEqual((await readFile2(path)).wraps.map((entry) => entry.holder).sort(), [standInHolder("desktop"), standInHolder("helper")].sort())
     const withoutDesktop = standInKeychain(Object.fromEntries([...chain.items].filter(([item]) => item !== itemOf("desktop"))))
     await readsEverything(directory, opened(path, withoutDesktop, "helper"))
@@ -215,7 +216,10 @@ try {
     const chain = standInKeychain()
     const binaries = ["desktop", "dev-electron", "desktop-2", "dev-electron-2"]
     const keys = await Promise.all(binaries.map((binary) => opened(path, chain, binary, { safeStorage, migrate: true }).key(true)))
-    for (const key of keys) assert.ok(key?.equals(original), "every racer ends with the store's own key")
+    for (const key of keys) {
+      assert.ok(key && !key.equals(original), "every racer rotated away from the old key")
+      assert.ok(key.equals(keys[0] ?? Buffer.alloc(0)), "every racer ends with the same rotated key")
+    }
     assert.deepEqual((await readFile2(path)).wraps.map((entry) => entry.holder).sort(), binaries.map(standInHolder).sort(), "no racer dropped another's wrap")
     await readsEverything(directory, opened(path, chain, "desktop"))
   }
@@ -229,9 +233,13 @@ try {
     const moving = join(root, "race-move")
     const original = await olderStore(moving, standInSafeStorage())
     const movers = await Promise.all(["desktop", "desktop", "dev-electron", "dev-electron", "helper", "helper"].map((binary) => child(join(moving, "data-key"), binary, binary === "helper" ? "open" : "migrate")))
-    assert.deepEqual(new Set(movers.map((mover) => mover.id)), new Set([keyId(original)]), "every process holds the one key")
+    const rotated = movers.filter((mover) => mover.binary !== "helper")
+    assert.equal(new Set(rotated.map((mover) => mover.id)).size, 1, "every rotator holds the one new key")
+    assert.notEqual(rotated[0]?.id, keyId(original))
     const moved = await readFile2(join(moving, "data-key"))
-    assert.equal(moved.id, keyId(original))
+    assert.equal(moved.id, rotated[0]?.id)
+    const helpersAfter = await Promise.all(["helper", "helper"].map((binary) => child(join(moving, "data-key"), binary, "open")))
+    assert.ok(helpersAfter.every((helper) => helper.id === moved.id), "a helper that opened before rotation refreshes to the new key")
     for (const binary of ["desktop", "dev-electron"]) assert.ok(moved.wraps.some((entry) => entry.holder === standInHolder(binary)), `${binary}'s wrap kept`)
 
     const fresh = join(root, "race-fresh")
