@@ -4907,8 +4907,11 @@ Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the defau
 open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
 those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
 most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
-A ring in the trailing slot says its Fins work; their counts are the tip. Wherever it isn't under its project's
-header (Apexes & Threads, Recent, Archived) and the density is Detailed (`prefs.railDensity`), an Apex is two lines:
+One ring, its status dot's, says it or its Fins work, never two side by side (`apexMark`): its own ring while its turn
+runs, the quieter one of a turn done while its Fins run on, and its label and tip say which ("3 Fins working",
+"Working in Mako · 3 Fins working"); a dot asking for the person keeps its fill with their ring beside it. Their counts
+are the tip. Wherever it isn't under its project's header (Apexes & Threads, Recent, Archived) and the density is
+Detailed (`prefs.railDensity`), an Apex is two lines:
 its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
 work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
 the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation

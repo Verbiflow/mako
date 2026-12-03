@@ -48,7 +48,8 @@ if (process.versions.electron) {
 function numbers(words) {
   const found = {}
   for (const [key, pattern] of [
-    ["total", /(\d+) Fins?\b/],
+    // "3 Fins working", an Apex's ring's words, counts those at work, not all its Fins.
+    ["total", /(\d+) Fins?\b(?! working)/],
     ["needs", /(\d+) needs? you/],
     ["working", /(\d+) working/],
     ["queued", /(\d+) queued/],
@@ -135,6 +136,30 @@ async function check() {
   // No Fin needs the person, so the Apex's row stops saying so; its ring says its Fins work on.
   await until("![...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish'))?.innerText.includes('Needs you')", "the Apex's row standing down from Needs you")
   assert.equal(await evaluate("Boolean([...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).querySelector('[data-apex-mark]'))"), true, "the Apex wears a Thread's fin, which folds its Fins")
+
+  // One working mark to a row. The person, on an Apex's row reading "↻ ↻ 6m": "why are there two loaders here?" Its
+  // turn done while its Fins work, and then its own turn too, it turns one ring, its status dot's, and says whose.
+  const apexRing = () => evaluate(`(() => {
+    const row = [...document.querySelectorAll('[data-thread-row][data-fin-counts]')].find((row) => row.innerText.includes('Mobile polish'))
+    const dot = row.querySelector('[data-status-dot]')
+    return { rings: row.querySelectorAll('.spinner').length, ringInDot: Boolean(dot?.querySelector('.spinner')), fins: dot?.dataset.finsWorking === 'true', mark: dot?.dataset.liveMark, label: dot?.getAttribute('aria-label'), tip: row.dataset.tip.split('\\n') }
+  })()`)
+  const resting = await apexRing()
+  assert.equal(resting.rings, 1, `one ring while its Fins work: ${JSON.stringify(resting)}`)
+  assert.ok(resting.ringInDot && resting.fins, `the ring is its status dot's, which says its Fins work: ${JSON.stringify(resting)}`)
+  assert.equal(resting.mark, "background", "the quieter ring of a turn done while its Fins run on")
+  assert.equal(resting.label, "3 Fins working", "its words say the ring is its Fins'")
+  assert.equal(resting.tip[1], "3 Fins working", "its tip says so, over their counts")
+  await evaluate("window.apexScene.setRunning(true); true")
+  await until("[...document.querySelectorAll('[data-thread-row][data-fin-counts]')].find((row) => row.innerText.includes('Mobile polish'))?.querySelector('[data-status-dot]')?.dataset.liveMark === 'working'", "the Apex's own turn")
+  const both = await apexRing()
+  assert.equal(both.rings, 1, `one ring while it and its Fins work: ${JSON.stringify(both)}`)
+  assert.ok(both.ringInDot && both.fins, `still its status dot's: ${JSON.stringify(both)}`)
+  assert.match(both.label, /^(?!3 Fins).+ · 3 Fins working$/, `its words say both: ${both.label}`)
+  assert.equal(both.tip[1], both.label, "and its tip")
+  await page.capturePage().then((image) => writeFile(join(root, "shots", "apex-and-fins-working.png"), image.toPNG()))
+  await evaluate("window.apexScene.setRunning(false); true")
+  await until("Boolean(document.querySelector('[data-shiver]'))", "the Shiver card again")
 
   // Nothing says the Apex waits: its turn ended, and its Fins are the Shiver card's, not a background line's.
   assert.equal(await evaluate("Boolean(document.querySelector('[data-background-work]'))"), false, "no background line beside the Shiver card")

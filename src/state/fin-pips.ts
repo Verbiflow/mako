@@ -90,9 +90,10 @@ export function settledWords(pips: Pips): string {
   return [finsWord(total), done ? `${done} done` : "", idle ? `${idle} idle` : ""].filter(Boolean).join(" · ")
 }
 
-/** An Apex's Fins as its row reads them: whether any works (the ring), their counts in words (the tip), and whether it's open. */
+/** An Apex's Fins as its row reads them: whether any works (the ring), their counts and those in words (the tip), and whether it's open. */
 export interface ApexFins {
   working: boolean
+  counts: Rollup | undefined
   label: string | undefined
   /** Where its Fins stand in a few words, needs-you first: "1 needs you · 2 working · 4 done". */
   line: string | undefined
@@ -103,5 +104,5 @@ export function useApexFins(thread: string | undefined, apex: boolean): ApexFins
   const pips = useRailAcp((state) => (apex ? apexPips(state, thread) : ""))
   const open = usePrefs((prefs) => Boolean(apex && thread && prefs.openApexes.includes(thread)))
   const counts = pips ? pipsCounts(pips) : undefined
-  return { working: /[wl]/.test(pips), label: counts ? rollupLabel(counts) : undefined, line: counts ? rollupLine(counts) : undefined, open }
+  return { working: /[wl]/.test(pips), counts, label: counts ? rollupLabel(counts) : undefined, line: counts ? rollupLine(counts) : undefined, open }
 }

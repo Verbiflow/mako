@@ -30,7 +30,7 @@ import { ApexAvatar } from "@/components/rail/apex-avatar"
 import { useApexProject } from "@/components/rail/apex-project"
 import { pressApex } from "@/components/rail/apex-drag"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
-import { threadMarkState, threadStatusLabel } from "@/lib/live-mark-state"
+import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { acpForThread } from "@/state/acp"
@@ -171,12 +171,14 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const twoLines = Boolean(apex && thread && (detailed || !indent) && density === "detailed")
   const ask = useShownApexAsk(thread, apex, status.kind === "working")
   const asked = Boolean(ask && !twoLines)
-  const dot = <StatusDot state={!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status)} label={asked && ask ? `A Fin needs you: ${ask.text}` : markLabel} />
+  // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
+  const mark = apexMark(!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status), asked && ask ? `A Fin needs you: ${ask.text}` : markLabel, fins.counts, waitingCount(status))
+  const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
 
   const end = (
     <>
       {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-      <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={fins.working && status.kind !== "working"} work={work} dot={dot}>
+      <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
         {quiet ? (
           <span data-last-seen title={`Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
             {/* "seen", so it doesn't read as an idle row's time of its last change. */}
@@ -200,14 +202,14 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           setup ? "setup Thread" : undefined,
           foldState
             ? `${foldState.sessions.length} sessions: ${foldState.sessions.map((session) => `${harnessLabel(session.harness)} ${sessionStateText(session.status)}`).join(", ")}`
-            : label,
+            : mark.fins === "dot" ? mark.label : label,
         ].filter(Boolean).join(", ")}
         data-thread-row
         data-thread-id={thread}
         // What the row no longer draws (where it runs, its branch, its Sessions, setup) is its tip.
         data-tip={[
           title,
-          where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : status.kind === "idle" ? undefined : label,
+          where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : mark.fins === "dot" ? mark.label : status.kind === "idle" ? undefined : label,
           fins.label,
           work ? WORK_STATUS_WORDS[work] : undefined,
           foldState ? `${foldState.sessions.length} sessions` : undefined,
