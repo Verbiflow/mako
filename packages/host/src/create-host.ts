@@ -24,6 +24,7 @@ import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/h
 import type { CrashReports } from "./base/crash.js"
 import { IdleShutdown, PROFILE_HOST_IDLE_MS, activeHostLeases, removeRuntimeDirectory } from "./base/host-idle.js"
 import type { TerminalClients } from "./terminals/index.js"
+import { TERMINAL_WORK } from "./contracts/terminal.js"
 import type { Core } from "./core.js"
 import type { Control } from "./control/index.js"
 import { runtimeBuild } from "./base/build-identity.js"
@@ -161,6 +162,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     knownUnloaded: (channel, args) => (control.started() === undefined ? core.current()?.knownWithoutControl(channel, args) : undefined),
     work: loop,
     held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
+    cloudMachine: config.machineAgentFd !== undefined,
   })
   const terminals: Domain<TerminalClients> = domains.declare("terminals", {
     load: "on-demand",
@@ -288,7 +290,11 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         refresh: async (path, why) => (await core.load("refresh the workspace")).refreshMachine(path, why),
         prefetchStart: async (harness) => (await core.load("run a start ahead")).prefetchStart(harness),
         prefetchSignedIn: async (harness) => (await core.load("run a start's sign-in stage ahead")).prefetchSignedIn(harness),
-        work: () => core.current()?.work() ?? [],
+        // A shell the person uses through the account is work too: the machine doesn't pause under their typing.
+        work: () => {
+          const work = core.current()?.work() ?? []
+          return terminals.current()?.reads.active() ? [...work, TERMINAL_WORK] : work
+        },
         // The core's publisher, once it's loaded: events reach it through the core's own tap.
         sessions: {
           report: (current) => core.current()?.sessions.report(current),

@@ -1,5 +1,5 @@
 import { HostStopping } from "../base/host-stopping.js"
-import { GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "../contracts/gateway-allowed.js"
+import { CLOUD_MACHINE_CALLS, GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "../contracts/gateway-allowed.js"
 import { GATEWAY_REFUSED } from "../contracts/host-operations.js"
 import { GATEWAY_CLIENT, withHostClient, hostHistoryPaging } from "../base/host-client.js"
 import { hostCallSchema, hostChannels, isHostChannel, type HostArguments, type HostCallInput, type HostChannel } from "../contracts/host-call-inputs.js"
@@ -50,6 +50,8 @@ export interface HostMethodsOptions {
    * its Thread borrows, a call that may start a turn (`MachineRuntime.held`).
    */
   held?(channel: HostChannel, args: unknown[]): Promise<void> | undefined
+  /** This host is a cloud machine's: it answers a window's shells and pull requests through the gateway (`CLOUD_MACHINE_CALLS`). */
+  cloudMachine?: boolean
 }
 
 /** The host's method table: each domain declares its methods here, and the socket calls them. */
@@ -120,6 +122,7 @@ export class HostMethods implements MethodTable {
     // The gateway refuses these by name first (`fromHostOperation`); this is the table's own word, whatever the door.
     if (client.startsWith(GATEWAY_CLIENT) && !gatewayAllows(channel, client))
       throw new Error(GATEWAY_ALLOWED.has(channel) ? MACHINE_REFUSED : GATEWAY_REFUSED)
+    if (client.startsWith(GATEWAY_CLIENT) && CLOUD_MACHINE_CALLS.has(channel) && !this.options.cloudMachine) throw new Error(GATEWAY_REFUSED)
     if (!this.calls.has(channel) && this.options.knownUnloaded && !client.startsWith(GATEWAY_CLIENT)) {
       const known = this.options.knownUnloaded(channel, hostCallSchema(channel).parse(args))
       if (known !== undefined) return known

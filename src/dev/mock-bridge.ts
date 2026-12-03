@@ -116,6 +116,7 @@ import {
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
+import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { openAsk } from "@mako/host/contracts/children"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -650,6 +651,13 @@ export function installMockBridge() {
       liveSnapshots.set(snapshot.session.id, next)
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: snapshot.session.id, revision: next.revision, updates: [], control: snapshot.control })) })
     }, 600)
+  }
+  /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
+  if (cloudThreadScene()) {
+    const snapshot = cloudThreadSnapshot()
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(cloudThreadSummary())
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -3831,6 +3839,8 @@ export function installMockBridge() {
     },
     terminalList: async () => terminalSessions,
     terminalCreate: async (options) => {
+      const refused = cloudShellRefusal(options.conversation)
+      if (refused) throw new Error(refused)
       const now = Date.now()
       const session: TerminalSession = {
         id: `mock-terminal-${terminalSessions.length + 1}`,
@@ -3842,6 +3852,7 @@ export function installMockBridge() {
         cols: options.cols,
         rows: options.rows,
         sequence: 0,
+        ...(options.conversation && { conversation: options.conversation }),
       }
       terminalSessions = [session, ...terminalSessions]
       emitTerminal({ type: "status", session })
@@ -4182,7 +4193,10 @@ export function installMockBridge() {
       { id: "cursor", label: "Cursor", available: true },
       { id: "vscode", label: "Visual Studio Code", available: true },
     ],
-    openInEditor: async () => {},
+    openInEditor: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     revealPath: async () => {},
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
