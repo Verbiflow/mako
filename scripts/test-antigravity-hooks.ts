@@ -9,7 +9,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { AGY_SPAWN, namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { routedMessage, type RoutedThread } from "@mako/host/contracts/native-routing"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
@@ -104,6 +105,22 @@ function stop(extra: RunFields = {}) {
   assert.equal(await namedHookAnswer(stop(), context()), undefined, "without a Fin's ask its turn ends")
   assert.equal(await namedHookAnswer({ hookEventName: "SessionStart" }, context()), undefined)
   assert.equal(await namedHookAnswer("garbage", context()), undefined)
+
+  // A spawn, routed by the Thread's role as it stands at the call: an Apex's `invoke_subagent` is refused with the
+  // words naming `agents_start` as agy names it; an ordinary Thread's goes, a subagent's own spawn the same way.
+  let role: RoutedThread["role"] = "apex"
+  const routed = { ...context(), routing: () => ({ role }) }
+  const spawn = (conversationId = "agy-1") => ({ hookEventName: "PreToolUse", conversationId, rootConversationId: "agy-1", cwd: worktree, toolCall: { id: "s", name: "invoke_subagent", args: { TypeName: "self", Role: "Reviewer", Prompt: "Review the diff." } } })
+  const refusal = Deny.parse(await namedHookAnswer(spawn(), routed)).reason
+  assert.equal(refusal, routedMessage(AGY_SPAWN.start))
+  assert.match(refusal, /`agents_start` \(mcp_mako_agents_start\)/)
+  assert.ok(Deny.safeParse(await namedHookAnswer(spawn("agy-child"), routed)).success, "a subagent of an Apex's is refused too")
+  role = "thread"
+  assert.equal(await namedHookAnswer(spawn(), routed), undefined, "an ordinary Thread's subagent holds its turn, so it goes")
+  role = "apex"
+  assert.equal(await namedHookAnswer(spawn(), context()), undefined, "a launch with no routing leaves spawns to agy")
+  assert.equal(await namedHookAnswer({ ...spawn(), hookEventName: "PostToolUse" }, routed), undefined, "after the call there's nothing to refuse")
+  assert.ok(Deny.safeParse(await namedHookAnswer(pre("gh pr merge 1"), routed)).success, "the shell's routes stand beside it")
 }
 
 // The command itself, as agy runs it: nothing without the launch's address, nothing when Mako can't be reached or the

@@ -6,7 +6,7 @@ import { bearerServers, spawnsRemoved } from "./mako-layer.js"
 export interface AcpLayerFragment {
   /** Mako's servers for `session/new`, beside the person's own. */
   servers: McpServer[]
-  /** The source's switch for its own spawning (`AcpLaunchOptions.nativeSpawnsOff`), read as the agent launches. */
+  /** The source's switch for its own spawning (`AcpLaunchOptions.nativeSpawnsOff`), read as the agent launches; never for one that decides each spawn (`per-call`). */
   spawnsOff(): boolean
 }
 
@@ -18,7 +18,7 @@ export function acpLayer(harness: string, capabilities: LayerCapabilities, routi
     apply(layer, conversation) {
       return {
         servers: bearerServers(layer).map(({ name, url, authorization }) => ({ type: "http", name, url, headers: [{ name: "Authorization", value: authorization }] })),
-        spawnsOff: () => routing.kind !== "words" && spawnsRemoved(layer, harness, routing.via, conversation),
+        spawnsOff: () => routing.kind === "at-launch" && spawnsRemoved(layer, harness, routing.via, conversation),
       }
     },
   }
