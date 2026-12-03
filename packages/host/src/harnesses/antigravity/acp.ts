@@ -17,7 +17,7 @@ import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY"] as const
 
 /** How Mako's hooks for agy were proven (`agyHooks`). */
-const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home" }
+const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home; on Windows, the Host on Windows job, 2026-12-03: Mako's batch file run by `cmd /c` as agy runs it, and Mako's pinned agy 1.5.22 for Windows refusing a routed shell call with Mako's words against a scripted Gemini endpoint (`scripts/prove-antigravity-hooks-live.ts`)" }
 
 export function agyArgs(env?: NodeJS.ProcessEnv): string[] {
   return ["acp", "--process-per-session", ...(env?.GEMINI_API_KEY ? ["--app-data-dir", agyDataDirectory(env)] : [])]
