@@ -72,7 +72,7 @@ async function pin(source: (typeof pinned)[number]): Promise<PinnedBuild> {
     if (!found) return
     const read = await digest(found.url)
     if (found.sha256 && found.sha256 !== read.sha256) throw new Error(`${source.provider} ${version} ${target}: ${found.url} isn't the build its vendor's digest names`)
-    const npm = /^https:\/\/registry\.npmjs\.org\//.test(found.url) ? await integrity(found.url) : undefined
+    const npm = found.url.startsWith("https://registry.npmjs.org/") ? await integrity(found.url) : undefined
     if (npm && npm !== `sha512-${read.sha512}`) throw new Error(`${source.provider} ${version} ${target}: ${found.url} isn't the tarball npm's integrity names`)
     const mirror = kept.find((build) => build.harness === source.provider && build.version === version && build.sha256 === read.sha256)
     const { sha256: _vendor, ...rest } = found
@@ -94,7 +94,7 @@ const NpmIntegritySchema = z.object({ dist: z.object({ integrity: z.string().opt
 async function integrity(url: string): Promise<string | undefined> {
   const match = /^https:\/\/registry\.npmjs\.org\/((?:@[^/]+\/)?[^/]+)\/-\/[^/]+?-(\d[^/]*)\.tgz$/.exec(url)
   if (!match) return undefined
-  const response = await fetch(`https://registry.npmjs.org/${match[1]!.replace("/", "%2f")}/${match[2]}`)
+  const response = await fetch(`https://registry.npmjs.org/${match[1]!.replaceAll("/", "%2f")}/${match[2]}`)
   if (!response.ok) return undefined
   return NpmIntegritySchema.parse(await response.json()).dist.integrity
 }
