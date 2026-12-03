@@ -271,7 +271,7 @@ Each step is a PR, proven before the next; heavy runs go through `lockf /tmp/mak
 2. Skills reach every harness: the spread fix, `skill-folder.ts`, the AGENTS.md correction.
 3. Config proposals: the lifecycle lifted out of automations, no change in behaviour (`test:automations` unchanged).
 4. The `skill` tool and the `skills` block, with the Claude plugin once verified live.
-5. Rules and memory follow the account (mako-cloud's route, then the Mac's sync). Production after the person's yes.
+5. Rules and memory follow the account (the account's route, then the Mac's sync). Production after the person's yes.
 6. Mako's MCP list, the proxy, the `mcp` tool and the secrets card.
 7. Tier 2, one PR each: variables, device approval (production after the person's yes), diff comments, causes.
 8. Tier 3, smallest first.
