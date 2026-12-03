@@ -40,21 +40,21 @@ try {
   for (const path of [claudePath, codexPath]) await utimes(path, new Date("2026-12-03T02:10:00Z"), new Date("2026-12-03T02:10:00Z"))
 
   // The accounts' own folders, each linking its harness's session store, as Mako links them (`shareEntries`).
-  const claudeAccount = join(home, ".mako", "accounts", "claude", "work")
-  const codexAccount = join(home, ".mako", "accounts", "codex", "work")
-  await mkdir(claudeAccount, { recursive: true })
-  await mkdir(codexAccount, { recursive: true })
-  await symlink(join(home, ".claude", "projects"), join(claudeAccount, "projects"))
-  await symlink(join(home, ".codex", "sessions"), join(codexAccount, "sessions"))
+  const claudeFolder = join(home, ".mako", "accounts", "claude", "work")
+  const codexFolder = join(home, ".mako", "accounts", "codex", "work")
+  await mkdir(claudeFolder, { recursive: true })
+  await mkdir(codexFolder, { recursive: true })
+  await symlink(join(home, ".claude", "projects"), join(claudeFolder, "projects"))
+  await symlink(join(home, ".codex", "sessions"), join(codexFolder, "sessions"))
   // What each session says its path is, running under `work`.
-  const claudeAsNamed = join(claudeAccount, "projects", "-work", `${claudeId}.jsonl`)
-  const codexAsNamed = join(codexAccount, "sessions", "2026", "12", "03", `rollout-2026-12-03T02-10-00-${codexId}.jsonl`)
+  const claudeAsNamed = join(claudeFolder, "projects", "-work", `${claudeId}.jsonl`)
+  const codexAsNamed = join(codexFolder, "sessions", "2026", "12", "03", `rollout-2026-12-03T02-10-00-${codexId}.jsonl`)
 
   // The links read through, under the root by its own name though the temporary folder is itself a link on macOS.
   assert.equal(underRoots(claudeAsNamed, [join(home, ".claude", "projects")]), claudePath)
   assert.equal(underRoots(codexAsNamed, [join(home, ".codex", "sessions")]), codexPath)
   assert.equal(underRoots(join(home, "elsewhere", "x.jsonl"), [join(home, ".claude", "projects")]), undefined, "a path under no root")
-  assert.equal(throughLinks(join(claudeAccount, "projects", "-gone", "y.jsonl")), join(throughLinks(join(home, ".claude", "projects")), "-gone", "y.jsonl"), "a file not there is named after the folders that are")
+  assert.equal(throughLinks(join(claudeFolder, "projects", "-gone", "y.jsonl")), join(throughLinks(join(home, ".claude", "projects")), "-gone", "y.jsonl"), "a file not there is named after the folders that are")
 
   const stores = new NativeStores(false)
   const catalog = new SessionCatalog(SAVED_HISTORY_READERS.map((reader) => reader(stores, homePlace(home))), {
