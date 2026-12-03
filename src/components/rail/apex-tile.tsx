@@ -8,7 +8,7 @@ import { useApexProject } from "@/components/rail/apex-project"
 import { StatusDot } from "@/components/rail/status-dot"
 import { ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap } from "@/components/rail/work-status"
-import { threadMarkState, threadStatusLabel } from "@/lib/live-mark-state"
+import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
 import { foldedThreadState, sameFoldedThreadState, type FoldedThread, type FoldRow } from "@/lib/thread-fold"
 import { handleOfThread } from "@/lib/thread-handle"
 import type { ThreadRef } from "@/lib/types"
@@ -71,9 +71,9 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
     else void threads.view(ref)
   }
   const statusLabel = threadStatusLabel(status, ref.harness)
-  // The row's states: its Fins asking while it rests, an answer marked to read again, its own, then its Fins at work.
-  const own = threadMarkState(status)
-  const state = ask ? "needs" : markedUnread && quiet ? "unread" : own === "idle" && fins.working ? "lead" : own
+  // The row's states: its Fins asking while it rests, an answer marked to read again, its own; its Fins at work turn
+  // its dot as they do its row's (`apexMark`), the one ring, and the corner keeps a still dot to itself.
+  const mark = apexMark(ask ? "needs" : markedUnread && quiet ? "unread" : threadMarkState(status), ask ? `A Fin needs you: ${ask.text}` : statusLabel, fins.counts, waitingCount(status))
   const menu: ThreadMenuProps = {
     target: nativeThreadTarget(ref),
     title,
@@ -101,7 +101,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
           event.preventDefault()
           open()
         }}
-        data-tip={[title, ask ? `A Fin needs you: ${ask.text}` : quiet ? undefined : statusLabel, project?.name, fins.label, "Pinned"].filter(Boolean).join("\n")}
+        data-tip={[title, mark.fins === "dot" ? mark.label : ask ? `A Fin needs you: ${ask.text}` : quiet ? undefined : statusLabel, project?.name, fins.label, "Pinned"].filter(Boolean).join("\n")}
         data-thread-row
         data-apex-tile={thread}
         data-thread-id={thread}
@@ -132,7 +132,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
         )}
         {/* Its dot (or ⌘N while ⌘ is held) at the tile's corner, which gives way to its menu under the pointer. */}
         <span data-row-end className="absolute top-1 right-1 flex items-center transition-opacity duration-100 group-hover:opacity-0 [.group:has(:focus-visible)_&]:opacity-0">
-          <StatusDot state={state} label={ask ? `A Fin needs you: ${ask.text}` : statusLabel} />
+          <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
           <JumpCap />
         </span>
         <span data-tip-quiet className="rail-row-actions absolute top-0 right-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100" onClick={(event) => event.stopPropagation()}>

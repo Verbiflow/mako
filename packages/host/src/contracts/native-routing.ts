@@ -1,4 +1,6 @@
+import { z } from "zod"
 import { AFTER_START } from "./agent-tools.js"
+import type { JsonObject } from "./json.js"
 
 /**
  * Whether a harness's own subagent runs, or the work goes through Mako's
@@ -37,6 +39,42 @@ export interface NativeSpawn {
   workflow?: boolean
   /** How this harness runs the same spawn in the turn instead, for a message to name: `run_in_background: false`. */
   inTurn?: string
+  /** The same work as Mako's calls, for a denied spawn's message: a swarm of three is three `agents_start` calls. */
+  instead?: string
+}
+
+/** What one call of a spawn-capable tool carries that routing weighs: `NativeSpawn` but the names its table holds. */
+export type SpawnFlags = Omit<NativeSpawn, "tool" | "start">
+
+/** What the launch turned on that a spawn's reading depends on. */
+export interface SpawnLaunch {
+  /** Claude's agent teams: a named agent is a teammate. */
+  teams: boolean
+}
+
+/**
+ * How a call of one spawn-capable tool reads: its flags, from the call's arguments as the harness sends them, or
+ * undefined for a call of it that starts no agent (a swarm's `status`).
+ */
+export type SpawnTool = (input: JsonObject, launch: SpawnLaunch) => SpawnFlags | undefined
+
+/** A spawn call's arguments as its harness sends them, read at the hook: an object, or none of it. */
+export const SpawnArguments = z.lazy(() => z.record(z.string(), z.json()).catch({}))
+
+/**
+ * Every tool of one harness that can start an agent, by the harness's name for it, and its name for Mako's
+ * `agents_start`: declared once, in the harness's `nativeRouting`, and read at each call by whatever answers its hook.
+ */
+export interface NativeSpawnTools {
+  start: string
+  tools: Readonly<Record<string, SpawnTool>>
+}
+
+/** A harness's call as a native spawn, or undefined for a tool that starts no agent, or a call of one that starts none. */
+export function nativeSpawn(spawns: NativeSpawnTools, tool: string, input: JsonObject, launch: SpawnLaunch = { teams: false }): NativeSpawn | undefined {
+  const read = Object.hasOwn(spawns.tools, tool) ? spawns.tools[tool] : undefined
+  const flags = read?.(input, launch)
+  return flags && { tool, start: spawns.start, ...flags }
 }
 
 export type NativeRoute = { kind: "allow" } | { kind: "deny"; message: string }
@@ -54,8 +92,9 @@ export type NativeRoute = { kind: "allow" } | { kind: "deny"; message: string }
 export function routeNativeSpawn(thread: RoutedThread, spawn: NativeSpawn): NativeRoute {
   const always = spawn.isolated === true || spawn.teammate === true || spawn.workflow === true
   const apexOnly = thread.role === "apex" && spawn.inTurnExplore !== true
-  if (always || apexOnly) return { kind: "deny", message: routedMessage(spawn.start) }
-  if (spawn.background === true) return { kind: "deny", message: `${routedMessage(spawn.start)}${spawn.inTurn ? ` For a quick look you wait for, run it in your turn instead (${spawn.inTurn}).` : ""}` }
+  const message = `${routedMessage(spawn.start)}${spawn.instead ? ` ${spawn.instead}` : ""}`
+  if (always || apexOnly) return { kind: "deny", message }
+  if (spawn.background === true) return { kind: "deny", message: `${message}${spawn.inTurn ? ` For a quick look you wait for, run it in your turn instead (${spawn.inTurn}).` : ""}` }
   return { kind: "allow" }
 }
 
@@ -78,14 +117,15 @@ export const NATIVE_CHILD_INSTRUCTIONS = "You're a native subagent of a Mako Thr
 /**
  * How a harness's driver keeps an Apex's native spawns with Mako, declared
  * once. `per-call`: its harness asks before each spawn, so the Thread's role
- * is read then. `at-launch`: a switch the process or session takes when it
+ * is read then, and `spawns` names each of its tools that can start an agent
+ * and how a call of it reads. `at-launch`: a switch the process or session takes when it
  * starts, so a Thread that becomes an Apex mid-session has it from its next
  * launch. `words`: no switch was seen to work, so the instructions carry the
  * rule and the roster shows what runs. `verified` names the version it was
  * seen to work on, as the harness's launch reads it, and how.
  */
 export type NativeRoutingCapability =
-  | { kind: "per-call"; via: string; verified: NativeRoutingVerified }
+  | { kind: "per-call"; via: string; verified: NativeRoutingVerified; spawns: NativeSpawnTools }
   | { kind: "at-launch"; via: string; verified: NativeRoutingVerified }
   | { kind: "words"; reason: string }
 

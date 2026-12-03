@@ -45,6 +45,7 @@ import type {
   HarnessAccount,
   SelectedAccount,
 } from "../contracts/accounts.js"
+import { sameLogin } from "../contracts/accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
 import { z } from "zod"
@@ -388,7 +389,8 @@ export class HarnessAccounts {
     if (!target.renew) await clearLoginPending(this.root.dir(harness, name))
     this.usage.forget(harness, name)
     const listed = await capability.listAccounts(await this.root.readSelection(harness))
-    const email = listed.find((account) => account.name === name)?.email
+    const landed = listed.find((account) => account.name === name)
+    const email = landed?.email
     if (target.renew) {
       const result: AccountLoginResult = { status: "renewed", name }
       if (email !== undefined) result.email = email
@@ -396,8 +398,10 @@ export class HarnessAccounts {
         result.previousEmail = options.previousEmail
       return result
     }
-    const existing = email === undefined ? undefined : listed.find(
-      (account) => account.name !== name && account.email === email && !account.missing
+    // The same login, by the provider's own ids where both say them: a Team org under the email of a personal one is
+    // another account, kept, where comparing emails took it for this one and deleted it.
+    const existing = landed && listed.find(
+      (account) => account.name !== name && !account.missing && sameLogin(account, landed)
     )
     if (existing) {
       const { stillValid } = await capability.removeAccount(name)

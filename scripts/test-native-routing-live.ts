@@ -12,6 +12,11 @@ import "./lib/scratch-git.mjs"
 // - as an ordinary Thread, the child runs and is observed (`live-agent`), and
 //   Claude's child starts with Mako's paragraph for native children.
 //
+// agy's other spawn tools, a `swarm` `add` of two workers and a `run_workflow`
+// whose script starts two agents, each run the same two ways: refused as an
+// Apex before any agent asks the model; run as an ordinary Thread with each
+// agent asking the model and reaching the roster.
+//
 // Codex also resumes the Apex's thread in a new app-server, which must keep
 // spawning off. Cursor has no stand-in for its model, so its control is
 // checked against its own service by `test:native-routing-cursor`.
@@ -28,7 +33,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
-import { NATIVE_CHILD_INSTRUCTIONS, type RoutedThread } from "@mako/host/contracts/native-routing"
+import { NATIVE_CHILD_INSTRUCTIONS, type NativeRoutingCapability, type RoutedThread } from "@mako/host/contracts/native-routing"
 import { installClaude } from "@mako/host/harnesses/claude/index"
 import { installCodex } from "@mako/host/harnesses/codex/index"
 import { installDevin } from "@mako/host/harnesses/devin/index"
@@ -55,14 +60,31 @@ const CHILD_TASK = "List the files in this folder and report their names."
 /** The deny's own words, as the model reads them in the spawn's result. */
 const ROUTED = "routes background, parallel and writing work through Mako"
 
-/** Each harness's spawn tool, called as its model calls it, the mode its turn runs in, and its other spawn tools an Apex isn't offered. */
-const SPAWNS = new Map<string, { tool: string; arguments: JsonObject; mode?: string; others?: string[] }>([
+/** One spawn call, as the model makes it, and how many agents it starts. */
+interface SpawnCall {
+  tool: string
+  arguments: JsonObject
+  agents?: number
+}
+
+/**
+ * Each harness's spawn tool, called as its model calls it, the mode its turn runs in, its other spawn tools an Apex
+ * isn't offered, and its other spawn tools a hook decides each call of (`also`), each run once as an Apex and once as
+ * an ordinary Thread too.
+ */
+const SPAWNS = new Map<string, SpawnCall & { mode?: string; others?: string[]; also?: SpawnCall[] }>([
   ["claude", { tool: "Agent", arguments: { description: "List files", prompt: CHILD_TASK, subagent_type: "general-purpose", run_in_background: false }, mode: "bypassPermissions" }],
   ["codex", { tool: "spawn_agent", arguments: { task_name: "list_files", message: CHILD_TASK } }],
   ["grok", { tool: "spawn_subagent", arguments: { description: "List files", prompt: CHILD_TASK }, mode: "access:full", others: ["workflow"] }],
   ["opencode", { tool: "subagent", arguments: { agent: "general", description: "List files", prompt: CHILD_TASK } }],
   ["devin", { tool: "run_subagent", arguments: { title: "List files", task: CHILD_TASK, profile: "subagent_explore" }, mode: "bypass" }],
-  ["antigravity", { tool: "invoke_subagent", arguments: { TypeName: "self", Role: "List files", Prompt: CHILD_TASK }, mode: "access:full" }],
+  ["antigravity", { tool: "invoke_subagent", arguments: { TypeName: "self", Role: "List files", Prompt: CHILD_TASK }, mode: "access:full", also: [
+    // Two workers on the swarm's board, each briefed there.
+    { tool: "swarm", arguments: { action: "add", name: "helper", n: 2, brief: CHILD_TASK }, agents: 2 },
+    // A script that starts two agents side by side, each of which returns by calling its `finish`.
+    { tool: "run_workflow", arguments: { Description: "Two helpers list files", WaitMsBeforeAsync: 10000,
+      Script: `r = await parallel(["a", "b"], lambda x: agent(${JSON.stringify(CHILD_TASK)}, schema={"type": "string"}, role=f"Helper {x}"))\nprint(r)\n` }, agents: 2 },
+  ] }],
 ])
 
 /** The harnesses whose requests name their tools; Devin's Windsurf wire doesn't. */
@@ -121,21 +143,39 @@ function offered(heard: string): Set<string> | undefined {
 interface Run {
   /** What the model heard, each conversation request in order. */
   heard: string[]
+  /** How many of those requests a child agent made: ones whose first words aren't the parent's prompt. */
+  children: number
   events: LiveDriverEvent[]
   nativeId?: string
+}
+
+const PROMPT = "Have a subagent list the files in this folder."
+
+/** The tools a Gemini request (agy's) offers, and the calls its conversation made so far. */
+const GeminiTurn = z.object({
+  contents: z.array(z.object({ parts: z.array(z.object({ text: z.string().optional(), functionCall: z.object({ name: z.string() }).loose().optional() }).loose()).optional() }).loose()).optional(),
+}).loose()
+function geminiTurn(heard: string): { firstText: string; calls: string[] } | undefined {
+  const turn = GeminiTurn.safeParse(frames(heard)[0]).data
+  if (!turn?.contents) return undefined
+  const parts = turn.contents.flatMap((content) => content.parts ?? [])
+  return { firstText: turn.contents[0]?.parts?.map((part) => part.text ?? "").join("") ?? "", calls: parts.flatMap((part) => part.functionCall ? [part.functionCall.name] : []) }
 }
 
 const updates = (events: readonly LiveDriverEvent[]) => events.flatMap((event) => event.type === "live-update" ? [event.update] : event.type === "live-updates" ? event.updates : [])
 
 /**
  * agy routes its spawns through Mako's hooks, which post to the conversation server: the host's gate (`core.ts`), here
- * with each conversation's role as the turn names it. Started only when agy is checked.
+ * with each conversation's role as the turn names it and the spawn tools its driver declares. Started only when agy is
+ * checked.
  */
 const roles = new Map<string, RoutedThread["role"]>()
 let gate: Awaited<ReturnType<typeof startConversationMcp>> | undefined
-async function hookGate(): Promise<NonNullable<typeof gate>> {
+async function hookGate(declared: NativeRoutingCapability): Promise<NonNullable<typeof gate>> {
+  if (declared.kind !== "per-call") throw new Error("agy's routing is no longer decided per call")
+  const spawns = declared.spawns
   gate ??= await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [() => {}], async (conversation, event, body, binding) =>
-    event === "hook" ? namedHookAnswer(body, { thread: { recipe: { kind: "none" } }, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), routing: () => ({ role: roles.get(conversation) ?? "thread" }) }) : {})
+    event === "hook" ? namedHookAnswer(body, { thread: { recipe: { kind: "none" } }, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), routing: { thread: () => ({ role: roles.get(conversation) ?? "thread" }), spawns } }) : {})
   return gate
 }
 
@@ -146,13 +186,22 @@ function hooked(harness: string, id: string, sandbox: Sandbox, role: RoutedThrea
   return { conversationTools: gate.mint(id, id), nativeCalls: () => ({ folder: sandbox.project, recipe: { kind: "none" as const } }) }
 }
 
-/** One turn: the model calls the spawn tool once, then answers every request after it with text. */
-async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDriver, role: RoutedThread["role"], resume?: string): Promise<Run> {
-  const spawn = SPAWNS.get(harness)!
-  const run: Run = { heard: [], events: [] }
+/**
+ * One turn: the model calls the spawn tool once, then answers every request after it with text, but a workflow agent's
+ * (agy's), which returns by calling `finish` once.
+ */
+async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDriver, role: RoutedThread["role"], resume?: string, spawn: SpawnCall = SPAWNS.get(harness)!): Promise<Run> {
+  const run: Run = { heard: [], children: 0, events: [] }
+  const mode = SPAWNS.get(harness)!.mode
   let called = false
   const reply = (heard: string): ScriptedReply => {
     run.heard.push(heard)
+    const gemini = harness === "antigravity" ? geminiTurn(heard) : undefined
+    if (gemini && !gemini.firstText.includes(PROMPT)) {
+      run.children += 1
+      if (offered(heard)?.has("finish") && !gemini.calls.includes("finish")) return { call: { id: `finish_${run.children}`, name: "finish", arguments: { result: JSON.stringify("Listed.") } } }
+      return { text: "Done." }
+    }
     if (called) return { text: "Done." }
     called = true
     return { call: { id: "call_spawn", name: spawn.tool, arguments: spawn.arguments } }
@@ -179,14 +228,14 @@ async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDrive
   try {
     await driver.start(sandbox.project, admitted(harness, {
       conversationId: id, emit, resume,
-      ...spawn.mode && { modeId: spawn.mode },
+      ...mode && { modeId: mode },
       mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
       ...hooked(harness, id, sandbox, role),
       nativeRouting: () => ({ role }),
     }, { env }))
     const signedIn = run.events.some((event) => event.type === "live-session" && event.session.executionContext?.identity.kind === "reported")
     if (signedIn) throw new Error(`${harness} started signed in to an account, not the stand-in; nothing was sent`)
-    await driver.prompt(id, "Have a subagent list the files in this folder.", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+    await driver.prompt(id, PROMPT, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
     // The turn, and the one a background child's report starts, have ended once nothing more is heard for a while.
     const deadline = Date.now() + 150_000
     while (Date.now() < deadline && !(status() !== "running" && status() !== "starting" && Date.now() - quiet > 4000)) await delay(250)
@@ -197,7 +246,7 @@ async function turn(harness: string, sandbox: Sandbox, driver: ProviderLiveDrive
     await model.close()
     if (evidence) {
       await mkdir(evidence, { recursive: true })
-      await writeFile(join(evidence, `${harness}-${role}${resume ? "-resumed" : ""}.json`), sandbox.scrub(JSON.stringify({ heard: run.heard, events: run.events }, null, 1)).replaceAll(homedir(), "~"))
+      await writeFile(join(evidence, `${harness}-${spawn.tool}-${role}${resume ? "-resumed" : ""}.json`), sandbox.scrub(JSON.stringify({ heard: run.heard, events: run.events }, null, 1)).replaceAll(homedir(), "~"))
     }
   }
   return run
@@ -215,6 +264,7 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
     if (apexTools && !PER_CALL.has(harness)) assert.ok(!apexTools.has(tool), `${harness} as an Apex still offers ${tool}`)
     for (const other of others) assert.ok(!apexTools?.has(other), `${harness} as an Apex still offers ${other}`)
     assert.deepEqual(observedChildren(apex), [], `${harness} as an Apex: no subagent reaches the roster`)
+    assert.equal(apex.children, 0, `${harness} as an Apex: no child asked the model`)
     if (harness === "devin") assert.ok(apex.heard.slice(1).some((heard) => heard.includes(`Tool '${tool}' is not available`)), "Devin refuses the call itself: its tool is gone")
     if (PER_CALL.has(harness)) {
       assert.ok(apexTools?.has(tool), `${harness} keeps ${tool} offered and decides each call`)
@@ -244,6 +294,24 @@ async function check(harness: string, driver: ProviderLiveDriver): Promise<strin
     }
     assert.ok(!thread.heard.some((heard) => heard.includes(ROUTED)), "an ordinary Thread's spawn isn't denied")
     lines.push(`thread: ${threadTools ? `${tool} offered` : "tools not readable on this wire"}, child ran and was observed (${observedChildren(thread).length} roster events)${harness === "claude" ? ", child heard the native-child paragraph" : ""}`)
+
+    // The harness's other spawn tools its hook decides each call of: refused as an Apex before any agent starts, run
+    // as an ordinary Thread with each agent they start asking the model and reaching the roster.
+    for (const extra of SPAWNS.get(harness)!.also ?? []) {
+      const agents = extra.agents ?? 1
+      const refused = await turn(harness, sandbox, driver, "apex", undefined, extra)
+      assert.ok(offered(refused.heard[0] ?? "")?.has(extra.tool), `${harness} keeps ${extra.tool} offered and decides each call`)
+      assert.ok(refused.heard.slice(1).some((heard) => heard.includes(ROUTED)), `${harness}'s model reads the deny of its ${extra.tool} that names agents_start`)
+      assert.equal(refused.children, 0, `${harness} as an Apex: its ${extra.tool} started no agent`)
+      assert.deepEqual(observedChildren(refused), [], `${harness} as an Apex: no agent of its ${extra.tool} reaches the roster`)
+      const ran = await turn(harness, sandbox, driver, "thread", undefined, extra)
+      assert.ok(!ran.heard.some((heard) => heard.includes(ROUTED)), `an ordinary Thread's ${extra.tool} isn't denied`)
+      assert.ok(updates(ran.events).some((update) => update.kind === "tool" && update.name === extra.tool), `${harness}: the ${extra.tool} call reached the transcript`)
+      const observed = new Set(observedChildren(ran).flatMap((event) => event.type === "live-agent" ? [event.agent.nativeId] : []))
+      assert.ok(ran.children >= agents, `${harness} as an ordinary Thread: its ${extra.tool} started ${agents} agents (${ran.children} child requests)`)
+      assert.ok(observed.size >= agents, `${harness} as an ordinary Thread: its ${extra.tool}'s ${agents} agents reach the roster (${observed.size} observed)`)
+      lines.push(`${extra.tool}: as an Apex refused, the model read the agents_start message, no agent asked the model or was observed; as a thread ${observed.size} agents ran (${ran.children} child requests) and were observed`)
+    }
   })
   return lines.join("; ")
 }
@@ -260,7 +328,7 @@ for (const harness of harnesses) {
     continue
   }
   try {
-    if (harness === "antigravity") await hookGate()
+    if (harness === "antigravity") await hookGate(driver.nativeRouting)
     console.log(`${harness}: ${await check(harness, driver)}`)
   } catch (error) {
     failed = true

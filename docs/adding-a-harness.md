@@ -128,7 +128,9 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Accounts | Which of the person's accounts a session runs as. | `accounts` | `scripts/test-account-threads.ts` | proven | proven | proven | default | proven | proven | proven |
 | Sign-in | Signing in from Mako: the harness's own login, a pasted key, or a connection Settings drives. | `accounts` (`prepareAccountLogin`, `addApiKey`), `connection` | `scripts/test-sign-in-pause.ts`; the harness's account tests | proven | proven | proven | default | proven | proven | proven |
-| Account continuation | Its session going on under another of the person's accounts, as a Fin at its limit moves. | `live.accountContinuation` | `scripts/test-fin-fallback.ts` | proven | default | default | default | default | default | default |
+| Several accounts | More than one of the person's accounts of it, each login kept apart, and how. | `severalAccounts.several` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-account-profiles.ts` | proven | proven | proven | none | proven | proven | proven |
+| Account continuation | Its session going on under another of the person's accounts, when they click to continue there: resumed natively, or handed the conversation. | `live.accountContinuation` | `scripts/prove-<harness>-account-switch.ts`; `scripts/test-fin-fallback.ts` | declared | default | default | none | default | default | default |
+| Limit detection | A turn refused at a limit recognized with its reset, each account's windows read, an account's limit told from one model's, and a short throttle from a plan's limit. | `severalAccounts.limits` | `scripts/test-provider-failure.ts`; `scripts/test-delivery-retry.ts`; the harness's usage tests | proven | proven | proven | proven | proven | proven | declared |
 
 ### The Mako layer
 
@@ -146,7 +148,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | The person's skills loaded as the harness loads them, imported and removed in its folders, and handed over in the prompt where it can't load one. | `skills`, `skillEditing` | session flows `universal-skill` | proven | proven | proven | proven | proven | proven | proven |
-| Subagents | The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins. | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
+| Subagents | The subagents the harness starts, observed with their progress, and a lead's spawns routed to Mako's Fins: a harness that decides each call declares every tool of its that can start an agent (`spawns`). | `live.nativeAgents`, `live.nativeRouting`, `live.layer.subagents` | session flows `subagent`; decode pairs `subagent`, `subagent-wake`; `test:native-routing`; `test:native-routing-live` | proven | proven | proven | proven | proven | proven | proven |
 
 ### Fork, rewind and attachments
 

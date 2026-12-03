@@ -178,13 +178,16 @@ function parseCodexAuth(contents: string): CodexAuth {
   return parseCodexAuthValue(value)
 }
 
-async function accountEmail(dir: string): Promise<string | undefined> {
+/** Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart. */
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity">> {
   try {
     const credentials = await readCodexCredentials(dir)
     const auth = credentials ? parseCodexAuth(credentials) : {}
-    return jwtClaims(auth.idToken).email
+    const claims = jwtClaims(auth.idToken)
+    const workspace = auth.accountId ?? claims.accountId
+    return { ...(claims.email !== undefined && { email: claims.email }), ...(workspace !== undefined && { identity: `chatgpt:${workspace}` }) }
   } catch {
-    return undefined
+    return {}
   }
 }
 
@@ -197,7 +200,7 @@ async function listAccounts(
   accounts.push({
     harness: "codex",
     name: "default",
-    email: await accountEmail(home),
+    ...await accountLogin(home),
     dir: home,
     active: !selection,
     source: "cli",
@@ -211,7 +214,7 @@ async function listAccounts(
       accounts.push({
         harness: "codex",
         name,
-        email: await accountEmail(dir),
+        ...await accountLogin(dir),
         ...(isApiKeyAccount(name) && { authType: "api" as const }),
         dir,
         active: selection === name,
