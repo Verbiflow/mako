@@ -182,7 +182,7 @@ else signIn();
     if (capability.provider === "codex") {
       // Codex signs in inside a throwaway home: its own file store, nothing linked, never the person's `~/.codex`.
       assert.match(await readFile(join(staging, "config.toml"), "utf8"), /cli_auth_credentials_store = "file"/, "the throwaway keeps its sign-in in a file")
-      assert.deepEqual((await readdir(staging)).sort(), ["config.toml"], "nothing of the person's Codex home is linked into the throwaway")
+      assert.deepEqual((await readdir(staging)).filter((entry) => !entry.endsWith(".mako-place-lock")), ["config.toml"], "nothing of the person's Codex home is linked into the throwaway")
     }
     await logins.cancel(pending.id)
     assert.deepEqual(await logins.wait(pending.id), { status: "cancelled" })
