@@ -30,8 +30,7 @@ const DeclaredSchema = z.object({ stamp: z.string(), user: z.array(z.string()), 
 const EntrySchema = z.object({ stamp: z.string(), listing: z.string(), listedAt: z.number(), declared: DeclaredSchema.optional() })
 
 /** An entry as this build keeps it, or nothing for one without what it declares as of its stamp. */
-function keptEntry(value: unknown): KeptListing<CliListing> | undefined {
-  const entry = EntrySchema.safeParse(value).data
+function keptEntry(entry: z.infer<typeof EntrySchema> | undefined): KeptListing<CliListing> | undefined {
   if (!entry?.declared || entry.declared.stamp !== entry.stamp) return undefined
   return { stamp: entry.stamp, listedAt: entry.listedAt, listing: { listing: entry.listing, user: entry.declared.user, workspace: entry.declared.workspace } }
 }
@@ -71,7 +70,7 @@ export function mcpListingStore(path: string): CliListingStore<CliListing> {
       const raw = await rawFile(path)
       if (raw.access === "refused") return kept
       for (const [key, value] of Object.entries(raw.listings)) {
-        const entry = keptEntry(value)
+        const entry = keptEntry(EntrySchema.safeParse(value).data)
         if (entry) kept.set(key, entry)
       }
       return kept
@@ -84,7 +83,7 @@ export function mcpListingStore(path: string): CliListingStore<CliListing> {
       const unread: JsonObject = {}
       // Another host on this root saved since this one loaded: its listings stay, the newer of two for one key.
       for (const [key, value] of Object.entries(raw.listings)) {
-        const entry = keptEntry(value)
+        const entry = keptEntry(EntrySchema.safeParse(value).data)
         if (entry) listings.set(key, entry)
         else unread[key] = value
       }
