@@ -2,6 +2,8 @@ import type { DeviceAccessView } from "./device-access.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
+import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
 import type { AccountRoom, LimitNoticeChoice, LimitPlaces, LimitWaitChoice, LimitWaitUntil } from "./agents.js"
 import type { CooldownReading } from "./limit-cooldown.js"
@@ -672,6 +674,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudAccount: () => invokeTrustedHost<CloudAccount>("mako:cloud-account"),
     /* What every place of the account spent, and its plans, as each last said; null with no account or a cloud without them. */
     accountUsagePlaces: () => invokeTrustedHost<AccountUsageAnswer | null>("mako:account-usage-places"),
+    cloudMachineTime: () => invokeTrustedHost<CloudMachineTimeView | null>("mako:cloud-machine-time"),
+    cloudThreadMachine: (conversationId: string) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-thread-machine", conversationId),
+    cloudKeepAwake: (conversationId: string, until: number | null) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-keep-awake", conversationId, until),
+    checkoutRefresh: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh", folder),
+    checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
+    checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),
     /* How this device's Sessions stand in the account: what's there, what's catching up, and what failed. */
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),

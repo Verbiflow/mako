@@ -150,6 +150,11 @@ export class RecipeRefresh {
     return run
   }
 
+  /** Whether a refresh runs in `checkout` now. */
+  running(checkout: string): boolean {
+    return this.#running.has(checkout)
+  }
+
   /** The checkout's last refresh, as it was kept. */
   async last(checkout: string): Promise<SetupRun | undefined> {
     const text = await readFile(this.#file(checkout), "utf8").catch(() => undefined)

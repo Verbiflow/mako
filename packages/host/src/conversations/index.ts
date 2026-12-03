@@ -1220,6 +1220,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:thread-continue-offer", offerNoContinue)
   const noContinues: () => ContinueReading[] = () => []
   methods.handle("mako:continue-readings", noContinues)
+  /** A cloud Thread's machine: on a person's Mac `CloudConversations` answers first; elsewhere there's none to say. */
+  const noMachine: (conversationId: string, until?: number | null) => null = () => null
+  methods.handle("mako:cloud-thread-machine", noMachine)
+  methods.handle("mako:cloud-keep-awake", noMachine)
+  methods.handle("mako:cloud-machine-time", () => null)
   /** Handing agents at work to the cloud: on a person's Mac `CloudHandOffs` answers first; elsewhere there's nothing to hand. */
   const nothingToHand: () => HandOffCandidate[] = () => []
   methods.handle("mako:handoff-candidates", nothingToHand)
