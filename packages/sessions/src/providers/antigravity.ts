@@ -1,5 +1,5 @@
 import { BinaryReader, WireType } from "@bufbuild/protobuf"
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -18,25 +18,49 @@ import { backgroundCommandTurn, causeBody, subagentTurn, type ProviderTurnCause 
 
 const idFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.db$/i
 export const AGY_KEY_DATA = "mako-antigravity-key"
-/** Where `agy acp` keeps a Google sign-in's conversations without `--app-data-dir`; the terminal CLI's own are beside it. */
+/** Where `agy acp` kept a Google sign-in's conversations without `--app-data-dir` before 1.5.19; still read. */
 export const AGY_ACP_DATA = "antigravity-acp"
+/**
+ * The one conversation store: where agy keeps a Google sign-in's conversations by default from 1.5.19 (the terminal
+ * CLI's and `agy acp`'s), and where every other account's folder links its conversations (`ensureAgyAccountDirectory`).
+ */
 export const AGY_CLI_DATA = "antigravity-cli"
 const DATA_DIRECTORIES = [AGY_ACP_DATA, AGY_CLI_DATA, AGY_KEY_DATA]
 const keyProfile = /^mako-antigravity-key\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
+/** A Google sign-in Mako keeps beside the default one, by its account's name (`antigravityAccounts`). */
+const signInProfile = /^mako-antigravity-account\.[a-z0-9][a-z0-9-]{0,62}$/
+const accountProfile = (name: string) => keyProfile.test(name) || signInProfile.test(name)
+/** The app data dir of an account Mako keeps beside the default: a saved key's, or a Google sign-in's by its name. */
+export const agySignInDirectory = (account: string) => `mako-antigravity-account.${account}`
 /**
  * The record root a data folder is kept under. A saved key's folder is named with a dot (`mako-antigravity-key.<id>`),
  * which a root's name can't hold, so its root is the same name with a dash: refused, every Session under it went unheld.
  */
 const rootName = (directory: string) => directory.replace(".", "-")
-/** Each saved credential gets a separate native session store. The terminal can also supply its own key. */
+/**
+ * The app data dir a launch names (`--app-data-dir`), always named so the store never depends on a build's default: an
+ * account Mako keeps apart has its own (`MAKO_AGY_DATA_DIRECTORY`); a key from the environment keeps Mako's folder for
+ * keys; a Google sign-in, the default store.
+ */
 export function agyDataDirectory(env: NodeJS.ProcessEnv): string {
-  if (!env.GEMINI_API_KEY) return AGY_ACP_DATA
   const profile = env.MAKO_AGY_DATA_DIRECTORY
-  return profile && keyProfile.test(profile) ? profile : AGY_KEY_DATA
+  if (profile && (env.GEMINI_API_KEY ? keyProfile.test(profile) : signInProfile.test(profile))) return profile
+  return env.GEMINI_API_KEY ? AGY_KEY_DATA : AGY_CLI_DATA
 }
+/** Whether a data folder's conversations are the shared store's, linked (`ensureAgyAccountDirectory`). */
+function linksShared(gemini: string, directory: string): boolean {
+  try {
+    return lstatSync(join(gemini, directory, "conversations")).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+/** Where a conversation's database is: the shared store's path for an account whose folder links it, else its own. */
 export function agyConversationPath(env: NodeJS.ProcessEnv, id: string): string | undefined {
   if (!idFile.test(id + ".db")) return undefined
-  return join(env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), agyDataDirectory(env), "conversations", id + ".db")
+  const gemini = env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini")
+  const directory = agyDataDirectory(env)
+  return join(gemini, linksShared(gemini, directory) ? AGY_CLI_DATA : directory, "conversations", id + ".db")
 }
 
 /**
@@ -678,15 +702,16 @@ export class AntigravityProvider implements SessionProvider {
   readonly displayName = "Antigravity"
   constructor(private readonly stores: NativeStores, private readonly home = process.env.GEMINI_HOME || join(homedir(), ".gemini")) {}
   recordRoots() {
-    const profiles = existsSync(this.home) ? readdirSync(this.home).filter(name => keyProfile.test(name)) : []
+    const profiles = existsSync(this.home) ? readdirSync(this.home).filter(accountProfile) : []
     return [...DATA_DIRECTORIES, ...profiles].map((name) => ({ name: rootName(name), path: join(this.home, name) }))
   }
-  roots() { return this.recordRoots().map(({ path }) => join(path, "conversations")) }
+  /** Each store's conversations once: a folder that links the shared store's is read there. */
+  roots() { return this.recordRoots().filter(({ path }) => !linksShared(dirname(path), basename(path))).map(({ path }) => join(path, "conversations")) }
   private root(path: string) {
     if (!idFile.test(basename(path))) return undefined
     const directory = dirname(dirname(path))
     const name = basename(directory)
-    if (!DATA_DIRECTORIES.includes(name) && !keyProfile.test(name)) return undefined
+    if (!DATA_DIRECTORIES.includes(name) && !accountProfile(name)) return undefined
     return join(this.home, name, "conversations") === dirname(path) ? { name: rootName(name), path: directory } : undefined
   }
   watchTarget(path: string) {

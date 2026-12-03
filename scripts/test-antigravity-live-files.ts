@@ -21,7 +21,8 @@ assert.equal(agyRetry("I1202 02:44:30.101270      41 server.go:1255] Created con
 console.log("PASS: a retry line of agy's log reads as its attempt, Gemini's status and words, and agy's wait")
 
 const home = testScratch("mako-agy-live-files-")
-const data = join(home, ".gemini", "antigravity-acp")
+// A Google sign-in's store, where agy keeps it by default from 1.5.19 (`agyDataDirectory`).
+const data = join(home, ".gemini", "antigravity-cli")
 const log = join(data, "log")
 mkdirSync(log, { recursive: true })
 let now = 1_800_000_000_000
