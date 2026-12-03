@@ -188,24 +188,28 @@ doesn't hold `work`'s sign-in, it asks the Mac for it over the existing sign-in 
 installed. If the Mac is offline, the line says "work's sign-in is on your Mac, which is offline" and offers "Wait
 until the reset" and "Use *other harness*". Refresh tokens follow [Refresh ownership](#refresh-ownership).
 
-**Today, and the way there.** Mako Cloud keeps one sign-in per harness for an account's machines (`sign-in:<harness>`,
-and `cloud-sign-in:<harness>` for the pair it refreshes). A machine runs one Thread and installs that set into the
-harness's own default store. A machine has no account by a Mac's name, so a binding pinned to `work` launches there
-on an empty account folder and fails signed out. Pinning every new Thread at its start must therefore wait for the
-machine side: a machine resolves a pin to the sign-in it was given for that account, and refuses with the actions
-above when it wasn't given one. Never quietly run it on another account. The cloud side, all of it additive so older
-Macs and machines keep reading one sign-in per harness:
+**How a machine gets the account.** Mako Cloud keeps one sign-in per harness for an account's machines
+(`sign-in:<harness>`, and `cloud-sign-in:<harness>` for the pair it refreshes). A machine runs one Thread and
+installs that set into each harness's own store. Before this change, a machine had no account by a Mac's name, so a
+binding pinned to `work` launched on an empty account folder and failed signed out. The account goes by name now,
+beside the one per harness, so older Macs and machines read what they did:
 
-1. A device sends each named account it has cloud Threads on as its own slot: `sign-in:<harness>@<slot>`, where the
-   slot is a digest of the identity, sealed bound to `<harness>@<slot>`. It sends the account's Mac name and identity
-   beside the payload, only to a cloud whose list says it takes slots. Extra slots go as access only. The Mac keeps
-   them fresh as it keeps any access-only sign-in (`#sync` asks the harness to refresh before it lapses), so the one
-   chain the cloud refreshes stays the selected account's.
-2. The machine route answers `signIns` as today (one per harness, for older agents) and `accounts` beside it. The
-   agent hands both to the host.
-3. The machine's host installs each extra account as a named account (`accounts/<harness>/<name>`) through each
-   adapter's `install` with an account place, so a pin finds its own sign-in. A pin whose account isn't there asks for
-   it, as the click does.
+1. **The machine asks.** A launch pinned to `work` on a machine waits for that account's sign-in. It sends
+   `sign-ins-wanted` (`MachineAccounts`, machine protocol 14). The agent then asks Mako Cloud for it by name at every
+   read (`GET /v1/machines/:name/sign-ins?accounts=claude:work`).
+2. **The Mac sends it.** Mako Cloud keeps what's asked for (`account-sign-in-wanted:`, 15 minutes after the last ask)
+   and says so on the account's stream. A Mac that has an account by that name sends that account's own sign-in, as
+   access only (`PUT …/sign-ins/:harness/accounts/:account`, kept as `account-sign-in:<harness>:<account>`, sealed
+   bound to `<harness>@<account>`). It keeps the sign-in fresh as it does any access-only one, and takes it back once
+   no machine asks for it. The one chain the cloud refreshes stays the selected account's.
+3. **The machine runs on it.** The answer's `accounts` carries the account's sign-in, which takes the place of the one
+   per harness in that harness's store. The launch runs there as `work`, and nothing else is ever used instead. Until
+   it arrives, the launch is held as signed out, in words that say where the sign-in is. When the Mac is away it says
+   "work's Claude Code sign-in is on your Mac, which isn't reachable now". The held work goes on by itself once the
+   sign-in is installed (`signInsRenewed`).
+
+The person's click on a cloud Thread is therefore the same `continueOn` as on the Mac. Its launch asks for the
+account, and the account arrives within a read of the Mac hearing the ask.
 
 ## Cooldowns
 
@@ -282,7 +286,7 @@ What's true now:
   retried on the back-off steps, and a cut-off refresh was sent again.
 - **The cloud already weighs principals.** `share` begins a new history when the account differs. The Mac doesn't
   call `mirror.principal`. Because the slot is one per harness, switching the selected account replaces the sign-in
-  of every machine, including machines whose Threads ran on the old account. The slots above end that.
+  of every machine, including machines whose Threads ran on the old account. Accounts sent by name (A cloud Thread, above) end that: a Thread pinned to the old account asks for it by name.
 
 ## Account identity
 
