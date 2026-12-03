@@ -39,13 +39,10 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     // Command hooks in a customization root's `hooks.json`, each a named group of events (1.5.22's docs and a scratch-home
     // probe): the launch's app data folder, and `.agents/` (or `.agent`, `_agents`, `_agent`) of each workspace, which
     // agy walks up to the repository's root for; a plugin's own. No ACP client hooks. Mako's are a workspace of its own.
-    // Each hook gets hookEventName, conversationId and toolCall on stdin, and runs as a command (sh -c; cmd /c on Windows).
-    // PreToolUse may also overwrite the call's arguments; Pre/PostInvocation may set terminationBehavior. Kept out of
-    // `control`, which the desk's start set carries.
     hooks: {
       config: ["~/.gemini/antigravity-cli/hooks.json", ".agents/hooks.json", ".agent/hooks.json", "_agents/hooks.json", "_agent/hooks.json"],
       events: ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"],
-      control: "JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` or a failure denies. PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.",
+      control: "JSON on stdin (hookEventName, conversationId, toolCall), JSON on stdout. PreToolUse decision allow|deny|ask|force_ask, with overwrite for the call's arguments; printing nothing leaves the call to its permissions, and `{}` or a failing hook denies it. PostToolUse overwriteResult only. PreInvocation and PostInvocation injectSteps (a system message the model reads) and terminationBehavior. A Stop answered decision continue sends the agent on with its reason, at most ten times a turn. Handlers: command (sh -c, cmd /c on Windows).",
     },
     // In the order the CLI reads them, the first skill of a name winning; it never reads `~/.agents/skills`.
     skills: ["~/.gemini/config/skills", ".gemini/skills", "~/.gemini/antigravity-cli/skills", ".agents/skills", ".agent/skills"],

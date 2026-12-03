@@ -115,7 +115,7 @@ export const CONTRACT_PROOFS = {
   resume: (harness) => pair(harness, "resumed-turn", "resumed"),
   moveFolder: (harness, host) => {
     const resume = live(host, harness).resume
-    const named = resume.kind === "native" ? (resume.elsewhere ?? resume.staysPut)?.verified.match(/scripts\/[\w.-]+/)?.[0] : undefined
+    const named = resume.kind === "native" ? resume.elsewhere?.verified.match(/scripts\/[\w.-]+/)?.[0] : undefined
     return named && existsSync(join(SCRIPTS, "..", named)) ? `\`${named}\`` : script(harness, "relocate")
   },
   crossDevice: (harness) => mentions(["test-cloud-sign-ins.ts", "test-cloud-key-sign-ins.ts"], harness),
