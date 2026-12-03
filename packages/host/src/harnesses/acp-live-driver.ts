@@ -28,6 +28,8 @@ export function createAcpLiveDriver(
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
   const held = new Set<string>()
+  /** The conversations whose folder was trusted after their session opened without its files (`AcpFolderTrust`). */
+  const trustedLate = new Set<string>()
   const engine = () => (loading ??= import("./acp.js").then(({ createAcpEngine }) => createAcpEngine(source, {
     processes: host.discovery,
     servesMcp: () => host.mcpSources.get(source.provider) !== undefined,
@@ -39,6 +41,7 @@ export function createAcpLiveDriver(
     ...context.writeHolds && { writeHolds: context.writeHolds },
     ...source.commandGroups && context.commandGroups && { commandGroups: context.commandGroups },
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },
+    ...source.folderTrust && { trustedLate: (conversationId: string) => void trustedLate.add(conversationId) },
   })))
   // Observers are pure until a session feeds them, so one made here only reads what it can do.
   const stopsOneBackground = source.observeBackground?.().stopOne !== undefined
@@ -69,6 +72,7 @@ export function createAcpLiveDriver(
     ...context.writeHolds && !source.callHooks?.writes && source.hookWrites && { firstWrite: source.hookWrites },
     launchEnvironment: { kind: "prepared", via: "Shared ACP launch applies the admitted account environment before native process creation." },
     ...source.systemPrompt && { makoInstructions: { via: source.systemPrompt.via, holds: (conversationId: string) => held.has(conversationId) } },
+    ...source.folderTrust && { projectFilesUnread: (conversationId: string) => trustedLate.has(conversationId) },
     nativeIdentity: ACP_NATIVE_IDENTITY,
     nativeExclusion: NO_NATIVE_EXCLUSION,
     nativePromptIdentity: source.nativePromptIdentity,
@@ -148,7 +152,10 @@ export function createAcpLiveDriver(
     cancel: async (id) => (await engine()).cancel(id),
     // Grok's observer has no `stopOne`: its `_x.ai/task/kill` queues a turn that re-runs the stopped command.
     ...(stopsOneBackground && { stopNativeAgent: async (id: string, nativeId: string) => (await engine()).stopBackground(id, nativeId) }),
-    close: async (id) => (await engine()).close(id),
+    close: async (id) => {
+      trustedLate.delete(id)
+      return (await engine()).close(id)
+    },
     setMode: async (...args) => {
       await (await engine()).setMode(...args)
     },
