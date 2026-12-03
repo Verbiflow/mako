@@ -35,7 +35,11 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   },
   lacks: { search: "It defines no search tool: the agent searches files with grep or rg through run_command." },
   concepts: {
-    checked, instructions: { files: ["GEMINI.md"], rules: [".agents/rules"], user: ["~/.gemini/GEMINI.md"], order: "The CLI loads its global and project instructions." },
+    checked, instructions: {
+      files: ["GEMINI.md", "AGENTS.md"], rules: [".agents/rules"], user: ["~/.gemini/GEMINI.md"],
+      order: "The global file, then GEMINI.md and AGENTS.md in every directory from the working directory up to the repository's root, deduplicated; never a folder below it. Each file is cut at 24,000 bytes, and rules past a 20,000-token budget become paths. Its includes are `@[label](path)`, so a CLAUDE.md's @path imports aren't (1.5.22).",
+      walk: "repository", below: "never", imports: "none", limit: { bytes: 24_000, of: "each" },
+    },
     // Command hooks in a customization root's `hooks.json`, each a named group of events (1.5.22's docs and a scratch-home
     // probe): the launch's app data folder, and `.agents/` (or `.agent`, `_agents`, `_agent`) of each workspace, which
     // agy walks up to the repository's root for; a plugin's own. No ACP client hooks. Mako's are a workspace of its own.

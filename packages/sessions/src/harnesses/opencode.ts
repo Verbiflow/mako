@@ -40,10 +40,11 @@ export const OPENCODE_VOCABULARY = defineVocabulary({
       against: "the 2.4.4 binary's bundled loaders through harness:self-report (every declared name, and every skill and MCP place listed), and @opencode/schema and @opencode/protocol 2.0.27 types as read on 2026-10-12 (opencode.ai/docs still describe 1.x)",
     },
     instructions: {
-      files: ["AGENTS.md"],
+      files: ["AGENTS.md", "CLAUDE.md"],
       rules: [],
       user: ["~/.config/opencode/AGENTS.md"],
-      order: "The global file, then every AGENTS.md from the working directory up to the project directory; watched. No CLAUDE.md fallback in 2.x.",
+      order: "The global file, then every AGENTS.md from the working directory up to the project directory; watched. A folder's AGENTS.md below the working directory loads once the agent reads a file there (2.4.4). CLAUDE.md is read instead where no AGENTS.md is found from the working directory up (2.4.4, against what its 2.x docs say), and no @path imports.",
+      walk: "repository", below: "lazy", imports: "none", onlyWithout: { "CLAUDE.md": { name: "AGENTS.md", in: "project" } },
     },
     hooks: {
       config: ["~/.config/opencode/plugins", "~/.config/opencode/plugin", ".opencode/plugins", ".opencode/plugin"],

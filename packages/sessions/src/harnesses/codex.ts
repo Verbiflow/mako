@@ -77,7 +77,8 @@ export const CODEX_VOCABULARY = defineVocabulary({
       files: ["AGENTS.override.md", "AGENTS.md"],
       rules: [],
       user: ["~/.codex/AGENTS.override.md", "~/.codex/AGENTS.md"],
-      order: "The global file, then one file per directory from the project root down to the working directory (override first, then AGENTS.md, then project_doc_fallback_filenames), joined root first and capped at project_doc_max_bytes, 32 KiB.",
+      order: "The global file, then one file per directory from the project root down to the working directory (override first, then AGENTS.md, then project_doc_fallback_filenames), joined root first and capped at project_doc_max_bytes, 32 KiB. Never a folder below the working directory, nor @path imports.",
+      walk: "repository", below: "never", imports: "none", onlyWithout: { "AGENTS.md": { name: "AGENTS.override.md", in: "folder" } }, limit: { bytes: 32 * 1024, of: "all" },
     },
     hooks: {
       config: ["~/.codex/hooks.json", "~/.codex/config.toml", ".codex/hooks.json", ".codex/config.toml"],
