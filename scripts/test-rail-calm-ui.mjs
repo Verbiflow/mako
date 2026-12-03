@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { writeFile } from "node:fs/promises"
+import { copyFile, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
@@ -81,6 +81,11 @@ async function checkWindow() {
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
         await capture("failure.png")
+        // CI keeps it with what failed (`ci-suites.mjs`): the rail as it stood is most of why.
+        if (process.env.MAKO_TEST_EVIDENCE) {
+          await mkdir(join(process.env.MAKO_TEST_EVIDENCE, "rail-calm"), { recursive: true })
+          await copyFile(join(root, "failure.png"), join(process.env.MAKO_TEST_EVIDENCE, "rail-calm", "timed-out.png"))
+        }
         throw new Error(`UI condition timed out: ${label}`)
       }
       await pause(30)
@@ -88,10 +93,28 @@ async function checkWindow() {
   }
   const move = (x, y) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
   const point = async (selector) => evaluate(`(() => { const node = ${selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`}; if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  /**
+   * Where a click lands on `selector`, in view first, as a person scrolls to what they press. `landed` then says, once
+   * the pointer is there (controls that show under it have shown), whether the press would reach it, naming what's on
+   * top when it wouldn't. A press that missed its target read as a 15 s timeout on what the target should have done
+   * ("the done line open", CI's runner).
+   */
+  const node = (selector) => (selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`)
+  const target = async (selector) => evaluate(`(() => { const node = ${node(selector)}; if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  const landed = async (selector, at) => {
+    const deadline = Date.now() + 1_000
+    for (;;) {
+      const hit = await evaluate(`(() => { const node = ${node(selector)}; const hit = document.elementFromPoint(${at.x}, ${at.y}); return node && hit && (hit === node || node.contains(hit)) ? '' : (hit ? hit.outerHTML.slice(0, 200) : 'nothing') })()`)
+      if (hit === "") return
+      if (Date.now() > deadline) throw new Error(`A click on ${selector} at ${JSON.stringify(at)} would land on ${hit}`)
+      await pause(30)
+    }
+  }
   // Modifiers as CDP counts them: Alt 1, Ctrl 2, Meta 4, Shift 8.
   const click = async (selector, modifiers = 0, button = "left") => {
-    const at = await point(selector)
+    const at = await target(selector)
     await move(at.x, at.y)
+    await landed(selector, at)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button, clickCount: 1, modifiers, ...at })
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button, clickCount: 1, modifiers, ...at })
     await frames()
