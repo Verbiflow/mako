@@ -4703,8 +4703,12 @@ message carries its body in a `skill` item that names its source, or a
 pointer above `SKILL_HANDOVER_LIMIT`), and an unknown name is `missing` and
 goes out as typed. Every provider declares `readsUniversalRoot` on its skill
 source, `false` until a live check shows the CLI loading a skill that exists
-in `.agents/skills` alone; none is verified yet, so a universal skill is
-handed over everywhere. `disable-model-invocation: true` marks a skill
+in `.agents/skills` alone: Codex, Cursor, OpenCode, Grok and Devin read it,
+Claude and Antigravity don't, so those two are handed a universal skill they
+hold no copy of. A user skill new to `~/.agents/skills`, from the account or made on this
+device, is also copied into those two harnesses' own user folders once, only
+where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
+a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
 `manual`; a typed reference is that invocation and carries it like any other.
 A body is carried once per conversation (`skills.resolve` in
 `src/state/skills.ts`), later mentions point back; the key is the
