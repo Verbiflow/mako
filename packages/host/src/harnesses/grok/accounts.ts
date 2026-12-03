@@ -61,13 +61,18 @@ export function parseGrokAccounts(
   path: string
 ): HarnessAccount[] {
   for (const [, value] of jsonFields(contents)) {
-    const email = stringValue(valueFields(value)?.get("email"))
+    const fields = valueFields(value)
+    const email = stringValue(fields?.get("email"))
     if (email === undefined) continue
+    // A team login under the email of a personal one is another account: the user and team say which.
+    const user = stringValue(fields?.get("user_id")) ?? stringValue(fields?.get("principal_id"))
+    const team = stringValue(fields?.get("team_id"))
     return [
       {
         harness: "grok",
         name: "default",
         email,
+        ...((user ?? team) !== undefined && { identity: `xai:${user ?? ""}:${team ?? ""}` }),
         dir: path,
         active: true,
         source: "cli",
@@ -187,9 +192,9 @@ function identityPath(root: AccountRoot, name: string): string {
   return join(root.dir("grok", name), "identity.json")
 }
 
-async function fileEmail(path: string): Promise<string | undefined> {
+async function fileLogin(path: string): Promise<HarnessAccount | undefined> {
   try {
-    return parseGrokAccounts(await readFile(path, "utf8"), path)[0]?.email
+    return parseGrokAccounts(await readFile(path, "utf8"), path)[0]
   } catch {
     return undefined
   }
@@ -199,7 +204,8 @@ async function managedAccounts(root: AccountRoot, selection: string | null): Pro
   const accounts: HarnessAccount[] = []
   for (const name of await readdir(root.provider("grok")).catch(() => [])) {
     if (name.startsWith(".") || loginPending(root.dir("grok", name))) continue
-    const signedIn = await fileEmail(accountAuthPath(root, name))
+    const login = await fileLogin(accountAuthPath(root, name))
+    const signedIn = login?.email
     const email = signedIn ?? await readFile(identityPath(root, name), "utf8")
       .then((contents) => IdentitySchema.parse(JSON.parse(contents)).email)
       .catch(() => undefined)
@@ -212,6 +218,7 @@ async function managedAccounts(root: AccountRoot, selection: string | null): Pro
       route: "managed",
     }
     if (email !== undefined) account.email = email
+    if (login?.identity !== undefined) account.identity = login.identity
     if (signedIn === undefined) account.signedOut = true
     accounts.push(account)
   }
@@ -253,7 +260,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
 
 /** Grok has no status command: the file it wrote, naming who signed in, is the proof. */
 async function confirmAccountLogin(root: AccountRoot, { name }: AccountLoginTarget): Promise<void> {
-  const email = await fileEmail(accountAuthPath(root, name))
+  const email = (await fileLogin(accountAuthPath(root, name)))?.email
   if (email === undefined) throw new Error("Grok finished, but no login was saved. Try again.")
   await publishFile(identityPath(root, name), JSON.stringify({ email }), { mode: 0o600 })
 }
@@ -264,7 +271,7 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
     return { status: "unavailable", detail: "Install Grok to see its usage" }
   let env: NodeJS.ProcessEnv
   if (name === "default") {
-    if ((await fileEmail(authPath(process.env))) === undefined) return { status: "missing-credentials" }
+    if ((await fileLogin(authPath(process.env)))?.email === undefined) return { status: "missing-credentials" }
     env = base
   } else {
     if (!existsSync(accountAuthPath(root, name))) return { status: "missing-credentials" }
