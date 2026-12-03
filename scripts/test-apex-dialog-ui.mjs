@@ -5,7 +5,8 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // The New Apex form and an Apex's description in its Overview, on the mock bridge's Apex scene (`?mock&app=apex`):
-// the fields it has (Name, What it handles, Folder, Starts on) and the ones it no longer has (Its Fins run, First
+// the fields it has (Name, What area does this own?, Folder, Starts on), the line that says an Apex owns an ongoing
+// area and a one-off task is a Thread, and the ones it no longer has (Its Fins run, First
 // message), the description's first line drawn as the title over the quieter lines below it, its count quiet until
 // the last forty characters, the form made with the description whole and the Apex opened on its composer, and the
 // Overview editing the whole description in place. Light and dark, at desk, iPad and phone widths, into <out>.
@@ -106,7 +107,8 @@ async function shoot() {
       await openForm()
       if (theme === "dark" && size.name === "desk") {
         const shown = await labels()
-        for (const field of ["Name", "What it handles", "Folder", "Starts on"]) assert.ok(shown.includes(field), `the form has ${field}: ${shown.join(", ")}`)
+        for (const field of ["Name", "What area does this own?", "Folder", "Starts on"]) assert.ok(shown.includes(field), `the form has ${field}: ${shown.join(", ")}`)
+        assert.match(await evaluate("document.querySelector('[data-apex-dialog] h2, [data-apex-dialog] [role=heading]')?.parentElement?.innerText ?? document.querySelector('[data-apex-dialog]').innerText"), /An Apex owns an ongoing area, like .+, .+ or .+\. A one-off task is just a Thread\./, "it says how big an Apex is, with examples")
         for (const gone of ["Its Fins run", "First message", "Runs on", "What it covers"]) assert.ok(!shown.includes(gone), `and no ${gone}`)
         assert.equal(await evaluate("document.querySelector('[data-apex-field=description]').placeholder.split('\\n').length"), 3, "its placeholder teaches the shape in three lines")
         assert.equal(await evaluate("document.querySelector('[data-description-count]')"), null, "an empty one counts nothing")
@@ -185,6 +187,6 @@ async function shoot() {
   await setTheme("light")
   await capture("overview-description-light.png")
   await setTheme("dark")
-  console.log("apex dialog ui: Name, What it handles, Folder and Starts on; the line as the title; the count quiet until the end; made with the whole description; the Overview edits it whole, light and dark at three widths")
+  console.log("apex dialog ui: how big an Apex is; Name, What area does this own?, Folder and Starts on; the line as the title; the count quiet until the end; made with the whole description; the Overview edits it whole, light and dark at three widths")
   app.exit(0)
 }

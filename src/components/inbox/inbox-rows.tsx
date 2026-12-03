@@ -39,7 +39,7 @@ const PRIMARY = "bg-foreground text-background hover:opacity-90"
 const QUIET = "bg-fill-hover text-foreground hover:bg-fill-selected"
 
 /** An answer button with the number key that picks it (`data-inbox-choice`), the one to take first filled. */
-function Choice({ n, primary, answer, disabled, title, onClick, children }: { n: number; primary?: boolean; answer: string | number; disabled: boolean; title?: string; onClick: () => void; children: ReactNode }) {
+export function Choice({ n, primary, answer, disabled, title, onClick, children }: { n: number; primary?: boolean; answer: string | number; disabled: boolean; title?: string; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" data-inbox-answer={answer} data-inbox-choice={n <= 9 ? n : undefined} title={title} disabled={disabled} onClick={onClick} className={cn(BUTTON, ASK_TOUCH, primary ? PRIMARY : QUIET)}>
       {n <= 9 ? <Keys keys={[String(n)]} inverted={primary} /> : null}

@@ -188,4 +188,17 @@ export class RoutingRecords {
     this.#muted[clusterKey(key)] = this.#now() + CLUSTER_MUTE_MS
     this.#save()
   }
+
+  /** The person waved an Apex suggestion off (`suggestionKey`): it stays quiet for good. */
+  quiet(key: string): void {
+    this.#load()
+    this.#muted[key] = Number.MAX_SAFE_INTEGER
+    this.#save()
+  }
+
+  /** Whether the person waved a suggestion off. */
+  quieted(key: string): boolean {
+    this.#load()
+    return (this.#muted[key] ?? 0) > this.#now()
+  }
 }

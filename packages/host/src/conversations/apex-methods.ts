@@ -17,6 +17,7 @@ import {
   type ApexProfileResult,
   type ApexRefused,
   type ApexRulesReading,
+  type ApexSuggestions,
   type Memory,
   type MemorySaveInput,
   type MemorySaveResult,
@@ -108,7 +109,7 @@ const RouteMoveSchema = z.object({ to: z.string().min(1).max(200) })
  * routed sends, the person's moves, and the clusters of unowned work that propose a new Apex. A move and a send are
  * the person's own, never a machine's on their behalf.
  */
-export function declareRoutingMethods(methods: MethodTable, at: { routes(): AutomationRoutes | undefined; records(): RoutingRecords | undefined; router(): ApexRouter | undefined }): void {
+export function declareRoutingMethods(methods: MethodTable, at: { routes(): AutomationRoutes | undefined; records(): RoutingRecords | undefined; router(): ApexRouter | undefined; apexes(): Apexes | undefined }): void {
   methods.handle("mako:routing-of", (conversation: string): RoutingRecord[] => at.records()?.of(ConversationSchema.parse(conversation)) ?? [])
   methods.handle("mako:routing-sent", (send: RoutedSend): RoutingRecord | null => (machineCall() ? null : at.routes()?.sent(send) ?? null))
   methods.handle("mako:routing-move", async (key: string, move: RouteMove): Promise<RouteMoved> => {
@@ -117,6 +118,11 @@ export function declareRoutingMethods(methods: MethodTable, at: { routes(): Auto
     return (await at.routes()?.move(KeySchema.parse(key), parsed.to === ROUTED_TO_THREAD ? { to: ROUTED_TO_THREAD } : { to: ThreadIdSchema.parse(parsed.to) })) ?? { refused: "Routing isn't open on this host." }
   })
   methods.handle("mako:routing-clusters", (): ClusterProposal[] => at.records()?.clusters() ?? [])
+  // Threads that keep starting Fins, offered as Apexes, and Apexes whose Fins work in several projects; × quiets one for good.
+  methods.handle("mako:apex-suggestions", (): ApexSuggestions => at.apexes()?.suggestions((key) => at.records()?.quieted(key) ?? false) ?? { leads: [], splits: [] })
+  methods.handle("mako:apex-suggestion-quiet", (key: string): void => {
+    if (!machineCall()) at.records()?.quiet(KeySchema.parse(key))
+  })
   methods.handle("mako:routing-mute", (key: string): void => {
     if (!machineCall()) at.records()?.mute(KeySchema.parse(key))
   })
