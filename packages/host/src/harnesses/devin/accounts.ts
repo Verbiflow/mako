@@ -306,6 +306,10 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
     XDG_STATE_HOME: join(folder, "state"),
   }
   for (const key of AUTH_ENV) delete env[key]
+  // The account's config is Mako's: Devin's updater off in it, so a copy run under it never installs a build into the
+  // account's data folder (Devin's updater reads only its config, never its environment).
+  await mkdir(join(folder, "config", "devin"), { recursive: true, mode: 0o700 })
+  await publishFile(join(folder, "config", "devin", "config.json"), `${JSON.stringify({ auto_update: false }, null, 2)}\n`, { mode: 0o600 })
   return {
     kind: "command",
     executable,
