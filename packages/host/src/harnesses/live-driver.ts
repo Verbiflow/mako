@@ -1,4 +1,5 @@
 import type { HostWarmup } from "./host-warmup.js"
+import type { InstructionReach } from "../contracts/instruction-reach.js"
 import type { MakoProcesses } from "../threads/index.js"
 import type { StartPrefetch } from "./start-prefetch.js"
 import type { ApprovalSubmission } from "../contracts/approval-response.js"
@@ -370,6 +371,8 @@ export interface ProviderStartOptions extends LiveStartOptions {
   conversationTools?: ConversationTools
   /** Set on the agent process with `applyThreadEnvironment`, beside the control environment. */
   threadEnvironment?: ThreadEnvironment
+  /** The project's instruction files this harness doesn't load itself (`LiveDrivers` reads them as it starts). */
+  projectInstructions?: InstructionReach
   /**
    * Present where the host serves `agents_start`, so the harness's own spawns
    * go to Mako (`nativeRouting` capability), and the Thread's role as Mako's

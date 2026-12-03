@@ -922,9 +922,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
       // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
-      // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too.
+      // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
+      // files it doesn't read itself (`instruction-reach.ts`).
       const layer = layerOf(options)
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.instructions.length ? carriedBlocks(launchReach(source.layer, spec)) : []] }) : undefined
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.servers.length ? carriedBlocks(launchReach(source.layer, spec)) : []] }) : undefined
       const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
       dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities

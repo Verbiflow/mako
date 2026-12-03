@@ -1694,6 +1694,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         const harness = late.conversations?.live.session(conversationId)?.harness
         return harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.layer
       },
+      projectFiles: async (conversationId) => {
+        const session = late.conversations?.live.session(conversationId)
+        return session && (await harnesses.host.liveDrivers.projectFiles(session.harness, session.cwd))?.block
+      },
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
         signal.throwIfAborted()

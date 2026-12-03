@@ -16,6 +16,8 @@ export const noLayer: LayerCapabilities = {
   interception: { kind: "absent", reason: FIXTURE },
   subagents: { kind: "absent", reason: FIXTURE },
   hooks: { kind: "absent", reason: FIXTURE },
+  // Reads every project file itself, so Mako hands it none.
+  projectInstructions: { reads: { files: ["AGENTS.md", "CLAUDE.md"], rules: [], user: [], order: FIXTURE, walk: "filesystem", below: "eager", imports: "every-file" }, via: "block" },
   personSetup: "kept",
 }
 

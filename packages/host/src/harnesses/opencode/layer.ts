@@ -1,4 +1,5 @@
 import type { LayerAdapter } from "../../contracts/mako-layer.js"
+import { OPENCODE_VOCABULARY } from "@mako/sessions/harnesses"
 import { bearerServers } from "../mako-layer.js"
 
 export interface OpenCodeLayerFragment {
@@ -16,6 +17,7 @@ export const opencodeLayer: LayerAdapter<OpenCodeLayerFragment> = {
     interception: { kind: "native", via: "plugin", how: "a plugin of Mako's named in `OPENCODE_CONFIG_CONTENT`, posting each call to Mako, `subagent` included", inUse: true },
     subagents: { kind: "native", via: "declared", how: "agent definitions in `OPENCODE_CONFIG_CONTENT`", inUse: false },
     hooks: { kind: "native", via: "plugin", how: "a plugin in the inline config", inUse: true },
+    projectInstructions: { reads: OPENCODE_VOCABULARY.concepts.instructions, via: "instruction-paths" },
     personSetup: "kept",
   },
   apply(layer) {

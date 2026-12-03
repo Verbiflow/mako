@@ -11,6 +11,7 @@ import {
 import type { HarnessFeatures } from "../contracts/harness-features.js"
 import type { AccountIsolation } from "../contracts/several-accounts.js"
 import type { HarnessUsage } from "../contracts/harness-usage.js"
+import type { ProjectInstructionsCapability } from "../contracts/instruction-reach.js"
 import type { LayerCapabilities, LayerSupport } from "../contracts/mako-layer.js"
 import type { NativeRoutingCapability } from "../contracts/native-routing.js"
 import type { HarnessDefinition } from "./harness-definition.js"
@@ -101,7 +102,20 @@ function layerCell(support: LayerSupport<string>): Capability {
   return makoLacks(support.reason)
 }
 
-const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+
+/** How Mako hands over the files a harness doesn't read itself (`InstructionHandover`), as the contract's cell ends. */
+const HANDOVER = {
+  "fallback-names": "its own `project_doc_fallback_filenames` for a folder's `CLAUDE.md`, the rest in Mako's `project-files` block",
+  "instruction-paths": "its own list of instruction files, by path, what's too long named in Mako's `project-files` block",
+  block: "Mako's `project-files` block, quoted up to 24 KiB and named past it",
+} as const satisfies Record<ProjectInstructionsCapability["via"], string>
+
+/** What a harness reads of a project's instruction files itself, and how Mako hands over the rest. */
+function projectInstructionsCell({ reads, via }: ProjectInstructionsCapability): Capability {
+  const walk = { filesystem: "every folder from the filesystem's root", repository: "the repository's root", "working-directory": "the working directory alone" }[reads.walk]
+  return implemented(`Reads ${reads.files.join(", ") || "no file"} from ${walk} down; folders below ${reads.below === "never" ? "never" : reads.below === "lazy" ? "as it touches them" : "at the start"}; @path imports ${reads.imports === "none" ? "never" : reads.imports === "every-file" ? "in every file" : "only at or below the working directory"}${reads.limit ? `; cut at ${reads.limit.bytes} bytes ${reads.limit.of === "each" ? "a file" : "in all"}` : ""}. Mako hands over the rest by ${HANDOVER[via]}.`)
+}
 
 interface FamilyAbsent { absent: "harness" | "mako"; reason: string }
 const absentFamily = <T extends object>(value: T | FamilyAbsent): value is FamilyAbsent => "absent" in value && "reason" in value
@@ -339,6 +353,13 @@ export const HARNESS_CONTRACT = {
   // ── The Mako layer
   mcp: { area: "layer", label: "Mako's MCP servers", asks: "Mako's servers beside the person's own, so the agent has Mako's tools.", declared: "`live.layer.toolServing`", proof: "`npm run harness:layer`; `test-mako-layer.ts`", read: layer("toolServing") },
   instructions: { area: "layer", label: "Mako's instructions", asks: "Mako's words in the harness's own slot, or Mako's note.", declared: "`live.layer.instructions`", proof: "`npm run harness:layer`; `test-mako-instructions.ts`", read: layer("instructions") },
+  projectInstructions: {
+    area: "layer", label: "Project instructions",
+    asks: "The project's instruction files reach the agent wherever it starts: AGENTS.md, CLAUDE.md, GEMINI.md, their imports, CLAUDE.local.md and rule folders, in the folders above, at and below the working directory.",
+    declared: "the vocabulary's `concepts.instructions`, and `live.layer.projectInstructions`",
+    proof: "`npm run harness:instructions`; `test-instruction-reach.ts`",
+    read: ({ definition }) => projectInstructionsCell(definition.live.layer.projectInstructions),
+  },
   environment: { area: "layer", label: "Thread environment", asks: "The Thread's values and Git attribution on every command the agent runs.", declared: "`live.layer.environment`", proof: "`npm run harness:layer`", read: layer("environment") },
   hooks: { area: "layer", label: "Mako's hooks", asks: "Mako's code run at the harness's own hook points.", declared: "`live.layer.hooks`", proof: "`npm run harness:layer`; `test-mako-layer.ts`", read: layer("hooks") },
   nativeTools: {

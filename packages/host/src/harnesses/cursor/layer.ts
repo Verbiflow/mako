@@ -1,4 +1,5 @@
 import type { LayerAdapter } from "../../contracts/mako-layer.js"
+import { CURSOR_VOCABULARY } from "@mako/sessions/harnesses"
 import { bearerServers, spawnsRemoved } from "../mako-layer.js"
 
 export interface CursorLayerFragment {
@@ -18,6 +19,7 @@ export const cursorLayer: LayerAdapter<CursorLayerFragment> = {
     interception: { kind: "native", via: "shell-guard", how: "the SDK child's shell spawn guard; tools other than the shell fall back to words", inUse: true },
     subagents: { kind: "fallback", via: "words", loses: "Cursor curates its own `task` subagents; the instructions say when to start a Fin" },
     hooks: { kind: "native", via: "config-hooks", how: "the SDK's run events, and the project's `.cursor/hooks.json` through `settingSources`", inUse: true },
+    projectInstructions: { reads: CURSOR_VOCABULARY.concepts.instructions, via: "block" },
     personSetup: "kept",
   },
   apply(layer, conversation) {

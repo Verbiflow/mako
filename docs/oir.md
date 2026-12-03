@@ -41,6 +41,14 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   before a call: its permission requests carry no message and never come at full access. So it gets the `unchecked`
   block beside its routes, in its system prompt or the note, and that block states the refused routes as rules
   (`UNCHECKED_CALLS`).
+- **Project files.** Each harness declares how it reads a project's instruction files (its vocabulary's
+  `concepts.instructions`, proven by `npm run harness:instructions`). At each start, `LiveDrivers` looks around the
+  working directory (`workspaces/instruction-files.ts`) and `instructionReach` decides what the harness won't load
+  itself: a CLAUDE.md beside no AGENTS.md for Codex, imports Claude doesn't expand from a subfolder, a parent folder's
+  file for a Fin's worktree, a project folder's member repositories, another harness's rules. Codex takes a folder's
+  CLAUDE.md by its own `project_doc_fallback_filenames`, OpenCode takes files by path in its `instructions`, and the
+  rest goes in the `project-files` block beside Mako's others, in the slot or the note: quoted up to 24 KiB, named past
+  it. Nothing a harness reads itself is handed over again.
 
 ## Rules for writing a layer
 

@@ -1,4 +1,5 @@
 import type { LayerCapabilities } from "../../contracts/mako-layer.js"
+import { DEVIN_VOCABULARY } from "@mako/sessions/harnesses"
 
 /** How Devin takes the Mako layer, through Mako's ACP driver (`acpLayer`). */
 export const DEVIN_LAYER: LayerCapabilities = {
@@ -9,6 +10,7 @@ export const DEVIN_LAYER: LayerCapabilities = {
   interception: { kind: "native", via: "pre-tool-hook", how: "hooks appended to the person's own in the launch's copy of `config.json`, posting each call to Mako, `run_subagent` included", inUse: true },
   subagents: { kind: "fallback", via: "words", loses: "Devin declares no agents Mako can define; the instructions say when to start a Fin" },
   hooks: { kind: "native", via: "config-hooks", how: "hooks in the launch's own config folder", inUse: true },
+  projectInstructions: { reads: DEVIN_VOCABULARY.concepts.instructions, via: "block" },
   personSetup: "kept",
   serverInstructions: { kind: "unread", reason: "`mcp_list_servers` gives the model each server's name only: in 29 stored Devin CLI 3000.10.23 rows the `mako` instructions never reached it (2026-11-17 audit)" },
 }

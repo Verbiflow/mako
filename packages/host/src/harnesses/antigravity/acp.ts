@@ -1,5 +1,5 @@
 import { agyExecutable } from "./executable.js"
-import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, inclusiveTokens } from "@mako/sessions/harnesses"
+import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, ANTIGRAVITY_VOCABULARY, inclusiveTokens } from "@mako/sessions/harnesses"
 import { z } from "zod"
 import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
 import { AntigravityAgents } from "./agents.js"
@@ -97,6 +97,7 @@ export const antigravityAcp: ProviderAcpSource = {
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },
     subagents: { kind: "fallback", via: "words", loses: "Mako declares no agy subagent of its own: its Fins are named in its instructions, and its `invoke_subagent`, `swarm` `add` and `run_workflow` are refused by Mako's hook pointing at them (`nativeRouting`)." },
     hooks: { kind: "native", via: "config-hooks", how: "`.agents/hooks.json` in a folder of Mako's that each launch routing calls adds as a workspace (`--add-dir`), beside the person's own hooks, posting to Mako where the launch's environment says: calls before and after they run, each model request, and the end of the agent's loop (a Fin's ask to report)", inUse: true, verified: AGY_HOOKS_VERIFIED },
+    projectInstructions: { reads: ANTIGRAVITY_VOCABULARY.concepts.instructions, via: "block" },
     personSetup: "kept",
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
   },

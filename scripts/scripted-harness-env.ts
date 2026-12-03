@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Sandbox } from "./harness-sandbox.ts"
+import type { ScriptedReply } from "./scripted-model.ts"
 
 /**
  * Pointing a harness that Mako's own host launches at a local stand-in for
@@ -57,5 +58,20 @@ export async function pointAt(harness: string, sandbox: Sandbox, url: string, en
       return
     default:
       throw new Error(`There is no stand-in for ${harness}'s model`)
+  }
+}
+
+/** The shell call, in the harness's own tool. */
+export function shellCall(harness: string, command: string): NonNullable<ScriptedReply["call"]> {
+  const id = "call_shell"
+  switch (harness) {
+    case "claude": return { id, name: "Bash", arguments: { command, description: "Run it" } }
+    case "grok": return { id, name: "run_terminal_command", arguments: { command, description: "Run it" } }
+    case "opencode": return { id, name: "shell", arguments: { command } }
+    case "devin": return { id, name: "exec", arguments: { command } }
+    case "antigravity": return { id, name: "run_command", arguments: { CommandLine: command, WaitMsBeforeAsync: 5000, toolSummary: "Run it" } }
+    // Codex's gpt-6 models call its tools from an `exec` cell.
+    case "codex": return { id, name: "exec", input: `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: command })})))` }
+    default: throw new Error(`no shell for ${harness}`)
   }
 }
