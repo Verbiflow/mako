@@ -200,7 +200,11 @@ conversations?.live`) rather than a domain importing another's files.
   copy and the one that lets conversations go over the memory budget go a
   slice at a time (`listJournals`, `LiveClosing.stop`, `settleNow`,
   `unloadOverBudget`), and a whole catalog is placed a batch a turn
-  (`ThreadStore.placeAll`). Awaiting a step that finishes within its slice
+  (`ThreadStore.placeAll`). Whether a Thread's journals had settled, which
+  the scratch, worktree, record and collector passes and Settings › Storage
+  ask of every Thread, is read on a worker and kept while the file's stat
+  stands (`JournalRetirements`); read on the thread, the hourly cold pass held
+  the person's host 5.5 to 6.6 s. Awaiting a step that finishes within its slice
   doesn't leave the thread: a loop over many such steps keeps one slice's
   time for all of them.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
