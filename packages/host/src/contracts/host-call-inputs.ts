@@ -1977,6 +1977,19 @@ const inputs = {
   "mako:git-diff-all": () => z.tuple([]),
   "mako:git-discard": () => z.tuple([z.array(z.string())]),
   "mako:git-doctor": () => z.tuple([z.string()]),
+  "mako:git-draft-evidence": () =>
+    z.tuple([
+      z.object({ requestId: z.string(), cwd: z.string(), limit: z.number() }),
+    ]),
+  "mako:git-draft-keep": () =>
+    z.tuple([
+      z.object({
+        requestId: z.string(),
+        cwd: z.string(),
+        message: z.string(),
+        calls: z.number(),
+      }),
+    ]),
   "mako:git-generate-message": () =>
     z.tuple([
       z.object({
@@ -4438,6 +4451,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-diff-all", "git"],
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
+  ["mako:git-draft-evidence", "git"],
+  ["mako:git-draft-keep", "git"],
   ["mako:git-generate-message", "git"],
   ["mako:git-init", "git"],
   ["mako:git-log", "git"],

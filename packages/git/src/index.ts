@@ -15,5 +15,5 @@ export { ContextOverflow, MAX_CALLS, type DraftingModel, type DraftMode, type Dr
 export { DraftSummaries } from "./drafting/analysis.js"
 export { COMMIT_STYLE } from "./drafting/prompts.js"
 export type { JsonSchema } from "./drafting/replies.js"
-export { sensitivePath, type Snapshot } from "./drafting/evidence.js"
-export { commitDraft, draftCommit, draftPullRequest, type CommitDraft, type PullRequestDraft } from "./drafting/draft.js"
+export { sensitivePath, type Evidence, type EvidenceFile, type Snapshot } from "./drafting/evidence.js"
+export { commitDraft, commitEvidenceBytes, draftCommit, draftPullRequest, keepCommitDraft, readCommitEvidence, writeCommitMessage, type CommitDraft, type CommitEvidence, type PullRequestDraft } from "./drafting/draft.js"
