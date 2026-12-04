@@ -46,6 +46,10 @@ interface PreviewEntry {
   snapshots: number
   /** Its remote viewers, once one watched: live video of the tab, apart from the frames above. */
   video?: PreviewVideo
+  /** Watchers that name the frame they hold and wait for the next (`next`): they need no event per frame. */
+  held: Set<string>
+  /** Reads waiting for a frame newer than the one their viewer holds. */
+  waiters: Set<() => void>
 }
 type PreviewFrame = NonNullable<ControlPreview["frame"]>
 export interface PreviewBox {
@@ -54,6 +58,9 @@ export interface PreviewBox {
 }
 
 type Thumbnail = (image: ControlImage) => Promise<ControlImage | null>
+
+/** The longest a held read waits for a newer frame before it answers with the one its viewer has. */
+const HELD_READ_MS = 1_000
 
 /**
  * Where a preview's pictures can be captured and encoded beside them (`desktop-video.ts`): a tab of Mako's own
@@ -135,6 +142,8 @@ export class ControlPreviews {
         generation: 0,
         sourceFrames: 0,
         snapshots: 0,
+        held: new Set(),
+        waiters: new Set(),
       }
       this.entries.set(activity.conversationId, entry)
     }
@@ -154,6 +163,7 @@ export class ControlPreviews {
     }
     entry.preview.activity = next
     if (image && surface) void this.snapshot(activity.conversationId, entry, image)
+    this.wake(entry)
     this.publish(entry)
   }
 
@@ -310,7 +320,9 @@ export class ControlPreviews {
     watching: boolean,
     watcher = "panel",
     client = "local",
-    box?: PreviewBox
+    box?: PreviewBox,
+    /** The watcher waits for each next frame itself (`next`) rather than for an event. */
+    held = false
   ): ControlPreview | null {
     const entry = this.entries.get(conversationId)
     if (!entry) return null
@@ -318,6 +330,7 @@ export class ControlPreviews {
       if (until < Date.now()) {
         entry.watchers.delete(id)
         entry.boxes.delete(id)
+        entry.held.delete(id)
       }
     try {
       entry.authorize?.()
@@ -336,12 +349,15 @@ export class ControlPreviews {
         entry.clients.set(watcher, client)
         if (box && box.width > 0 && box.height > 0) entry.boxes.set(watcher, box)
         else entry.boxes.delete(watcher)
+        if (held) entry.held.add(watcher)
+        else entry.held.delete(watcher)
       }
       this.capture(entry)
       this.resize(entry)
     } else {
       entry.watchers.delete(watcher)
       entry.boxes.delete(watcher)
+      entry.held.delete(watcher)
       if (entry.watchers.size === 0) this.stop(entry)
       else this.resize(entry)
     }
@@ -352,6 +368,37 @@ export class ControlPreviews {
       Date.now() - entry.preview.activity.updatedAt >= 5_000
       ? { ...entry.preview, window: undefined }
       : entry.preview
+  }
+
+  /**
+   * Waits, at most `HELD_READ_MS`, until the preview has a frame newer than `after` (the one this watcher holds; a
+   * scaled copy's id begins with its frame's), its activity changes, or it stops. Answers at once for a watcher not yet
+   * watching, a frame already newer, or a preview paused between turns.
+   */
+  async next(conversationId: string, watcher: string, after: string, waitMs = HELD_READ_MS): Promise<void> {
+    const entry = this.entries.get(conversationId)
+    const shown = entry?.preview.frame?.id
+    if (!entry || !shown || !entry.watchers.has(watcher) || (after !== shown && !after.startsWith(`${shown}:`))) return
+    try {
+      entry.authorize?.()
+    } catch {
+      return
+    }
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        entry.waiters.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, waitMs)
+      timer.unref()
+      entry.waiters.add(done)
+    })
+  }
+
+  /** Every held read of the entry answers now. */
+  private wake(entry: PreviewEntry) {
+    for (const done of [...entry.waiters]) done()
   }
 
   /** Who keeps a task's live capture running: `client`'s own viewers, other
@@ -453,9 +500,11 @@ export class ControlPreviews {
     entry.oversized = pixels.bytes.byteLength > 2 * 1024 * 1024
     if (entry.oversized) return
     entry.preview.frame = { id: randomUUID(), image: pixels, capturedAt, publishedAt: Date.now(), sequence }
+    this.wake(entry)
   }
 
   private stop(entry: PreviewEntry) {
+    this.wake(entry)
     entry.generation++
     clearTimeout(entry.expiry)
     clearTimeout(entry.frameTimer)
@@ -517,7 +566,8 @@ export class ControlPreviews {
             const now = performance.now()
             entry.nextFrameAt = Math.max((entry.nextFrameAt ?? now) + 1000 / 60, now)
             this.frame(entry, { bytes: latest.bytes, mimeType: "image/jpeg" }, latest.capturedAt, entry.sourceFrames)
-            this.changed(entry.preview.activity)
+            // An event per frame only for a watcher that still reads on events (a desktop from before held reads).
+            if ([...entry.watchers.keys()].some((id) => !entry.held.has(id))) this.changed(entry.preview.activity)
           }
           const remaining =
             (entry.nextFrameAt ?? -Infinity) - performance.now()

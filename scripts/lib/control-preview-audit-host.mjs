@@ -81,10 +81,11 @@ process.once(
             channel === "mako:control-preview" ||
             channel === "mako:audit-preview"
           ) {
-            const [id, watching, watcher, box] =
+            const [id, watching, watcher, box, after] =
               hostCallSchema("mako:control-preview").parse(args)
             assert.equal(id, "preview-audit")
-            const read = previews.read(id, watching, watcher, client, box)
+            if (watching && after !== undefined) await previews.next(id, watcher, after)
+            const read = previews.read(id, watching, watcher, client, box, after !== undefined)
             const value = read && (await previews.sized(read, box))
             return JSON.stringify(watching && value ? { ...value,
                 frame: value.frame ? { ...value.frame, image: { mimeType: value.frame.image.mimeType,
@@ -153,9 +154,11 @@ process.once(
         async () => new Response("Not found", { status: 404 }),
         undefined, undefined,
         async (args, client) => {
-          const [id, watching, watcher, box] = hostCallSchema("mako:control-preview").parse(args)
+          const [id, watching, watcher, box, after] = hostCallSchema("mako:control-preview").parse(args)
           assert.equal(id, "preview-audit")
-          const value = previews.read(id, watching, watcher, client, box)
+          // As the host's own handler (`control/index.ts`): a viewer naming its frame waits for the next.
+          if (watching && after !== undefined) await previews.next(id, watcher, after)
+          const value = previews.read(id, watching, watcher, client, box, after !== undefined)
           if (watching) served.push(performance.timeOrigin + performance.now())
           return watching && value ? previews.sized(value, box) : null
         }

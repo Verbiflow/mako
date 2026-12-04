@@ -164,6 +164,7 @@ async function audit() {
   const { invokeRuntime, invokeRuntimePreview, runtimeInfo, subscribeRuntime } =
     await import("@mako/host/transport/connection")
   let sizing
+  let held
   const installedSession = process.env.MAKO_PREVIEW_INSTALLED_SESSION
   const installed = installedSession
     ? await (await import("./lib/installed-control-audit.mjs")).installedControlAudit(installedSession)
@@ -356,7 +357,7 @@ async function audit() {
         )
     ipcMain.handle(
       "mako:control-preview",
-      async (_event, id, watching, watcher, box) => {
+      async (_event, id, watching, watcher, box, after) => {
         const countTransfer = (transfer) => {
           wireBytes += transfer.wireBytes
           decodedBytes += transfer.decodedBytes
@@ -368,7 +369,12 @@ async function audit() {
           ? runtimeInfo(socket).then((info) => info?.previewSizing === true)
           : Promise.resolve(true)
         const sized = box && process.env.MAKO_PREVIEW_FULL_FRAMES !== "1" && (await sizing)
-        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(sized ? [box] : [])]
+        // A viewer names the frame it holds only to a host that waits for the next one (`previewHeld`).
+        held ??= installed
+          ? runtimeInfo(socket).then((info) => info?.previewHeld === true)
+          : Promise.resolve(process.env.MAKO_PREVIEW_UNHELD !== "1")
+        const waits = after !== undefined && shared && (await held)
+        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(waits ? [sized ? box : undefined, after] : sized ? [box] : [])]
         let value
         if (!shared) {
           value = previews.read(id, watching, watcher, "local", sized ? box : undefined)
