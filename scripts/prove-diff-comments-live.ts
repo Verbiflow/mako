@@ -6,15 +6,18 @@ import "./lib/scratch-git.mjs"
 // line, which the store keeps as that harness's; and `resolve` of the person's comment with a reply.
 //
 // The builds are Mako's own (`harness-builds.ts`), downloaded and sha256-checked into `<root>/home/.mako/harness-builds`
-// as Settings installs them, named by `MAKO_HARNESS_BUILDS` for this process and every harness; `PATH` holds only
-// Node's folder and the system's (a sandbox's teardown asks `lsof`), and each resolved executable is asserted to be Mako's copy.
+// as Settings installs them, named by `MAKO_HARNESS_BUILDS` for this process and every harness; `PATH` holds a
+// link to Node and the system's folders alone (`pinnedProofPath`), each launch's environment is `PinnedBuilds.launch`'s,
+// each resolved executable is asserted to be Mako's copy, and so is every harness process the run starts, by the
+// executable the kernel ran (`HarnessProcesses`: ps for the processes under this one, lsof for each one's text).
 //
 //   npx tsx scripts/prove-diff-comments-live.ts --root /tmp/diff-comments-proof [--keep] [harness ...]
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { realpathSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
 
@@ -25,7 +28,8 @@ const root = resolve(values.root)
 const store = process.env.MAKO_PROOF_BUILDS ?? join(root, "home", ".mako", "harness-builds")
 await mkdir(store, { recursive: true })
 // Before any resolver is loaded: they read this process's environment, as a host's do once it names its folder.
-Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` })
+const { HarnessProcesses, pinnedProofPath } = await import("./lib/pinned-processes.ts")
+Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: await pinnedProofPath(root) })
 for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_PATH", "DEVIN_CLI_PATH"]) delete process.env[name]
 
 const { PinnedBuilds, isPinnedBuild, pinnedExecutable } = await import("@mako/host/harnesses/pinned-builds")
@@ -68,6 +72,8 @@ interface Run {
   added: boolean
   /** The person's comment resolved by this harness, with its reply. */
   resolved: boolean
+  /** Each harness process the run started, by the executable the kernel ran. */
+  observed: string[]
   failures: string[]
 }
 
@@ -92,7 +98,7 @@ const runs: Run[] = []
 async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sandbox): Promise<Run> {
   const version = HARNESS_BUILDS.builds[harness]?.version ?? "none"
   const executable = pinnedExecutable(harness, process.env) ?? ""
-  const run: Run = { harness, version, executable, listed: false, added: false, resolved: false, failures: [] }
+  const run: Run = { harness, version, executable, listed: false, added: false, resolved: false, observed: [], failures: [] }
   assert.ok(executable && isPinnedBuild(executable), `${harness} resolves Mako's copy, not ${executable}`)
 
   // The Thread's checkout: a committed file changed since, and the person's comment on its second line.
@@ -121,13 +127,16 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     const step = steps.shift()
     return step ? { call: step } : { text: "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env, MAKO_HARNESS_BUILDS: store, PATH: process.env.PATH }
+  // The launch's environment as the host's is: Mako's copy's folder first on a PATH that holds nothing of the person's.
+  const env: NodeJS.ProcessEnv = await builds.launch(harness, { ...sandbox.env, MAKO_HARNESS_BUILDS: store, PATH: process.env.PATH }, true)
   const model = await scriptedModel({ reply: next, answers: SCRIPTED_GETS })
   await pointAt(harness, sandbox, model.url, env, "diff-comments-probe")
   if (harness === "codex") env.CODEX_HOME = join(sandbox.home, ".codex")
   const driver = drivers.get(harness)
   assert.ok(driver, `no driver for ${harness}`)
   const grant = servers.mint(id, id)
+  const watching = new HarnessProcesses(store)
+  watching.start()
   try {
     await driver.start(sandbox.project, admitted(harness, {
       conversationId: id, modeId: "access:full", conversationTools: grant, nativeRouting: () => ({ role: "thread" as const }),
@@ -144,6 +153,10 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     while (Date.now() < deadline && !(steps.length === 0 && bodies.at(-1)?.includes("it is a constant"))) await delay(200)
     await delay(1_000)
   } finally {
+    const observed = await watching.stop()
+    run.observed = [...new Set(observed.map((each) => each.executable))]
+    if (!observed.length) run.failures.push("no harness process was seen running under the proof")
+    for (const each of observed) if (!each.pinned) run.failures.push(`${each.harness} ran ${each.executable}, not Mako's copy`)
     await Promise.resolve(driver.close(id)).catch(() => {})
     await model.close()
   }
@@ -175,5 +188,5 @@ try {
   if (values.evidence) await writeFile(values.evidence, JSON.stringify(runs, null, 1))
   if (!values.keep) await rm(root, { recursive: true, force: true })
 }
-console.log(`\n| harness | pinned build | list reached the model | add kept as the harness's | resolve with reply |\n|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.listed ? "yes" : "no"} | ${run.added ? "yes" : "no"} | ${run.resolved ? "yes" : "no"} |`).join("\n")}`)
+console.log(`\n| harness | pinned build | ran (from ps and lsof) | list reached the model | add kept as the harness's | resolve with reply |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.map((path) => path.replace(realpathSync(store), "<pinned>")).join(", ")} | ${run.listed ? "yes" : "no"} | ${run.added ? "yes" : "no"} | ${run.resolved ? "yes" : "no"} |`).join("\n")}`)
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness read, added and resolved diff comments")
