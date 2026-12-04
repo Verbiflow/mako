@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
-import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
@@ -12,6 +12,7 @@ import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { launchReach } from "@mako/host/harnesses/acp"
+import { acpLayer } from "@mako/host/harnesses/acp-layer"
 import { claudeLayer } from "@mako/host/harnesses/claude/layer"
 import { codexLayer } from "@mako/host/harnesses/codex/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
@@ -144,6 +145,26 @@ try {
   } finally {
     await lister.close()
   }
+  // A harness with a tool budget (agy) is listed each tool without its fields' words: the same tools, descriptions and
+  // fields, nothing else.
+  const listedAt = async (url: string) => {
+    const client = new Client({ name: "instructions-check", version: "1" })
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    try {
+      return (await client.listTools()).tools
+    } finally {
+      await client.close()
+    }
+  }
+  const full = await listedAt(grant.makoUrl!)
+  const lean = await listedAt(withoutFieldWords(grant.makoUrl!))
+  assert.deepEqual(lean.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), full.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), "the lean listing keeps every tool, description and field")
+  assert.ok(JSON.stringify(full.map((tool) => tool.inputSchema)).includes("\"description\":"), "the full listing describes fields")
+  assert.equal(JSON.stringify(lean.map((tool) => tool.inputSchema)).includes("\"description\":\""), false, "the lean listing describes none")
+  const agyServers = acpLayer("antigravity", antigravityAcp.layer, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers
+  const agyMako = agyServers.find((server) => server.name === MAKO_THREAD_SERVER)
+  assert.equal(agyMako && "url" in agyMako ? agyMako.url : undefined, withoutFieldWords(tools.makoUrl), "agy, which keeps what fits its tool budget, is served mako lean")
+  assert.deepEqual(acpLayer("grok", GROK_LAYER, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers.map((server) => "url" in server && server.url), [tools.computerUrl, tools.makoUrl], "every other ACP harness gets the plain URLs")
   const [here, there] = InMemoryTransport.createLinkedPair()
   const inProcess = await grant.makoServer!()
   const reader = new Client({ name: "instructions-check", version: "1" })

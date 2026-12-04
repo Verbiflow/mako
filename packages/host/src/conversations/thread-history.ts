@@ -1386,13 +1386,9 @@ async function reply(work: () => Promise<string>) {
 
 /** What an agent reads before calling it, in every session: kept short. */
 const DESCRIPTION = [
-  "Read this Thread's history whole, every session and harness of it, that of each thread its messages referenced (a <mako_context> conversation item), and that of any Thread of its tree: its Fins, its Apex and the Fins beside it. Turns are numbered as in a transcript Mako gave you. Changes nothing.",
-  "turns: one line per turn: number, time, request, what was done. Newest first page by default.",
-  "read: turns whole: turns=\"12\", \"40-45\", \"12.7-14\" (from entry 7 of turn 12); another session's as \"2:12\". The newest turn by default. Entries are refs like 12.7; a field too long to show gives its size, first lines and a ref like 12.7/output.",
-  "search: query as text, or a regex with regex: true; case-insensitive over prompts, replies, thinking and tool names, inputs and outputs. Hits newest first with refs and snippets; turns narrows it.",
-  "payload: a ref's whole content, a page at a time from offset.",
-  "export: its whole transcript as a file for each session, the same bundle an @ reference hands over.",
-  "A reply too long for one answer says how to get the rest.",
+  "Read history whole, every session and harness of it: this Thread's, a thread its messages referenced (a <mako_context> item), any Thread of its tree (its Fins, its Apex, the Fins beside it), and with search over thread project, every Thread of this project (\"what did we decide about X in the other thread\"). Turns are numbered as in a transcript Mako gave you. Changes nothing.",
+  "turns: one line per turn, newest first. read: turns whole (\"12\", \"40-45\", \"12.7-14\", another session's as \"2:12\"); refs like 12.7, and a field too long to show gives its size and a ref like 12.7/output.",
+  "search: text, or a regex with regex: true, over prompts, replies, thinking and tools; hits newest first with refs. payload: a ref's whole content, a page at a time. export: the transcript as a file per session.",
 ].join("\n")
 
 /** `thread_history` on a conversation's `mako` server, for the Thread the calling conversation belongs to. */

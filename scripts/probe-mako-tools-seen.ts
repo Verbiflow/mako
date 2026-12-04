@@ -12,6 +12,7 @@ import "./lib/scratch-git.mjs"
 // Prints, per harness: each Mako tool as the model met it (offered with its description, named only, or never named,
 // as where a harness loads tools by search), whether the server's instructions and Mako's routes reached it whole,
 // and any description cut short. Cursor's model sits behind Cursor's service, so it has no sealed run here.
+import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -188,14 +189,19 @@ function mentions(words: string, name: string): boolean {
   return prefixed.test(words) || (name.includes("_") && bare.test(words))
 }
 
+/** Harnesses that list every MCP tool to their model at once, with no search to find one left out: each must offer all of Mako's. */
+const LISTS_ALL = new Set(["antigravity"])
+const missed: string[] = []
+
 /** What one harness's requests carried of Mako's tools and words. */
-function analyse(bodies: readonly string[]): string[] {
+function analyse(bodies: readonly string[], harness?: string): string[] {
   const words = plain(bodies.join("\n"))
   const tools = [...listed.entries()]
   const offered = tools.filter(([name, description]) => mentions(words, name) && words.includes(squash(description).slice(0, 80)))
   const namedOnly = tools.filter(([name]) => mentions(words, name) && !offered.some(([each]) => each === name))
   const absent = tools.filter(([name]) => !mentions(words, name))
   const cut = offered.filter(([, description]) => reach(words, description) < squash(description).length)
+  if (harness && LISTS_ALL.has(harness) && offered.length < tools.length) missed.push(`${harness} never offered ${tools.filter(([name]) => !offered.some(([each]) => each === name)).map(([name]) => name).join(", ")}`)
   return [
     `- offered with their descriptions (${offered.length}/${tools.length}): ${offered.map(([name]) => name).join(", ") || "none"}`,
     `- named only (${namedOnly.length}): ${namedOnly.map(([name]) => name).join(", ") || "none"}`,
@@ -234,7 +240,7 @@ try {
     const watch = pinned.watch()
     const seen = await sandboxed("mako-tools-seen", harness, (sandbox) => capture(harness, sandbox))
     const ran = pinned.assertRanPinned(harness, await watch.stop())
-    rows.push([`## ${harness} ${seen.version ?? pinned.builds[harness]?.version ?? ""} (${ran.join(", ")}): ${seen.bodies.length} requests read, first ${seen.bodies[0]?.length ?? 0} bytes`, ...analyse(seen.bodies)].join("\n"))
+    rows.push([`## ${harness} ${seen.version ?? pinned.builds[harness]?.version ?? ""} (${ran.join(", ")}): ${seen.bodies.length} requests read, first ${seen.bodies[0]?.length ?? 0} bytes`, ...analyse(seen.bodies, harness)].join("\n"))
     console.log(rows.at(-1))
   }
 } finally {
@@ -242,3 +248,5 @@ try {
   for (const driver of drivers.values()) await driver.stop?.()
   await pinned.remove()
 }
+for (const miss of missed) console.log(`FAIL ${miss}`)
+assert.deepEqual(missed, [], "every harness that lists its tools at once offered all of Mako's")
