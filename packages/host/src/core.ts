@@ -1629,6 +1629,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+    checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
+    deviceWork: (conversation) => late.remoteControl?.left(conversation) ?? [],
     ...(owner.start && { start: owner.start }),
     stopping: () => shell.closing(),
     streams,
