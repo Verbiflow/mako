@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
-import { followPage, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
+import { followPage, measuredNothing, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
 import { useVisible } from "@/components/transcript/use-visible"
 
 /** The tallest a page grows inline; past it the page scrolls inside its frame, and the lightbox shows it whole. */
@@ -63,7 +63,9 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
     const listener = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       const message = HeightMessage.safeParse(event.data)
-      if (!message.success) return
+      // A report from a page not laid out yet would shrink the frame to its minimum, and a page that follows its
+      // viewport then chases the frame from there (`measuredNothing`).
+      if (!message.success || measuredNothing(message.data)) return
       const fills = message.data.fills ?? false
       // A page that fills its viewport keeps the height its frame holds now: the viewport it measured may be one the
       // frame has already left for a report still on its way.

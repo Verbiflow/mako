@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { followPage, type PageFollowing } from "@mako/host/contracts/page-frame"
+import { followPage, measuredNothing, PAGE_FIT_SCRIPT, type PageFollowing } from "@mako/host/contracts/page-frame"
 
 // A frame follows its page's reports, growing and shrinking with it, until its height turns back on itself twice in a
 // second: then it holds the tallest of them and only grows (`followPage`).
@@ -21,5 +21,13 @@ assert.deepEqual(follow([[700, 2000], [540, 2100], [650, 4000]], loop), [700, 70
 
 // A slow drift down and up within the second turns too: down, up, down holds.
 assert.deepEqual(follow([[400, 0], [380, 100], [410, 200], [370, 300], [420, 400]]), [400, 380, 410, 410, 420])
+
+// A page with something in it that measures 0 px isn't laid out yet: its frame takes nothing from that report, so it
+// never drops to the minimum where a page of calc(100vh - 280px) chased it (120, 468, 365, 532; CI, 2026-12-03).
+assert.equal(measuredNothing({ height: 0, drawn: true }), true)
+assert.equal(measuredNothing({ height: 0 }), true, "a page that says nothing of drawn counts as drawn")
+assert.equal(measuredNothing({ height: 0, drawn: false }), false, "a page that loaded and draws nothing says so, and counts")
+assert.equal(measuredNothing({ height: 404, drawn: true }), false)
+assert.match(PAGE_FIT_SCRIPT, /if\(next\.drawn&&next\.height===0\)return;/, "and the page posts no such report")
 
 console.log("page follow: ok")
