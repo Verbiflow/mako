@@ -461,6 +461,8 @@ export interface CaseResult {
   primer?: "on" | "off"
   /** Claude serving `mako` over HTTP. Absent means the in-process server. */
   mako?: "http"
+  /** Antigravity listed Mako's tools with their fields' words, as before its lean listing. Absent means lean. */
+  listing?: "full"
   /** Samples that didn't settle, left out of `passes`. */
   errored?: string[]
   passes: boolean[]
@@ -484,11 +486,11 @@ export function budget(results: readonly CaseResult[]) {
 }
 
 /** What a baseline's `results.jsonl` line says of a case: enough to tell which passed every sample. */
-export const BaselineResult = z.object({ id: z.string(), harness: z.string(), model: z.string(), routing: z.enum(["on", "off"]), primer: z.enum(["on", "off"]).optional(), mako: z.literal("http").optional(), passes: z.array(z.boolean()), error: z.string().optional() })
+export const BaselineResult = z.object({ id: z.string(), harness: z.string(), model: z.string(), routing: z.enum(["on", "off"]), primer: z.enum(["on", "off"]).optional(), mako: z.literal("http").optional(), listing: z.literal("full").optional(), passes: z.array(z.boolean()), error: z.string().optional() })
 export type BaselineResult = z.infer<typeof BaselineResult>
 
-const armKey = (result: { harness: string; model: string; routing: string; id: string; primer?: string; mako?: string }) =>
-  `${result.harness}:${result.model}:${result.routing}:${result.id}${result.primer === "off" ? ":primer-off" : ""}${result.mako === "http" ? ":mako-http" : ""}`
+const armKey = (result: { harness: string; model: string; routing: string; id: string; primer?: string; mako?: string; listing?: string }) =>
+  `${result.harness}:${result.model}:${result.routing}:${result.id}${result.primer === "off" ? ":primer-off" : ""}${result.mako === "http" ? ":mako-http" : ""}${result.listing === "full" ? ":full-listing" : ""}`
 
 /** Cases that passed every baseline sample and fail now (T3's rule: none allowed). */
 export function regressions(baseline: readonly BaselineResult[], results: readonly CaseResult[]): string[] {

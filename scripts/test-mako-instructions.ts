@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
-import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { ALWAYS_LOADED_TOOLS, FIELD_WORDS_PARAM, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
@@ -160,6 +160,9 @@ try {
   }
   const full = await listedAt(grant.makoUrl!)
   const lean = await listedAt(withoutFieldWords(grant.makoUrl!))
+  // The eval's full-listing arm asks for field words ahead of agy's lean URL: the first `fields` decides.
+  const asked = await listedAt(withoutFieldWords(`${grant.makoUrl!}?${FIELD_WORDS_PARAM}=1`))
+  assert.deepEqual(asked.map((tool) => tool.inputSchema), full.map((tool) => tool.inputSchema), "a URL's first fields decides")
   assert.deepEqual(lean.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), full.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), "the lean listing keeps every tool, description and field")
   assert.ok(JSON.stringify(full.map((tool) => tool.inputSchema)).includes("\"description\":"), "the full listing describes fields")
   assert.equal(JSON.stringify(lean.map((tool) => tool.inputSchema)).includes("\"description\":\""), false, "the lean listing describes none")
