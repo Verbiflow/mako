@@ -34,7 +34,7 @@ export class MemoryRemote {
       if (!units.has(entry.unit.key)) units.set(entry.unit.key, { ...entry.unit, versions: [] })
       units.get(entry.unit.key).versions.push(entry.version)
     }
-    return { bundle: { harness, nativeId, layout: this.layout, marks: {}, units: [...units.values()] }, through: page.at(-1)?.n ?? after, more: false }
+    return { bundle: { harness, nativeId, layout: this.layout, marks: this.marks ?? {}, units: [...units.values()] }, through: page.at(-1)?.n ?? after, more: false }
   }
   /** A Session's current versions at once (the gateway's `/sessions/head`), when this one answers it. */
   async head(harness, nativeId) {
@@ -72,6 +72,7 @@ export class MemoryRemote {
         return held && { head: held.length - 1, version: (seq) => held[seq] }
       })
       this.layout ??= bundle.layout
+      this.marks = { ...bundle.marks, ...this.marks }
       for (const { unit, version } of plan.taking) {
         const held = this.units.get(key(unit.key)) ?? []
         held.push({ kind: version.kind, chunks: version.chunks })
