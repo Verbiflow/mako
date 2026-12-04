@@ -297,6 +297,62 @@ try {
   assert.deepEqual([tapsClosed, untapped], [["stream-tapped"], ["stream-tapped"]], "Its grant ending ends the stream at once and stops the tap")
   tapping.close()
 
+  // A tab the frame server casts itself (a browser reached over its debugging port): sized to its viewers, and when the
+  // cast is lost, the windows go back to this thread's reads, whose held reads wait for frames again.
+  const castsClosed: string[] = [], resized: Array<{ width: number; height: number } | undefined> = []
+  let castBox: (() => { width: number; height: number } | undefined) | undefined
+  let loseCast = () => {}
+  const casting = new ControlPreviews({
+    previewStream: browser.previewStream.bind(browser),
+    previewResized: browser.previewResized.bind(browser),
+    previewPoster: browser.previewPoster.bind(browser),
+    previewTap: async (_owner, _target, _authorize, sink) => {
+      assert.ok(sink.cast, "A frame server that casts offers it to the browser")
+      sink.cast({ endpoint: "ws://127.0.0.1:9/devtools/browser/x", targetId: target.tab })
+      return true
+    },
+    previewUntap: async () => {},
+  }, async (image) => image, () => {}, {
+    frames: {
+      open: async () => ({ stream: "stream-cast", inKey: "i".repeat(24), outKey: "o".repeat(24), socket: "/frames.sock" }),
+      close: (stream) => { castsClosed.push(stream) },
+      cast: (_stream, _source, box, lost) => {
+        castBox = box
+        loseCast = lost
+        return { start: async () => true, pause: async () => {}, end: async () => {} }
+      },
+      resize: (_stream, box) => { resized.push(box) },
+    },
+  })
+  casting.observe({ ...activity, conversationId: "cast" })
+  casting.browserTarget("cast", target, () => {}, "task")
+  for (let i = 0; i < 100; i++) {
+    const seen = casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)
+    if (seen?.frames && seen.frame) break
+    emit(png, Date.now())
+    await delay(5)
+  }
+  assert.equal(casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)?.frames?.stream, "stream-cast")
+  assert.deepEqual(castBox?.(), { width: 288, height: 162 }, "The cast starts at its viewers' box")
+  casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
+  for (let i = 0; i < 40 && !resized.length; i++) await delay(10)
+  assert.deepEqual(resized, [{ width: 576, height: 324 }], "and follows them")
+  loseCast()
+  assert.deepEqual(castsClosed, ["stream-cast"], "A lost cast ends its stream")
+  const after = casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
+  assert.equal(after?.frames, undefined, "and reads stop naming it")
+  const lostAt = performance.now()
+  let answered = false
+  const lostWait = casting.next("cast", "card", after!.frame!.id, 2_000).then(() => { answered = true })
+  // The resize above restarts the tab's screencast; frames go on until one lands.
+  for (let i = 0; i < 40 && !answered; i++) {
+    emit(png, Date.now() + 300 + i * 20)
+    await delay(25)
+  }
+  await lostWait
+  assert.ok(performance.now() - lostAt < 1_000, "so a held read waits for this thread's next frame again")
+  casting.close()
+
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -366,7 +422,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()
