@@ -5,6 +5,8 @@ import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { compactSchema } from "@mako/host/tools/compact-schema"
+import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
+import { listedBytes, OVERFLOW_RESERVE } from "@mako/host/tools/tool-overflow"
 import { makoToolList } from "./lib/mako-tool-list.ts"
 
 /**
@@ -88,5 +90,9 @@ for (const role of AGENT_TOOL_ROLES) {
   const { tools } = await makoToolList(role)
   const lean = tools.reduce((sum, tool) => sum + JSON.stringify({ name: tool.name, description: tool.description, parameters: compactSchema(Json.parse(tool.inputSchema), true, false) }).length, 0)
   assert.ok(lean <= budget * LEAN_SHARE, `${role}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
-  console.log(`${role} for agy: ${lean} bytes without field words (budget ${budget})`)
+  // Mako's own are handed first (`fitTools`), with room kept for more_tools and call_tool, which reach the person's
+  // servers that don't fit: all of it fits, whatever the person adds.
+  const own = lean + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
+  assert.ok(own <= budget, `${role}'s lean listing, mako-computer and more_tools come to ${own} bytes, past agy's ${budget}`)
+  console.log(`${role} for agy: ${lean} bytes without field words, ${own} with mako-computer and more_tools (budget ${budget})`)
 }
