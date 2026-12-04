@@ -9,7 +9,7 @@ import type { McpReadFormat, ProviderMcpSource } from "./mcp-source.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { environmentForExecutable, findExecutable } from "../base/executable.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import { projectedMcpServers, servedThroughMako } from "../contracts/mcp-reach.js"
+import { onMakoList, projectedMcpServers, servedThroughMako } from "../contracts/mcp-reach.js"
 import { parseJsonc, parseTomlText } from "./authoring-text.js"
 import {
   migrateRetiredMakoMcpFile,
@@ -514,7 +514,7 @@ export interface McpRegistry {
  * listed borrows another checkout's listing for the harnesses a start doesn't wait for. `kept.list` is Mako's own
  * list, whose servers every harness gets.
  */
-export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing"> } = {}): McpRegistry {
+export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing" | "signIns"> } = {}): McpRegistry {
   const cliListings = cliListingCache<CliListing>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
   /** Each folder's repository as last read: a kept listing's folder is asked about on every start in a new one. */
   const repositories = new Map<string, string>()
@@ -573,9 +573,12 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
       kept.list?.missing().catch(() => undefined),
     ])
     const servers = mergeMcpDefinitions([...groups.flat(), ...listed])
+    const signIns = kept.list ? await kept.list.signIns().catch(() => undefined) : undefined
     for (const server of servers) {
       const names = missing?.get(server.name)
       if (names?.length && servedThroughMako(server)) server.missing = names
+      const signIn = onMakoList(server) ? signIns?.get(server.name) : undefined
+      if (signIn) server.signIn = signIn
     }
     await Promise.all(
       servers.map(async (server) => {

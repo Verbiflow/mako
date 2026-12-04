@@ -15,6 +15,7 @@ import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
 import type { McpProxy } from "./mcp-proxy.js"
+import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -148,7 +149,7 @@ export async function startConversationMcp(
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
   outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close">
+  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
@@ -167,6 +168,14 @@ export async function startConversationMcp(
   }
   const server = createServer((request, response) => {
     void (async () => {
+      // A sign-in's redirect from the person's browser: its exact path alone, on this loopback listener, carrying no
+      // grant; `McpOAuth.callback` checks its state before anything else.
+      const callback = proxy && request.method === "GET" && request.url ? new URL(request.url, "http://127.0.0.1") : undefined
+      if (proxy && callback?.pathname === OAUTH_CALLBACK_PATH) {
+        const answer = await proxy.callback(callback)
+        response.writeHead(answer.status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }).end(answer.body)
+        return
+      }
       const token = request.headers.authorization?.replace(/^Bearer /, "")
       const scope = token ? scopes.get(token) : undefined
       if (!token || !scope || scope.revoked) {
@@ -275,6 +284,7 @@ export async function startConversationMcp(
     throw new Error("No control listener")
   const parsed = z.object({ port: z.number() }).parse(address)
   const base = `http://127.0.0.1:${parsed.port}`
+  proxy?.listening(base)
   const computerUrl = `${base}/computer`
   const makoUrl = serveMako ? `${base}/mako` : undefined
   return {
