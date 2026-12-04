@@ -162,7 +162,8 @@ try {
   assert.ok(JSON.stringify(full.map((tool) => tool.inputSchema)).includes("\"description\":"), "the full listing describes fields")
   assert.equal(JSON.stringify(lean.map((tool) => tool.inputSchema)).includes("\"description\":\""), false, "the lean listing describes none")
   const agyServers = acpLayer("antigravity", antigravityAcp.layer, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers
-  assert.equal(agyServers.find((server) => server.name === MAKO_THREAD_SERVER && "url" in server)?.url, withoutFieldWords(tools.makoUrl), "agy, which keeps what fits its tool budget, is served mako lean")
+  const agyMako = agyServers.find((server) => server.name === MAKO_THREAD_SERVER)
+  assert.equal(agyMako && "url" in agyMako ? agyMako.url : undefined, withoutFieldWords(tools.makoUrl), "agy, which keeps what fits its tool budget, is served mako lean")
   assert.deepEqual(acpLayer("grok", GROK_LAYER, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers.map((server) => "url" in server && server.url), [tools.computerUrl, tools.makoUrl], "every other ACP harness gets the plain URLs")
   const [here, there] = InMemoryTransport.createLinkedPair()
   const inProcess = await grant.makoServer!()
