@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
+import { SnapshotCatalogWriter } from "@mako/host/workspaces/snapshot-catalog-writer"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
 import { LiveJournal, SnapshotSettlementReader, readSnapshotSettlement } from "@mako/host/conversations/live-journal"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -78,6 +79,46 @@ try {
   catalog.deleteGroup(group.id)
   assert.ok(!catalog.held((scope) => scope === "/work/a", []).has(e.id))
   console.log("PASS: the checkpoint catalog is read once, follows its own writes, and reads again after anyone else's")
+
+  // With a writer: its writes are in the copy at once and on the disk once they settle, its own never drop the copy, and
+  // anyone else's write, even one landing while its own are in flight, is read again.
+  {
+    const writerPath = join(root, "written.sqlite")
+    const main = new DatabaseSync(writerPath)
+    main.exec(`PRAGMA journal_mode=WAL; CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE groups (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+    const writer = new SnapshotCatalogWriter(writerPath)
+    const written = new SnapshotCatalog(main, writer)
+    const elsewhere = new DatabaseSync(writerPath)
+    const onDisk = (id: string) => elsewhere.prepare("SELECT 1 FROM snapshots WHERE id=?").get(id) !== undefined
+    try {
+      const first = record("/w/a", 1), second = record("/w/a", 2)
+      const going = written.insert(first)
+      assert.equal(written.record(first.id)?.id, first.id, "in the copy at once")
+      await going
+      assert.ok(onDisk(first.id), "and on the disk once it settles")
+      const kept = written.record(first.id)
+      await written.insert(second)
+      await written.update({ ...second, createdAt: 3 })
+      assert.equal(written.record(first.id), kept, "its own writes leave the copy as it is, nothing parsed again")
+      assert.equal(written.record(second.id)?.createdAt, 3)
+      const third = record("/w/b", 4), theirs = record("/w/b", 5)
+      const mine = written.insert(third)
+      elsewhere.prepare("INSERT INTO snapshots VALUES (?, ?)").run(theirs.id, JSON.stringify(theirs))
+      await mine
+      assert.deepEqual(ids(written.scope("/w/b")), [theirs.id, third.id], "another's write while its own was in flight is read")
+      assert.notEqual(written.record(first.id), kept, "the copy read again")
+      await written.delete(first.id)
+      assert.ok(!onDisk(first.id) && written.record(first.id) === undefined)
+      await assert.rejects(written.other("INSERT INTO nowhere VALUES (1)"), /couldn't be written/, "a failed write is the caller's to see")
+      assert.deepEqual(ids(written.scope("/w/a")), [second.id], "and the copy is read again from the disk")
+    } finally {
+      await writer.close()
+      elsewhere.close()
+      main.close()
+    }
+    console.log("PASS: the catalog's writes go off the thread, in the copy at once, on the disk when they settle, and tell their own from anyone else's")
+  }
 
   // Settlement: the reader answers as a whole read does, after each change, reading again only what changed.
   const conversations = join(root, "conversations")

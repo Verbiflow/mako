@@ -289,6 +289,24 @@ async function check() {
   assert.ok((await written()).includes("SPEECH_API_KEY"), "the Fin's value was written first")
   console.log("PASS: a Fin's ask for values is answered from its Inbox row, the value written before its allow")
 
+  // Two Fins waiting on one value are one row in the Inbox: typed once, written once, then each Fin's ask allowed.
+  await window.loadURL(`${base}?mock&app=apex&ask=fin-cause`)
+  await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
+  await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
+  await until("document.querySelectorAll('[data-inbox-kind=cause]').length === 1", "one row for the two Fins' value")
+  assert.equal(await evaluate("[...document.querySelectorAll('[data-inbox-kind=fin]')].filter((row) => row.innerText.includes('SPEECH_API_KEY')).length"), 0, "neither Fin has a row of its own")
+  await evaluate("document.querySelector('[data-inbox-kind=cause]').click(); true")
+  await until("Boolean(document.querySelector('[data-inbox-kind=cause] [data-variable=SPEECH_API_KEY]'))", "the cause's field")
+  const causeRow = await evaluate("document.querySelector('[data-inbox-kind=cause]').innerText.replace(/\\s+/g, ' ')")
+  assert.ok(causeRow.includes("SPEECH_API_KEY") && causeRow.includes("2 Threads wait on it") && causeRow.includes("Provide to 2"), causeRow)
+  await type("[data-inbox-kind=cause] [data-variable=SPEECH_API_KEY]", "speech_mock_value_4")
+  await shoot("variables-cause", "[data-inbox-kind=cause]")
+  const before = (await evaluate("window.apexScene.responds()")).length
+  await evaluate("document.querySelector('[data-inbox-kind=cause] [data-ask-send]').click(); true")
+  await until(`window.apexScene.responds().length >= ${before + 2}`, "both Fins' allows, each through its Apex")
+  assert.ok((await written()).includes("SPEECH_API_KEY"), "the value was written once, before the allows")
+  console.log("PASS: two Fins waiting on one value are one Inbox row, answered once")
+
   // The phone can't take a value: it says where to, and Not now still declines.
   window.setContentSize(390, 844)
   await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=variables&open=${APEX_THREAD}`)

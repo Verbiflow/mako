@@ -19,9 +19,6 @@ export function agentAskDetail(conversation: Pick<LiveAcpConversation, "control"
   return ask && agentAskLine(ask.want)
 }
 
-/** Where values an agent asked for are typed, said by a surface that can't take them. */
-export const VARIABLES_ON_MAC = localWords("Type the values on your Mac: its Inbox or this Thread")
-
 /**
  * What its agent asked, as every surface draws an ask (`AskCard`, shared with Setup's): who asked, what it wants, why,
  * and its two answers, which say whether they landed so a card can be answered again when one didn't.
@@ -34,9 +31,6 @@ export function agentAskCard(conversationId: string, ask: AgentAsk, harness: str
   const line = agentAskLine(ask.want)
   const said = { who: harness, want: line.charAt(0).toLowerCase() + line.slice(1), description: words.description, detail: words.detail }
   if (ask.want.kind === "back" && !pressBack) return { ...said, note: "Bring it back from its Thread", choices: [] }
-  // Values are typed where they're written: a surface with its fields draws them (`VariablesAsk`); here, Not now.
-  if (ask.want.kind === "variables")
-    return { ...said, note: VARIABLES_ON_MAC, choices: [{ answer: "keep", label: words.keep, choose: () => answerAgentAsk(conversationId, ask, false) }] }
   // A proposal is approved only where what it changes is shown (its card in the Inbox or Automations): this card leads
   // there, and declines from here, but never approves unseen.
   if (ask.want.kind === "proposal") {

@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { dirname } from "node:path"
+import { z } from "zod"
+import { StoppableWorker } from "./worker-stop.js"
 
 /**
  * Mako's one lock between processes: an exclusive SQLite transaction on a
@@ -110,5 +112,90 @@ export function withFileLockSync<T>(path: string, work: () => T, options: FileLo
     }
   } finally {
     db.close()
+  }
+}
+
+const AnswerSchema = z.union([
+  z.object({ id: z.number(), taken: z.boolean() }),
+  z.object({ id: z.number(), released: z.literal(true) }),
+  z.object({ id: z.number(), error: z.string() }),
+])
+type Answer = z.infer<typeof AnswerSchema>
+
+/**
+ * `withFileLock`'s lock, taken and let go of on a thread of its own (`file-lock-worker.ts`): the same SQLite
+ * transaction, which keeps out every other process and every other connection here, with its file opened, locked,
+ * unlocked and closed off the host's thread. Taken at every launch of a harness whose account is chosen, those calls
+ * held the host's thread 1.9 s of a person-scale bench's 285 s, 80 to 150 ms at a time with the disk busy (2026-12-04).
+ * Its thread starts at the first lock and holds nothing open for the process while no ask is under way.
+ */
+export class FileLocks {
+  readonly #entry: URL
+  readonly #asked = new Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>()
+  #worker: StoppableWorker | undefined
+  #next = 0
+
+  constructor(entry = new URL("./file-lock-worker.js", import.meta.url)) {
+    this.#entry = entry
+  }
+
+  /** Runs `work` holding the lock at `path`, waiting up to `waitMs` for another holder, as `withFileLock` does. */
+  async with<T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
+    const deadline = Date.now() + (options.waitMs ?? WAIT_MS)
+    let held: number | undefined
+    for (let delay = 5; held === undefined; delay = Math.min(delay * 2, 50)) {
+      const id = (this.#next += 1)
+      const answer = await this.#ask({ op: "take", id, path })
+      if ("error" in answer) throw new Error(answer.error)
+      if ("taken" in answer && answer.taken) held = id
+      else if (Date.now() > deadline) throw new FileLockBusyError(path)
+      else await sleep(delay)
+    }
+    try {
+      return await work()
+    } finally {
+      await this.#ask({ op: "release", id: (this.#next += 1), held })
+    }
+  }
+
+  /** Lets every lock go and ends the thread. */
+  async stop(): Promise<void> {
+    await this.#worker?.stop().catch(() => undefined)
+    this.#worker = undefined
+  }
+
+  #ask(ask: { op: "take"; id: number; path: string } | { op: "release"; id: number; held: number }): Promise<Answer> {
+    const worker = this.#worker ?? this.#start()
+    if (!this.#asked.size) worker.ref()
+    return new Promise((resolve, reject) => {
+      this.#asked.set(ask.id, { resolve, reject })
+      worker.postMessage(ask)
+    })
+  }
+
+  #start(): StoppableWorker {
+    const worker = new StoppableWorker(this.#entry, { workerData: { fileLocks: true } })
+    worker.on("message", (message) => {
+      const answer = AnswerSchema.safeParse(message)
+      if (!answer.success) return
+      const asked = this.#asked.get(answer.data.id)
+      if (!asked) return
+      this.#asked.delete(answer.data.id)
+      if (!this.#asked.size) worker.unref()
+      asked.resolve(answer.data)
+    })
+    const gone = (why: string) => {
+      if (this.#worker === worker) this.#worker = undefined
+      for (const [id, asked] of this.#asked) {
+        this.#asked.delete(id)
+        asked.reject(new Error(`The lock thread ended: ${why}`))
+      }
+    }
+    worker.on("error", (error) => gone(error.message))
+    worker.on("exit", (code) => gone(`it exited with ${code}`))
+    // Last: a "message" listener added after `unref` refs the worker's port again.
+    worker.unref()
+    this.#worker = worker
+    return worker
   }
 }

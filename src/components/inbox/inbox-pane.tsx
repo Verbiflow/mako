@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
+import { byCause, type InboxRow } from "@/components/inbox/inbox-causes"
 import { AskRow, AutomationFailRow, ClusterRow, DescriptionProposalRow, PlanRow, ReadRow } from "@/components/inbox/inbox-rows"
 import { ListPage, ListSection } from "@/components/ui/list"
 import { useListKeys, walkedRows } from "@/components/ui/use-list-keys"
@@ -19,13 +20,15 @@ import { LeadSuggestionRow, SplitSuggestionRow } from "@/components/inbox/apex-s
 import { markThreadReviewed, setThreadAttention } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
+
+/** The fields an agent's ask for values takes, drawn over the composer from this chunk too (`VariablesAskSlot`). */
+export { VariablesAsk } from "@/components/composer/variables-ask"
 import {
   inboxCount,
   inboxView,
   openInboxItem,
   sameItems,
   useInbox,
-  type InboxAsk,
   type InboxModel,
   type ReadInboxItem,
 } from "@/state/inbox"
@@ -120,7 +123,8 @@ export function InboxPane() {
   const root = useRef<HTMLDivElement>(null)
   const select = useCallback((key: string | undefined) => inboxListStore.set({ selected: key }), [])
 
-  const asks = useMemo(() => new Map<string, InboxAsk>(model.asks.map((item) => [item.key, item])), [model.asks])
+  const rows = byCause(model.asks)
+  const asks = useMemo(() => new Map<string, InboxRow>(rows.map((item) => [item.key, item])), [rows])
   const plans = useMemo(() => new Map<string, PlanAsk>(planAsks.map((ask) => [planKey(ask), ask])), [planAsks])
   const reads = useMemo(() => new Map<string, ReadInboxItem>([...model.toRead, ...today].map((item) => [item.key, item])), [model.toRead, today])
   const failures = useMemo(() => new Map(failedAutomations.map((each) => [each.key, each])), [failedAutomations])
@@ -156,7 +160,8 @@ export function InboxPane() {
     onSelect: select,
     onBack: () => inboxView.close(),
     onOpen: (key) => {
-      const item = asks.get(key) ?? reads.get(key)
+      const ask = asks.get(key)
+      const item = ask?.kind === "cause" ? ask.members[0] : (ask ?? reads.get(key))
       if (item) return openInboxItem(item)
       const plan = plans.get(key)
       if (plan) return openPlan(plan)
@@ -212,7 +217,7 @@ export function InboxPane() {
         ) : null}
         {needs ? (
           <ListSection label="Needs you" count={needs} attention data-inbox-section="needs">
-            {model.asks.map((item) => (
+            {rows.map((item) => (
               <AskRow key={item.key} item={item} selected={selected === item.key} onSelect={select} />
             ))}
             {planAsks.map((ask) => (

@@ -8,7 +8,7 @@ import { useHarnessLabels } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { agentAskCard, answerAgentAsk, type ProposalWant } from "@/state/agent-asks"
 import { openAutomations, showAutomation } from "@/state/automations-view"
-import type { AgentAsk, VariablesProvide } from "@mako/host/contracts/agent-asks"
+import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 
 /** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
 function reviewProposal({ cwd, target, change }: ProposalWant): void {
@@ -52,23 +52,11 @@ export function AgentAsks() {
       }
     >
       {ask.want.kind === "variables" ? (
-        <VariablesBody key={ask.id} card={card} provide={ask.want} answer={(allow) => answerAgentAsk(key, ask, allow)} />
+        <VariablesAskSlot key={ask.id} said={[card.description]} provide={ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(key, ask, allow)} />
       ) : (
         <AgentAskBody key={ask.id} card={card} />
       )}
     </AskCard>
-  )
-}
-
-/** Values the agent asked for: why, then a secure field each, as every surface takes them (`VariablesAsk`). */
-function VariablesBody({ card, provide, answer }: { card: ReturnType<typeof agentAskCard>; provide: VariablesProvide; answer: (allow: boolean) => Promise<boolean> }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      {[card.description, card.detail].filter(Boolean).map((words) => (
-        <p key={words} className="max-w-prose text-label text-muted-foreground">{words}</p>
-      ))}
-      <VariablesAskSlot provide={provide} allow="Provide" keep="Not now" onAnswer={answer} />
-    </div>
   )
 }
 

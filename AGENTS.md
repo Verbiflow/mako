@@ -1946,6 +1946,19 @@ browser can't write a value and say where to; a cloud machine's agent is told
 the names go in Settings, since nothing carries a new value to a machine but
 the account (`test-project-variables.ts`, `test:agent-ask-ui`).
 
+An ask other Threads may wait on too has a cause (`contracts/ask-causes.ts`,
+worked out from what the ask carries, never kept): `variables:<project>:<NAMES>`
+for a project's values, read from a Fin's ask by what its card takes
+(`FinAsk.provide`); a Thread's own variable has none. The Inbox makes every ask
+of one cause a single row (`inbox-causes.ts`, in the Inbox's own chunk, so
+nothing of it loads before first paint; its count still says each Thread),
+whose one answer goes to each Thread's ask in turn, its own way (`answerCause`:
+the card's call, or a Fin's through its Apex); values are typed and written
+once. A Fin's person-only ask whose cause a sibling Fin of the same Apex already
+told it is kept delivered (`causeTold`), so twelve Fins blocked on one key wake
+their Apex once (`test:orch-answer`, `test:inbox-count`, `test:agent-ask-ui`).
+Kinds that join name their cause there: `secrets:<server>`, `device:<device>`.
+
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
 stamp (the catalog's bytes, mtime and revision of its records, plus its
@@ -6478,6 +6491,8 @@ every Thread it kept a checkpoint of wait for the account's word as the host
 starts, and whenever its owner check gives up without hearing the account
 (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
 continuation of a crashed turn never runs here once the cloud took it. A
+Session this Mac claimed since at a newer generation (a return) is never held,
+and an account's word older than that claim never joins it (`claimed`). A
 live Mac back from a network drop with a turn still running for a Session the
 account continued stops that turn as it joins (`live.handOff`, then
 `leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the

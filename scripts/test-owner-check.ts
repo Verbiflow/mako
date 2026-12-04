@@ -21,6 +21,8 @@ import { describeOwnerChecks, SyncRecorder } from "@mako/host/contracts/sync-rea
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { CloudMoves } from "@mako/host/conversations/cloud-moves"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
+import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { ownerHold } from "@mako/host/conversations/owner-check"
 import { AwayNotes } from "@mako/host/conversations/away-notes"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -653,4 +655,68 @@ scenario("offline past the owner check, a Thread with a cloud checkpoint runs no
   await delay(100)
   assert.equal(w.fx.prompts.length, prompts, "the continuation never ran here")
   assert.equal(w.request(continuation)?.status, "canceled", "it went no further")
+})
+
+// Back from the cloud: a Thread the cloud continued while this Mac was off comes back by a return, which claims its
+// Sessions here a generation past the cloud's. The account's word from before that claim (the continue that took it,
+// at the cloud's generation) isn't the account taking it again, and the cloud checkpoint kept before the continue is
+// no reason to hold it: a message sent right after the return runs here, whether the owner check is heard or not.
+scenario("a Thread brought back from the cloud runs a message sent right after, though the account's word is older than the return", async () => {
+  let owned: OwnerAnswer = { sessions: [] }
+  const away: AwayNotes = new AwayNotes({
+    file: join(root, "away-returned.json"),
+    owner: () => async () => owned,
+    deviceId: async () => mac,
+    join: (session, listed) => w.moves.joinContinue(session, listed),
+    released: () => w.owner.moves.ownerChecked(),
+    // As the host wires it: the generation this Mac claimed a Session at, while it runs it here.
+    claimed: (session) => {
+      const id = SessionIdSchema.safeParse(session)
+      const execution = id.success ? w.threads.execution(id.data) : undefined
+      return execution?.state === "here" ? execution.generation : undefined
+    },
+  })
+  const w = await world("returned", { check: 200, most: 1_000 }, { away, gaveUp: () => away.hold([{ session: w.placed.session, generation: w.generation }]) })
+  const departed: OwnerAnswer = { sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }
+  // The Mac was off; the account continued its Thread from the checkpoint, and the Mac, back, joined that continue.
+  owned = departed
+  away.hold([{ session: w.placed.session, generation: w.generation }])
+  w.answer(async () => ({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 }))
+  await away.ask()
+  await until(() => w.ended.has(w.op), "the continue is joined")
+  assert.equal(w.threads.execution(w.placed.session)?.generation, w.generation + 2)
+  // Brought back: this Mac claims the Thread past the cloud's generation, as a return's claim does (`CloudReturns`).
+  const continued = w.threads.execution(w.placed.session)
+  assert.ok(continued?.state === "elsewhere")
+  const here = w.threads.threadHandoff(w.placed.thread)
+  w.owner.moves.claim({
+    operationId: randomUUID(),
+    handoff: { move: MoveIdSchema.parse(randomUUID()), source: continued.owner, target: w.threads.self, releasedAt: Date.now(), thread: here.thread, sessions: here.sessions.map((session) => ({ ...session, generation: session.generation + 1 })) },
+    actor: { kind: "service", name: "handoff" },
+  })
+  const returned = w.generation + 4
+  assert.deepEqual(w.threads.execution(w.placed.session), { state: "here", owner: w.threads.self, generation: returned })
+  const prompts = w.fx.prompts.length
+  // The account's list still holds this Mac quiet (its runtime isn't back yet), so the owner check isn't heard and
+  // gives up; the account still says the continue took the Session.
+  w.answer(() => new Promise<never>(() => undefined))
+  w.router.wake()
+  const next = randomUUID()
+  w.owner.submit(w.id, next, "the message right after the return", [])
+  await delay(600)
+  assert.equal(w.router.ownerCheck(), undefined, "the owner check gave up")
+  assert.deepEqual(away.held(), [], "the checkpoint from before the continue holds nothing claimed since")
+  await until(() => w.request(next)?.status === "completed", "the message runs here")
+  assert.equal(w.fx.prompts.length, prompts + 1)
+  // A hold at this Mac's claim (as after a crash) and the account's word from before it: let go here, never joined.
+  away.hold([{ session: w.placed.session, generation: returned }])
+  assert.deepEqual(away.held(), [w.placed.session])
+  const ended = w.ended.size
+  await away.ask()
+  assert.deepEqual(away.held(), [], "let go")
+  assert.equal(w.ended.size, ended, "nothing joined")
+  assert.equal(w.threads.execution(w.placed.session)?.state, "here", "the Session runs here")
+  const after = randomUUID()
+  w.owner.submit(w.id, after, "and the one after", [])
+  await until(() => w.request(after)?.status === "completed", "it runs here")
 })
