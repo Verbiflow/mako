@@ -89,6 +89,16 @@ export const RuntimeInfoSchema = z.lazy(() => z.object({
   fixture: z.literal(true).optional(),
   /** Preview reads accept the viewers' device-pixel box; older hosts refuse a fourth argument. */
   previewSizing: z.literal(true).optional(),
+  /**
+   * Preview reads take the frame the viewer holds and wait for a newer one, so a streaming preview costs no event per
+   * frame; older hosts refuse a fifth argument.
+   */
+  previewHeld: z.literal(true).optional(),
+  /**
+   * A desktop reads a tapped tab's frames from the host's frame server (`previewFramesSocket` beside this socket), off
+   * the host's thread, with `mako:control-preview-frame`; older hosts have none.
+   */
+  previewFrames: z.literal(true).optional(),
   methods: z.array(z.string()),
   /** Each domain's state, in `/health` only; a call to one still loading waits for it. */
   domains: z.array(HostDomainSchema).optional(),
@@ -152,6 +162,15 @@ export const CorrelationIdSchema = z.string().regex(/^[\w=-]{1,128}$/)
  */
 export function runtimeArgs(args: readonly unknown[]): Array<{ kind: "absent" } | { kind: "value"; value: unknown }> {
   return args.map((value) => value === undefined ? { kind: "absent" } : { kind: "value", value })
+}
+
+/**
+ * Where a host on `socket` serves its previews' frames (`PreviewFrames`): a socket beside its own, in the folder only
+ * its user opens. None for a host on a Windows pipe, whose namespace any account shares: there frames stay on the
+ * host's own reads.
+ */
+export function previewFramesSocket(socket: string): string | undefined {
+  return socket.startsWith("\\\\.\\pipe\\") ? undefined : `${socket}.frames`
 }
 
 /** A call as the socket carries it, encoded once; the host checks it with `RuntimeCallSchema`. */

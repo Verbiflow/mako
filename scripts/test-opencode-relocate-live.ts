@@ -4,21 +4,22 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
-import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
-import { emitOpenCodeSession } from "./fixtures/opencode-session-emitter.ts"
-import { OpenCodeProvider } from "../packages/sessions/src/providers/opencode.ts"
-import { assertSeedHolds, seeded, seedThread } from "./lib/seed-readback.ts"
-import { accessModeId } from "@mako/host/contracts/access"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
-import { admitted } from "./fixtures/admitted-start.ts"
-import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { openCodeFreeModels } from "./opencode-free-models.ts"
-
 import { allowLiveProviderTest } from "./fixtures/live-provider-test.ts"
 
+// Refused before Mako's driver and stores load: refused after them (some 800 modules compiled), a child now and then
+// stuck as it ended, on a busy runner, and the gate waited on it (`test-live-provider-test`, 2026-12-04).
 allowLiveProviderTest()
+const { createOpenCodeDriver } = await import("@mako/host/harnesses/opencode/live-driver")
+const { OpenCodeServers } = await import("@mako/host/harnesses/opencode/servers")
+const { emitOpenCodeSession } = await import("./fixtures/opencode-session-emitter.ts")
+const { OpenCodeProvider } = await import("../packages/sessions/src/providers/opencode.ts")
+const { assertSeedHolds, seeded, seedThread } = await import("./lib/seed-readback.ts")
+const { accessModeId } = await import("@mako/host/contracts/access")
+const { admitted } = await import("./fixtures/admitted-start.ts")
+const { NativeStores } = await import("@mako/sessions/read-only-sqlite")
+const { openCodeFreeModels } = await import("./opencode-free-models.ts")
 
 const nativeStores = new NativeStores(false)
 

@@ -177,6 +177,9 @@ try {
     orphans.every((id) => !existsSync(join(storage, id))),
     "abandoned capture payloads must be reclaimed on reopen"
   )
+  // Its owner is written awaited and renamed into place: committed, whole, and nothing left beside it.
+  assert.equal(JSON.parse(readFileSync(join(storage, recovered.id, "capture-owner.json"), "utf8")).state, "committed")
+  assert.deepEqual(readdirSync(join(storage, recovered.id)).filter((name) => name.startsWith("capture-owner")), ["capture-owner.json"])
   writeFileSync(
     join(storage, recovered.id, "capture-owner.json"),
     JSON.stringify({

@@ -31,6 +31,31 @@ COPY video/mako-video.c /build/
 RUN gcc -O2 -Wall -Werror -o /build/mako-video /build/mako-video.c \
       $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm
 
+# Mako's computer-use driver for Linux: Cua's driver at the commit vendor/cua-driver pins, with Mako's reviewed patch,
+# built as scripts/package-control-driver-linux.mjs builds its release, on the same Debian. The host starts it only on
+# a desktop (`linuxDesktop()`): a cloud machine whose Thread asked for one, whose agent starts its display.
+# Cua is MIT; every crate it links has its notices beside it, written from the same lockfile.
+FROM rust:1.93.1-bookworm AS driver
+RUN apt-get update && apt-get install -y --no-install-recommends clang pkg-config libdbus-1-dev libxkbcommon-dev libx11-dev \
+      libxi-dev libxtst-dev libxext-dev libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY driver/ /mako/
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/target set -e \
+    && base=$(node -p 'require("/mako/vendor/cua-driver/release.json").base') \
+    && version=$(node -p 'require("/mako/vendor/cua-driver/release.json").version') \
+    && git init -q /cua && git -C /cua fetch -q --depth=1 https://github.com/trycua/cua.git "$base" \
+    && git -C /cua checkout -q --detach FETCH_HEAD && git -C /cua apply /mako/vendor/cua-driver/release.patch \
+    && cd /cua/libs/cua-driver/rust \
+    && CARGO_TARGET_DIR=/target cargo build --release --locked -p cua-driver --features portal-input \
+    && install -D -m 755 /target/release/cua-driver /out/bin/cua-driver && strip /out/bin/cua-driver \
+    && test "$(/out/bin/cua-driver --version)" = "cua-driver $version" \
+    && ! grep -a -q -E 'gdigrab|x11grab|libx264|ffprobe' /out/bin/cua-driver \
+    && install -D -m 644 /cua/LICENSE.md /out/doc/LICENSE-Cua.md \
+    && node /mako/scripts/driver-third-party-notices.mjs /cua /out/doc/THIRD-PARTY-NOTICES-cua-driver.txt \
+         --target=x86_64-unknown-linux-gnu --features=cua-driver/portal-input \
+    && rm -rf /cua
+
 # The host's production install, built once: the host below runs it as it is,
 # and a device's copy carries only what its harnesses need (keep-harnesses.mjs).
 FROM node AS install
@@ -43,18 +68,23 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @mako/hos
     && if node -e 'require.resolve("electron")' 2>/dev/null; then echo "electron resolves in the host's install" >&2; exit 1; fi
 
 FROM node AS system
-# Chromium, the machine's own browser, which the host starts headless when an
-# agent first connects to it; and fonts for the pages it renders. Its sandbox
+# Chromium, the machine's own browser, which the host starts when an agent
+# first connects to it, headless, or headed on the machine's desktop where it
+# has one; and fonts for the pages it renders. Its sandbox
 # needs user namespaces: a VM gives them, Docker's default seccomp profile
 # refuses them, so a container needs a profile that permits them.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
-      libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 \
+      libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 libxi6 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --shell /bin/bash --create-home node \
     && ln -s /opt/mako/node_modules/@mako/host/dist/mako-host.js /usr/local/bin/mako-host
 # The video helper, on PATH, where the host finds it: live video of the
 # machine's display or windows, and recordings. No FFmpeg is installed.
 COPY --from=video /build/mako-video /usr/local/bin/mako-video
+# The computer-use driver, on PATH, where the host finds it, with its licence and notices. Idle until a desktop.
+COPY --from=driver /out/bin/cua-driver /usr/local/bin/cua-driver
+COPY --from=driver /out/doc/ /usr/local/share/doc/cua-driver/
+RUN cua-driver --version >/dev/null && ! ldd /usr/local/bin/cua-driver | grep -q "not found"
 # Harnesses install into the user's home, as on a person's machine.
 ENV NPM_CONFIG_PREFIX=/home/node/.local PATH=/home/node/.local/bin:$PATH
 # A cloud machine runs exactly the version Mako tested and installed: each

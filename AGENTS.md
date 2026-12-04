@@ -200,7 +200,11 @@ conversations?.live`) rather than a domain importing another's files.
   copy and the one that lets conversations go over the memory budget go a
   slice at a time (`listJournals`, `LiveClosing.stop`, `settleNow`,
   `unloadOverBudget`), and a whole catalog is placed a batch a turn
-  (`ThreadStore.placeAll`). Awaiting a step that finishes within its slice
+  (`ThreadStore.placeAll`). Whether a Thread's journals had settled, which
+  the scratch, worktree, record and collector passes and Settings › Storage
+  ask of every Thread, is read on a worker and kept while the file's stat
+  stands (`JournalRetirements`); read on the thread, the hourly cold pass held
+  the person's host 5.5 to 6.6 s. Awaiting a step that finishes within its slice
   doesn't leave the thread: a loop over many such steps keeps one slice's
   time for all of them.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
@@ -422,6 +426,24 @@ it left and how to wait on it, in the front door's lines. Each piece of work is
 named once by its own key (a check's start, a job's ID, a Fin's last report),
 never again however many turns it outlives; a Fin under the default `wake`
 isn't counted, its result wakes its Apex anyway. `npm run test:unwaited-work`.
+
+The transcript draws that work one way whatever the harness, from each tool's kind and what a harness declares
+beyond it (`BACKGROUND_ROLES`, `@mako/sessions/background-roles`, read by `@mako/sessions/background-calls`): a
+command that goes on past its call is the one row of the call that started it, named by its command, ending on its
+standing (Running, Completed or Failed with its exit, Stopped, or In the background where nothing says its end), and
+every later read, input or stop of it (Claude's TaskStop, Codex's empty `write_stdin`, Grok's
+`get_command_or_subagent_output`, Devin's `get_output`, agy's `manage_task`) folds into that row (`BackgroundLinks`),
+opening onto its newest output and a line for each. A call names its work by the handle the starting call's
+arguments or result state, the roster's `toolId`, or, where the harness never says the handle over its wire (agy,
+Grok), as the one command still running when it was made. No row is named by a handle. A subagent is one agent card
+ending on the same marks, its waits and messages folded in the same way; a native spawn Mako's routing refused reads
+"Didn't start …", never a failure. A call that lists every task says so ("Listed background tasks"). The summary
+over the work counts what its rows show: a folded call with its command, and a refused spawn as no agent started. A
+Fin is a Thread, drawn as its card. The code that reads all of this is one piece
+read as a transcript draws (`background-work.ts` and its rows, `backgroundWorkCode`), handed what it needs of the transcript
+(`workKit`) so it splits nothing off the window's start; until it's here every call is its own row. The contract's
+`backgroundRows` entry words each harness's mapping (`npm run harness:checklist`); `npm run test:background-rows`
+renders each harness's recorded calls, and `npm run prove:background-rows-live` records them from the real builds.
 
 Glossary: a Thread another started or took is a **Fin** (`FIN_WORD`), and a
 Thread together with its Fins is a **Shiver** (`SHIVER_WORD`), as a group of
@@ -1567,9 +1589,18 @@ Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the fo
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
-general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Lessons an
-agent saves (`memory_save`, scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's
-layer. Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
+general cut first (`ruleParts`, which the Overview's context preview shows with what was cut or left out). Past the
+budget the turn's own words choose first (the request about to go, `lessonsForTurn` in `Apexes.standing`): lessons whose topics they
+name stay, and the rest go, the most general layer's and the least recently confirmed first, before any layer's
+words are cut; within the budget nothing changes. Lessons an agent saves (`memory_save`,
+scoped you, you-folder or folder, by topic, a repeat confirming it) ride their scope's layer. Each keeps where it came
+from (`Memory`, `contracts/memory.ts`, apart from `apexes.ts` so a window's first paint carries no schema of it): the
+Thread whose agent saved it (`by`), the person's own words when they said it (`quote`, then
+`saidBy: person`, else `agent`), and whether it's a `decision` (read as "decided"). `replaces` names an older one's
+topic: that one is kept with `supersededBy`, never read, and comes back if the newer is forgotten. Provenance stays on
+the Mac that knows it: the account's lessons keep their shape (`AccountMemory`, strict, so a cloud from before reads
+them), a lesson from the account in the same words keeps this Mac's provenance, and a replaced one leaves the account
+as removed while this Mac keeps it (`RulesAccount`). Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
 (`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Fins edits), the person's layers everywhere and in
 every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
 each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
@@ -4073,7 +4104,16 @@ started; never with `MAKO_SCREENLESS=1`) the host starts the same embedded drive
 (`cua-embedded.ts`, with `CUA_DRIVER_RS_ENABLE_WAYLAND=1` on Wayland) and grants
 task sessions as on a Mac. A display alone is no desktop: a CI job under
 `xvfb-run`, a container's Xvfb or a cloud machine's host starts no driver, and
-its computer control stays the standalone runtime's. Without the desktop app,
+its computer control stays the standalone runtime's. The exception is a cloud
+machine whose Thread asked for a desktop (`desktop: true` as it's made,
+`CloudPlacement.desktop`): its machine agent starts Xvfb, JWM and a session
+bus before the host, and gives the host `DISPLAY` and `MAKO_DESKTOP_CONTROL=1`.
+That host drives it as above, and it stays an absent machine with nobody at it
+(`probeMachine`). Its own Chromium runs headed on that display, its pages never
+throttled, so the browser and the apps an agent drives are one picture. Its
+preview shows the whole display through the video helper. The host image carries
+the driver (`runtime/host/Dockerfile`'s `driver` stage); a machine whose Thread
+didn't ask runs no display. Without the desktop app,
 a window's live video is the video helper's: XComposite on X11, and on Wayland
 the monitor the person shares through the ScreenCast portal and PipeWire, asked
 once and restored from `~/.local/state/mako/portal-monitor.token` (on wlroots,
@@ -4401,20 +4441,30 @@ the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/
 the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
 panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws them, `--phone` as the web app does.
 
-A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git,
-pull requests and drafted commit messages go to its machine through the conversation's route (`ELSEWHERE_CALLS`), and
-its Pull requests tab's board too when it asks of that folder alone. Its shells run on the machine
+A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git
+and pull requests go to its machine through the conversation's route (`ELSEWHERE_CALLS`), its Pull requests tab's
+board when it asks of that folder alone, and a pull request opened from that board when the board named its
+repository (`ElsewhereBoards`). A commit message is drafted by this Mac's model, since machines hold none of the
+person's model connections: the machine reads the changes' evidence (`mako:git-draft-evidence`) and keeps the written
+draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit commits exactly what the message says
+(`GitDrafting.commitMessageFrom`; `readCommitEvidence` and `writeCommitMessage` in `@mako/git`, `draftCommit` made of
+both). Its shells run on the machine
 (`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
 `cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
 to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
 `terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
-flow control; reads are passive and never wake a sleeping machine, typing and a resize do, and a shell typed in or
-writing within a minute is the machine's work, so it doesn't pause under the person. These calls reach a host through
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do. A shell typed in or writing
+within a minute is the machine's work, and so is one running a command, silent or not: the daemon lists each running
+shell's foreground program when it isn't the shell (`TerminalSession.foreground`, from the PTY), the machine reads that
+every 10 s (`TerminalReads.watchForeground`), names it in its work ("Running npm in a shell") and the tab says it
+keeps the machine awake. A new host lists the machine's running shells for the cloud Thread in front, without waking
+it, and a new shell asked at a folder where one still runs is that one, so a restart never leaves shells unseen. These calls reach a host through
 the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
 a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
-with one of this Mac's shells in its place. Open in editor opens this Mac's copy of a Thread moved from here (its
-followed worktree) and says so; with none it offers Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
-end to end on the real daemon, and `scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+with one of this Mac's shells in its place. Open in editor and Reveal in Finder open this Mac's copy of a Thread moved
+from here (its followed worktree) and say so; with none they offer Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, `scripts/test-commit-draft-elsewhere.ts` a draft, and `scripts/test-cloud-desk-ui.mjs`
+(`?mock&app=cloud-thread`) the desk.
 
 ## Git
 
@@ -4435,6 +4485,8 @@ In a laptop's browser the web app is the desktop app, drawn by the desktop's own
 The web app reviews turns too (`src/web-client/review*.tsx`): Review on a turn's line, and Changes in a Thread's menu, open Changes over the Thread on a phone, over its pane on a tablet, and beside the transcript on a laptop's desk. Its files and every count are the request's record, read from the conversation the page already holds, so they are the line's own. Each file's diff comes from its owner through the gateway as stretches (`mako:live-turn-hunks`, `conversations/turn-hunks.ts`): the changed lines with three around each, from the journal's own line diff, bounded by `TURN_HUNK_LIMITS` (4,000 rows, 256 KB), its writers with it only where someone besides the turn wrote a line, never both versions whole; a host from before it is read with `live-turn-diff` and `live-turn-writers` and drawn the same. It reads the files nearest the screen first, four at once, keeps what it read by the record in memory and in IndexedDB (24 MB), and a file past 400 changed lines or 24,000 characters waits behind "Load diff". A comment on a line or range is the desk's own comment chip (`CommentDetail`): on the desk it goes into the composer, on a phone it waits over the Session's composer (`review-notes.ts`) and goes with the next message in Mako's context format, or with "Finish review", never by itself. Undo there is the desk's: the preview, then the undo with its token, refused by the Session's computer while a turn runs. `scripts/test-web-review.ts` covers it, and the phone's behaviour cases `open-review`, `comment-to-draft` and `finish-review` drive it on a real gateway and Mac.
 
 The agent's Git tools work in a project folder of several repositories, whose Thread checkout holds one worktree per repository, all on one branch. The `worktree_*` tools (`workspaces/tools.ts`) act on every repository at once. `worktree_update` updates each one on its own: the reply names each repository with what happened (merged, already current, refused and why, or stopped on conflicts with the files and how to finish), and a repository that's refused or stops doesn't keep the others from updating. `worktree_merge` checks every repository with commits before merging any; if Git still stops one, the reply says which ones merged and which didn't. A pull request belongs to one repository. `repositoryPlace` lists the repositories the calling Session can reach: this Thread's worktrees, each with its own start branch; the repository its folder is in; or each repository of a main checkout's project folder. Each is named by its folder in the project, which is how `worktree_status` lists it. Every `pull_request_*` tool takes that name as `repository`. Without it, a tool acts on the repository the Session's folder is inside, or on the only one. From the project folder itself, `pull_request_status` reports every repository. `pull_request_open` and `pull_request_merge` act only when exactly one repository fits (has work to push or open, or has an open pull request); otherwise they list where each one stands, before pushing or merging anything. The window adds the repository its Git panel shows to every staged Git action (`gitRepositoryName` in `contracts/git-actions.ts`, applied in `src/state/git-actions.ts`), so a person's button and the agent's call act on the same repository. `npm run test:thread-worktrees` covers both families: `test-git-actions.ts` against two real repositories, and `test-workspace-moves.ts`.
+
+A Thread whose work goes into another branch than the one new Threads start from (a release branch, a branch it's stacked on) names it once: `worktree_update {base}` keeps it as each worktree's target (`WorktreeTargets`, `<worktrees root>/targets.json`, read once and written whole), then updates from it. The target is origin's copy, fetched, else the local branch of that name, said so since GitHub may not have it (`WorktreeStarts.targetPoint`); a branch neither here nor on origin is refused, and the start point's own branch clears it. From then Update merges from it, never rebasing (`ThreadWorktreeService.behind`), the review's diff and its behind count are read from where the branch meets it (`WorktreeReview.target`, which the Changes pane's worktree review names), `worktree_status` says it, and `repositoryPlace` hands it to the pull request tools as the default base by the shared rule (`pullBaseFor`). `test-worktree-target.ts` (in `test:thread-worktrees`) holds it on real Git with a bare origin, and `scripts/prove-worktree-target-live.ts` runs it on Mako's pinned builds against the scripted model, a script standing in for `gh`.
 
 `git.openRepository(cwd)` returns one `Repository` per working tree (an LRU of 64 that never evicts a watched one). It keeps status in memory. `packages/host/src/git/workspace-git.ts` calls `watch()` when the repository is at or under the watched workspace and passes changed paths to `changed()`. The next `status()` then reads only those paths (`status -- :(literal)<path>`) and merges them in. Git's object store, locks, `FETCH_HEAD` and the package's own index copies are noise. Any other `.git` path, `.gitignore`, `.gitattributes`, `.gitmodules` or more than 500 paths means a full read, and so does a failed partial read. An unwatched repository (a linked worktree, or one above the workspace) is read in full every time. Entries come in Git's order: changes, then untracked files, each in byte order. Status runs with `--no-renames`: a rename reads as a deletion and an addition. Writes run one at a time per repository; `settled()` waits for them. Each repository keeps one `cat-file --batch-command` reader, closed after 30 idle seconds. Previews are cached per repository within one 64 MB budget per `Git`, least recently used first; worktree previews are cached only while watched. Commit drafting reuses piece summaries only from the `DraftSummaries` a caller passes; the host keeps one in `GitDrafting`.
 
@@ -5696,7 +5748,17 @@ project folder is granted unasked. Grok's own card then gets that answer. Only
 a new session is asked about: Grok keeps a session's instructions from when it
 was made, so a resumed or loaded one never reads them after a later trust, in
 its process or a new one. `npm run harness:grok-trust` proves each on the real
-build; `test-grok-folder-trust.ts` the reading. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+build; `test-grok-folder-trust.ts` the reading. The person's trust follows their account by
+repository (`trust:<harness>:<repository>` beside their rules,
+`@mako/protocol/account-rules`, `ProjectTrust`): a Mac sends it as it's given
+and with each look of the rules (`RulesAccount`, from each harness's own
+`projectTrusted`), never writing the account's into a harness here; a cloud
+machine, where nobody trusted anything, reads it with its rules before a
+session opens (`MachineRules.trusted`) and takes it unasked, or asks the same
+card, answered from any of the person's devices, and keeps a "Trust project"
+for the repository (`PUT /v1/machines/:name/rules/trust/:harness`). A decline
+isn't kept: the next cloud Thread asks again. `folderTrustStep` is the one
+decision, `test-grok-folder-trust.ts` and `test:grok-trust-ui` hold it. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
 admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
 model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
 Plan and custom agents retain their native policies. Existing inline fields survive the merge.
@@ -6341,7 +6403,24 @@ device says the checkpoint's age against the quiet (`continueFromWords`). Settin
 › Account › Handing off holds the switch (the account's default until the person
 sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
 account's `handoff-auto`), and a project's Cloud part its opt-out.
-`test-cloud-checkpoints.ts` covers the Mac's side.
+A turn's start sends the record again saying the turn runs (`started`, the
+record alone, no capture), so a continue goes on with a turn that wrote nothing
+before the Mac died; a continue whose checkpoint predates the turn the list says
+ran says that turn doesn't go on by itself. Nothing goes over an expensive or
+constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
+that record. Whatever stopped this Mac last, a crash included, the Sessions of
+every Thread it kept a checkpoint of wait for the account's word as the host
+starts, and whenever its owner check gives up without hearing the account
+(`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
+continuation of a crashed turn never runs here once the cloud took it. A
+live Mac back from a network drop with a turn still running for a Session the
+account continued stops that turn as it joins (`live.handOff`, then
+`leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the
+checkpoint stays in the worktree for the way back to weigh. A branch a checkpoint
+makes on a machine tracks the remote's (`trackPushed`), so its unpushed commits
+read as commits ahead, not only files.
+`test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
+crash.
 
 A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
 awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word

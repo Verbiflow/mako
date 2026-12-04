@@ -8,6 +8,10 @@ import {
   type TranscriptSource,
 } from "./source-context"
 import { flushSync } from "react-dom"
+import { BackgroundLinksContext, NO_LINKS, type BackgroundLinks } from "@/lib/background-links"
+import { backgroundWorkCode } from "@/desk/pieces"
+import { workKit } from "./work-kit"
+import { useAcpConversation } from "@/state/acp-state"
 import type { ReactNode, Ref, WheelEvent as ReactWheelEvent, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from "react"
 import {
   useCallback,
@@ -691,6 +695,24 @@ export function ConversationTimeline({
     () => ({ threadPath: source.threadPath, liveId: source.liveId }),
     [source.threadPath, source.liveId]
   )
+  /**
+   * Which calls fold into an earlier row: a read, input or stop of a command or agent another call started, over every
+   * turn here and the roster's word for which call started what (`linksOf`), read once the background work code is
+   * here, which a transcript asks for as it draws. The same object while the folding is, so a streamed token draws no
+   * row again.
+   */
+  const roster = useAcpConversation(source.liveId, (conversation) => conversation?.nativeAgents?.agents)
+  const work = backgroundWorkCode.use()
+  // Read once the transcript has drawn, never during a render (a static one has no window to read it in).
+  useEffect(() => {
+    if (!work) void backgroundWorkCode.read().catch(() => undefined)
+  }, [work])
+  const linked = useRef<BackgroundLinks | undefined>(undefined)
+  const links = useMemo(() => {
+    if (!work) return NO_LINKS
+    linked.current = work.linksOf(turns.flatMap((turn) => turn.response), roster, linked.current, workKit())
+    return linked.current
+  }, [work, turns, roster])
   const pane = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const topFade = useRef<HTMLSpanElement>(null)
@@ -1297,7 +1319,7 @@ export function ConversationTimeline({
     else if (index < hidden)
       setTail((current) => ({ ...current, limit: exchanges.length - index }))
     restoringReader.current = snapshot
-  }, [windowed, seek, exchanges, hidden, owned, reflow])
+  }, [windowed, seek, exchanges, hidden, owned, reflow, rows])
   const virtualRows = rows.getVirtualItems()
   const mountedKeys = windowed
     ? virtualRows.map((row) => row.key).join("\0")
@@ -1952,7 +1974,7 @@ export function ConversationTimeline({
     })
     structure.observe(node, { childList: true, characterData: true, subtree: true })
     return () => { structure.disconnect(); grown.disconnect(); cancelAnimationFrame(shrinkFrame); node.style.overflowY = ""; node.style.scrollbarGutter = "" }
-  }, [identity, isEmpty, owned, holdReader, keepSendRoom])
+  }, [identity, isEmpty, owned, holdReader, keepSendRoom, reflow])
 
   // A turn arrived at the end, opened by a message the person just sent (the one the panel names, or one still in
   // this window's outbox, which no request says yet), under a reader following the end: it goes near the top.
@@ -2386,6 +2408,7 @@ export function ConversationTimeline({
   return (
     <TranscriptSourceContext value={sourceValue}>
     <ShownVersionsContext value={versions}>
+    <BackgroundLinksContext value={links}>
       <div
         ref={pane}
         className="scroll-fade-scope relative flex min-h-0 flex-1 flex-col"
@@ -2557,6 +2580,7 @@ export function ConversationTimeline({
           </div>
         )}
       </div>
+    </BackgroundLinksContext>
     </ShownVersionsContext>
     </TranscriptSourceContext>
   )

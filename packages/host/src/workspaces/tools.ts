@@ -16,7 +16,7 @@ import { gitActionPrompt } from "../contracts/git-actions.js"
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeUpdate } from "../contracts/thread-worktrees.js"
 import type { MoveOutcome, MoveShare, MoveShares } from "../contracts/workspace-moves.js"
 
-type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree">>
+type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree">>
 
 interface Deps {
   git: Git
@@ -37,6 +37,8 @@ interface Deps {
 interface BranchState {
   commitsSinceBranching?: number
   startedFrom?: string
+  /** The branch this Thread's work goes into, where it named one (`worktree_update {base}`). */
+  target?: string
   behind?: { from: string; commits: number }
   landedIn?: string
   pullRequest?: { number: number; state: WorktreeBranchPull["state"]; url: string; checks?: NonNullable<WorktreeBranchPull["checks"]> }
@@ -144,7 +146,8 @@ function changesOf(shares: MoveShares): NonNullable<WorkspaceStatus["changes"]> 
 export interface WorkspaceTools {
   status(conversationId: string, options?: { ignored?: boolean }): Promise<WorkspaceStatus>
   move(conversationId: string, wanted?: WorktreeWanted): Promise<string>
-  update(conversationId: string): Promise<string>
+  /** `base`: the branch this Thread's work goes into from now on, kept for Update, a pull request's base and the diff. */
+  update(conversationId: string, base?: string): Promise<string>
   merge(conversationId: string): Promise<string>
   remove(conversationId: string): Promise<string>
   bring(conversationId: string, entries?: BringEntry[]): Promise<string>
@@ -230,10 +233,12 @@ async function uncommittedIn(git: Git, folder: string): Promise<number | undefin
  * `cwd` is in, or each repository of a project folder holding several.
  * Each is named by its folder in the project, as worktree_status lists it.
  */
-export async function repositoryPlace(git: Git, worktrees: Pick<ThreadWorktreeService, "threadCheckout" | "startedFrom"> | null, conversationId: string, cwd: string): Promise<RepositoryPlace> {
+export async function repositoryPlace(git: Git, worktrees: (Pick<ThreadWorktreeService, "threadCheckout" | "startedFrom"> & Partial<Pick<ThreadWorktreeService, "target">>) | null, conversationId: string, cwd: string): Promise<RepositoryPlace> {
   const checkout = worktrees?.threadCheckout(conversationId)
+  // A pull request goes into the Thread's target branch where it named one, else where its branch started.
+  const into = async (path: string) => (await worktrees!.target?.(path).catch(() => undefined)) ?? (await worktrees!.startedFrom(path).catch(() => null))
   const listed = checkout && (await within(checkout.path, cwd))
-    ? await Promise.all(checkout.worktrees.map(async (worktree) => ({ name: named(checkout, worktree), root: worktree.path, startedFrom: await worktrees!.startedFrom(worktree.path).catch(() => null) })))
+    ? await Promise.all(checkout.worktrees.map(async (worktree) => ({ name: named(checkout, worktree), root: worktree.path, startedFrom: await into(worktree.path) })))
     : undefined
   if (checkout && listed) return { folder: checkout.path, repositories: listed, here: await inside(listed, cwd) }
   const top = await git.output(cwd, ["rev-parse", "--show-toplevel"]).catch(() => "")
@@ -323,6 +328,26 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     if (!checkout) throw new Error("This Thread has no worktree; it edits in the main checkout.")
     return checkout
   }
+  /** Keeps `base` as each worktree's target, saying what was kept where; refused where no repository has it. */
+  const target = async (checkout: ThreadCheckout, base: string): Promise<string[]> => {
+    const branch = base.trim().replace(/^origin\//, "")
+    const lines: string[] = []
+    const missing: string[] = []
+    for (const worktree of checkout.worktrees) {
+      const where = checkout.worktrees.length > 1 ? `${named(checkout, worktree)}: ` : ""
+      try {
+        if (!deps.worktrees?.setTarget) throw new Error("Worktrees need the Thread store, which didn't open.")
+        const kept = await deps.worktrees.setTarget(worktree.path, branch)
+        lines.push(kept.kept === null
+          ? `${where}${branch} is where new Threads start, so this branch goes by it again.`
+          : `${where}This Thread's work now goes into ${branch}: Update merges from it, pull_request_open opens against it and the Changes diff is read against it.${kept.found === "local" ? ` origin/${branch} isn't fetched here, so it's the local ${branch}: push it before opening a pull request against it.` : ""}`)
+      } catch (error) {
+        missing.push(`${where}${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (!lines.length) throw new Error(missing.join("\n"))
+    return [...lines, ...missing]
+  }
   /** Bring `paths` (project-relative) of what the move left, as the agent's own: what came, what changed since, and what it says. */
   const adjust = async (conversationId: string, paths: readonly string[]) => {
     const worktrees = await inOwnWorktree(conversationId, "bringing what its move left into it")
@@ -353,6 +378,7 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     ])
     if (ahead !== undefined) state.commitsSinceBranching = ahead
     if (summary?.startedFrom) state.startedFrom = summary.startedFrom
+    if (summary?.target) state.target = summary.target
     if (summary?.behind?.commits) state.behind = summary.behind
     if (summary?.landing.kind === "merged") state.landedIn = summary.landing.into
     if (summary?.pull) {
@@ -471,15 +497,25 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
         next: unknown.length ? "notFromTheMove lists paths this move didn't bring; worktree_status afterMove lists what it did, relative to the project folder." : undefined,
       })
     },
-    async update(conversationId) {
+    async update(conversationId, base) {
       const checkout = threadCheckout(conversationId)
+      const targeted = base === undefined ? [] : await target(checkout, base)
+      const said = (words: string) => [...targeted, words].join("\n")
       if (checkout.worktrees.length === 1) {
         const [worktree] = checkout.worktrees
-        const result = await deps.worktrees!.update(worktree!.path)
-        if (result.kind === "current") return `${worktree!.branch} already has everything in ${result.from}.`
+        let result: WorktreeUpdate
+        try {
+          result = await deps.worktrees!.update(worktree!.path)
+        } catch (error) {
+          // The target is kept whatever stops the merge: the next Update merges from it.
+          if (targeted.length) return said(`Not updated: ${error instanceof Error ? error.message : String(error)}`)
+          throw error
+        }
+        if (result.kind === "current") return said(`${worktree!.branch} already has everything in ${result.from}.`)
         deps.changed()
-        if (result.kind === "updated") return `Merged ${plural(result.commits, "commit")} from ${result.from} into ${worktree!.branch}. Run the checks before going on.`
+        if (result.kind === "updated") return said(`Merged ${plural(result.commits, "commit")} from ${result.from} into ${worktree!.branch}. Run the checks before going on.`)
         return toolText({
+          ...targeted.length && { target: targeted },
           stopped: `The merge is in progress in ${worktree!.path}.`,
           conflicts: result.files,
           next: `${gitActionPrompt({ kind: "resolve", branch: worktree!.branch, from: result.from, files: result.files })} \`git merge --abort\` puts the branch back as it was.`,
@@ -512,10 +548,14 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
         }
       }
       if (moved) deps.changed()
-      if (!stopped.length && !done.length) throw new Error(`Nothing was updated.\n${refused.join("\n")}`)
+      if (!stopped.length && !done.length) {
+        if (targeted.length) return said(`Nothing was updated.\n${refused.join("\n")}`)
+        throw new Error(`Nothing was updated.\n${refused.join("\n")}`)
+      }
       const checks = moved ? "Run the checks before going on." : undefined
-      if (!stopped.length && !refused.length) return [...done, ...(checks ? [checks] : [])].join("\n")
+      if (!stopped.length && !refused.length) return [...targeted, ...done, ...(checks ? [checks] : [])].join("\n")
       return toolText({
+        ...targeted.length && { target: targeted },
         done: done.length ? done : undefined,
         refused: refused.length ? refused : undefined,
         stopped: stopped.length ? stopped : undefined,
@@ -636,11 +676,11 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_update",
     {
       description:
-        "Call when the user asks to update this branch from main, when your work needs what main has now, or before opening a pull request when worktree_status says the branch is behind. Fetches, then merges what the branch new Threads start from has (main, or origin/main when only it moved) into this Thread's worktree branch; the same Update the user has in the Git sidebar. Never rebases or force-pushes. Refused with uncommitted changes to tracked files, during another merge or rebase, or off the branch. When it stops on conflicts, the merge stays in progress and the result lists the files and how to finish it. A project folder holding several repositories updates each one's branch on its own: the result names each repository with what happened, and one that's refused or stops on conflicts doesn't keep the others from updating.",
-      inputSchema: none,
+        "Call when the user asks to update this branch from main, when your work needs what main has now, or before opening a pull request when worktree_status says the branch is behind. Fetches, then merges what the branch new Threads start from has (main, or origin/main when only it moved), or this Thread's target, into this Thread's worktree branch; the same Update the user has in the Git sidebar. base: when this work goes into another branch (a release branch, a branch it's stacked on), name it once: it's kept as the target for Update, pull_request_open's base and the Changes diff, then this merges from it; main's name clears it. Never rebases or force-pushes. Refused with uncommitted changes to tracked files, during another merge or rebase, or off the branch. When it stops on conflicts, the merge stays in progress and the result lists the files and how to finish it. A project folder holding several repositories updates each one's branch on its own: the result names each repository with what happened, and one that's refused or stops on conflicts doesn't keep the others from updating.",
+      inputSchema: z.object({ base: z.string().min(1).max(200).optional().describe("The branch this Thread's work goes into from now on.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    () => reply(() => tools.update(conversationId()))
+    ({ base }) => reply(() => tools.update(conversationId(), base))
   )
   server.registerTool(
     "worktree_merge",

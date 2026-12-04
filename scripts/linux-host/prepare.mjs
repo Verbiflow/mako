@@ -14,6 +14,8 @@ import { parseArgs, promisify } from "node:util"
  *   proof/  the kit in scripts/linux-host that installs the harnesses and proves the host,
  *           and in proof/measure, scripts/measure-host.mjs with the fixtures it runs
  *   video/  the video helper's source (native/video-linux), which the image compiles against Debian's libraries
+ *   driver/ the computer-use driver's pin and patch (vendor/cua-driver), which the image builds from Cua's source,
+ *           and the script that writes its crates' notices
  *
  * The harnesses aren't in it: the image's host downloads the release's pinned builds (packages/host/harness-builds.json)
  * as Settings installs them (proof/install-harnesses.mjs).
@@ -55,6 +57,10 @@ for (const file of ["host-process.mjs", "install-harnesses.mjs", "prove.mjs"]) a
 for (const file of ["measure-host.mjs", "lib/scratch-git.mjs", "fixtures/acp-stream-agent.mjs", "fixtures/host-measure-preload.cjs"])
   await copy(join("scripts", file), join("proof/measure/scripts", file))
 await copy("native/video-linux/mako-video.c", "video/mako-video.c")
+// The computer-use driver's pinned source and Mako's reviewed patch, which the image builds, and what writes its
+// crates' notices, laid out as in the checkout so the script finds the licence texts beside it.
+for (const file of ["vendor/cua-driver/release.json", "vendor/cua-driver/release.patch", "scripts/driver-third-party-notices.mjs"]) await copy(file, join("driver", file))
+for (const name of (await readdir("vendor/spdx-licenses")).sort()) await copy(join("vendor/spdx-licenses", name), join("driver/vendor/spdx-licenses", name))
 
 const commit = (await run("git", ["rev-parse", "HEAD"])).stdout.trim()
 const dirty = (await run("git", ["status", "--porcelain", "--untracked-files=no"])).stdout.trim() !== ""

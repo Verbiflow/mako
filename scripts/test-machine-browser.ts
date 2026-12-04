@@ -91,6 +91,17 @@ await unsandboxed.definition.endpoint()
 assert.ok((await launches()).at(-1)!.args.includes("--no-sandbox"), "a host running as root runs Chromium without its sandbox, which refuses root")
 unsandboxed.close()
 
+// On a desktop made for the machine's agents: headed, maximized from the top-left corner, its pages never throttled
+// behind another window, and WebGL drawn by SwiftShader as headless draws it. Headless keeps none of those flags.
+const headed = new MachineBrowser({ executable, profile: join(root, "headed"), headed: true })
+await headed.definition.endpoint()
+const headedFlags = (await launches()).at(-1)!.args
+assert.ok(!headedFlags.includes("--headless"), `a headed launch isn't headless: ${headedFlags.join(" ")}`)
+for (const flag of ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--enable-unsafe-swiftshader", "--start-maximized", "--window-position=0,0"])
+  assert.ok(headedFlags.includes(flag), `the headed launch has ${flag}: ${headedFlags.join(" ")}`)
+assert.ok(!first!.args.includes("--start-maximized") && !first!.args.includes("--disable-renderer-backgrounding"), "a headless launch has no window flags")
+headed.close()
+
 // The capture extension, written before the launch and named by its flags: allowlisted, so its tab capture needs no
 // gesture, and the only extension loaded. Its id is the one Chromium derives from the key in its manifest.
 const capture = join(root, "capture")
@@ -103,7 +114,7 @@ await capturing.definition.endpoint()
 const flags = (await launches()).at(-1)!.args
 const manifest = JSON.parse(await readFile(join(capture, "manifest.json"), "utf8"))
 const { createHash } = await import("node:crypto")
-const id = [...createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex").slice(0, 32)].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("")
+const id = Array.from(createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex").slice(0, 32), (digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("")
 for (const flag of [`--load-extension=${capture}`, `--disable-extensions-except=${capture}`, `--allowlisted-extension-id=${id}`])
   assert.ok(flags.includes(flag), `the launch has ${flag}: ${flags.join(" ")}`)
 assert.equal(await readFile(join(capture, "capture.js"), "utf8"), "/* page */")
@@ -130,5 +141,5 @@ delete process.env.FAKE_CHROMIUM_PIPE_LOG
 
 await rm(root, { recursive: true, force: true })
 console.log(
-  "Machine browser: nothing runs until a connect, one launch for concurrent connects, stale port file ignored, relaunch after exit, a refused endpoint started again, a refused sandbox explained and retried, preferred by default, closing stops it, the capture extension loaded and allowlisted by flag and over the DevTools pipe passed"
+  "Machine browser: nothing runs until a connect, one launch for concurrent connects, stale port file ignored, relaunch after exit, a refused endpoint started again, a refused sandbox explained and retried, headed and unthrottled on the agents' desktop, preferred by default, closing stops it, the capture extension loaded and allowlisted by flag and over the DevTools pipe passed"
 )

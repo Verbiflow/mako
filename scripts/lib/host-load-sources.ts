@@ -24,6 +24,7 @@ const SOURCES: readonly (readonly [string, readonly (readonly string[])[]])[] = 
   ["E harness output > decoder > live engine > LiveEvents.accept (each token)", [["host/harnesses/"]]],
   ["F1 SessionUploads", [["session-uploads"]]],
   ["F2 the Fins' engine besides (list, start, reports, wakes)", [["host/conversations/agents.js"], ["agent-tools"]]],
+  ["M the passes that retire scratch, worktrees and records, and Settings › Storage's preview of them", [["worktree-thread-state"], ["usage/cold-records"], ["workspaces/cold-worktrees"], ["workspaces/thread-scratch"], ["workspaces/worktree-retention"], ["workspaces/app-data-retention"], ["usage/storage"]]],
   ["G journals opened, read, closed and paged; history reads", [["live-journal"], ["live-history-reader"], ["live-records"], ["live-sources"]]],
   ["H the host's start (modules, openCore)", [["CORE_IMPORTS"], ["host-domains"], ["openCore"], ["mako-host.js"]]],
   ["I1 Git (spawns, index lock, repositories)", [[" git/"]]],

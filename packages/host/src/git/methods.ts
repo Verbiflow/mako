@@ -3,7 +3,7 @@ import type { HostEnvironment } from "../base/host-environment.js"
 import { COMMIT_STYLE, type Git } from "@mako/git"
 import { forgetGitHubReads } from "./github.js"
 import { hostClient } from "../base/host-client.js"
-import { GitDrafting } from "./drafting.js"
+import { GitDrafting, type DraftingElsewhere } from "./drafting.js"
 import type { RecordHelperRun } from "./helper-tally.js"
 import { UtilityModelStore, utilityLegacyFiles } from "./utility-model-store.js"
 import type { UtilityWork } from "./utility-work.js"
@@ -16,7 +16,7 @@ import {
 import { savedModelNamer, UtilityModelCatalog } from "./utility-model-catalog.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
-import type { CommitGenerationInput, UtilityCatalogInput, UtilityConnectionInput, UtilityProvider } from "../contracts/utility-models.js"
+import type { CommitDraftKept, CommitEvidenceRequest, CommitGenerationInput, UtilityCatalogInput, UtilityConnectionInput, UtilityProvider } from "../contracts/utility-models.js"
 import type { GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitPushInput, GitRemoteInput, GitRemoteResult, GitStatus } from "../contracts/git-workspace-search.js"
 import type { MethodTable } from "../base/methods.js"
 
@@ -25,6 +25,8 @@ import type { MethodTable } from "../base/methods.js"
  * change to it also tells that client's window what Changes now shows.
  */
 export interface GitTab {
+  /** Its folder on another computer (a cloud Thread's machine), read and changed there; none for this one's. */
+  readonly elsewhere?: DraftingElsewhere
   /** The folder Git commands run in: the selected repository, else the workspace. */
   readonly gitWorkspace: string
   selectGitRepository(cwd: string, root: string): Promise<GitStatus>
@@ -207,9 +209,18 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
           throw new Error(
             "The workspace changed. Refresh Changes before drafting a message."
           )
-        return drafting.commitMessage(hostClient(), input)
+        // A cloud folder's draft is written by this Mac's model from what its machine reads of the changes.
+        return host.elsewhere ? drafting.commitMessageFrom(hostClient(), input, host.elsewhere) : drafting.commitMessage(hostClient(), input)
       })
   )
+  /** On a cloud machine: a window's changes read for a draft its Mac's model writes, and that draft kept. */
+  methods.handle("mako:git-draft-evidence", (request: CommitEvidenceRequest) =>
+    withHost((host) => {
+      if (host.gitWorkspace !== request.cwd) throw new Error("The workspace changed. Refresh Changes before drafting a message.")
+      return drafting.evidence(hostClient(), request)
+    })
+  )
+  methods.handle("mako:git-draft-keep", (kept: CommitDraftKept) => drafting.keep(hostClient(), kept))
   methods.handle("mako:default-commit-prompt", () => COMMIT_STYLE)
 }
 

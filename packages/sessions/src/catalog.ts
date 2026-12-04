@@ -1646,7 +1646,8 @@ export class SessionCatalog {
       if (this.observing) return
       this.observing = true
       void (async () => {
-        for (const [file, observation] of [...this.observations]) {
+        // A snapshot: observations come and go across each await below.
+        for (const [file, observation] of Array.from(this.observations)) {
           const now = await stat(file).then(stampOf, () => MISSING)
           if (this.stopped || this.observations.get(file) !== observation || now === observation.seen) continue
           observation.seen = now
@@ -2107,14 +2108,15 @@ export class SessionCatalog {
   /**
    * Pulls sessions' records from a remote store into this one, writing nothing into their harnesses' stores: what a
    * move's machine takes while the Thread still runs on its device, so the hand-over's `receiveRecords` pulls only the
-   * last seconds. Nothing reads them from here until a receive writes them.
+   * last seconds. Nothing reads them from here until a receive writes them. The remote owns each session, as a
+   * receive's does: what this store wrote past what it sent the remote is set aside (`RecordSync.pull`'s `remoteOwns`).
    */
   async stageRecords(link: RecordsLink, sessions: readonly ReceivingSession[]): Promise<StagedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to stage into.")
     const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
     // Side by side: each reads its chunks before it takes the store's turn (`RecordSync.pull`).
-    return settledAll(sessions.map(async ({ harness, nativeId }): Promise<StagedRecords> => ({ harness, nativeId, ...await sync.pull(harness, nativeId) })))
+    return settledAll(sessions.map(async ({ harness, nativeId }): Promise<StagedRecords> => ({ harness, nativeId, ...await sync.pull(harness, nativeId, { remoteOwns: true }) })))
   }
 
   /**
@@ -2127,6 +2129,10 @@ export class SessionCatalog {
    * harness's store until this store holds at least that, so a session that went up only in part never resumes as if
    * it were whole. Without it, the session must at least be here. Imported records are never this store's own
    * captures, so being here, not `captured`, is the question.
+   *
+   * The remote owns each session from what this store last sent it: a Thread the cloud took over while this Mac's turn
+   * still wrote (offline, before it was stopped) comes back as the cloud ran it. What this store wrote past that is
+   * set aside, kept as the units' history (`RecordStore.setAside`), and the harness's store gets the remote's.
    */
   async receiveRecords(link: RecordsLink, sessions: readonly ReceivingSession[], installed: Readonly<Record<string, InstalledReading | null>> = {}, { keepOutdated = false }: {
     /**
@@ -2147,7 +2153,7 @@ export class SessionCatalog {
     try {
       for (const { harness } of sessions) if (!this.providers.some((each) => each.harness === harness)) throw new Error(`No harness here reads ${harness}'s sessions.`)
       // Pulled side by side (each reads its chunks before it takes the store's turn), then checked in order.
-      const pulledAll = await settledAll(sessions.map(({ harness, nativeId }) => sync.pull(harness, nativeId)))
+      const pulledAll = await settledAll(sessions.map(({ harness, nativeId }) => sync.pull(harness, nativeId, { remoteOwns: true })))
       for (const [at, { harness, nativeId, holdings: sent }] of sessions.entries()) {
         const pulled = pulledAll[at]!
         const provider = this.readerOf(store, harness, nativeId)

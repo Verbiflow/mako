@@ -1986,6 +1986,7 @@ export function installMockBridge() {
     ...mockAppshots,
     controlPreview: async () => null,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
+    controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
     // after it starts (a cancel before then ends it), so the whole loop,
     // chips included, can be seen without a browser.
@@ -4225,7 +4226,10 @@ export function installMockBridge() {
       const refused = cloudOpenRefusal(path)
       if (refused) throw new Error(refused)
     },
-    revealPath: async () => {},
+    revealPath: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
     notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),

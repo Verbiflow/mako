@@ -12,7 +12,7 @@ export type CallItem = { kind: "call"; call: ToolCall } | { kind: "agents"; id: 
  * item: the calls of one model response that start subagents, side by side.
  * Four parallel agents were four running rows, each with its own mark.
  */
-export function groupAgentCalls(calls: readonly ToolCall[]): CallItem[] {
+export function groupAgentCalls(calls: readonly ToolCall[], refused?: ReadonlySet<string>): CallItem[] {
   const items: CallItem[] = []
   let run: ToolCall[] = []
   const flush = () => {
@@ -21,7 +21,8 @@ export function groupAgentCalls(calls: readonly ToolCall[]): CallItem[] {
     run = []
   }
   for (const call of calls) {
-    if (call.tool.kind === "agent") {
+    // A spawn Mako's routing refused started no agent: it stands as its own calm row.
+    if (call.tool.kind === "agent" && !refused?.has(call.id)) {
       run.push(call)
       continue
     }

@@ -1,5 +1,6 @@
+import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { TerminalChunk, TerminalEvent, TerminalRead, TerminalSession } from "../contracts/terminal.js"
-import { TERMINAL_READ_HOLD_MS } from "../contracts/terminal.js"
+import { TERMINAL_READ_HOLD_MS, terminalWork } from "../contracts/terminal.js"
 import type { TerminalDaemonClient } from "./client.js"
 
 /** The daemon client whose attachments another device's reads take: its events come here, never to a window. */
@@ -11,6 +12,8 @@ const UNREAD_MS = 2 * 60_000
 /** How recently a read shell's output or a write to it keeps a cloud machine from pausing. */
 export const TERMINAL_ACTIVE_MS = 60_000
 
+/** How often a cloud machine reads which of its shells run a command (`watchForeground`). */
+const FOREGROUND_EVERY_MS = 10_000
 
 /** The most output one read answers with (at least one chunk): the next read asks for the rest. */
 const READ_BYTES = 64 * 1024
@@ -47,6 +50,9 @@ export class TerminalReads {
   readonly #client: () => TerminalDaemonClient
   readonly #now: () => number
   readonly #followed = new Map<string, Followed>()
+  /** By shell, the command each runs in its foreground, as the daemon last listed them. */
+  #running = new Map<string, string>()
+  #watch: NodeJS.Timeout | undefined
 
   constructor(client: () => TerminalDaemonClient, now: () => number = Date.now) {
     this.#client = client
@@ -72,10 +78,31 @@ export class TerminalReads {
     if (followed) followed.activeAt = this.#now()
   }
 
-  /** Whether any shell read here had output or input within `TERMINAL_ACTIVE_MS`. */
-  active(): boolean {
+  /**
+   * The machine's work in its shells, or none: a command running in one, silent or not (`watchForeground`), or one
+   * read here that had output or input within `TERMINAL_ACTIVE_MS`.
+   */
+  work(): LifecycleWork | undefined {
     const since = this.#now() - TERMINAL_ACTIVE_MS
-    return [...this.#followed.values()].some((followed) => !followed.removed && followed.activeAt >= since)
+    const running = [...new Set(this.#running.values())]
+    if (running.length || [...this.#followed.values()].some((followed) => !followed.removed && followed.activeAt >= since)) return terminalWork(running)
+    return undefined
+  }
+
+  /**
+   * On a cloud machine: reads every `FOREGROUND_EVERY_MS` which shells run a command, so a silent build keeps the
+   * machine awake, and each read's session says it (`TerminalSession.foreground`). The timer holds no process open.
+   */
+  watchForeground(): void {
+    if (this.#watch) return
+    const look = () => {
+      void this.#client().list().then((sessions) => {
+        this.#running = new Map(sessions.flatMap((session) => (session.status === "running" && session.foreground ? [[session.id, session.foreground] as const] : [])))
+      }, () => {})
+    }
+    look()
+    this.#watch = setInterval(look, FOREGROUND_EVERY_MS)
+    this.#watch.unref()
   }
 
   async read(sessionId: string, after: number, holdMs: number): Promise<TerminalRead> {
@@ -95,11 +122,22 @@ export class TerminalReads {
       this.#followed.delete(sessionId)
       return { kind: "removed" }
     }
-    return { kind: "output", session: followed.session!, output: firstBytes(followed.output, READ_BYTES) }
+    return { kind: "output", session: this.#withForeground(followed.session!), output: firstBytes(followed.output, READ_BYTES) }
+  }
+
+  /** A shell as a read says it: with the command it runs, as last listed. */
+  #withForeground(session: TerminalSession): TerminalSession {
+    const copy = { ...session }
+    delete copy.foreground
+    const running = this.#running.get(session.id)
+    if (running) copy.foreground = running
+    return copy
   }
 
   /** Lets every shell go, as the terminals domain closes. */
   dispose(): void {
+    clearInterval(this.#watch)
+    this.#watch = undefined
     for (const followed of this.#followed.values()) for (const wake of followed.waiting) wake()
     this.#followed.clear()
   }

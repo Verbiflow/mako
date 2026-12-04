@@ -18,6 +18,8 @@ import {
   NativeMessageDecoder,
 } from "../packages/control-runtime/dist/browser-extension-protocol.js"
 import { startBrowserNativeHost } from "../dist-electron/browser-native-host.js"
+import { createServer } from "node:http"
+import { FRAME_KEY_HEADER, FrameRecordReader } from "../packages/control-runtime/dist/preview-contracts.js"
 import {
   applicationProduct,
   extensionBrowsers,
@@ -242,6 +244,41 @@ try {
       result: { proof: "replay" },
     })
   )
+  // A tab's screencast frames go to the host's frame server as well, from here, when the host taps its session.
+  const framesSocket = join(root, "frames.sock")
+  const posted = []
+  let producerKey, producerEnded = false
+  const framesServer = createServer((request, response) => {
+    producerKey = request.headers[FRAME_KEY_HEADER]
+    const reader = new FrameRecordReader()
+    request.on("data", (chunk) => posted.push(...reader.push(new Uint8Array(chunk))))
+    request.on("end", () => { producerEnded = true; response.end() })
+  })
+  await new Promise((resolve) => framesServer.listen(framesSocket, resolve))
+  const key = "k".repeat(32)
+  sockets[1].send(JSON.stringify({ id: 2, method: "Mako.tapScreencast", params: { sessionId: "S1", socket: framesSocket, stream: "stream-0001", key } }))
+  await until(() => received[1].some((m) => m.id === 2))
+  assert.deepEqual(received[1].find((m) => m.id === 2), { id: 2, result: {} }, "The native host answers its own tap")
+  assert.equal(messages.filter((m) => m.kind === "request" && m.command.method === "Mako.tapScreencast").length, 0,
+    "and never passes it to the browser")
+  const jpeg = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9])
+  const screencast = (sessionId) => frame({
+    kind: "event", client: requests[1].client, sessionId, method: "Page.screencastFrame",
+    params: { sessionId: 7, data: jpeg.toString("base64"), metadata: { timestamp: 1_700_000_000.5, deviceWidth: 10, deviceHeight: 10, pageScaleFactor: 1, offsetTop: 0 } },
+  })
+  input.write(screencast("S1"))
+  input.write(screencast("S2"))
+  await until(() => posted.length === 1 && received[1].filter((m) => m.method === "Page.screencastFrame").length === 2)
+  assert.equal(producerKey, key)
+  assert.deepEqual([posted[0].capturedAt, Buffer.from(posted[0].jpeg)], [1_700_000_000_500, jpeg],
+    "A tapped session's frame reaches the frame server as its JPEG and capture time; another session's doesn't")
+  assert.equal(received[1].filter((m) => m.method === "Page.screencastFrame").length, 2, "and the host still gets every frame")
+  sockets[1].send(JSON.stringify({ id: 3, method: "Mako.untapScreencast", params: { sessionId: "S1", stream: "stream-0001" } }))
+  await until(() => producerEnded)
+  input.write(screencast("S1"))
+  await until(() => received[1].filter((m) => m.method === "Page.screencastFrame").length === 3)
+  assert.equal(posted.length, 1, "An untapped session's frames stay with the host")
+  framesServer.close()
   const closing = once(sockets[0], "close")
   sockets[0].close()
   await closing
@@ -250,11 +287,11 @@ try {
       (m) => m.kind === "disconnect" && m.client === requests[0].client
     )
   )
-  assert.equal(received[1].length, 1)
+  assert.equal(received[1].filter((m) => m.id === 1).length, 1)
   await host.close()
   await assert.rejects(stat(host.registration), { code: "ENOENT" })
   console.log(
-    "Browser extension native bridge: generic Chromium discovery and identity, framing limits, private registration, origin/secret rejection, per-client routing, replay suppression, disconnect and cleanup passed"
+    "Browser extension native bridge: generic Chromium discovery and identity, framing limits, private registration, origin/secret rejection, per-client routing, screencast taps, replay suppression, disconnect and cleanup passed"
   )
 } finally {
   sockets.forEach((socket) => socket.terminate())

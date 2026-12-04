@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
-import { MemorySchema } from "@mako/host/contracts/apexes"
+import { MemorySchema } from "@mako/host/contracts/memory"
 import { RulesAccount, type PersonRules } from "@mako/host/tools/rules-account"
 
 /**
@@ -26,7 +26,7 @@ try {
     },
   }
   const PROJECT = "github.com/acme/app"
-  const device = (name: string, remotes: Record<string, string | undefined>) => {
+  const device = (name: string, remotes: Record<string, string | undefined>, trusted: Record<string, string[]> = {}) => {
     const file: PersonRules = { folders: {}, memories: [] }
     let during: (() => void) | undefined
     const follow = new RulesAccount({
@@ -37,6 +37,7 @@ try {
         folders: () => Object.keys(remotes),
       },
       projectOf: async (folder) => remotes[folder],
+      trusted: (folder) => trusted[folder] ?? [],
       file: join(root, name, "rules-account.json"),
       now: () => clock,
     })
@@ -106,6 +107,51 @@ try {
   await first.follow.follow()
   assert.equal(account.rules.you?.value, "Mine, mid-look.", "the next look sends it, after what it last agreed")
   console.log("ok  an edit made while a look is out stays, and the next look sends it")
+
+  // Where a lesson came from stays on the device that knows it: the account carries its words alone (its shape is
+  // unchanged), a confirmation from elsewhere keeps the quote here, and a lesson replaced by another is removed
+  // everywhere else while this Mac keeps it as history.
+  first.file.memories.push(
+    { id: "m-quoted", scope: "you", topic: "Reviews", lesson: "Ask for one reviewer.", savedAt: 4_000, confirmedAt: 4_000, quote: "one reviewer is enough", saidBy: "person", kind: "decision" },
+    { id: "m-old", scope: "you", topic: "Branches", lesson: "Prefix with the ticket.", savedAt: 4_000, confirmedAt: 4_000 },
+  )
+  clock = 4_100
+  await first.follow.follow()
+  await second.follow.follow()
+  assert.deepEqual(account.rules["memory:m-quoted"]?.value, { scope: "you", topic: "Reviews", lesson: "Ask for one reviewer.", savedAt: 4_000, confirmedAt: 4_000 }, "the account's lesson is as it was: no provenance leaves the Mac")
+  const quoted = (mac: typeof first) => mac.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-quoted")
+  assert.equal(quoted(second)?.quote, undefined, "another Mac has the lesson, not where it came from")
+  // Confirmed on the other Mac: the same words come back, and the quote here stays.
+  second.file.memories = second.file.memories.map((raw) => (MemorySchema.parse(raw).id === "m-quoted" ? { ...MemorySchema.parse(raw), confirmedAt: 4_500 } : raw))
+  clock = 4_600
+  await second.follow.follow()
+  await first.follow.follow()
+  assert.deepEqual([quoted(first)?.confirmedAt, quoted(first)?.quote, quoted(first)?.kind], [4_500, "one reviewer is enough", "decision"])
+  // Replaced here: gone from the account and the other Mac, kept here with what replaced it.
+  first.file.memories = first.file.memories.map((raw) => (MemorySchema.parse(raw).id === "m-old" ? { ...MemorySchema.parse(raw), supersededBy: "m-quoted" } : raw))
+  clock = 4_700
+  await first.follow.follow()
+  await second.follow.follow()
+  await first.follow.follow()
+  assert.equal(account.rules["memory:m-old"]?.value, null)
+  assert.ok(!second.file.memories.some((raw) => MemorySchema.parse(raw).id === "m-old"), "the other Mac no longer reads it")
+  assert.equal(first.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-old")?.supersededBy, "m-quoted", "this Mac keeps it, replaced")
+  console.log("ok  provenance stays on its Mac, a confirmation elsewhere keeps it, and a replaced lesson leaves the account")
+
+  // A harness's trust in a project goes up for its repository, once; another Mac takes nothing of it into its own
+  // harness, and a Mac whose harness doesn't trust it never takes it back.
+  await second.follow.follow()
+  const trusting = device("trusting", { "/Users/a/code/app/web": `${PROJECT}/web` }, { "/Users/a/code/app/web": ["grok"] })
+  clock = 5_000
+  await trusting.follow.follow()
+  assert.equal(account.rules[`trust:grok:${PROJECT}`]?.value, true, "kept for the repository, from a folder inside it")
+  const revision = account.revision
+  await trusting.follow.follow()
+  assert.equal(account.revision, revision, "sent once: the next look finds it agreed")
+  assert.equal(await second.follow.follow(), 0, "another Mac's harness isn't trusted from the account")
+  assert.equal(account.rules[`trust:grok:${PROJECT}`]?.value, true, "and a Mac whose harness doesn't trust it doesn't take it back")
+  assert.deepEqual(rulesForProject(account.rules, PROJECT).trusted, ["grok"])
+  console.log("ok  a harness's trust in a project goes up for its repository once, and nothing takes it back")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

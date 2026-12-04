@@ -11,12 +11,15 @@ type MachineLink = { gatewayUrl: string; machine: string; credential: string }
  * `docs/agent-abilities.md`): the account it works for only, read-only, on the machine's credential.
  */
 export const machineRulesPath = (machine: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules?${new URLSearchParams({ project })}`
+/** Where it keeps the person's trust in its repository for a harness, given on its card (`trust:<harness>:<repository>`). */
+export const machineTrustPath = (machine: string, harness: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules/trust/${encodeURIComponent(harness)}?${new URLSearchParams({ project })}`
 
 const ProjectRulesAnswerSchema = z.object({
   you: z.string().optional(),
   youInProject: z.string().optional(),
   shared: z.string().optional(),
   memories: z.array(AccountMemorySchema).catch([]),
+  trusted: z.array(z.string()).catch([]).optional(),
 })
 
 /** How long a project's rules as last read stand before a turn's reading asks again, in the background. */
@@ -81,6 +84,31 @@ export class MachineRules {
     return reading
   }
 
+  /**
+   * Whether the person trusted the folder's repository for `harness` on any device, read from the account now, before a
+   * session opens; undefined when it can't say (no link, no GitHub project, a cloud without trust).
+   */
+  async trusted(folder: string, harness: string): Promise<boolean | undefined> {
+    const rules = await this.read(folder)
+    return rules ? (rules.trusted ?? []).includes(harness) : undefined
+  }
+
+  /**
+   * The person trusted the folder for `harness` on this machine's card: kept for its repository, and in what this
+   * machine read, so its next session there takes it without asking. A cloud from before, with no such route, keeps it
+   * on this machine alone.
+   */
+  async keepTrust(folder: string, harness: string): Promise<void> {
+    const link = this.#deps.link()
+    const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
+    if (!link || !project) return
+    const held = this.#read.get(folder)
+    if (held?.rules) held.rules = { ...held.rules, trusted: [...new Set([...(held.rules.trusted ?? []), harness])] }
+    const response = await fetch(new URL(machineTrustPath(link.machine, harness, project), link.gatewayUrl), { method: "PUT", headers: { authorization: `Bearer ${link.credential}` }, signal: AbortSignal.timeout(READ_MS) })
+    await response.body?.cancel()
+    if (!response.ok && response.status !== 404) throw new Error(`Mako's cloud answered ${response.status} keeping the person's trust`)
+  }
+
   /** The machine is linked, or its credential renewed: each folder asked about is read now, on it. */
   linked(): void {
     for (const folder of this.#asked) void this.read(folder)
@@ -96,6 +124,6 @@ export class MachineRules {
     if (response.status === 404) return undefined
     if (response.status !== 200) throw new Error(`Mako's cloud answered ${response.status} for the account's rules`)
     const answer = ProjectRulesAnswerSchema.parse(JSON.parse(text))
-    return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories }
+    return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories, ...answer.trusted?.length && { trusted: answer.trusted } }
   }
 }

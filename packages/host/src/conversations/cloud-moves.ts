@@ -379,6 +379,8 @@ export type CloudMovesOptions = {
     continueTurn(conversationId: string, input: { requestId: string; reason: "handed-off"; continues: string; stopped?: readonly string[]; stayed?: true; actor: Actor }): void
     waitingPrompts(conversationId: string): Array<{ id: string; text: string; attachments: PromptAttachment[]; tuning?: SessionSettings; displayText?: string }>
     carried(conversationId: string, requestIds: readonly string[], to: "cloud"): void
+    /** Mako's own continuations of a turn in it go no further: the cloud took the Thread (`LiveConversations.leaveContinuations`). */
+    leaveContinuations?(conversationId: string): number
     /**
      * The conversation leaves with this move: its turn waits end here, and each one's note for its agent there is
      * answered, the same for a handover asked again (`since`, the move's start). Absent on a host that keeps none.
@@ -718,10 +720,27 @@ export class CloudMoves {
     }
     if (mine.length !== state.sessions.length || mine.some((each) => !state.sessions.some((carried) => carried.session === each.session)))
       throw new Error("Its Sessions here aren't the ones the account continued.")
+    // The account took it at a newer generation while this Mac couldn't hear: a turn this host still runs for it goes
+    // on in the cloud already (its checkpoint named it running, and the cloud continues it, uncertain). Here it stops at
+    // once, as a handoff pauses it; what it wrote since the checkpoint stays in the worktree, which the way back weighs
+    // as it does a crashed Mac's. Its waiting messages are held, and go to the cloud with the Thread.
+    let stopped = 0
+    for (const each of mine)
+      for (const conversation of each.journals) {
+        const paused = await this.#options.live.handOff(conversation).catch((error: Error) => {
+          hostWarn("continues", "a turn of a Thread continued in the cloud couldn't be stopped here", { move, conversation, error: error.message })
+          return undefined
+        })
+        if (paused) stopped += 1
+      }
+    if (stopped) hostLog("continues", "a Thread continued in the cloud while this Mac was away had a turn running here: stopped, it goes on there", { move, thread, stopped })
+    // The cloud has its turns: a continuation this host scheduled of one (a crash's, held for the account's word, or the
+    // turn just stopped) would run it twice, and holds the Thread here as switching providers. They go no further.
+    for (const each of mine) for (const conversation of each.journals) this.#options.live.leaveContinuations?.(conversation)
     // Its own work alone holds it (`MoveScope`): the account's continue already cut its tree, so the Fins it leads stay
-    // here whatever they do. Waited for, one that sits idle would hold the join for ever, the Thread claimed in the
-    // cloud and never given up here.
-    const busy = await this.#options.moves.settledBlockers(thread, 0, "provider")
+    // here whatever they do. A stopped turn's own bookkeeping passes in a moment and is waited for; anything else isn't:
+    // one that sits idle would hold the join for ever, the Thread claimed in the cloud and never given up here.
+    const busy = await this.#options.moves.settledBlockers(thread, stopped ? undefined : 0, "provider")
     if (busy.length) {
       hostWarn("continues", "a Thread continued in the cloud is at work here; it's given up once its turn ends", { move, thread, busy: busy.join("; ") })
       return { kind: "unsettled", reason: `It's at work here: ${busy.join("; ")}.` }

@@ -1,4 +1,5 @@
-import { VOCABULARIES } from "@mako/sessions/harnesses"
+import { VOCABULARIES, type HarnessVocabulary, type NativeTool } from "@mako/sessions/harnesses"
+import { backgroundRole } from "@mako/sessions/background-roles"
 import {
   byDefault,
   capabilityText,
@@ -251,6 +252,13 @@ export const HARNESS_CONTRACT = {
     proof: "decode pairs `shell-and-edit` and the rest; `audit:tools -- --unresolved`; `test-tool-identity.ts`",
     read: ({ definition }) => definition.rendering.tools,
   },
+  backgroundRows: {
+    area: "rendering", label: "Background work in the transcript",
+    asks: "Each tool that starts or acts on work outliving its call mapped to the transcript's two shapes, drawn alike for every harness: a command left running is one row named by its command, with a live state and its later reads, input and stops folded in, never its handle; a subagent is one agent card. A tool that acts names its work by a handle the starting call states, in its arguments or its result.",
+    declared: "the vocabulary's tool kinds, and `BACKGROUND_ROLES` (`@mako/sessions/background-roles`) for what a kind doesn't say",
+    proof: "`npm run test:background-rows`; `npm run prove:background-rows-live`",
+    read: ({ definition }) => backgroundRowsCell(VOCABULARIES.find((vocabulary) => vocabulary.harness === definition.provider)),
+  },
   toolOutput: {
     area: "rendering", label: "Live tool output",
     asks: "A running command's output as it runs, before its call returns.",
@@ -487,6 +495,36 @@ export type ContractKey = keyof typeof HARNESS_CONTRACT
 export type HarnessContract = { readonly [Key in ContractKey]: Capability }
 
 export const CONTRACT_KEYS = /* SAFETY: the catalog's own keys, in its order. */ Object.keys(HARNESS_CONTRACT) as ContractKey[]
+
+const COMMAND_ACTS: ReadonlySet<string> = new Set(["shell-output", "shell-input", "shell-stop"])
+const AGENT_ACTS: ReadonlySet<string> = new Set(["agent-wait", "agent-message"])
+
+/**
+ * Where a harness's background tools land in the transcript (`backgroundRows`): which start a command or an agent and
+ * where they state its handle, and which fold into those rows. A harness whose tools read a command it can't match to
+ * the command that started it is a gap: those reads would stand as rows of their own.
+ */
+function backgroundRowsCell(vocabulary: HarnessVocabulary | undefined): Capability {
+  if (!vocabulary) return makoLacks("No vocabulary declares its tools, so none of them is known to start or act on background work.")
+  const tools = Object.entries<NativeTool>(vocabulary.tools).filter(([, tool]) => !tool.unlisted).map(([name, tool]) => ({ name, kind: tool.kind, role: backgroundRole(vocabulary.harness, name) }))
+  type Listed = (typeof tools)[number]
+  const names = (list: readonly Listed[]) => list.map(({ name, role }) => {
+    const handle = role?.handle
+    const states = handle?.args ? `names it in \`${[handle.args].flat().join("`, `")}\`` : handle?.result ? "its result names it" : undefined
+    return `\`${name}\`${states ? ` (${states})` : ""}`
+  }).join(", ")
+  // What a tool acts on, where it acts on earlier work: what it declares, else what its kind says.
+  const actsOn = ({ kind, role }: Listed) => role?.on ?? (COMMAND_ACTS.has(kind) || role?.acts || role?.by ? "command" : AGENT_ACTS.has(kind) ? "agent" : undefined)
+  const acting = (on: "command" | "agent") => tools.filter((tool) => actsOn(tool) === on || actsOn(tool) === "either")
+  const commands = tools.filter((tool) => tool.kind === "shell")
+  const agents = tools.filter((tool) => tool.kind === "agent")
+  const commandActs = acting("command")
+  const agentActs = acting("agent")
+  if (commandActs.length && !commands.some((tool) => tool.role?.handle)) return makoLacks(`${names(commandActs)} act on a command, but no shell (${names(commands)}) declares where it names the command (\`BACKGROUND_ROLES\`), so each would stand as a row of its own.`)
+  const commandWords = commands.length ? `Commands: ${names(commands)}, each one row named by its command${commandActs.length ? `, ${names(commandActs)} folded in` : ", read by no later tool"}.` : "It runs no command of its own."
+  const agentWords = agents.length ? ` Agents: ${names(agents)}, each one agent card${agentActs.length ? `, ${names(agentActs)} folded in where they name it` : ""}.` : ""
+  return implemented(`${commandWords}${agentWords}`)
+}
 
 /** How a harness keeps its own spawns from starting, as the contract states it: refused per call, switched off at launch, or words. */
 function nativeRoutingText(routing: NativeRoutingCapability): string {

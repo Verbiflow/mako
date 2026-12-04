@@ -297,4 +297,30 @@ assert.equal(watcher.self.ended, "Recording target detached")
   keyedVideo.close()
 }
 
-console.log("Browser video: wire format, prompt real encoding by the video helper that decodes, posters and key frames on join and on asking again, slow-viewer recovery, resize, leave and failure, the bitrate following the slowest viewer, and an encoder keyed on request passed")
+// The rate follows the viewers' box: a source opens at what the box gets, and opens again at another when it changes.
+{
+  const opened: number[] = []
+  const rateVideo = new BrowserVideo({
+    encoded: async (consumer) => {
+      opened.push(consumer.fps)
+      return { stop: async () => {}, resized: async () => {}, key() {} }
+    },
+  }, { fpsFor: (demand) => (demand && demand.width >= 1000 ? 60 : 30) })
+  const card = viewer({ width: 576, height: 324 })
+  const leaveCard = await rateVideo.join(card.handle)
+  assert.deepEqual(opened, [30], "a card's box gets 30 frames a second")
+  const close = viewer({ width: 1280, height: 720 })
+  const leaveClose = await rateVideo.join(close.handle)
+  await settle()
+  assert.deepEqual(opened, [30, 60], "a viewer looking closely starts it again at 60")
+  await leaveClose()
+  await settle()
+  assert.deepEqual(opened, [30, 60], "and a change within five seconds of the last waits")
+  await wait(5100)
+  await settle()
+  assert.deepEqual(opened, [30, 60, 30], "then the card alone goes back to 30")
+  await leaveCard()
+  rateVideo.close()
+}
+
+console.log("Browser video: wire format, prompt real encoding by the video helper that decodes, posters and key frames on join and on asking again, slow-viewer recovery, resize, leave and failure, the bitrate following the slowest viewer, the rate following the viewers' box, and an encoder keyed on request passed")

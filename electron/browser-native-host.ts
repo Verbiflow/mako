@@ -1,6 +1,10 @@
 import {
   BROWSER_EXTENSION_PROTOCOL,
   ExtensionCommandSchema,
+  ScreencastTapSchema,
+  ScreencastUntapSchema,
+  TAP_SCREENCAST,
+  UNTAP_SCREENCAST,
   ExtensionRegistrationSchema,
   ExtensionMessageSchema,
   NativeMessageDecoder,
@@ -13,7 +17,8 @@ import {
   browserProfileName,
 } from "@mako/control-runtime/desktop"
 import { z } from "zod"
-import type { IncomingMessage } from "node:http"
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http"
+import { FRAME_KEY_HEADER, encodeFrameRecord } from "@mako/control-runtime/preview-contracts"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, chmod, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -23,6 +28,56 @@ import { WebSocketServer, type WebSocket } from "ws"
 interface BrowserClient {
   socket: WebSocket
   pending: Set<number>
+  /** The CDP sessions whose screencast frames also go to the host's frame server, by session. */
+  taps: Map<string, ScreencastTap>
+}
+
+interface ScreencastTap {
+  stream: string
+  request: ClientRequest
+}
+
+/** Frames waiting in a tap's socket past this are dropped: a viewer wants the newest, not a queue. */
+const TAP_BACKLOG = 1024 * 1024
+
+const ScreencastFrameSchema = z.object({
+  data: z.string().max(12_000_000),
+  metadata: z.object({ timestamp: z.number().finite().optional() }).loose(),
+}).loose()
+
+/** The frame server's stream for a CDP session, open until the host stops it, the server ends it, or its client goes. */
+function openTap(taps: Map<string, ScreencastTap>, sessionId: string, sink: { socket: string; stream: string; key: string }) {
+  taps.get(sessionId)?.request.destroy()
+  const request = httpRequest({
+    socketPath: sink.socket,
+    method: "POST",
+    path: `/in/${sink.stream}`,
+    headers: { [FRAME_KEY_HEADER]: sink.key, "content-type": "application/octet-stream" },
+  })
+  const tap = { stream: sink.stream, request }
+  const ended = () => {
+    if (taps.get(sessionId) === tap) taps.delete(sessionId)
+  }
+  request.once("error", ended)
+  request.once("close", ended)
+  request.once("response", (response) => {
+    response.resume()
+    request.destroy()
+  })
+  request.flushHeaders()
+  taps.set(sessionId, tap)
+}
+
+/** A screencast frame of a tapped session, to its stream; dropped while the stream holds a backlog. */
+function tapFrame(tap: ScreencastTap, frame: z.infer<typeof ScreencastFrameSchema>) {
+  if (tap.request.writableLength > TAP_BACKLOG || tap.request.destroyed) return
+  const capturedAt = frame.metadata.timestamp === undefined ? Date.now() : frame.metadata.timestamp * 1000
+  const jpeg = Buffer.from(frame.data, "base64")
+  try {
+    tap.request.write(encodeFrameRecord(capturedAt, jpeg))
+  } catch {
+    tap.request.destroy()
+  }
 }
 
 /** Chrome launches this through Native Messaging. It never opens a Chrome debugging socket. */
@@ -124,6 +179,11 @@ export async function startBrowserNativeHost(
           continue
         }
         if (message.kind === "event") {
+          if (message.method === "Page.screencastFrame" && message.sessionId !== undefined) {
+            const tap = client.taps.get(message.sessionId)
+            const frame = tap && ScreencastFrameSchema.safeParse(message.params)
+            if (tap && frame?.success) tapFrame(tap, frame.data)
+          }
           client.socket.send(
             JSON.stringify({
               sessionId: message.sessionId,
@@ -172,12 +232,29 @@ export async function startBrowserNativeHost(
     server.on("connection", (socket) => {
       const client = randomUUID()
       const pending = new Set<number>()
-      clients.set(client, { socket, pending })
+      const taps = new Map<string, ScreencastTap>()
+      clients.set(client, { socket, pending, taps })
       socket.on("message", (data) => {
         try {
           const command = ExtensionCommandSchema.parse(
             JSON.parse(data.toString())
           )
+          // This host's own commands: answered here, never passed to the browser.
+          if (command.method === TAP_SCREENCAST || command.method === UNTAP_SCREENCAST) {
+            if (command.method === TAP_SCREENCAST) {
+              const sink = ScreencastTapSchema.parse(command.params)
+              openTap(taps, sink.sessionId, sink)
+            } else {
+              const untap = ScreencastUntapSchema.parse(command.params)
+              const tap = taps.get(untap.sessionId)
+              if (tap?.stream === untap.stream) {
+                taps.delete(untap.sessionId)
+                tap.request.end()
+              }
+            }
+            socket.send(JSON.stringify({ id: command.id, result: {} }))
+            return
+          }
           if (pending.size >= 128 || pending.has(command.id))
             throw new Error("Browser client request limit exceeded")
           pending.add(command.id)
@@ -188,6 +265,8 @@ export async function startBrowserNativeHost(
       })
       socket.on("error", () => socket.terminate())
       socket.once("close", () => {
+        for (const tap of taps.values()) tap.request.destroy()
+        taps.clear()
         clients.delete(client)
         send({ kind: "disconnect", client })
       })
