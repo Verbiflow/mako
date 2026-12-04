@@ -7,6 +7,6 @@ export const section = {
   title: "Memory",
   group: "Agents",
   icon: BookMarkedIcon,
-  keywords: ["memory", "remember", "remembered", "forget", "lesson", "lessons", "learned", "rules", "RULES.md", "FIN-RULES.md", "memory_save", "notes", "instructions", "apex", "fin"],
+  keywords: ["memory", "remember", "remembered", "forget", "lesson", "lessons", "learned", "rules", "RULES.md", "FIN-RULES.md", "memory_save", "notes", "instructions", "apex", "fin", "CLAUDE.md", "AGENTS.md", "cloud"],
   Component: MemorySection,
 } as const satisfies SettingsSection

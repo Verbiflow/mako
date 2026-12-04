@@ -252,6 +252,8 @@ const reads = [
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
   "mako:cloud-carried-files",
+  /** The person's own instruction files and their word on sending them to cloud machines, read, never sent. */
+  "mako:cloud-global-instructions",
   "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
@@ -500,6 +502,8 @@ const replays = [
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */
   "mako:cloud-carried-files-keep",
+  /** The same word on the person's instruction files twice is one. */
+  "mako:cloud-global-instructions-decide",
   /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
   "mako:project-variables-write",
   "mako:project-variables-remove",
