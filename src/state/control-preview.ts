@@ -31,6 +31,8 @@ export function zoomControlPreview(conversationId: string | null) {
 }
 
 const watches = new Map<string, { users: number; stop: () => void }>()
+/** A read that took this long with no newer frame was held by the host, which reads are then left to pace. */
+const HELD_ANSWERED_MS = 500
 
 export function watchControlPreview(conversationId: string): () => void {
   let watch = watches.get(conversationId)
@@ -59,20 +61,33 @@ function startWatchingControlPreview(conversationId: string): () => void {
   let refreshRequested = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let sent: Size | undefined
+  /** The streamed frame this viewer holds: the next read asks the host to answer once a newer one is there. */
+  let held: string | undefined
+  /** The last read brought a newer streamed frame, or waited for one: read again at once. */
+  let streaming = false
 
   const poll = async () => {
     timer = undefined
     if (closed || document.hidden) return
     if (pending) { refreshRequested = true; return }
     pending = true
+    streaming = false
     try {
       sent = controlPreviewDemand()
+      const asked = held
+      const began = performance.now()
       const preview = await getMako().controlPreview(
         conversationId,
         true,
         watcher,
-        sent
+        sent,
+        asked
       )
+      const frame = preview?.frame
+      held = frame && frame.sequence !== undefined && !preview.paused ? frame.id : undefined
+      // A host that holds reads answers a still preview after its wait; one that doesn't answers at once, and is
+      // read again on its events and the timer below instead of in a loop.
+      streaming = held !== undefined && (held !== asked || performance.now() - began >= HELD_ANSWERED_MS)
       if (!closed) {
         const previous = controlPreviewStore.get().previews[conversationId]
         if (
@@ -102,7 +117,7 @@ function startWatchingControlPreview(conversationId: string): () => void {
     } finally {
       pending = false
       if (closed || document.hidden) release()
-      else if (refreshRequested) { refreshRequested = false; void poll() }
+      else if (refreshRequested || streaming) { refreshRequested = false; void poll() }
       else {
         // A paused or ended preview changes only when the agent acts, which arrives as an activity.
         const state = controlPreviewStore.get()

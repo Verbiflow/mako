@@ -1588,6 +1588,7 @@ const inputs = {
       z.boolean(),
       z.string(),
       z.object({ width: z.number(), height: z.number() }).optional(),
+      z.string().optional(),
     ]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
