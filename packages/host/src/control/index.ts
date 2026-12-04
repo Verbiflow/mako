@@ -501,8 +501,10 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:appshot-front", (request: AppshotFrontRequest) => appshots.frontWindow(request.exclude, request.front))
   methods.handle(
     "mako:control-preview",
-    (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }) => {
-      const preview = previews.read(conversationId, watching, watcher, hostClient(), box)
+    async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string) => {
+      // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
+      if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
+      const preview = previews.read(conversationId, watching, watcher, hostClient(), box, after !== undefined)
       return watching && preview ? previews.sized(preview, box) : null
     }
   )

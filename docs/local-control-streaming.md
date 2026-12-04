@@ -868,3 +868,34 @@ hardware encoder has still never run in CI. The installer's smoke records a
 window from a Thread on the installed app to a finished MP4 with no FFmpeg on
 `PATH` (`scripts/smoke-windows-install.mjs`). A video's poster isn't made on
 Windows (`video-poster.ts`); a player draws the video's first frame.
+
+## December 3: a window waits for its next frame instead of an event per frame
+
+A window's preview of a tab took two turns of the host's thread per frame: the
+host sent every client a `control-activity` event as each frame came in, and the
+window then asked for the frame. On a busy host each turn waits behind whatever
+holds the thread, so a preview whose capture ran at 60 fps was painted at a
+fraction of it. The card's "N of M fps" says just that: M frames reached the
+host, N were drawn.
+
+Now the window names the frame it holds (`mako:control-preview`'s fifth
+argument) and the host answers once a newer one is there, or after a second
+(`ControlPreviews.next`). No event goes out per frame unless a watcher still
+reads on events (a desktop from before this, which the host tells apart by
+the argument), and a desktop asks this only of a host that says `previewHeld`.
+
+Measured with `audit-control-preview.mjs --shared-host` (desk browser, 1080p
+animating fixture, one 288×162 viewer, 10 s), against the same build without
+it. "Busy" holds the fixture host's thread 30 ms or 40 ms out of every 50 ms:
+
+| Case | Before | After |
+| --- | --- | --- |
+| Idle host, three runs | 58.0–59.6 fps, 601–606 events | 59.7–60.0 fps, 0 events |
+| Idle host, publish to the window's store p95 | 2.8–15 ms | 1.5–2.1 ms |
+| Host thread 60% busy, two runs | 34.4 and 33.2 fps | 47.8 and 45.4 fps |
+| Host thread 80% busy | 22.7 fps | 24.7 fps |
+| Recording at the same time | 56.4 fps, 1.45 cores | 58.8 fps, 1.31 cores |
+
+Click to visible is unchanged: 59–62 ms before and 59–60 ms after on idle repeats (a first run after read 78 ms; its repeats didn't). Under a thread busy 80% of the
+time the gaps it leaves bound the rate whatever the protocol, so a preview
+there stays slow until frames stop passing through the host's thread.
