@@ -83,9 +83,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     actAlways: false,
     allowed: [],
     mode: "enforce",
-    key: { id: "k-this-mac", posture: "secure-enclave", listed: true },
+    // A Mac before macOS 26: its P-256 half in the enclave, its ML-DSA-65 half in the keychain.
+    key: { id: "k-this-mac", posture: "secure-enclave", quantum: "keychain", listed: true },
     devices: [
-      { id: thisMac.id, name: thisMac.name, listed: true, posture: "secure-enclave", you: true, grants: [
+      { id: thisMac.id, name: thisMac.name, listed: true, posture: "secure-enclave", quantum: "keychain", you: true, grants: [
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c01", device: thisMac.id, scope: "thread", label: "Checkout flow", caps: ["run", "files", "ports", "computer"], at: Date.now() - DAY, expires: Date.now() + 6 * DAY, revoked: false, mine: true },
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c02", device: thisMac.id, scope: "apex", label: "Release captain", caps: ["run", "files", "ports", "computer"], at: Date.now() - 2 * DAY, expires: Date.now() + 28 * DAY, revoked: false, mine: true },
       ] },

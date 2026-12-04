@@ -1,0 +1,191 @@
+{
+  "source": "git HEAD 02ab25c45 packages/protocol/src/device-trust.ts, throwaway keys",
+  "env": "https://gateway.example",
+  "account": "acct-1",
+  "now": 1800000000000,
+  "digest": "u0YfWJgAqYc6Hn6tZb8cE5mH3l1fYqQXc3nHq9Jx0xU",
+  "platform": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdr-1LGfpJA5L1sQmSh_4yDZwX1OIhnmQb-5w5hAaQ60DTpAMgzvDF419p6OkmQas6EyQqmf2L0yFysk3IivOvg",
+  "keys": [
+    {
+      "kind": "key-entry",
+      "v": 1,
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "seq": 0,
+      "prev": "",
+      "op": "genesis",
+      "key": {
+        "id": "PcVlpwvt1S2ev-jqG71wlO",
+        "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKcuA24owsp5dvmyxXhJ6HCn1j2e56VCO6JEX9LlbtzQizOsHco3sS69I79AlRDd2Ef3WMJcPOlXaixacWmqPvw",
+        "device": "mac",
+        "name": "mac",
+        "posture": "keychain"
+      },
+      "at": 1,
+      "by": "PcVlpwvt1S2ev-jqG71wlO",
+      "sig": "0nFC0FWRO-ltS_jfUTDHv3DoySQwJElsL1Ag1Oazk2iT14IucSUg1mO7VHCTgxUGGpChh_Wo7AvpW50OFl_HMQ"
+    },
+    {
+      "kind": "key-entry",
+      "v": 1,
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "seq": 1,
+      "prev": "DxpLWarr-QbsY47bbuh0PxCu58DlvwizmFbUalX-fog",
+      "op": "add",
+      "key": {
+        "id": "SXcrDLOhv0BCRYp8taXGMZ",
+        "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEavVFIxIqWHCVX_mX-VMACtdRMdxabooRXhJCcOsVRfD-cZIgLesO1cscjx2HT5g4_N2VioZghux1-1sDHUbHog",
+        "device": "linux",
+        "name": "linux",
+        "posture": "keychain"
+      },
+      "at": 2,
+      "by": "PcVlpwvt1S2ev-jqG71wlO",
+      "sig": "1dA0PKkIyXmyyGzX5eprWcB8nN_vrqh8F19cOSj0d6bXxH6OqhYtc6w-cDnAKyxwmpq0dTsu3hGfC3mp39ZMvg",
+      "proof": "d14shvPqbhtq4YAR2KmVWF7t9q8vkHTUg_MPrlyVnqkJZ4xSRwE6zD0w2Xr29C6vTFV2L65-VzfMhEHBnTvQyg"
+    }
+  ],
+  "grant": {
+    "kind": "grant",
+    "v": 1,
+    "id": "0e3c1c52-4a8f-4d0e-9a59-6f1b9f0d2c11",
+    "env": "https://gateway.example",
+    "account": "acct-1",
+    "device": "mac",
+    "scope": {
+      "kind": "thread",
+      "thread": "t-cloud",
+      "label": "Fix the build"
+    },
+    "caps": [
+      "run",
+      "files"
+    ],
+    "at": 1799996400000,
+    "expires": 1800518400000,
+    "key": "PcVlpwvt1S2ev-jqG71wlO",
+    "sig": "mut4KofnFLqetoC9FYGYZ_wNIxF4O0NNTZKb3HbRDjcUoKGm0R0A0C0h3b2HuHqoQaEonaAC_gXVwy4IIXQPpg"
+  },
+  "revoke": {
+    "kind": "revoke",
+    "v": 1,
+    "id": "7b0a51c6-2f3e-4a51-8d8e-3c1f2b6a9e40",
+    "env": "https://gateway.example",
+    "account": "acct-1",
+    "device": "mac",
+    "grant": "0e3c1c52-4a8f-4d0e-9a59-6f1b9f0d2c11",
+    "at": 1800000000000,
+    "by": "SXcrDLOhv0BCRYp8taXGMZ",
+    "sig": "vFJ-lA5styLqcA9-bYTYrRyFxBr5_n0MHb73IIbPcCqlQ6xvBA0KmwaME5QwuyU17JX2qVZqZ_DLPM3YP6YDTg"
+  },
+  "auth": {
+    "v": 1,
+    "cert": {
+      "kind": "runner",
+      "v": 1,
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "issuer": {
+        "kind": "platform",
+        "key": "SRIfHPoGtNpyr7P80oh-sU"
+      },
+      "runner": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_ipnHpQFU9h6BrLtGPqAzGqurNvVoTsTOMidlm69srRsUUTifuDlyH9-TCoPyGGsrnlPmS9FKxwDUi18LH0vkg",
+      "thread": "t-cloud",
+      "apex": "apex-1",
+      "machine": "m-1",
+      "at": 1799999940000,
+      "expires": 1800003540000,
+      "sig": "8XPCSf2UK60HB1p3FjlFnwa6IXf0LZuRK5r_439JAL5dvgKIq3MSr90xw0qY-LmOi4B65z8BX_5ui4vBX6TPwg"
+    },
+    "grant": {
+      "kind": "grant",
+      "v": 1,
+      "id": "0e3c1c52-4a8f-4d0e-9a59-6f1b9f0d2c11",
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "device": "mac",
+      "scope": {
+        "kind": "thread",
+        "thread": "t-cloud",
+        "label": "Fix the build"
+      },
+      "caps": [
+        "run",
+        "files"
+      ],
+      "at": 1799996400000,
+      "expires": 1800518400000,
+      "key": "PcVlpwvt1S2ev-jqG71wlO",
+      "sig": "mut4KofnFLqetoC9FYGYZ_wNIxF4O0NNTZKb3HbRDjcUoKGm0R0A0C0h3b2HuHqoQaEonaAC_gXVwy4IIXQPpg"
+    },
+    "req": {
+      "device": "mac",
+      "thread": "t-cloud",
+      "apex": "apex-1",
+      "action": "exec",
+      "digest": "u0YfWJgAqYc6Hn6tZb8cE5mH3l1fYqQXc3nHq9Jx0xU",
+      "nonce": "bm9uY2Utb2YtdGhlLWZpeHR1cmU",
+      "at": 1800000000000
+    },
+    "sig": "RAzV_3NGWnRdksOWBvn1_kHFNNbe3ph38Fn-zH62amZ5MFSI007pk4lv8Q5PGQN0MMtN-T9WcxW9q-BlIRkTbw"
+  },
+  "deviceAuth": {
+    "v": 1,
+    "cert": {
+      "kind": "runner",
+      "v": 1,
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "issuer": {
+        "kind": "device",
+        "key": "SXcrDLOhv0BCRYp8taXGMZ",
+        "device": "linux"
+      },
+      "runner": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_ipnHpQFU9h6BrLtGPqAzGqurNvVoTsTOMidlm69srRsUUTifuDlyH9-TCoPyGGsrnlPmS9FKxwDUi18LH0vkg",
+      "at": 1799999940000,
+      "expires": 1800003540000,
+      "sig": "diPRZYyjWBDxDRYK0aMvZ32X-fz-QoTgYHSUYfI8GX_lT1WcqwwFOoseziH3NRS-eJJTQyj8_o4UHsSCtC3uMQ"
+    },
+    "grant": {
+      "kind": "grant",
+      "v": 1,
+      "id": "0e3c1c52-4a8f-4d0e-9a59-6f1b9f0d2c11",
+      "env": "https://gateway.example",
+      "account": "acct-1",
+      "device": "mac",
+      "scope": {
+        "kind": "thread",
+        "thread": "t-cloud",
+        "label": "Fix the build"
+      },
+      "caps": [
+        "run",
+        "files"
+      ],
+      "at": 1799996400000,
+      "expires": 1800518400000,
+      "key": "PcVlpwvt1S2ev-jqG71wlO",
+      "sig": "mut4KofnFLqetoC9FYGYZ_wNIxF4O0NNTZKb3HbRDjcUoKGm0R0A0C0h3b2HuHqoQaEonaAC_gXVwy4IIXQPpg"
+    },
+    "req": {
+      "device": "mac",
+      "thread": "t-linux",
+      "action": "exec",
+      "digest": "u0YfWJgAqYc6Hn6tZb8cE5mH3l1fYqQXc3nHq9Jx0xU",
+      "nonce": "YW5vdGhlci1ub25jZS1oZXJlLTE",
+      "at": 1800000000000
+    },
+    "sig": "9mBpoOc7dbfUCkeH3tzPTSBu64a66Eh5cz_lvRJbf1SAotvNvAeGLnOOSBmb_xUdIQyvC7R6Ho1R-Y7aiS7wJg"
+  },
+  "pairing": {
+    "key": {
+      "id": "SXcrDLOhv0BCRYp8taXGMZ",
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEavVFIxIqWHCVX_mX-VMACtdRMdxabooRXhJCcOsVRfD-cZIgLesO1cscjx2HT5g4_N2VioZghux1-1sDHUbHog",
+      "device": "linux",
+      "name": "linux",
+      "posture": "keychain"
+    },
+    "proof": "OgpJGgMUchGZ6mhH8jV8C3u2iqE0j6BFIaPFkmUcNnY1UV259e2pwQ0OOE52ej1ZE6SQpVg1J0NPeuIpfCG0TA"
+  }
+}

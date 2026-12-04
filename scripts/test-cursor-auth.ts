@@ -20,9 +20,12 @@ import {
 import { authenticationFailure } from "@mako/host/harnesses/cursor/sdk/driver"
 import { cursorConnection, cursorConnectionState } from "@mako/host/harnesses/cursor/connection"
 import { CURSOR_SDK_WIRE_VERSION, type SdkMethod, type SdkResult } from "@mako/host/harnesses/cursor/sdk/wire"
-import { aesSealer, fileSecrets, wrappedKey } from "@mako/host/base/secrets"
-import { keychainReachable, type SecretEncryption } from "@mako/host/base/secure-storage"
-import { electronSecretEncryption } from "../electron/secure-storage-electron.ts"
+import { wrappedKey } from "@mako/host/base/data-key"
+import { aesSealer, fileSecrets } from "@mako/host/base/secrets"
+import { keychainReachable, NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
+import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
+import { electronSafeStorage } from "../electron/secure-storage-electron.ts"
+import { standInKeychain, standInWrapping } from "./lib/stand-in-keychain.ts"
 
 /**
  * Cursor's SDK sign-in: which key a child runs under, how a pasted or minted
@@ -38,16 +41,12 @@ const KEY_BAD = "key_bad_0123456789abcdef"
 const KEY_OFFLINE = "key_offline_0123456789ab"
 const KEY_MINTED = "key_minted_0123456789abcdef"
 
-const xor: SecretEncryption = {
-  available: async () => true,
-  encrypt: async (value) => Buffer.from(Buffer.from(value, "utf8").map((byte) => byte ^ 0x5a)),
-  decrypt: async (value) => Buffer.from(value.map((byte) => byte ^ 0x5a)).toString("utf8"),
-}
-const locked: SecretEncryption = {
-  available: async () => false,
-  encrypt: async () => Buffer.alloc(0),
-  decrypt: async () => "",
-}
+/** The stand-in keychain the host's wrapping key is kept in, and one that can't be asked. */
+const login = standInKeychain()
+const shut = standInKeychain()
+shut.open = false
+const keys = standInWrapping(login, "helper")
+const locked = standInWrapping(shut, "helper")
 
 /** The fake child's reply per method; an unlisted method is a test failure. */
 type FakeAnswers = { [Method in SdkMethod]?: () => SdkResult<Method> }
@@ -103,10 +102,10 @@ try {
   const opened: string[] = []
   /** The host's store under a stand-in keychain; each case keeps its key under its own name. */
   const vault = join(root, "secrets")
-  const secrets = (encryption: SecretEncryption = xor) => fileSecrets(vault, aesSealer(wrappedKey(join(vault, "data-key"), encryption)))
-  const make = (options: { env?: NodeJS.ProcessEnv; encryption?: SecretEncryption; cliKey?: string | null; fake?: Partial<Fake>; name?: string }) => {
+  const secrets = (wrapping: WrappingKeys = keys) => fileSecrets(vault, aesSealer(wrappedKey(join(vault, "data-key"), { wrapping, safeStorage: NO_SAFE_STORAGE, migrate: false })))
+  const make = (options: { env?: NodeJS.ProcessEnv; wrapping?: WrappingKeys; cliKey?: string | null; fake?: Partial<Fake>; name?: string }) => {
     const fake: Fake = { spawned: [], logins: 0, logouts: 0, sdkFile: "logged-out", ...options.fake }
-    const credentials = new CursorCredentialStore(secrets(options.encryption), options.name)
+    const credentials = new CursorCredentialStore(secrets(options.wrapping), options.name)
     const auth = new CursorSdkAuth({
       env: async () => options.env ?? {},
       openUrl: async (url) => {
@@ -363,7 +362,7 @@ try {
     const realHome = process.env.HOME
     process.env.HOME = join(root, "keychainless")
     try {
-      if (process.platform === "darwin") assert.equal(await electronSecretEncryption().available(), false)
+      if (process.platform === "darwin") assert.equal(await electronSafeStorage().available(), false)
     } finally {
       process.env.HOME = realHome
     }

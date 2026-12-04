@@ -162,17 +162,29 @@ export async function startWebHost(
   const pending = new Set<ServerResponse>()
   const media = new Map<ServerResponse, string>()
   const videoReads = new Map<ServerResponse, string>()
-  /** Desktops waiting to be asked for the data key; held for this host's life when it never needs one. */
+  /**
+   * Desktops waiting to be asked for the data key; held for this host's life when it never needs one, and answered the
+   * moment it does: when a key it was handed goes stale, another process having changed the store.
+   */
   const keyWaiters = new Set<ServerResponse>()
+  const askWaiters = () => {
+    for (const response of keyWaiters)
+      if (!response.headersSent) response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ wanted: true }))
+    keyWaiters.clear()
+  }
+  const stopAsking = secretKey?.onWanted?.(askWaiters)
   const secretKeyRoute = async (request: IncomingMessage, response: ServerResponse, handover: SecretKeyHandover) => {
     if (request.method === "GET") {
-      const wanted = await handover.wanted()
-      if (!wanted && new URL(request.url ?? "/", "http://localhost").searchParams.get("wait") === "1") {
+      const waits = new URL(request.url ?? "/", "http://localhost").searchParams.get("wait") === "1"
+      // Waiting before asking, so a key going stale while this one asks still answers it.
+      if (waits) {
         keyWaiters.add(response)
         response.once("close", () => keyWaiters.delete(response))
-        return
       }
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ wanted }))
+      const wanted = await handover.wanted()
+      if (waits && !wanted) return
+      keyWaiters.delete(response)
+      if (!response.headersSent) response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ wanted }))
       return
     }
     if (request.method !== "POST") {
@@ -538,6 +550,7 @@ export async function startWebHost(
       releases.clear()
       for (const response of pending) farewell(response)
       pending.clear()
+      stopAsking?.()
       for (const response of keyWaiters) response.destroy()
       keyWaiters.clear()
       server.close()
