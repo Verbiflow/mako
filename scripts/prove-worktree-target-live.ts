@@ -129,6 +129,9 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   const worktree = join(sandbox.root, "worktree")
   await rm(join(project, ".git"), { recursive: true, force: true })
   sh(sandbox.root, "init", "-q", "-b", "main", project)
+  // Update merges as Git does, which needs an identity: the sealed home has none of its own.
+  sh(project, "config", "user.email", "p@example.com")
+  sh(project, "config", "user.name", "P")
   await writeFile(join(project, "a.ts"), "export const a = 1\n")
   sh(project, "add", ".")
   sh(project, "commit", "-q", "-m", "base")

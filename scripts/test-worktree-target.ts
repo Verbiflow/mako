@@ -32,6 +32,9 @@ const commit = async (cwd: string, file: string, text: string, message: string) 
 
 try {
   await run(root, "init", "-q", "-b", "main", project)
+  // Update merges as Git does, which needs an identity: a runner has none of its own.
+  await run(project, "config", "user.email", "t@example.com")
+  await run(project, "config", "user.name", "T")
   await commit(project, "a.ts", "export const a = 1\n", "base")
   await run(root, "init", "-q", "--bare", remote)
   await run(project, "remote", "add", "origin", remote)
