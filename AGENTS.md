@@ -4125,15 +4125,26 @@ started; never with `MAKO_SCREENLESS=1`) the host starts the same embedded drive
 task sessions as on a Mac. A display alone is no desktop: a CI job under
 `xvfb-run`, a container's Xvfb or a cloud machine's host starts no driver, and
 its computer control stays the standalone runtime's. The exception is a cloud
-machine whose Thread asked for a desktop (`desktop: true` as it's made,
-`CloudPlacement.desktop`): its machine agent starts Xvfb, JWM and a session
-bus before the host, and gives the host `DISPLAY` and `MAKO_DESKTOP_CONTROL=1`.
-That host drives it as above, and it stays an absent machine with nobody at it
-(`probeMachine`). Its own Chromium runs headed on that display, its pages never
-throttled, so the browser and the apps an agent drives are one picture. Its
-preview shows the whole display through the video helper. The host image carries
-the driver (`runtime/host/Dockerfile`'s `driver` stage); a machine whose Thread
-didn't ask runs no display. Without the desktop app,
+machine's desktop. Its machine agent starts Xvfb, JWM and a session bus:
+- at its agents' first computer use, when the session has no driver yet;
+- or as it boots, for a Thread made with `desktop: true` (`CloudPlacement.desktop`).
+
+At first use the session asks the host (`ControlSessions`' `wantNative`). The
+host asks its agent (`desktop-start`, machine-agent protocol 15), which reads
+the Thread's Desktop switch from the gateway. The host then takes `DISPLAY` and
+`MAKO_DESKTOP_CONTROL=1` in place, with no restart, and grants the driver. The
+agent's call waits for that, and its output's first line says a desktop started.
+If the switch is off, if the machine's agent is older, or if the image has no
+desktop, the call is refused with one line saying why (`DESKTOP_OFF` names the
+switch on the Cloud chip).
+
+That host drives the desktop as above, and it stays an absent machine with nobody
+at it (`probeMachine`). Its own Chromium runs headed on that display from its
+next launch, its pages never throttled, so the browser and the apps an agent
+drives are one picture. Its preview shows the whole display through the video
+helper. The host image carries the driver (`runtime/host/Dockerfile`'s `driver`
+stage); a machine whose agents never use the computer runs no display. Without
+the desktop app,
 a window's live video is the video helper's: XComposite on X11, and on Wayland
 the monitor the person shares through the ScreenCast portal and PipeWire, asked
 once and restored from `~/.local/state/mako/portal-monitor.token` (on wlroots,

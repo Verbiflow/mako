@@ -7,15 +7,33 @@ import { serveHandedControlSession } from "./control-session-server.js"
 import { controlSessionBuild, type SessionDescriptor } from "./control-session-protocol.js"
 import { browserControlClient } from "./browser-control-client.js"
 import { deviceControlClient } from "./device-control-client.js"
+import { randomUUID } from "node:crypto"
 import {
   DesktopSessionMessageSchema,
   type DesktopSessionConfig,
+  type NativeAnswer,
 } from "./desktop-session-config.js"
 import { linuxDesktop } from "./platform.js"
 
 let ownedDirectory: string | undefined
 let transport: ReturnType<typeof serveHandedControlSession> | undefined
 let stopping: Promise<void> | undefined
+/** What this worker asked the host for at its task's first computer use, by id (`native-wanted`). */
+const nativeAsked = new Map<string, (answer: NativeAnswer) => void>()
+
+/** The host's answer to a session that had no driver as its agent first used the computer: a grant, or why not. */
+function askHostForNative(): Promise<NativeAnswer> {
+  if (!process.connected) return Promise.resolve({ refused: "This task's Local Control session lost its host; no action was dispatched." })
+  const id = randomUUID()
+  return new Promise((resolve) => {
+    nativeAsked.set(id, resolve)
+    process.send?.({ kind: "native-wanted", id }, (error: Error | null) => {
+      if (!error) return
+      nativeAsked.delete(id)
+      resolve({ refused: "This task's Local Control session couldn't reach its host; no action was dispatched." })
+    })
+  })
+}
 
 function bind(config: DesktopSessionConfig, descriptor: SessionDescriptor, directory: string, listener: Server) {
   ownedDirectory = dirname(directory)
@@ -43,6 +61,8 @@ function bind(config: DesktopSessionConfig, descriptor: SessionDescriptor, direc
       previewEnvironment: environment,
       // On a person's Linux desktop the video helper records the task's windows.
       recordingDesktop: linuxDesktop(),
+      // A cloud machine's task started with no desktop: the host starts one at its first computer use.
+      ...(config.nativeOnDemand && { wantBackend: askHostForNative }),
     }
   )
   transport = serveHandedControlSession(session, {
@@ -84,6 +104,11 @@ process.on("message", (raw, handle) => {
   }
   if (data.kind === "connection") {
     if (handle instanceof Socket) transport?.accept(handle)
+    return
+  }
+  if (data.kind === "native-answer") {
+    nativeAsked.get(data.id)?.(data.answer)
+    nativeAsked.delete(data.id)
     return
   }
   if (transport || stopping) return

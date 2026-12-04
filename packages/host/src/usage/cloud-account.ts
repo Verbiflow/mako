@@ -3,7 +3,7 @@ import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupReposit
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
-import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadMachine } from "@mako/protocol/machine-time"
+import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -865,6 +865,17 @@ export class CloudAccounts {
   async keepAwake(cloudThread: string, until: number | null): Promise<ThreadMachine> {
     const response = await this.#call("thread-machine.keep-awake", "PUT", keepAwakePath(cloudThread), { until } satisfies KeepAwakeRequest)
     return ThreadMachineSchema.parse(await response.json())
+  }
+
+  /**
+   * Whether a cloud Thread's agents may have a desktop, read (`on` undefined) or set; null from a cloud that keeps no
+   * such switch yet.
+   */
+  async threadDesktop(cloudThread: string, on?: boolean): Promise<ThreadDesktop | null> {
+    const response = on === undefined
+      ? await this.#call("thread-desktop.read", "GET", threadDesktopPath(cloudThread), undefined, false, [404])
+      : await this.#call("thread-desktop.set", "PUT", threadDesktopPath(cloudThread), { on } satisfies ThreadDesktop, false, [404])
+    return response.status === 404 ? null : ThreadDesktopSchema.parse(await response.json())
   }
 
   /** The person's access choice per harness, as the account keeps them; null from a cloud that doesn't keep them yet. */

@@ -26,7 +26,7 @@ import { cpuBetween, describeCpu, describeThreads, sampleCpu, type CpuSample } f
 import { HostProfiler } from "./host-profile.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
-import { AgentMessageSchema, MACHINE_AGENT_PROTOCOL, type AgentMessage, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
+import { AgentMessageSchema, DESKTOP_AGENT_OLDER, DESKTOP_OFF, MACHINE_AGENT_PROTOCOL, type AgentMessage, type MachineDesktopAnswer, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { gatewayCompactLine, gatewayEventLine, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
@@ -139,6 +139,10 @@ export const PASSING_EVENTS: ReadonlySet<string> = new Set(["tool-steps", "view-
 const CARRIED_REFRESH_MS = 20_000
 /** How long a pull request waits to hear whether it goes as its person: one ask of the account, which takes well under a second. */
 const PERSON_REFRESH_MS = 15_000
+/** The longest an agent's computer use waits for the machine's desktop to start: a cold machine took 2.4 s (2026-12-04). */
+const DESKTOP_START_MS = 30_000
+/** How long a host that hasn't heard its agent's desktop yet waits for it before taking the agent for an older one. */
+const DESKTOP_HEARD_MS = 3_000
 /** A clock that moved this much more than the timer that read it was asleep: the machine was paused, or copied. */
 const RESUMED_GAP_MS = 3_000
 /** Between tries of a restore that failed: the Thread's object replaces a machine that stays silent much longer. */
@@ -206,6 +210,11 @@ export class MachineRuntime {
   /** A move's arrival waiting for the agent to place the carried files again, by its request's id. */
   readonly #carriedAsked = new Map<string, (answer: { files: CarriedFile[]; problem?: string } | undefined) => void>()
   readonly #personAsked = new Map<string, (person: GitHubPerson) => void>()
+  /** The desktop as the agent last said (protocol 15); none from an agent that predates desktops. */
+  #desktop: Extract<AgentMessage, { type: "desktop" }> | undefined
+  #desktopHeard: () => void = () => {}
+  readonly #desktopFirst = new Promise<void>((resolve) => (this.#desktopHeard = resolve))
+  readonly #desktopAsked = new Map<string, (said: Extract<AgentMessage, { type: "desktop" }>) => void>()
   /** One install at a time; sign-ins that arrive during one are installed after it, the newest only. */
   #installing: Promise<void> | undefined
   /** The harness the machine was asked to run a start ahead for, and the installs its signed-in stage last ran after. */
@@ -406,6 +415,14 @@ export class MachineRuntime {
         hostLog("machine", "the machine serves SSH", { port: message.port })
         this.#sshPort = message.port
         return
+      case "desktop": {
+        this.#desktop = message
+        this.#desktopHeard()
+        if (!message.answers) return
+        const answer = this.#desktopAsked.get(message.answers)
+        this.#desktopAsked.delete(message.answers)
+        return answer?.(message)
+      }
     }
   }
 
@@ -903,6 +920,42 @@ export class MachineRuntime {
         resolve(person)
       })
       this.#send({ type: "github-person-refresh", id })
+    })
+  }
+
+  /**
+   * The machine's desktop for its agents' computer use: its environment once the agent says it runs, started now if it
+   * didn't (`started`), or why there's none, in one line. Asked at each first use, so a Thread whose person turned its
+   * Desktop switch off since is refused from then on.
+   */
+  async desktop(): Promise<MachineDesktopAnswer> {
+    if (this.#stopped || !this.#options.agent.writable) return { refused: "This cloud machine's agent can't be reached to start a desktop." }
+    // An agent says how its desktop stands right after the host's hello: one that hasn't yet, soon after, may still.
+    if (!this.#desktop) await Promise.race([this.#desktopFirst, new Promise((resolve) => setTimeout(resolve, DESKTOP_HEARD_MS).unref())])
+    if (!this.#desktop) return { refused: DESKTOP_AGENT_OLDER }
+    const id = randomUUID()
+    const asked = this.#now()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#desktopAsked.delete(id)
+        hostWarn("machine", "the agent didn't start the desktop in time", { waitedMs: DESKTOP_START_MS })
+        resolve({ refused: `This cloud machine's desktop didn't start within ${DESKTOP_START_MS / 1000} s. Computer use asks for it again next time.` })
+      }, DESKTOP_START_MS)
+      timer.unref()
+      this.#desktopAsked.set(id, (said) => {
+        clearTimeout(timer)
+        const waitedMs = this.#now() - asked
+        if (said.state === "running" && said.display) {
+          const started = said.ms !== undefined
+          hostLog("machine", started ? "the machine's desktop started for computer use" : "the machine's desktop runs", { display: said.display, waitedMs, ...(said.ms !== undefined && { ms: said.ms }) })
+          return resolve({ env: { DISPLAY: said.display, ...(said.bus && { DBUS_SESSION_BUS_ADDRESS: said.bus }) }, started, ms: said.ms ?? 0 })
+        }
+        hostLog("machine", "no desktop for computer use", { state: said.state, ...(said.reason && { reason: said.reason }) })
+        if (said.state === "off") return resolve({ refused: DESKTOP_OFF })
+        if (said.state === "unavailable") return resolve({ refused: `This cloud machine has no desktop: ${said.reason ?? "its image carries none"}.` })
+        resolve({ refused: `This cloud machine's desktop didn't start: ${said.reason ?? "its agent didn't say why"}. Computer use asks for it again next time.` })
+      })
+      this.#send({ type: "desktop-start", id })
     })
   }
 

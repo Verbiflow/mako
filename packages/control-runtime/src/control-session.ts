@@ -303,6 +303,12 @@ export interface ControlSessionOptions {
    * (a test under `xvfb-run`) never starts a capture of a display that happens to be set.
    */
   recordingDesktop?: LinuxDesktop
+  /**
+   * A session that started with no driver asks at its agent's first computer use: a cloud machine's host starts its
+   * desktop then and grants the driver, with one line for the transcript (`note`), or says why there's none
+   * (`refused`), which the call is refused with. Asked again at the next use after a refusal.
+   */
+  wantBackend?: () => Promise<{ native: ComputerBackend; note?: string } | { refused: string }>
 }
 
 /** Read a capture the agent asked the driver to write to disk, for the preview only. */
@@ -789,6 +795,10 @@ export function createControlSession(
   let client: ComputerDriverClient | undefined
   let closed = false
   let starting: Promise<Tool[]> | undefined
+  /** The driver this session reaches: the one it started with, or the one its first computer use was granted. */
+  let driverGrant = backend
+  /** What the session's next program output says first: that a desktop started for it. */
+  let desktopNote: string | undefined
   let runtime: ControlProgramRuntime | undefined
   // The driver binds a session to the MCP transport that created it, so a
   // reconnect must mint a fresh id; the task id keeps it distinct from others.
@@ -1111,10 +1121,17 @@ export function createControlSession(
   const tools = () => {
     starting ??= (async () => {
       if (closed) throw new Error("Computer control connection is closed")
-      if (!backend) return []
+      if (!driverGrant && options.wantBackend) {
+        const answer = await options.wantBackend()
+        if ("refused" in answer) throw new ControlFault("desktop-unavailable", `${answer.refused} Nothing was dispatched.`, "not-dispatched")
+        driverGrant = answer.native
+        desktopNote = answer.note
+      }
+      const driver = driverGrant
+      if (!driver) return []
       let connection: ComputerDriverClient
       try {
-        connection = "broker" in backend ? await connectBrokeredDriver(backend) : await connectDriver(backend)
+        connection = "broker" in driver ? await connectBrokeredDriver(driver) : await connectDriver(driver)
       } catch (error) {
         throw new ControlFault(
           "driver-unavailable",
@@ -1160,9 +1177,10 @@ export function createControlSession(
   const status = async (): Promise<ComputerArguments> =>
     unified
       ? {
-          available: Boolean(backend || browserCall),
+          available: Boolean(driverGrant || options.wantBackend || browserCall),
           version: 2,
-          native: { configured: Boolean(backend), catalog: "mako-control api --tool ACTION" },
+          // A cloud machine's session configures its driver at the first computer use, when its desktop starts.
+          native: { configured: Boolean(driverGrant || options.wantBackend), ...(!driverGrant && options.wantBackend && { starts: "at first use" }), catalog: "mako-control api --tool ACTION" },
           browser: { configured: Boolean(browserCall) },
           program: "mako-control exec",
           help: "mako-control api",
@@ -1171,7 +1189,7 @@ export function createControlSession(
           artifacts,
         }
       : {
-          available: Boolean(backend),
+          available: Boolean(driverGrant),
           driverTools: (await tools()).length,
           program: "mako-control exec",
           helpers: [
@@ -3287,7 +3305,7 @@ export function createControlSession(
   return {
     instructions: unified ? controlInstructions : instructions,
     diagnostics() {
-      return { commands: [...commands], driver: client?.describe?.() ?? (backend ? "not connected yet" : "not configured") }
+      return { commands: [...commands], driver: client?.describe?.() ?? (driverGrant ? "not connected yet" : options.wantBackend ? "starts at first use" : "not configured") }
     },
     async status() {
       assertOpen()
@@ -3334,9 +3352,13 @@ export function createControlSession(
       signal.addEventListener("abort", cancelled, { once: true })
       try {
         signal.throwIfAborted()
-        return request.source !== undefined
+        const output = request.source !== undefined
           ? await active.run(request.source, signal, execution)
           : await active.wait(z.number().parse(request.cell), signal)
+        // Once, in the output of the call it started for: the transcript says a desktop started.
+        const said = desktopNote
+        desktopNote = undefined
+        return said ? [{ type: "text", text: said }, ...output] : output
       } catch (error) {
         observations.submit({
           operation: "exec",

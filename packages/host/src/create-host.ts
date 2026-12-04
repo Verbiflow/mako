@@ -206,6 +206,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         reportMachineSessions: () => machine?.reportSessions(),
         machinePassing: (event) => machine?.passing(event),
         machineGitHubPerson: async () => machine?.githubPerson(),
+        machineDesktop: async () => machine ? machine.desktop() : { refused: "This host runs no cloud machine to start a desktop on." },
         web: () => web,
         closing: () => closing,
         closeSocket,

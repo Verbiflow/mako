@@ -9,7 +9,9 @@ import { z } from "zod"
  *
  * `GET /v1/threads/<cloud Thread>/machine` says how one Thread's machine stands (`ThreadMachineSchema`), and
  * `PUT …/machine/keep-awake` keeps it running until `until` (at most `KEEP_AWAKE_MS` from now) rather than pausing once
- * its work is done, or no longer (`until` null), answering the same; its time is running time.
+ * its work is done, or no longer (`until` null), answering the same; its time is running time. `…/machine/desktop` says
+ * whether its agents may have a desktop (`ThreadDesktopSchema`): on by default, its machine starts one at their first
+ * computer use; `PUT` it with `{ on }` to turn it off or on again, answering the same.
  */
 
 export const MACHINE_TIME_PATH = "/v1/usage/machines"
@@ -20,6 +22,7 @@ export const KEEP_AWAKE_MS = 60 * 60_000
 
 export const threadMachinePath = (cloudThread: string): string => `/v1/threads/${encodeURIComponent(cloudThread)}/machine`
 export const keepAwakePath = (cloudThread: string): string => `${threadMachinePath(cloudThread)}/keep-awake`
+export const threadDesktopPath = (cloudThread: string): string => `${threadMachinePath(cloudThread)}/desktop`
 
 const Ms = z.number().int().nonnegative().safe()
 
@@ -51,3 +54,7 @@ export const ThreadMachineSchema = z.lazy(() => z.object({
   keptAwakeUntil: z.number().int().positive().optional(),
 }).strict())
 export type ThreadMachine = z.infer<typeof ThreadMachineSchema>
+
+/** Whether a cloud Thread's agents may have a desktop for computer use, which its machine starts at their first use. */
+export const ThreadDesktopSchema = z.lazy(() => z.object({ on: z.boolean() }).strict())
+export type ThreadDesktop = z.infer<typeof ThreadDesktopSchema>
