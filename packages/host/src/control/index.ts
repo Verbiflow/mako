@@ -19,6 +19,8 @@ import {
 } from "@mako/control-runtime/desktop"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { NativeAnswer } from "@mako/control-runtime/session-launch"
+import type { MachineDesktopAnswer } from "../contracts/machine-agent.js"
 import { accountCall, GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
@@ -28,6 +30,9 @@ import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
 import { AGENT_VIEWS_CLIENT, clientRoot } from "../transport/index.js"
 import { ControlPreviews, previewThumbnail } from "./previews.js"
+import { liveVideoFps } from "./live-video-fps.js"
+import { PreviewFrames } from "./preview-frames.js"
+import { previewFramesSocket } from "../contracts/runtime.js"
 import { ElementPicks, declareElementPickMethods } from "./element-picks.js"
 import { DeskBrowser } from "./desk-browser.js"
 import { deskUrlPolicy } from "./desk-policy.js"
@@ -50,7 +55,7 @@ import { desktopGrantContext, desktopPermissions, desktopPermissionsPending, gra
 import type { MachineCapability } from "../base/machine.js"
 import { onLinux, onMac, onWindows } from "../base/platform.js"
 import type { CuaDriverStatus, MakoComputerPermissions } from "../contracts/mcp-skills-integrations.js"
-import type { AppshotFrontRequest, AppshotTarget } from "@mako/control-runtime/contracts"
+import type { AppshotFrontRequest, AppshotTarget, BrowserTarget } from "@mako/control-runtime/contracts"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -98,6 +103,11 @@ export interface Control {
   deskBrowsing(): boolean
   /** A binding's grant on the driver broker, where Mako runs a driver, and its end: what a session's worker starts with. */
   grantDriver(bindingId: string): Promise<{ broker: string; token: string } | undefined>
+  /**
+   * On a cloud machine, a binding's grant at its agent's first computer use: the machine's desktop, started now if it
+   * isn't and its Thread's Desktop switch is on, then the grant; or why there's none, in one line (`ControlSessions`).
+   */
+  wantNative(bindingId: string): Promise<NativeAnswer>
   revokeDriver(bindingId: string): void
   /** Mako's own computer-use driver, started once and shared. */
   ensureLocalControl(): Promise<string | null>
@@ -146,6 +156,8 @@ export interface ControlConfig {
   simulatorTools?: SimulatorTools
   /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
   deviceTrust?: DeviceTrustParts
+  /** On a cloud machine: its desktop for its agents' computer use, started by its agent if it isn't (`MachineRuntime.desktop`). */
+  desktopOnDemand?: () => Promise<MachineDesktopAnswer>
 }
 
 /** `updated`: the desktop's updater moved, or the desktop that had one left. */
@@ -236,14 +248,19 @@ export function openControl(
     ? join(dirname(dirname(environment.appRoot)), ...(onMac() ? ["MacOS"] : []), videoHelperName())
     : join(environment.appRoot, "build", videoHelperName())
   if (existsSync(bundledVideoHelper)) process.env.MAKO_VIDEO_HELPER ??= bundledVideoHelper
-  // The machine's own browser, headless in a profile of Mako's, which never becomes the person's: Chromium on Linux,
+  // The machine's own browser, headless (headed on the agents' desktop) in a profile of Mako's, which never becomes the person's: Chromium on Linux,
   // where a server has no person's browser to connect to; on Windows the installed Chrome or Edge, whose capture
   // extension loads over its DevTools pipe, since Chrome ignores --load-extension.
   const chromium = onLinux() ? resolveExecutable("chromium") : onWindows() ? windowsMachineChromium() : undefined
+  // A desktop made for the machine's agents: an X display on a machine nobody sits at, which a cloud machine's agent
+  // starts as its Thread is made or as its agents first use the computer (`wantNative`). The machine's browser is
+  // headed on it from its next launch, and a preview shows all of it. Read at each use: the desktop can come later.
+  const agentsDisplay = () => machine.kind === "absent" && linuxDesktop()?.session === "x11"
   const machineBrowser = chromium
     ? new MachineBrowser({
         executable: chromium,
         profile: join(environment.dataRoot, "machine-browser"),
+        headed: agentsDisplay,
         // Chromium refuses its sandbox to root, who owns the machine already.
         sandbox: process.getuid?.() !== 0,
         captureExtension: machineCaptureExtension(environment.dataRoot),
@@ -279,7 +296,9 @@ export function openControl(
             return { ...found, icon: await browserIcons.read(path) }
           })
         )),
-        deskBrowser.definition,
+        // Mako's own windows only where something can open them: an agent offered them on a cloud machine got a
+        // browser that refuses every page.
+        ...(agentViews.available() ? [deskBrowser.definition] : []),
       ]
     },
     {
@@ -334,8 +353,17 @@ export function openControl(
   // Tabs and windows are encoded where their pixels are: the desktop app's tab or window capture into WebCodecs, the
   // machine browser's own, or the video helper's.
   const videoHelper = videoHelperExecutable()
-  const desktopCapture = desktopPreviewCapture(desktop, (id, tab) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined))
+  const deskPage = (id: string, tab: string) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined)
+  const desktopCapture = desktopPreviewCapture(desktop, deskPage)
+  // Started at a preview's first tapped tab: windows take those frames from it, apart from this thread.
+  const framesSocket = previewFramesSocket(config.socket)
+  const previewFrames = framesSocket ? new PreviewFrames(framesSocket) : undefined
   const previews = new ControlPreviews(browser, previewThumbnail, (activity) => emit({ type: "control-activity", activity }), {
+    // 60 fps for a viewer looking closely while the machine has room, else 30 (`liveVideoFps`).
+    fpsFor: liveVideoFps(),
+    ...(previewFrames && { frames: previewFrames }),
+    // A desk page's windows paint it from their desktop's own capture of it.
+    deskPage: (target) => deskPage(target.browser, target.tab),
     // A screencast's JPEGs: the video helper encodes them where it's installed, else the desktop app's WebCodecs.
     encoder: videoHelper
       ? helperLiveEncoder(videoHelper)
@@ -353,6 +381,12 @@ export function openControl(
         const source = videoHelper && helperWindowSource(target.windowId, linuxDesktop())
         return source ? helperCapture(videoHelper, source) : undefined
       },
+      // On the agents' own desktop, the whole display, captured by the video helper as it changes: the machine's
+      // browser and every app there. Any other browser's tab isn't drawn on it.
+      ...(videoHelper && machine.kind === "absent" && onLinux() && {
+        display: (shown: BrowserTarget | AppshotTarget) =>
+          !agentsDisplay() || ("browser" in shown && shown.browser !== MACHINE_BROWSER_ID) ? undefined : helperCapture(videoHelper, { kind: "display" }),
+      }),
     },
   })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
@@ -360,6 +394,18 @@ export function openControl(
   // Linux desktop's.
   const grantDriver = async (bindingId: string) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`) : undefined)
   const revokeDriver = (bindingId: string) => driver.revoke(`agent ${bindingId}`)
+  // A cloud machine's agent using the computer: its machine agent says whether the Thread's Desktop switch allows it and
+  // starts the desktop if none runs; this host takes its display then, as one started on it would have, and the agent's
+  // call waits for it. Its line goes into that call's output, once.
+  const wantNative = async (bindingId: string): Promise<NativeAnswer> => {
+    const asked = config.desktopOnDemand ? await config.desktopOnDemand() : { refused: "This machine has no desktop for computer use." }
+    if ("refused" in asked) return asked
+    Object.assign(process.env, asked.env, { MAKO_DESKTOP_CONTROL: "1" })
+    if (asked.started) hostLog("computer", "a desktop started for an agent's computer use", { ms: asked.ms, display: asked.env.DISPLAY })
+    const native = await grantDriver(bindingId)
+    if (!native) return { refused: "Computer use needs Mako's computer-use driver, which this machine's image doesn't carry." }
+    return { native, ...(asked.started && { note: `Started a desktop for computer use (${(asked.ms / 1000).toFixed(1)} s).` }) }
+  }
   // The host's own, where it starts sessions before control loads (`ControlConfig.sessions`); they reach the driver here.
   const sessions = config.sessions ?? new ControlSessions(grantDriver, undefined, undefined, revokeDriver)
   const unsubscribe = browser.subscribe((browsers) => emit({ type: "browser-control", browsers }))
@@ -417,6 +463,7 @@ export function openControl(
     /** An agent is using the desk browser, which holds a profile host up (`DeskBrowser.busy`). */
     deskBrowsing: () => deskBrowser.busy(),
     grantDriver,
+    wantNative,
     revokeDriver,
     ensureLocalControl,
     driverStatus: () => driverVersions.status(driverExecutable()),
@@ -453,6 +500,7 @@ export function openControl(
       removeDeskBrowserRegistration?.()
       removeDeskBrowserRegistration = undefined
       deskBrowser.close()
+      void previewFrames?.stop()
       machineVideo?.close()
       machineBrowser?.close()
       unsubscribe?.()
@@ -499,11 +547,21 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:appshot-front", (request: AppshotFrontRequest) => appshots.frontWindow(request.exclude, request.front))
   methods.handle(
     "mako:control-preview",
-    (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }) => {
-      const preview = previews.read(conversationId, watching, watcher, hostClient(), box)
+    async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string, paints?: string) => {
+      // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
+      if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
+      const preview = await previews.look(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
       return watching && preview ? previews.sized(preview, box) : null
     }
   )
+  // Whether the conversation's preview shows the desk page `page` now and may stream it: the desktop that made the
+  // page captures it for its window only on this word (`client-main.ts`), and stops once a read no longer names it.
+  methods.handle("mako:control-preview-page", (conversationId: string, page: string) => previews.page(conversationId) === page)
+  // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
+  methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
+    const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)
+    throw new Error(named ? localWords("A preview's frames are read from the host's frame server by Mako's desktop app on this Mac") : "Not a read of a preview's frames")
+  })
   methods.handle("mako:control-preview-viewers", (conversationId: string) => previews.viewers(conversationId, hostClient()))
   methods.handle("mako:browser-control-status", () => browser.refresh())
   methods.handle("mako:browser-control-prefer", (preferred: string | null) => browser.prefer(preferred))

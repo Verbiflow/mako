@@ -2,7 +2,7 @@ import { conversationCalls } from "./conversation-calls.js"
 
 /**
  * What a window asks of a cloud Thread's folder that only a cloud machine answers through the gateway: a shell there, its
- * pull requests and a drafted commit message. A Mac's own windows open its shells and run its `gh`; another device of
+ * pull requests and its changes for a commit draft this Mac writes. A Mac's own windows open its shells and run its `gh`; another device of
  * the account reaching a Mac through the gateway gets neither (`HostMethods.invoke` refuses them unless the host is a
  * machine's), so allowing them here opens nothing on a person's computer.
  */
@@ -21,8 +21,8 @@ const CLOUD_MACHINE_CALL_LIST = [
   "mako:create-pull",
   "mako:merge-pull",
   "mako:rerun-checks",
-  "mako:git-generate-message",
-  "mako:git-cancel-generation",
+  "mako:git-draft-evidence",
+  "mako:git-draft-keep",
 ] as const
 
 export const CLOUD_MACHINE_CALLS: ReadonlySet<string> = new Set(CLOUD_MACHINE_CALL_LIST)
@@ -63,6 +63,12 @@ const ALLOWED: readonly string[] = [
   // An Apex's Between Apexes list and a New Apex, from the phone's and the browser's Overview and New Apex form.
   "mako:apex-between",
   "mako:apex-create",
+  // The laptop browser's own Apex dialog and Thread menu, the desk's (`ApexDialog`): Make this an Apex with its drafted
+  // description, Promote folder to Apex and Move into Apex (gather), and Back to a Thread, asked of the Mac that holds it.
+  "mako:apex-promote",
+  "mako:apex-describe-draft",
+  "mako:apex-gather",
+  "mako:apex-demote",
   "mako:apex-plan-check",
   "mako:apex-plan-answer",
   "mako:apex-seen",
@@ -142,7 +148,7 @@ const ALLOWED: readonly string[] = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   "mako:checkout-refresh-run",
-  // The same window's shells, pull requests and commit drafts, answered by a cloud machine alone (`CLOUD_MACHINE_CALLS`).
+  // The same window's shells, pull requests and its changes for a commit draft, answered by a cloud machine alone (`CLOUD_MACHINE_CALLS`).
   ...CLOUD_MACHINE_CALL_LIST,
   // A Fin placed on another device (`agent-places`), and its Apex's operations on it, with the Apex as the caller.
   "mako:agents-capabilities",
@@ -173,6 +179,9 @@ const ALLOWED: readonly string[] = [
   "mako:automations-act",
   "mako:apex-act",
   "mako:memory-save",
+  "mako:skill-act",
+  "mako:hook-act",
+  "mako:mcp-act",
   // The person's Mac reads a cloud run's agent's proposals from its cloud Thread's host, and says how each went there
   // (`AutomationCloud`): the project's file, and so the decision, is the Mac's.
   "mako:automations-forwarded",

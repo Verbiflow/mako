@@ -1,4 +1,5 @@
-import { BrowserCapture, type BrowserFrame, type CaptureSize } from "./browser-capture.js"
+import { loopbackEndpoint } from "./contracts/control-preview-frames.js"
+import { BrowserCapture, transportTap, type BrowserFrame, type CaptureSize, type ScreencastSink } from "./browser-capture.js"
 import { BrowserFocus } from "./browser-focus.js"
 import { BrowserRecordings } from "./browser-recording.js"
 import { BrowserPreferences } from "./browser-preference.js"
@@ -1433,6 +1434,34 @@ export class BrowserService {
     }
   }
 
+  /**
+   * Has the tab's screencast frames sent to `sink` too (`BrowserCapture.tap`); whether they are. A browser reached over
+   * its debugging port at a loopback endpoint is cast by the sink itself, on a session of its own (`sink.cast`); the
+   * Mako Browser extension's native host sends them itself; Mako's desk browser, whose endpoint is this process's own,
+   * does neither.
+   */
+  async previewTap(owner: string, target: BrowserTarget, authorize: () => void, sink: ScreencastSink): Promise<boolean> {
+    authorize()
+    const binding = this.binding(owner, target)
+    const entry = this.entry(target.browser)
+    const { definition, endpoint } = entry
+    const direct = (definition.transport ?? "direct") === "direct" && definition.kind !== "desk"
+    if (!direct) return binding.capture.tap(sink.stream, transportTap(binding.connection, binding.sessionId, sink))
+    if (!sink.cast || !endpoint || !loopbackEndpoint(endpoint)) return false
+    return binding.capture.tap(sink.stream, sink.cast({ endpoint, targetId: target.tab }))
+  }
+
+  /** Stops a tap `previewTap` made, if the tab is still bound. */
+  async previewUntap(owner: string, target: BrowserTarget, stream: string): Promise<void> {
+    let capture
+    try {
+      capture = this.binding(owner, target).capture
+    } catch {
+      return
+    }
+    await capture.untap(stream)
+  }
+
   /** A preview's viewers now draw another size. */
   async previewResized(owner: string, target: BrowserTarget): Promise<void> {
     await this.binding(owner, target).capture.resized()
@@ -1628,7 +1657,7 @@ export class BrowserService {
       try {
         const targetParameters: JsonObject = {
           url: this.entry(browser).definition.kind === "desk" ? url : "about:blank",
-          background: command.background,
+          background: this.entry(browser).definition.foreground ? false : command.background,
           newWindow: command.disposition === "window",
         }
         if (this.entry(browser).definition.transport === "extension") {

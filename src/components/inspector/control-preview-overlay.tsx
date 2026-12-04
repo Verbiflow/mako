@@ -1,6 +1,7 @@
 import { NativeControlPreview } from "./native-control-preview"
 import { ControlPreviewImage } from "./control-preview-image"
 import { RemoteControlPreview } from "./remote-control-preview"
+import { DeskControlPreview } from "./desk-control-preview"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { GlobeIcon, Minimize2Icon, MonitorIcon, XIcon } from "lucide-react"
 import {
@@ -201,6 +202,16 @@ function PreviewCard({
           <RemoteControlPreview
             id={id}
             label={paused ? "Last view of the tab this task used" : "Live view of the tab this task is using"}
+            className={media}
+            onRate={setRate}
+          />
+        ) : preview?.page !== undefined && !paused ? (
+          <DeskControlPreview
+            key={`${id}:${preview.page}`}
+            id={id}
+            page={preview.page}
+            frame={frame ?? undefined}
+            label="Live view of the tab this task is using"
             className={media}
             onRate={setRate}
           />

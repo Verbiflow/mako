@@ -89,7 +89,9 @@ async function shoot() {
     const groups = await evaluate("[...document.querySelectorAll('[data-memory-group] h3')].map((node) => node.innerText.trim())")
     assert.deepEqual(groups, ["Your account", "You, everywhere", "api", "mako", "Mobile polish"], "most general first: the account, everywhere, each folder, each Apex")
     assert.match(await text("[data-memory-entry='role:forApexes']"), /Every Apex Keep the plan short.*Follows your account to every device · also in Settings › Fins · changed 8 days ago/, "the account's rules, where they came from and when")
-    assert.match(await text("[data-memory-entry='memory:m3']"), /commit messages Write the why.*Saved by the agent in “Tidy the release checklist” · for you everywhere · saved 9 days ago/, "a lesson names the Thread whose agent saved it")
+    assert.match(await text("[data-memory-entry='memory:m3']"), /commit messages Write the why.* “say why in the body, the subject is just what changed” You said it, saved by the agent in “Tidy the release checklist” · for you everywhere · saved 9 days ago/, "a lesson names the Thread whose agent saved it, and keeps the person's words when they said it")
+    assert.match(await text("[data-memory-entry='memory:m7']"), /pull requests One change per pull request.*Decision · Saved by the agent in “Tidy the release checklist” · for you everywhere · replaces “pull request titles” · decided 4 days ago/, "a decision, and the lesson it replaced")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-memory-entry=\"memory:m6\"]'))"), false, "a replaced lesson is said only under the one that replaced it")
     assert.match(await text("[data-memory-entry='memory:m4']"), /screenshots .*for you in mako · confirmed 5 hours ago/, "confirmed again since it was saved")
     assert.match(await text("[data-memory-group='folder:/Users/you/api']"), /Rules for api Migrations go in their own pull request.*test database Start it with npm run db:up/, "another folder's rules and lessons")
     const learned = await evaluate(`[...document.querySelectorAll('[data-memory-entry^="learned:"]')].map(${UNACTIONED})`)
@@ -99,6 +101,7 @@ async function shoot() {
     const overflow = await evaluate("[...document.querySelectorAll('[data-memory-entry]')].filter((row) => [...row.querySelectorAll('.truncate')].some((each) => each.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5)).length")
     assert.equal(overflow, 0, "no row's words run past its edge")
     await capture(`memory-${theme}.png`)
+
 
     // Under focus a row offers Edit and Forget; Edit opens its words in place.
     await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').focus(); true")
@@ -150,6 +153,18 @@ async function shoot() {
       assert.match(await text("[data-memory-entry^='apex:']"), /Never merge without my word/, "and the Apex's rules above it")
 
     }
+
+    // The person's own instruction files: off until turned on; on, the account keeps them for cloud Threads; off, removed.
+    await until("Boolean(document.querySelector('[data-global-instructions]'))", "the instruction files row")
+    const toggle = "document.querySelector('[data-global-instructions] [role=switch], [data-global-instructions] button')"
+    await evaluate(`${toggle}.click(); true`)
+    await until("document.querySelector('[data-global-instructions]')?.getAttribute('data-global-instructions') === 'allowed'", "turned on")
+    assert.match(await text("[data-global-instructions]"), /Your account keeps 2 files for Threads started in the cloud\./, "on, the account's copy is said")
+    await evaluate("document.querySelector('[data-global-instructions]').scrollIntoView({ block: 'center' }); true")
+    await capture(`memory-${theme}-instruction-files.png`)
+    await evaluate(`${toggle}.click(); true`)
+    await until("document.querySelector('[data-global-instructions]')?.getAttribute('data-global-instructions') === 'declined'", "turned off")
+    assert.doesNotMatch(await text("[data-global-instructions]"), /Your account keeps/, "off, the account keeps none")
   }
   app.exit(0)
 }

@@ -1,8 +1,10 @@
+import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { ThreadDesktop } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -114,12 +116,13 @@ import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnecti
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UpdateState, UsageSummary } from "./automations-usage-updates.js"
 import type { AutomationDraft, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
+import type { ConfigProposalView, ProposalKind } from "./config-proposals.js"
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
 import type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "./host-events-boot.js"
@@ -136,7 +139,8 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Remembered, RuleLayer } from "./apexes.js"
+import type { Memory } from "./memory.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -377,6 +381,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     forgetMemory: (id: string) => invokeTrustedHost<boolean>("mako:memory-forget", id),
     /** Everything agents are told to remember on this device: Settings › Memory. */
     remembered: () => invokeTrustedHost<Remembered>("mako:remembered"),
+    /** Settings › History: what Mako's writes replaced, newest first. */
+    backups: () => invokeTrustedHost<BackupEntry[]>("mako:backups"),
+    /** Writes a kept copy back over what's there now, which is kept in turn. */
+    restoreBackup: (id: string) => invokeTrustedHost<BackupRestore>("mako:backup-restore", id),
     /** A lesson the person edited, or put back after Forget, kept by its id. */
     putMemory: (memory: Memory) => invokeTrustedHost<boolean>("mako:memory-put", memory),
     /** Settings › Fins by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
@@ -650,6 +658,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     runHandedOffHere: (conversationId: string) => invokeTrustedHost<number>("mako:handoff-run-here", conversationId),
     /** The conversations whose Thread waits for the account's word since this Mac went away, as `away-held` says them. */
     awayHeldConversations: () => invokeTrustedHost<string[]>("mako:handoff-away-held"),
+    cloudCheckpoints: () => invokeTrustedHost<CloudCheckpointItem[]>("mako:cloud-checkpoints"),
+    deleteCloudCheckpoints: (thread?: string) => invokeTrustedHost<boolean>("mako:cloud-checkpoints-delete", thread),
     /** Whether this Mac is kept awake while agents work, the person's choice for it, and what's held now. */
     keepAwake: () => invokeTrustedHost<KeepAwakeState>("mako:keep-awake"),
     setKeepAwake: (change: Partial<KeepAwakeSettings>) => invokeTrustedHost<KeepAwakeState>("mako:keep-awake-set", change),
@@ -681,6 +691,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudMachineTime: () => invokeTrustedHost<CloudMachineTimeView | null>("mako:cloud-machine-time"),
     cloudThreadMachine: (conversationId: string) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-thread-machine", conversationId),
     cloudKeepAwake: (conversationId: string, until: number | null) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-keep-awake", conversationId, until),
+    /* A cloud Thread's Desktop switch: read (`on` undefined) or set; null from a cloud without it. */
+    cloudDesktop: (conversationId: string, on?: boolean) => invokeTrustedHost<ThreadDesktop | null>("mako:cloud-desktop", conversationId, on),
     checkoutRefresh: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh", folder),
     checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
     checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),
@@ -766,6 +778,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudGlobalInstructionsDecide: (allowed: boolean) => invokeTrustedHost<GlobalInstructionsView>("mako:cloud-global-instructions-decide", allowed),
     projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
+    /** A value an agent's MCP server asked for, typed on its card: kept for that server alone (a Thread's own with `thread`), never read back. */
+    provideMcpSecret: (server: string, secret: string, value: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-secret-provide", server, secret, value, thread),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
     projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
     /** Settings › Projects › Environment: the project's setup, refresh and cloud snapshot builds. */
@@ -875,15 +889,31 @@ export function createMakoBridge(transport: BridgeTransport) {
       conversationId: string,
       watching: boolean,
       watcher = "panel",
-      box?: { width: number; height: number }
+      box?: { width: number; height: number },
+      /** The frame this viewer holds: the host answers once a newer one is there, or after a second. */
+      after?: string,
+      /** The desk page (`page`) this viewer paints from its desktop's own capture: the host sends it no frames of it. */
+      paints?: string
     ) =>
       invokeTrustedHost<import("@mako/control-runtime/contracts").ControlPreview | null>(
         "mako:control-preview",
         conversationId,
         watching,
         watcher,
-        ...(box ? [box] : [])
+        ...(paints !== undefined && after !== undefined ? [box, after, paints] : after !== undefined ? [box, after] : box ? [box] : [])
       ),
+    /**
+     * A capture of the desk page a conversation's preview shows (`page`), which the desktop that made it names for
+     * this window (a `chromeMediaSource: "tab"` id); none when the preview no longer shows it, or another app made it.
+     */
+    controlPreviewPage: (conversationId: string, page: string) =>
+      invokeTrustedHost<string | null>("mako:control-preview-page", conversationId, page),
+    /**
+     * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
+     * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
+     */
+    controlPreviewFrame: (stream: string, key: string, after: number) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer> | "none" | "ended">("mako:control-preview-frame", stream, key, after),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),
@@ -1204,6 +1234,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     setAutomationEnabled: (project: string, id: string, enabled: boolean, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-enabled", project, id, enabled, approve),
     runAutomation: (project: string, id: string, clientKey: string, approve?: string) => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-now", project, id, clientKey, approve),
     decideAutomationProposal: (proposal: string, approve: boolean) => invokeTrustedHost<AutomationProposal>("mako:automations-decide", proposal, approve),
+    /** An agent's skill proposal as its card shows it; null once the host keeps no such proposal. */
+    configProposal: (of: Exclude<ProposalKind, "automation">, proposal: string) => invokeTrustedHost<ConfigProposalView | null>("mako:config-proposal", of, proposal),
+    decideConfigProposal: (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => invokeTrustedHost<ConfigProposalView | null>("mako:config-proposal-decide", of, proposal, approve),
     draftAutomation: (conversationId: string) => invokeTrustedHost<AutomationDraft>("mako:automations-draft", conversationId),
     automationTemplates: () => invokeTrustedHost<AutomationTemplate[]>("mako:automations-templates"),
     /** The run a Thread is, by its conversation, however old: for "Run of <name>"; null for a Thread no automation started. */

@@ -15,6 +15,10 @@ import { PreferenceEntrySchema, type PreferenceEntry } from "./preferences.js"
  * - `you:<project>`: theirs for one project (a string).
  * - `shared:<project>`: the project's own, every Thread there reads (a string).
  * - `memory:<id>`: one lesson (`AccountMemory`).
+ * - `trust:<harness>:<repository>`: the person trusted the repository's own files for that harness (`true`), as a
+ *   harness that reads a project's instructions only in a folder the person trusts asks (Grok's folder trust). Kept by
+ *   repository alone (`github.com/<owner>/<name>`), since a harness trusts a checkout whole; read by a cloud machine
+ *   with its rules, so a Thread there reads the project's files without asking again.
  */
 
 /** The most characters one layer holds, as the host keeps it (`RULE_LAYER_CHARS`). */
@@ -26,7 +30,11 @@ const PROJECT = String.raw`github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+(?:/[^\s:]+)?`
 export const ProjectKeySchema = z.string().max(300).regex(new RegExp(`^${PROJECT}$`))
 export type ProjectKey = z.infer<typeof ProjectKeySchema>
 
-const KEY = new RegExp(`^(?:you|(?:you|shared):${PROJECT}|memory:[A-Za-z0-9_-]{1,80})$`)
+const REPOSITORY = String.raw`github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+`
+/** A harness's ID as a trust entry names it (`grok`, `claude-code`). */
+const HARNESS = String.raw`[a-z][a-z0-9-]{0,39}`
+const KEY = new RegExp(`^(?:you|(?:you|shared):${PROJECT}|memory:[A-Za-z0-9_-]{1,80}|trust:${HARNESS}:${REPOSITORY})$`)
+const TRUST_KEY = new RegExp(`^trust:(${HARNESS}):(${REPOSITORY})$`)
 export const AccountRuleKeySchema = z.string().max(320).regex(KEY)
 
 export const AccountMemorySchema = z.lazy(() => z.object({
@@ -47,6 +55,7 @@ const RuleTextSchema = z.string().max(ACCOUNT_RULE_CHARS)
 /** Whether an entry's value is what its name says it holds. */
 function entryValid(key: string, entry: PreferenceEntry): boolean {
   if (entry.value === null) return true
+  if (key.startsWith("trust:")) return entry.value === true
   return key.startsWith("memory:") ? AccountMemorySchema.safeParse(entry.value).success : RuleTextSchema.safeParse(entry.value).success
 }
 
@@ -75,13 +84,32 @@ export interface ProjectRules {
   youInProject?: string
   shared?: string
   memories: AccountMemory[]
+  /** The harnesses the person trusted this project's repository for (`trust:<harness>:<repository>`). */
+  trusted?: string[]
+}
+
+/** The entry that says the person trusted `repository`'s own files for `harness`. */
+export function trustKey(harness: string, repository: ProjectKey): string {
+  return `trust:${harness}:${repositoryOf(repository)}`
+}
+
+/** A project's repository: its key without the folder inside it. */
+export function repositoryOf(project: ProjectKey): string {
+  return project.split("/").slice(0, 3).join("/")
 }
 
 /** The part of the account's rules a Thread in `project` reads, removed entries left out. */
 export function rulesForProject(rules: AccountRules, project: ProjectKey | undefined): ProjectRules {
   const text = (key: string): string | undefined => RuleTextSchema.min(1).safeParse(rules[key]?.value).data
   const memories: AccountMemory[] = []
+  const trusted: string[] = []
+  const repository = project && repositoryOf(project)
   for (const [key, entry] of Object.entries(rules)) {
+    const trust = TRUST_KEY.exec(key)
+    if (trust) {
+      if (entry.value === true && trust[2] === repository) trusted.push(trust[1]!)
+      continue
+    }
     if (!key.startsWith("memory:") || entry.value === null) continue
     const memory = AccountMemorySchema.safeParse(entry.value).data
     if (memory && (memory.project === undefined || memory.project === project)) memories.push(memory)
@@ -91,6 +119,7 @@ export function rulesForProject(rules: AccountRules, project: ProjectKey | undef
     ...project && text(`you:${project}`) !== undefined && { youInProject: text(`you:${project}`) },
     ...project && text(`shared:${project}`) !== undefined && { shared: text(`shared:${project}`) },
     memories,
+    ...trusted.length && { trusted },
   }
 }
 

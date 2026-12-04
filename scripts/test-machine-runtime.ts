@@ -782,6 +782,42 @@ test("before a pull request the host asks the agent whether it goes as the perso
   assert.equal((await agent.runtime.githubPerson()).state, "unknown", "a runtime that can't ask says unknown")
 })
 
+test("at its agents' first computer use the host asks the agent for the desktop, which an older agent can't give, and the Desktop switch can refuse", async () => {
+  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-desktop-")) })
+  const { DESKTOP_AGENT_OLDER, DESKTOP_OFF } = await import("@mako/host/contracts/machine-agent")
+  // An agent that never said how its desktop stands predates desktops: refused at once, nothing asked.
+  assert.deepEqual(await agent.runtime.desktop(), { refused: DESKTOP_AGENT_OLDER })
+  assert.equal(agent.messages.some((message) => message.type === "desktop-start"), false)
+  agent.tell({ type: "desktop", state: "none" })
+  const started = agent.runtime.desktop()
+  await agent.until("the agent asked", () => agent.messages.some((message) => message.type === "desktop-start"))
+  const ask = agent.messages.findLast((message) => message.type === "desktop-start")
+  assert.ok(ask?.type === "desktop-start")
+  agent.tell({ type: "desktop", answers: ask.id, state: "running", display: ":0", bus: "unix:path=/run/mako-desktop/bus", ms: 2435 })
+  assert.deepEqual(await started, { env: { DISPLAY: ":0", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/mako-desktop/bus" }, started: true, ms: 2435 })
+  // Running already: the same environment, started by nobody this time.
+  const again = agent.runtime.desktop()
+  await agent.until("asked again", () => agent.messages.filter((message) => message.type === "desktop-start").length === 2)
+  const second = agent.messages.findLast((message) => message.type === "desktop-start")
+  assert.ok(second?.type === "desktop-start")
+  agent.tell({ type: "desktop", answers: second.id, state: "running", display: ":0" })
+  assert.deepEqual(await again, { env: { DISPLAY: ":0" }, started: false, ms: 0 })
+  // The Thread's person turned Desktop off: the one line that says how to turn it on.
+  const off = agent.runtime.desktop()
+  await agent.until("asked a third time", () => agent.messages.filter((message) => message.type === "desktop-start").length === 3)
+  const third = agent.messages.findLast((message) => message.type === "desktop-start")
+  assert.ok(third?.type === "desktop-start")
+  agent.tell({ type: "desktop", answers: third.id, state: "off" })
+  assert.deepEqual(await off, { refused: DESKTOP_OFF })
+  const none = agent.runtime.desktop()
+  await agent.until("asked a fourth time", () => agent.messages.filter((message) => message.type === "desktop-start").length === 4)
+  const fourth = agent.messages.findLast((message) => message.type === "desktop-start")
+  assert.ok(fourth?.type === "desktop-start")
+  agent.tell({ type: "desktop", answers: fourth.id, state: "unavailable", reason: "this machine's image has no desktop" })
+  assert.deepEqual(await none, { refused: "This cloud machine has no desktop: this machine's image has no desktop." })
+  agent.runtime.stop()
+})
+
 test("a base's folder is prepared when the agent asks, and the host says so either way", async () => {
   const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-prepare-")) })
   agent.tell({ type: "prepare", path: "/home/node/work/repo" })

@@ -20,7 +20,10 @@ export interface ReachableRepository {
   /** Its folder relative to the project folder (`api`, `services/web`); the repository's own folder name when it stands alone. */
   name: string
   root: string
-  /** Where this Thread's worktree branch started (`origin/main`); null outside one of Mako's worktrees. */
+  /**
+   * The branch this Thread's work goes into: the target it named (`worktree_update {base}`), else where its worktree
+   * branch started (`origin/main`); null outside one of Mako's worktrees.
+   */
   startedFrom: string | null
 }
 
@@ -145,7 +148,6 @@ function standing(report: PullRequestReport): string {
 
 /** The pull request tools for the calling conversation: the same operations as the Git sidebar's, one repository at a time. */
 /** How an agent reads GitHub without tripping its limits: Mako's tools and waits first, and slow, shared polling only when it must. */
-const GITHUB_POLLING = "Use this and waitingOn, so Mako wakes you, instead of gh --watch. If you must poll gh yourself, no faster than once per 60 seconds per repository, reusing the answer, with no polling loop of your own; a state-changing operation may have one readback. On a secondary 403 or 429, stop GitHub requests across your work until Retry-After or the rate-limit reset allows them (at least 60 seconds without a header, longer after repeated limits). Fetch a terminal failure's log once."
 
 export function pullRequestTools(deps: Deps): PullRequestTools {
   const report = (repository: ReachableRepository, logs = false, checks?: "all") => pullRequestReport(deps.git, repository.root, { startedFrom: repository.startedFrom, logs, checks })
@@ -274,7 +276,7 @@ const REPOSITORY = z
   .min(1)
   .max(512)
   .optional()
-  .describe("In a project folder holding several repositories, the one to act on: its folder there, as worktree_status lists it (such as `api`). Leave it out in a single repository.")
+  .describe("In a project folder holding several repositories, the one to act on: its folder there, as worktree_status lists it (such as `api`). Left out: the one this Session's folder is in, or the only one. Leave it out in a single repository.")
 
 const AS_APP = z
   .literal("app")
@@ -282,8 +284,7 @@ const AS_APP = z
   .describe(`Only after a refusal of the person's own GitHub token, and only when the person has chosen it: go as ${MAKO_GITHUB_APP} this once. Never on your own.`)
 
 /** How every pull request tool picks its repository, said once in each description. */
-const ONE_PER_REPOSITORY =
-  "A project folder holding several repositories has one pull request per repository, each on the Thread's branch: pass repository to pick one. Without it, the tool acts on the repository this Session's folder is inside, or on the only one there is;"
+const ONE_PER_REPOSITORY = "A project folder of several repositories has one pull request per repository, picked by repository;"
 
 /**
  * The pull request tools on a conversation's `mako` server, for the branch
@@ -308,7 +309,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request, and when the user asks about its checks or reviews. Reads the pull request of the branch this Session edits on: check counts by state, each check not passed or skipped with its link, reviews, unresolved review comments by file and line, whether GitHub would merge it, and with logs: true the end of each failed GitHub Actions job's output. With none open, what opening one would do: its base and commits, the repository's PR template, and what's in the way. With number, reads another pull request of the same repository the same way, such as a Fin's, instead of \`gh pr view\` or \`gh api .../pulls/<n>\`. With job or run, the end of that GitHub Actions job's or run's log, instead of \`gh run view\` or \`gh api .../actions/jobs/<id>/logs\`; a check's link ends with them (\`.../actions/runs/<run>/job/<job>\`). ${ONE_PER_REPOSITORY} in the project folder itself it reports every repository, each under its name. Changes nothing. While its checks run, don't call it again to wait: wait on them and end your turn. ${GITHUB_POLLING}`,
+        `Call before opening, updating or merging this branch's pull request, and when the user asks how it stands ("is CI green?", "why did it fail?"). Reads it: checks by state with links, reviews, unresolved comments by file and line, whether GitHub would merge it, and with logs: true the end of each failed GitHub Actions job's log. With none open, what opening one would do: its base, commits and template. number reads a Fin's pull request; job or run, a GitHub Actions log: never gh pr view, gh run view or gh api for these. ${ONE_PER_REPOSITORY} in the project folder itself it reports every repository. While checks run, don't call it again to wait: call wait on the pull request and end your turn, never gh --watch or a loop.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
@@ -325,7 +326,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_open",
     {
       description:
-        `${openWhen} Pushes the branch this Session edits on, never forcing, and opens its pull request; when one is open already it pushes the new commits instead, and edits its title or body only when you pass them. Commit what belongs in it first: uncommitted files stay behind, and the reply says how many. The base defaults to the branch this Thread's worktree started from when origin has it, else the repository's default. Refused on the default branch, with no commits to carry, or when origin has commits the branch lacks. ${ONE_PER_REPOSITORY} in the project folder itself it acts on the only repository with work, and when several have work it lists where each stands and pushes nothing, so call it once per repository, each with a title and body for that repository's own change. When one repository's change needs another's, say so in both bodies, with a link to the other pull request. In a cloud Thread whose person opens pull requests as themselves, it pushes and opens with their own GitHub token; when theirs can't be used it refuses with what happened and pushes nothing, so tell the person and let them choose. Use this instead of \`gh pr create\`, so the base and the push follow the same rules as the Git sidebar and the user sees it there at once.\n\nWrite the title and body from what the branch does and why, by these rules:\n\n${PULL_REQUEST_WRITING}`,
+        `${openWhen} Pushes this Session's branch, never forcing, and opens its pull request, or pushes new commits to the open one, changing its title or body only when you pass them. Commit what belongs in it first: uncommitted files stay behind. The base is this Thread's target (worktree_update base), else the branch its worktree started from, else the default. Refused on the default branch, with nothing to carry, or when origin has commits the branch lacks. ${ONE_PER_REPOSITORY} in a project folder, call it once per repository with work, each body linking the other's pull request when one needs the other. Use this instead of \`gh pr create\`.\n\nWrite the title and body from what the branch does and why, by these rules:\n\n${PULL_REQUEST_WRITING}`,
       inputSchema: z.object({
         title: z.string().max(256).optional().describe("Required for a new pull request; for an open one, only to change it."),
         body: z.string().max(60_000).optional().describe("Markdown; for an open one, only to change it."),
@@ -342,7 +343,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or is still running, or changes are requested; the reply says which. The branch is kept, since this Thread's worktree may still be on it. On this device one Thread lands into a base at a time: while another lands it says who and to call again, and after another Thread's land it asks you to bring the base in first; a base that uses GitHub's merge queue gets it queued instead. ${ONE_PER_REPOSITORY} in the project folder itself it merges the only open one, and when several are open it lists them and merges none. Merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash: a squash or rebase puts different commits on its default branch, and the pinned one is left off it.`,
+        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. One Thread lands into a base at a time on this device: while another lands it says who; a merge queue queues it. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

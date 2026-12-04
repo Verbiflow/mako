@@ -63,6 +63,9 @@ assert.match(server.kind === "absent" ? server.reason : "", /no graphical sessio
 assert.equal(probeMachine({ platform: "linux", env: { WAYLAND_DISPLAY: "wayland-0" } }).kind, "present", "Wayland is a graphical session")
 assert.equal(probeMachine({ platform: "linux", env: { DISPLAY: "  " } }).kind, "absent", "A blank DISPLAY is none")
 assert.equal(probeMachine({ platform: "win32", env: {} }).kind, "absent")
+const cloudDesktop = probeMachine({ platform: "linux", env: { DISPLAY: ":1", MAKO_DESKTOP_CONTROL: "1", MAKO_MACHINE_AGENT_FD: "3" } })
+assert.equal(cloudDesktop.kind, "absent", "A cloud machine's desktop is its agents', with nobody at it")
+assert.match(cloudDesktop.kind === "absent" ? cloudDesktop.reason : "", /cloud machine/)
 
 /** A Linux desktop with the given commands on PATH, recording what it runs. */
 function linuxWith(commands: string[], answers: Record<string, CommandResult> = {}, env: NodeJS.ProcessEnv = display) {

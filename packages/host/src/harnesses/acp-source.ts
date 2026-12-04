@@ -470,6 +470,12 @@ export interface AcpChildSpend {
 export interface AcpMcpStartupDecoder {
   /** `undefined` for a notification that says nothing about MCP startup. */
   decode(method: string, params: JsonObject): AcpNotificationDecoding | undefined
+  /**
+   * Resolves once the agent says every MCP server it was handed has settled, connected or failed, for an agent that
+   * starts them behind its session's opening and runs a prompt without those still connecting. The session's first
+   * prompt waits for it (at most `MCP_SETTLE_WAIT_MS`), so Mako's own tools are there for its first turn.
+   */
+  settled?: Promise<void>
 }
 
 /** A plan the user builds by answering a request with `approve`. */
@@ -569,7 +575,9 @@ export interface AcpFolderTrust {
    * `untrusted`: Mako asks `ask` before the session opens, and grants
    * `folders` on an answer `granted` reads as trust.
    */
-  standing(cwd: string, env: NodeJS.ProcessEnv): { kind: "trusted" } | { kind: "inherited"; folders: readonly string[] } | { kind: "untrusted"; folders: readonly string[]; ask: AcpAsk }
+  standing(cwd: string, env: NodeJS.ProcessEnv, place?: "cloud"): { kind: "trusted" } | { kind: "inherited"; folders: readonly string[] } | { kind: "untrusted"; folders: readonly string[]; ask: AcpAsk }
+  /** Whether the person has trusted the folder's project in the agent itself, whatever it holds (not `standing`'s "nothing to skip"). */
+  trusts(cwd: string, env: NodeJS.ProcessEnv): boolean
   /** Whether an answer, to Mako's ask or the agent's request, trusts the folder. */
   granted(answer: JsonObject): boolean
   /** Records the trust where the agent reads it, as the agent itself writes it. */

@@ -8,6 +8,7 @@ import { SearchSelect } from "@/components/ui/search-select"
 import { desktop } from "@/state/desktop"
 import { github, pullComposer, pullRequestAttachment, toastPersonToken, useBranchPull, usePullComposer } from "@/state/github"
 import { useSession } from "@/state/session"
+import { CloudGitHubAccess } from "./cloud-github-access"
 import { useOnScreen } from "@/state/thread-sessions"
 import { useThreads } from "@/state/threads"
 import { prefsStore, setPref } from "@/state/prefs"
@@ -69,6 +70,8 @@ export function PullRequestCard() {
   const unpublished = Boolean(branch) && !upstream
   const hasWork = onDefault ? ahead > 0 : ahead > 0 || unpublished
 
+  // A cloud machine reaches GitHub with the account's access: what's missing is fixed from here, never with `gh`.
+  if (status.cloud && !status.authenticated) return <CloudGitHubAccess repo={status.repo} />
   if (status.limited || status.repoLookup || !status.installed || !status.authenticated || !status.repo) {
     // The one place a "connect" affordance belongs is exactly where the
     // feature would live — hiding it from the people who have not set it

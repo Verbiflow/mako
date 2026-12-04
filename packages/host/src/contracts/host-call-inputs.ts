@@ -27,10 +27,10 @@ const sharedInput1 = () =>
       records: z.literal(true).optional(),
       auth: z
         .object({
-          v: z.literal(1),
+          v: z.union([z.literal(1), z.literal(2)]),
           cert: z.object({
             kind: z.literal("runner"),
-            v: z.literal(1),
+            v: z.union([z.literal(1), z.literal(2)]),
             env: z.string(),
             account: z.string(),
             issuer: z.union([
@@ -44,7 +44,11 @@ const sharedInput1 = () =>
             runner: z.string(),
             at: z.number(),
             expires: z.number(),
-            sig: z.string(),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
+            runnerMldsa: z.string().optional(),
             thread: z.string().optional(),
             apex: z.string().optional(),
             machine: z.string().optional(),
@@ -58,11 +62,14 @@ const sharedInput1 = () =>
             at: z.number(),
             apex: z.string().optional(),
           }),
-          sig: z.string(),
+          sig: z.union([
+            z.string(),
+            z.object({ p256: z.string(), mldsa: z.string() }),
+          ]),
           grant: z
             .object({
               kind: z.literal("grant"),
-              v: z.literal(1),
+              v: z.union([z.literal(1), z.literal(2)]),
               id: z.string(),
               env: z.string(),
               account: z.string(),
@@ -91,7 +98,92 @@ const sharedInput1 = () =>
               ),
               at: z.number(),
               expires: z.number(),
-              sig: z.string(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              renews: z.string().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
+      hybrid: z
+        .object({
+          v: z.union([z.literal(1), z.literal(2)]),
+          cert: z.object({
+            kind: z.literal("runner"),
+            v: z.union([z.literal(1), z.literal(2)]),
+            env: z.string(),
+            account: z.string(),
+            issuer: z.union([
+              z.object({ kind: z.literal("platform"), key: z.string() }),
+              z.object({
+                kind: z.literal("device"),
+                key: z.string(),
+                device: z.string(),
+              }),
+            ]),
+            runner: z.string(),
+            at: z.number(),
+            expires: z.number(),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
+            runnerMldsa: z.string().optional(),
+            thread: z.string().optional(),
+            apex: z.string().optional(),
+            machine: z.string().optional(),
+          }),
+          req: z.object({
+            device: z.string(),
+            thread: z.string(),
+            action: z.string(),
+            digest: z.string(),
+            nonce: z.string(),
+            at: z.number(),
+            apex: z.string().optional(),
+          }),
+          sig: z.union([
+            z.string(),
+            z.object({ p256: z.string(), mldsa: z.string() }),
+          ]),
+          grant: z
+            .object({
+              kind: z.literal("grant"),
+              v: z.union([z.literal(1), z.literal(2)]),
+              id: z.string(),
+              env: z.string(),
+              account: z.string(),
+              device: z.string(),
+              key: z.string(),
+              scope: z.union([
+                z.object({
+                  kind: z.literal("thread"),
+                  thread: z.string(),
+                  label: z.string(),
+                }),
+                z.object({
+                  kind: z.literal("apex"),
+                  apex: z.string(),
+                  label: z.string(),
+                }),
+              ]),
+              caps: z.array(
+                z.union([
+                  z.literal("run"),
+                  z.literal("files"),
+                  z.literal("computer"),
+                  z.literal("ports"),
+                  z.literal("sign-ins"),
+                ])
+              ),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
               renews: z.string().optional(),
             })
             .optional(),
@@ -342,10 +434,10 @@ const inputs = {
         reason: z.string().optional(),
         auth: z
           .object({
-            v: z.literal(1),
+            v: z.union([z.literal(1), z.literal(2)]),
             cert: z.object({
               kind: z.literal("runner"),
-              v: z.literal(1),
+              v: z.union([z.literal(1), z.literal(2)]),
               env: z.string(),
               account: z.string(),
               issuer: z.union([
@@ -359,7 +451,11 @@ const inputs = {
               runner: z.string(),
               at: z.number(),
               expires: z.number(),
-              sig: z.string(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
               thread: z.string().optional(),
               apex: z.string().optional(),
               machine: z.string().optional(),
@@ -373,11 +469,14 @@ const inputs = {
               at: z.number(),
               apex: z.string().optional(),
             }),
-            sig: z.string(),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
             grant: z
               .object({
                 kind: z.literal("grant"),
-                v: z.literal(1),
+                v: z.union([z.literal(1), z.literal(2)]),
                 id: z.string(),
                 env: z.string(),
                 account: z.string(),
@@ -406,7 +505,92 @@ const inputs = {
                 ),
                 at: z.number(),
                 expires: z.number(),
-                sig: z.string(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+        hybrid: z
+          .object({
+            v: z.union([z.literal(1), z.literal(2)]),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.union([z.literal(1), z.literal(2)]),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.union([z.literal(1), z.literal(2)]),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
                 renews: z.string().optional(),
               })
               .optional(),
@@ -702,10 +886,10 @@ const inputs = {
         }),
         auth: z
           .object({
-            v: z.literal(1),
+            v: z.union([z.literal(1), z.literal(2)]),
             cert: z.object({
               kind: z.literal("runner"),
-              v: z.literal(1),
+              v: z.union([z.literal(1), z.literal(2)]),
               env: z.string(),
               account: z.string(),
               issuer: z.union([
@@ -719,7 +903,11 @@ const inputs = {
               runner: z.string(),
               at: z.number(),
               expires: z.number(),
-              sig: z.string(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
               thread: z.string().optional(),
               apex: z.string().optional(),
               machine: z.string().optional(),
@@ -733,11 +921,14 @@ const inputs = {
               at: z.number(),
               apex: z.string().optional(),
             }),
-            sig: z.string(),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
             grant: z
               .object({
                 kind: z.literal("grant"),
-                v: z.literal(1),
+                v: z.union([z.literal(1), z.literal(2)]),
                 id: z.string(),
                 env: z.string(),
                 account: z.string(),
@@ -766,7 +957,92 @@ const inputs = {
                 ),
                 at: z.number(),
                 expires: z.number(),
-                sig: z.string(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+        hybrid: z
+          .object({
+            v: z.union([z.literal(1), z.literal(2)]),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.union([z.literal(1), z.literal(2)]),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.union([z.literal(1), z.literal(2)]),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
                 renews: z.string().optional(),
               })
               .optional(),
@@ -1158,10 +1434,10 @@ const inputs = {
           records: z.literal(true).optional(),
           auth: z
             .object({
-              v: z.literal(1),
+              v: z.union([z.literal(1), z.literal(2)]),
               cert: z.object({
                 kind: z.literal("runner"),
-                v: z.literal(1),
+                v: z.union([z.literal(1), z.literal(2)]),
                 env: z.string(),
                 account: z.string(),
                 issuer: z.union([
@@ -1175,7 +1451,11 @@ const inputs = {
                 runner: z.string(),
                 at: z.number(),
                 expires: z.number(),
-                sig: z.string(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                runnerMldsa: z.string().optional(),
                 thread: z.string().optional(),
                 apex: z.string().optional(),
                 machine: z.string().optional(),
@@ -1189,11 +1469,14 @@ const inputs = {
                 at: z.number(),
                 apex: z.string().optional(),
               }),
-              sig: z.string(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
               grant: z
                 .object({
                   kind: z.literal("grant"),
-                  v: z.literal(1),
+                  v: z.union([z.literal(1), z.literal(2)]),
                   id: z.string(),
                   env: z.string(),
                   account: z.string(),
@@ -1222,7 +1505,92 @@ const inputs = {
                   ),
                   at: z.number(),
                   expires: z.number(),
-                  sig: z.string(),
+                  sig: z.union([
+                    z.string(),
+                    z.object({ p256: z.string(), mldsa: z.string() }),
+                  ]),
+                  renews: z.string().optional(),
+                })
+                .optional(),
+            })
+            .optional(),
+          hybrid: z
+            .object({
+              v: z.union([z.literal(1), z.literal(2)]),
+              cert: z.object({
+                kind: z.literal("runner"),
+                v: z.union([z.literal(1), z.literal(2)]),
+                env: z.string(),
+                account: z.string(),
+                issuer: z.union([
+                  z.object({ kind: z.literal("platform"), key: z.string() }),
+                  z.object({
+                    kind: z.literal("device"),
+                    key: z.string(),
+                    device: z.string(),
+                  }),
+                ]),
+                runner: z.string(),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                runnerMldsa: z.string().optional(),
+                thread: z.string().optional(),
+                apex: z.string().optional(),
+                machine: z.string().optional(),
+              }),
+              req: z.object({
+                device: z.string(),
+                thread: z.string(),
+                action: z.string(),
+                digest: z.string(),
+                nonce: z.string(),
+                at: z.number(),
+                apex: z.string().optional(),
+              }),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              grant: z
+                .object({
+                  kind: z.literal("grant"),
+                  v: z.union([z.literal(1), z.literal(2)]),
+                  id: z.string(),
+                  env: z.string(),
+                  account: z.string(),
+                  device: z.string(),
+                  key: z.string(),
+                  scope: z.union([
+                    z.object({
+                      kind: z.literal("thread"),
+                      thread: z.string(),
+                      label: z.string(),
+                    }),
+                    z.object({
+                      kind: z.literal("apex"),
+                      apex: z.string(),
+                      label: z.string(),
+                    }),
+                  ]),
+                  caps: z.array(
+                    z.union([
+                      z.literal("run"),
+                      z.literal("files"),
+                      z.literal("computer"),
+                      z.literal("ports"),
+                      z.literal("sign-ins"),
+                    ])
+                  ),
+                  at: z.number(),
+                  expires: z.number(),
+                  sig: z.union([
+                    z.string(),
+                    z.object({ p256: z.string(), mldsa: z.string() }),
+                  ]),
                   renews: z.string().optional(),
                 })
                 .optional(),
@@ -1482,6 +1850,8 @@ const inputs = {
       z.string().optional(),
     ]),
   "mako:automations-templates": () => z.tuple([]),
+  "mako:backup-restore": () => z.tuple([z.string()]),
+  "mako:backups": () => z.tuple([]),
   "mako:board-pull": () =>
     z.tuple([z.object({ repository: z.string(), number: z.number() })]),
   "mako:boot": () => z.tuple([]),
@@ -1532,6 +1902,9 @@ const inputs = {
   "mako:cloud-carried-files-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:cloud-carried-files-keep": () =>
     z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:cloud-checkpoints": () => z.tuple([]),
+  "mako:cloud-checkpoints-delete": () => z.tuple([z.string().optional()]),
+  "mako:cloud-desktop": () => z.tuple([z.string(), z.boolean().optional()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
   "mako:cloud-global-instructions": () => z.tuple([]),
@@ -1582,6 +1955,27 @@ const inputs = {
   "mako:computer-permissions": () => z.tuple([]),
   "mako:computer-permissions-request": () => z.tuple([]),
   "mako:computer-permissions-revoke": () => z.tuple([]),
+  "mako:config-proposal": () =>
+    z.tuple([
+      z.union([
+        z.literal("rule"),
+        z.literal("mcp"),
+        z.literal("hook"),
+        z.literal("skill"),
+      ]),
+      z.string(),
+    ]),
+  "mako:config-proposal-decide": () =>
+    z.tuple([
+      z.union([
+        z.literal("rule"),
+        z.literal("mcp"),
+        z.literal("hook"),
+        z.literal("skill"),
+      ]),
+      z.string(),
+      z.boolean(),
+    ]),
   "mako:continue-readings": () => z.tuple([]),
   "mako:control-preview": () =>
     z.tuple([
@@ -1589,7 +1983,12 @@ const inputs = {
       z.boolean(),
       z.string(),
       z.object({ width: z.number(), height: z.number() }).optional(),
+      z.string().optional(),
+      z.string().optional(),
     ]),
+  "mako:control-preview-frame": () =>
+    z.tuple([z.string(), z.string(), z.number()]),
+  "mako:control-preview-page": () => z.tuple([z.string(), z.string()]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
   "mako:control-remote": () =>
@@ -1608,10 +2007,10 @@ const inputs = {
         ]),
         auth: z
           .object({
-            v: z.literal(1),
+            v: z.union([z.literal(1), z.literal(2)]),
             cert: z.object({
               kind: z.literal("runner"),
-              v: z.literal(1),
+              v: z.union([z.literal(1), z.literal(2)]),
               env: z.string(),
               account: z.string(),
               issuer: z.union([
@@ -1625,7 +2024,11 @@ const inputs = {
               runner: z.string(),
               at: z.number(),
               expires: z.number(),
-              sig: z.string(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
               thread: z.string().optional(),
               apex: z.string().optional(),
               machine: z.string().optional(),
@@ -1639,11 +2042,14 @@ const inputs = {
               at: z.number(),
               apex: z.string().optional(),
             }),
-            sig: z.string(),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
             grant: z
               .object({
                 kind: z.literal("grant"),
-                v: z.literal(1),
+                v: z.union([z.literal(1), z.literal(2)]),
                 id: z.string(),
                 env: z.string(),
                 account: z.string(),
@@ -1672,7 +2078,92 @@ const inputs = {
                 ),
                 at: z.number(),
                 expires: z.number(),
-                sig: z.string(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                renews: z.string().optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+        hybrid: z
+          .object({
+            v: z.union([z.literal(1), z.literal(2)]),
+            cert: z.object({
+              kind: z.literal("runner"),
+              v: z.union([z.literal(1), z.literal(2)]),
+              env: z.string(),
+              account: z.string(),
+              issuer: z.union([
+                z.object({ kind: z.literal("platform"), key: z.string() }),
+                z.object({
+                  kind: z.literal("device"),
+                  key: z.string(),
+                  device: z.string(),
+                }),
+              ]),
+              runner: z.string(),
+              at: z.number(),
+              expires: z.number(),
+              sig: z.union([
+                z.string(),
+                z.object({ p256: z.string(), mldsa: z.string() }),
+              ]),
+              runnerMldsa: z.string().optional(),
+              thread: z.string().optional(),
+              apex: z.string().optional(),
+              machine: z.string().optional(),
+            }),
+            req: z.object({
+              device: z.string(),
+              thread: z.string(),
+              action: z.string(),
+              digest: z.string(),
+              nonce: z.string(),
+              at: z.number(),
+              apex: z.string().optional(),
+            }),
+            sig: z.union([
+              z.string(),
+              z.object({ p256: z.string(), mldsa: z.string() }),
+            ]),
+            grant: z
+              .object({
+                kind: z.literal("grant"),
+                v: z.union([z.literal(1), z.literal(2)]),
+                id: z.string(),
+                env: z.string(),
+                account: z.string(),
+                device: z.string(),
+                key: z.string(),
+                scope: z.union([
+                  z.object({
+                    kind: z.literal("thread"),
+                    thread: z.string(),
+                    label: z.string(),
+                  }),
+                  z.object({
+                    kind: z.literal("apex"),
+                    apex: z.string(),
+                    label: z.string(),
+                  }),
+                ]),
+                caps: z.array(
+                  z.union([
+                    z.literal("run"),
+                    z.literal("files"),
+                    z.literal("computer"),
+                    z.literal("ports"),
+                    z.literal("sign-ins"),
+                  ])
+                ),
+                at: z.number(),
+                expires: z.number(),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
                 renews: z.string().optional(),
               })
               .optional(),
@@ -1977,6 +2468,19 @@ const inputs = {
   "mako:git-diff-all": () => z.tuple([]),
   "mako:git-discard": () => z.tuple([z.array(z.string())]),
   "mako:git-doctor": () => z.tuple([z.string()]),
+  "mako:git-draft-evidence": () =>
+    z.tuple([
+      z.object({ requestId: z.string(), cwd: z.string(), limit: z.number() }),
+    ]),
+  "mako:git-draft-keep": () =>
+    z.tuple([
+      z.object({
+        requestId: z.string(),
+        cwd: z.string(),
+        message: z.string(),
+        calls: z.number(),
+      }),
+    ]),
   "mako:git-generate-message": () =>
     z.tuple([
       z.object({
@@ -2041,6 +2545,7 @@ const inputs = {
           .object({ folder: z.string(), checkpoints: z.boolean() })
           .optional(),
         offline: z.boolean().optional(),
+        noticed: z.literal(true).optional(),
       }),
     ]),
   "mako:handoff-settings-set": () => z.tuple([z.boolean()]),
@@ -2064,6 +2569,27 @@ const inputs = {
           z.literal("install"),
         ]),
         harness: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
+  "mako:hook-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("list"),
+          z.literal("add"),
+          z.literal("edit"),
+          z.literal("remove"),
+        ]),
+        harness: z.string().optional(),
+        scope: z.union([z.literal("you"), z.literal("project")]).optional(),
+        event: z.string().optional(),
+        matcher: z.string().optional(),
+        command: z.string().optional(),
+        id: z.string().optional(),
+        why: z.string().optional(),
+        conversation: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -2515,6 +3041,7 @@ const inputs = {
               .object({ url: z.string(), branch: z.string().optional() })
               .optional(),
             bring: z.literal(true).optional(),
+            desktop: z.literal(true).optional(),
           })
           .optional(),
         parent: z
@@ -2912,6 +3439,29 @@ const inputs = {
       }),
     ]),
   "mako:mako-footprint": () => z.tuple([]),
+  "mako:mcp-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("list"),
+          z.literal("add"),
+          z.literal("edit"),
+          z.literal("remove"),
+        ]),
+        name: z.string().optional(),
+        scope: z
+          .union([z.literal("thread"), z.literal("you"), z.literal("project")])
+          .optional(),
+        command: z.string().optional(),
+        args: z.array(z.string()).optional(),
+        url: z.string().optional(),
+        secrets: z.array(z.string()).optional(),
+        why: z.string().optional(),
+        conversation: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
   "mako:mcp-discover": () => z.tuple([]),
   "mako:mcp-list-change": () =>
     z.tuple([
@@ -2920,7 +3470,12 @@ const inputs = {
           action: z.literal("put"),
           server: z.union([
             z.intersection(
-              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                name: z.string(),
+                enabled: z.boolean(),
+                secrets: z.array(z.string()),
+                project: z.string().optional(),
+              }),
               z.object({
                 transport: z.literal("stdio"),
                 command: z.string(),
@@ -2928,7 +3483,12 @@ const inputs = {
               })
             ),
             z.intersection(
-              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                name: z.string(),
+                enabled: z.boolean(),
+                secrets: z.array(z.string()),
+                project: z.string().optional(),
+              }),
               z.object({
                 transport: z.union([z.literal("http"), z.literal("sse")]),
                 url: z.string(),
@@ -2943,8 +3503,16 @@ const inputs = {
           enabled: z.boolean(),
         }),
         z.object({ action: z.literal("remove"), name: z.string() }),
+        z.object({
+          action: z.literal("secret"),
+          name: z.string(),
+          secret: z.string(),
+          value: z.union([z.null(), z.string()]),
+        }),
       ]),
     ]),
+  "mako:mcp-secret-provide": () =>
+    z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
   "mako:mcp-sign-ins": () => z.tuple([]),
   "mako:mcp-sync-apply": () =>
@@ -2982,6 +3550,10 @@ const inputs = {
         confirmedAt: z.number(),
         folder: z.string().optional(),
         by: z.string().optional(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
+        supersededBy: z.string().optional(),
       }),
     ]),
   "mako:memory-save": () =>
@@ -2995,6 +3567,10 @@ const inputs = {
         ]),
         topic: z.string(),
         lesson: z.string(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        replaces: z.string().optional(),
+        rule: z.boolean().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -3209,9 +3785,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -3224,9 +3800,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -3237,9 +3813,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -3686,6 +4262,28 @@ const inputs = {
         waitMs: z.number().optional(),
         decoded: z.number().optional(),
         leave: z.boolean().optional(),
+      }),
+    ]),
+  "mako:skill-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("list"),
+          z.literal("create"),
+          z.literal("edit"),
+          z.literal("remove"),
+          z.literal("read"),
+        ]),
+        name: z.string().optional(),
+        scope: z
+          .union([z.literal("thread"), z.literal("you"), z.literal("project")])
+          .optional(),
+        description: z.string().optional(),
+        body: z.string().optional(),
+        why: z.string().optional(),
+        conversation: z.string().optional(),
+        clientKey: z.string(),
       }),
     ]),
   "mako:skills-discover": () => z.tuple([]),
@@ -4312,6 +4910,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-runs", "workspaces"],
   ["mako:automations-save", "workspaces"],
   ["mako:automations-templates", "workspaces"],
+  ["mako:backup-restore", "tools"],
+  ["mako:backups", "tools"],
   ["mako:board-pull", "git"],
   ["mako:boot", "workspaces"],
   ["mako:browser-control-connect", "control"],
@@ -4346,6 +4946,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files", "workspaces"],
   ["mako:cloud-carried-files-decide", "workspaces"],
   ["mako:cloud-carried-files-keep", "workspaces"],
+  ["mako:cloud-checkpoints", "conversations"],
+  ["mako:cloud-checkpoints-delete", "conversations"],
+  ["mako:cloud-desktop", "conversations"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
   ["mako:cloud-global-instructions", "workspaces"],
@@ -4376,8 +4979,12 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions", "control"],
   ["mako:computer-permissions-request", "control"],
   ["mako:computer-permissions-revoke", "control"],
+  ["mako:config-proposal", "tools"],
+  ["mako:config-proposal-decide", "tools"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
+  ["mako:control-preview-frame", "control"],
+  ["mako:control-preview-page", "control"],
   ["mako:control-preview-source", "control"],
   ["mako:control-preview-viewers", "control"],
   ["mako:control-remote", "control"],
@@ -4440,6 +5047,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-diff-all", "git"],
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
+  ["mako:git-draft-evidence", "git"],
+  ["mako:git-draft-keep", "git"],
   ["mako:git-generate-message", "git"],
   ["mako:git-init", "git"],
   ["mako:git-log", "git"],
@@ -4482,6 +5091,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
   ["mako:harnesses-act", "conversations"],
+  ["mako:hook-act", "tools"],
   ["mako:host-log-path", "application"],
   ["mako:install-update", "application"],
   ["mako:installation-state", "application"],
@@ -4563,8 +5173,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:machine-woke", "application"],
   ["mako:machines-act", "conversations"],
   ["mako:mako-footprint", "usage"],
+  ["mako:mcp-act", "tools"],
   ["mako:mcp-discover", "tools"],
   ["mako:mcp-list-change", "tools"],
+  ["mako:mcp-secret-provide", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],
   ["mako:mcp-sync-apply", "tools"],
@@ -4678,6 +5290,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:simulators-release", "control"],
   ["mako:simulators-shot", "control"],
   ["mako:simulators-watch", "control"],
+  ["mako:skill-act", "tools"],
   ["mako:skills-discover", "tools"],
   ["mako:skills-remove-preview", "tools"],
   ["mako:skills-resolve", "tools"],

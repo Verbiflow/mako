@@ -392,4 +392,44 @@ const browserFrame = (): BrowserFrame => ({ bytes: Buffer.from([0xff, 0xd8]), wi
   without.close()
 }
 
-console.log("Desktop video: frames to the desktop's encoder with backpressure and drops, the fallback when it can't, captures opened, keyed, resized and closed, BrowserVideo over a capture with key asks, recovery and the screencast taking over, and app windows streamed to remote viewers passed")
+// On the agents' own desktop the whole display is the picture, and no window is captured alone: a new target starts
+// it again, authorized for that target, as a window's capture is.
+{
+  const browser: PreviewBrowser = { previewStream: async () => async () => {}, previewResized: async () => {}, previewPoster: async () => { throw new Error("no poster here") } }
+  const shown: unknown[] = []
+  const windows: number[] = []
+  const previews = new ControlPreviews(browser, async () => null, () => {}, {
+    fps: 1000,
+    capture: {
+      tab: () => undefined,
+      window: (target) => {
+        windows.push(target.windowId)
+        return encoded
+      },
+      display: (target) => {
+        shown.push(target)
+        return encoded
+      },
+    },
+  })
+  previews.observe({ conversationId: "c1", kind: "computer", operation: "click", target: "Files", status: "running" })
+  previews.computerTarget("c1", { pid: 42, windowId: 7 }, () => {})
+  const sent: ControlVideoPacket[] = []
+  const endings: string[] = []
+  previews.watchVideo("c1", "s1", { width: 1280, height: 800 }, { send: (bytes) => { sent.push(decodeControlVideo(bytes)); return true }, end: (why) => endings.push(why.reason) })
+  await settle()
+  const display = captures.at(-1)!
+  display.unit(packet(1, "key", 1280, 800))
+  assert.deepEqual(sent.map((unit) => unit.kind), ["key"])
+  previews.observe({ conversationId: "c1", kind: "computer", operation: "type", target: "Editor", status: "running" })
+  previews.computerTarget("c1", { pid: 43, windowId: 9 }, () => {})
+  await settle()
+  assert.equal(display.stopped, true, "the last target's capture ends")
+  assert.notEqual(captures.at(-1), display, "the display is captured again for the new target")
+  assert.deepEqual(windows, [], "no window is captured alone")
+  assert.deepEqual(shown, [{ pid: 42, windowId: 7 }, { pid: 43, windowId: 9 }])
+  assert.deepEqual(endings, [])
+  previews.close()
+}
+
+console.log("Desktop video: frames to the desktop's encoder with backpressure and drops, the fallback when it can't, captures opened, keyed, resized and closed, BrowserVideo over a capture with key asks, recovery and the screencast taking over, app windows and the agents' whole display streamed to remote viewers passed")

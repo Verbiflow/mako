@@ -3,7 +3,7 @@ import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupReposit
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
-import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadMachine } from "@mako/protocol/machine-time"
+import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -27,7 +27,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
-import { CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, deviceCheckpointPath, type DeviceCheckpoint, type DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
+import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -99,6 +99,7 @@ import {
 } from "../contracts/cloud-sign-ins.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import { accountRulesPath, AccountRulesAnswerSchema, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { accountHomePath, AccountHomeAnswerSchema, type AccountHome, type AccountHomeAnswer } from "@mako/protocol/account-home"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -339,6 +340,8 @@ export interface CloudThreadMaking {
   standsByFor?: string
   /** A move to one of the person's own machines (its slots) rather than the cloud's: that device's ID. */
   placeOn?: string
+  /** Its machine boots with a desktop (`CloudPlacement.desktop`). A gateway before it ignores it. */
+  desktop?: true
 }
 
 export type CloudAccountOptions = {
@@ -864,6 +867,17 @@ export class CloudAccounts {
     return ThreadMachineSchema.parse(await response.json())
   }
 
+  /**
+   * Whether a cloud Thread's agents may have a desktop, read (`on` undefined) or set; null from a cloud that keeps no
+   * such switch yet.
+   */
+  async threadDesktop(cloudThread: string, on?: boolean): Promise<ThreadDesktop | null> {
+    const response = on === undefined
+      ? await this.#call("thread-desktop.read", "GET", threadDesktopPath(cloudThread), undefined, false, [404])
+      : await this.#call("thread-desktop.set", "PUT", threadDesktopPath(cloudThread), { on } satisfies ThreadDesktop, false, [404])
+    return response.status === 404 ? null : ThreadDesktopSchema.parse(await response.json())
+  }
+
   /** The person's access choice per harness, as the account keeps them; null from a cloud that doesn't keep them yet. */
   async accessChoices(): Promise<AccessChoicesAnswer | null> {
     const response = await this.#call("access.read", "GET", ACCESS_CHOICES_PATH, undefined, false, [404])
@@ -1173,6 +1187,16 @@ export class CloudAccounts {
     return AccountRulesAnswerSchema.parse(await (await this.#call("rules.write", "PATCH", accountRulesPath(this.#accountId()), { rules })).json())
   }
 
+  /** Keeps the person's own instruction files in the account for cloud Threads (`@mako/protocol/account-home`). */
+  async keepHomeInstructions(home: AccountHome): Promise<AccountHomeAnswer> {
+    return AccountHomeAnswerSchema.parse(await (await this.#call("home-instructions.keep", "PUT", accountHomePath(this.#accountId()), home)).json())
+  }
+
+  /** Deletes the account's copy; answers that none is kept. */
+  async dropHomeInstructions(): Promise<AccountHomeAnswer> {
+    return AccountHomeAnswerSchema.parse(await (await this.#call("home-instructions.drop", "DELETE", accountHomePath(this.#accountId()))).json())
+  }
+
   async skillFile(sha256: string): Promise<Uint8Array> {
     const response = await this.#call("skills.file", "GET", `${this.#accountPath()}/skill-files/${sha256}`)
     return new Uint8Array(await response.arrayBuffer())
@@ -1345,6 +1369,7 @@ export class CloudAccounts {
     if (options.standby) body.standby = true
     if (options.standby && options.standsByFor) body.standsByFor = options.standsByFor
     if (options.placeOn) body.placeOn = options.placeOn
+    if (options.desktop) body.desktop = true
     const response = await this.#call(options.prepare ? "threads.prepare" : options.standby ? "threads.standby" : "threads.create", "POST", "/v1/threads", body)
     const answer = CreatedThreadSchema.safeParse(await response.json().catch(() => undefined))
     return { ready: answer.success && answer.data.ready === true, ...answer.success && answer.data.ended === true && { ended: true as const } }
@@ -1390,9 +1415,17 @@ export class CloudAccounts {
     await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
   }
 
+  /** Every Thread this device keeps a cloud checkpoint of, its newest record each; none from a cloud before the list. */
+  async listCloudCheckpoints(): Promise<DeviceCheckpointList> {
+    const response = await this.#call("checkpoints.list", "GET", deviceCheckpointsPath(await this.#ownDevice()), undefined, false, [404])
+    if (response.status === 404) return { threads: [] }
+    return DeviceCheckpointListSchema.parse(await response.json())
+  }
+
   /** Whether this account keeps cloud checkpoints of idle Threads unless its person said; undefined from a cloud before them. */
   async checkpointPolicy(): Promise<boolean | undefined> {
-    const response = await this.#call("checkpoints.policy", "GET", "/v1/checkpoints/policy", undefined, false, [404])
+    // Naming its safeguards: the account answers its default on only to a device that keeps them.
+    const response = await this.#call("checkpoints.policy", "GET", checkpointPolicyPath(), undefined, false, [404])
     if (response.status === 404) return undefined
     return CheckpointPolicySchema.parse(await response.json()).default
   }
@@ -1921,8 +1954,13 @@ export class CloudAccounts {
     return this.#accountLink?.heard ?? false
   }
 
-  /** The account's link tried now if it isn't heard (`CloudLink.reach`); false with no link to try, signed out. */
+  /**
+   * The account's link tried now if it isn't heard (`CloudLink.reach`); false with no link to try, signed out. The
+   * runtime's link is tried now too: the account holds this Mac quiet until its runtime is back, and an owner check
+   * waiting on that would otherwise wait out the runtime's backoff (25 s and more after a while offline) and give up.
+   */
   reachAccount(): Promise<boolean> {
+    this.#runtimeLink?.wake()
     return this.#accountLink?.reach() ?? Promise.resolve(false)
   }
 

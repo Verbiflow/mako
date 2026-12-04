@@ -32,6 +32,8 @@ import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
+import { JournalRetirements } from "./journal-retirements.js"
+import { journalIds } from "./journal-files.js"
 import { LiveConversations } from "./live-conversations.js"
 import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
@@ -57,6 +59,7 @@ import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
+import type { RuleProposals } from "./rule-proposals.js"
 import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
@@ -87,7 +90,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
@@ -107,6 +110,7 @@ import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
+export { RuleProposals } from "./rule-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
@@ -129,7 +133,7 @@ export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, t
 export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
 export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
-export { checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
+export { checkpointAccount, CloudCheckpoints, checkpointThreads, keptSessions, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
 export { AwayNotes } from "./away-notes.js"
 export { SleepHandOff, sleepWatchHelper } from "./sleep-handoff.js"
 export { KeepAwake, recountsWork, windowsKeepAwakeHelper } from "./keep-awake.js"
@@ -214,6 +218,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
+  ruleProposals?(): RuleProposals | undefined
   /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
   journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
@@ -260,6 +266,8 @@ export interface ConversationsDeps {
   controlInstructions: NonNullable<LiveDependencies["controlInstructions"]>
   /** A waiting move may go ahead; the moves are made after the conversations. */
   settled(conversationId: string): void
+  /** A turn started. */
+  turnStarted?(conversationId: string): void
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** A conversation's work moved (running, waiting, finishing, none), with or without a batch (`LiveConversations.noteWork`). */
@@ -421,7 +429,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
   workspaceSnapshots.followHistory(workspaces.checkpointHistory)
-  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false)
+  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false, (id) => live.atWork(id))
   workspaceSnapshots.followSettlement(() => settlement.read())
   // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
   // settles. The first pass came an hour in, so a store an update made evictable waited for work to start it.
@@ -484,7 +492,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deps.settled(id)
       agents?.moved(id)
     },
-    turnStarted: (id) => pullRequestCredit.turnStarted(id),
+    turnStarted: (id) => {
+      pullRequestCredit.turnStarted(id)
+      deps.turnStarted?.(id)
+    },
     turnEnded: (id, cwd) => {
       void pullRequestCredit.turnEnded(id, cwd)
       deps.turnEnded?.(id, cwd)
@@ -707,6 +718,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       roleRules: (role) => deps.finDefaults?.reading().policy[role] || undefined,
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
+      ...(deps.ruleProposals && { rules: deps.ruleProposals }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])
@@ -831,11 +843,15 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     external: async (path) => (await catalog.activityNow())[path]?.status ?? null,
     resumeRefusal: () => memory?.resumeRefusal()?.message ?? null,
   })
+  // Each journal's settled state, read off the thread and kept until its file changes: the passes that retire scratch,
+  // worktrees and records look at every Thread (`JournalRetirements`).
+  const retirements = store ? new JournalRetirements() : undefined
   const retirementThreads = store ? new WorktreeThreadState({
     store, dataRoot, memory,
     elsewhere: (id) => deps.elsewhere?.(id) ?? false,
     fin: (thread) => agents?.finishedThreadAt(thread),
     busy: (id) => live.atWork(id) || Boolean(live.held(id)?.requests.some(request => request.status === "queued" || request.status === "held" || request.status === "dispatching")),
+    journal: (path) => retirements?.state(path),
   }) : undefined
   // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
   // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
@@ -848,6 +864,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     await resumer?.resumeInSlices()
     hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
   })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
+  // Read before the first pass looks (a minute after the start), once what the start reads is read.
+  void resumed.then(() => {
+    const root = join(dataRoot, "conversations")
+    retirements?.warm(journalIds(root).map((id) => join(root, `${id}.sqlite`)))
+  })
   return {
     snapshotBudget: workspaceSnapshots.budget,
     commitAttribution,
@@ -890,6 +911,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       agents?.dispose()
       away?.close?.()
       await live.stop()
+      await retirements?.stop()
       for (const driver of host.liveDrivers.list()) driver.stop?.()
       native.stop()
     },
@@ -1047,7 +1069,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
     try {
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
-      if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("Its Apex stopped it before it started.")
+      if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
       await live.start(
         harness,
         startCwd,
@@ -1254,6 +1276,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const noMachine: (conversationId: string, until?: number | null) => null = () => null
   methods.handle("mako:cloud-thread-machine", noMachine)
   methods.handle("mako:cloud-keep-awake", noMachine)
+  const noDesktop: (conversationId: string, on?: boolean) => null = () => null
+  methods.handle("mako:cloud-desktop", noDesktop)
   methods.handle("mako:cloud-machine-time", () => null)
   /** Handing agents at work to the cloud: on a person's Mac `CloudHandOffs` answers first; elsewhere there's nothing to hand. */
   const nothingToHand: () => HandOffCandidate[] = () => []
@@ -1270,6 +1294,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:handoff-away-held", holdsNothing)
   const runNothingHere: (conversationId: string) => number = () => 0
   methods.handle("mako:handoff-run-here", runNothingHere)
+  /** This Mac's cloud checkpoints: on a person's Mac `CloudCheckpoints` answers first; elsewhere none are kept. */
+  const keepsNone: () => CloudCheckpointItem[] = () => []
+  methods.handle("mako:cloud-checkpoints", keepsNone)
+  const deletesNone: (thread?: string) => boolean = () => false
+  methods.handle("mako:cloud-checkpoints-delete", deletesNone)
   /** Keeping this Mac awake while agents work: on a person's Mac `KeepAwake` answers first; elsewhere there's no Mac to keep. */
   const noKeepAwake: KeepAwakeState = { settings: { on: false, lidClosed: false }, hold: { kind: "rest" }, unavailable: "This Mako doesn't keep a Mac awake." }
   methods.handle("mako:keep-awake", () => noKeepAwake)

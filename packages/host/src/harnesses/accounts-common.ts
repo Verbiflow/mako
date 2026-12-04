@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { JsonValue } from "../contracts/json.js"
 import { securityKeychain } from "../base/keychain.js"
-import { withFileLock } from "../base/file-lock.js"
+import { FileLocks } from "../base/file-lock.js"
 import { publishFile } from "../base/published-files.js"
 import { onMac } from "../base/platform.js"
 const run = hostCommand
@@ -136,6 +136,8 @@ function providerName(provider: string): string {
  */
 export class AccountRoot {
   readonly path: string
+  /** The provider leases' locks, taken off the host's thread. */
+  readonly #locks = new FileLocks()
 
   constructor(userRoot: string) {
     this.path = join(userRoot, "accounts")
@@ -224,7 +226,7 @@ export class AccountRoot {
       recursive: true,
       mode: 0o700,
     })
-    return withFileLock(`${path}.mako-lock`, async () => {
+    return this.#locks.with(`${path}.mako-lock`, async () => {
       // SAFETY: hosts built before the kernel lock take only this lease, with
       // identical timing. A compromised lease must fail closed; the library's
       // default handler terminates the writer.

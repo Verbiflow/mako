@@ -1,6 +1,7 @@
 import type { McpServer } from "@agentclientprotocol/sdk"
 import type { LayerAdapter, LayerCapabilities } from "../contracts/mako-layer.js"
 import type { NativeRoutingCapability } from "../contracts/native-routing.js"
+import { MAKO_THREAD_SERVER, withoutFieldWords } from "../contracts/mcp-reach.js"
 import { bearerServers, spawnsRemoved } from "./mako-layer.js"
 
 export interface AcpLayerFragment {
@@ -17,7 +18,8 @@ export function acpLayer(harness: string, capabilities: LayerCapabilities, routi
     capabilities,
     apply(layer, conversation) {
       return {
-        servers: bearerServers(layer).map(({ name, url, authorization }) => ({ type: "http", name, url, headers: [{ name: "Authorization", value: authorization }] })),
+        // A harness that keeps only what fits its tool budget is listed `mako`'s tools without their fields' words.
+        servers: bearerServers(layer).map(({ name, url, authorization }) => ({ type: "http", name, url: capabilities.toolBudget && name === MAKO_THREAD_SERVER ? withoutFieldWords(url) : url, headers: [{ name: "Authorization", value: authorization }] })),
         spawnsOff: () => routing.kind === "at-launch" && spawnsRemoved(layer, harness, routing.via, conversation),
       }
     },

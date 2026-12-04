@@ -1,0 +1,76 @@
+{
+ "harness": "opencode",
+ "source": "OpenCode 2.4.4 as Mako's live driver runs it, sealed against the scripted model (prove:background-rows-live, 2026-12-03): a shell with background true answers its shell ID, the roster's id for it; OpenCode has no tool that reads or stops one, so nothing folds into it; then a subagent. The last call is a routed subagent refused with spawnRefusal's words, as its plugin answers.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_bg",
+   "name": "shell",
+   "title": "shell",
+   "toolKind": "execute",
+   "input": "{\n  \"command\": \"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\",\n  \"background\": true\n}",
+   "output": "Command moved to the background (shell ID: sh_23dfb25d2001VEioyX3f969vOp).\nOutput is streaming to: <sandbox>/home/.local/share/opencode/shell/<project>/sh_23dfb25d2001VEioyX3f969vOp.out\nYou will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes.",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1000500
+  },
+  {
+   "type": "tool",
+   "id": "call_wait",
+   "name": "shell",
+   "title": "shell",
+   "toolKind": "execute",
+   "input": "{\n  \"command\": \"sleep 3\"\n}",
+   "output": "(no output)",
+   "status": "completed",
+   "at": 1001000,
+   "endedAt": 1001500
+  },
+  {
+   "type": "tool",
+   "id": "call_agent",
+   "name": "subagent",
+   "title": "subagent",
+   "toolKind": "subagent",
+   "input": "{\n  \"agent\": \"general\",\n  \"description\": \"List files\",\n  \"prompt\": \"List the files here.\"\n}",
+   "output": "<subagent sessionID=\"ses_dc204ce3cffemr7RNcXxfgQp4d\" state=\"completed\">\nDone.\n</subagent>",
+   "status": "completed",
+   "at": 1002000,
+   "endedAt": 1002500
+  },
+  {
+   "type": "tool",
+   "id": "call_routed",
+   "name": "subagent",
+   "title": "subagent",
+   "toolKind": "subagent",
+   "input": "{\"agent\": \"general\", \"description\": \"Audit the docs\", \"prompt\": \"Read every doc and list what is stale.\"}",
+   "output": "Mako runs delegated work as Fins the person can see, place and budget, so your harness's own agents don't start here. Call `agents_start` (mako_agents_start) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another). A quick look you would wait for is faster done yourself in this turn.",
+   "status": "failed",
+   "at": 1003000,
+   "endedAt": 1003500
+  }
+ ],
+ "agents": [],
+ "expect": {
+  "command": {
+   "call": "call_bg",
+   "words": "for i in 1 2 3; do echo tick$i"
+  },
+  "standing": "background",
+  "agents": [
+   {
+    "call": "call_agent",
+    "refused": false
+   },
+   {
+    "call": "call_routed",
+    "refused": true
+   }
+  ],
+  "handles": [
+   "sh_23dfb25d2001VEioyX3f969vOp",
+   "ses_dc204ce3cffemr7RNcXxfgQp4d"
+  ]
+ }
+}

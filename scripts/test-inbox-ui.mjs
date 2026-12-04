@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
@@ -66,6 +66,23 @@ const NEEDS_FACTS = `Promise.all([import('/src/state/acp-state.ts'), import('/sr
   return { fins: fins.map((fin) => fin.fin), threads, setup, plans }
 })`
 
+/** What the window shows, for a timed-out condition: the conversation and record open, the panes, the tabs and the Inbox. */
+const ON_SCREEN = `Promise.all([import('/src/state/acp-state.ts'), import('/src/state/thread-store.ts'), import('/src/state/thread-groups.ts'), import('/src/state/viewer.ts'), import('/src/state/session.ts')]).then(([{ acpStore }, { threadsStore }, { threadGroupsStore }, { viewerStore }, { store }]) => {
+  const threads = threadsStore.get()
+  return {
+    phase: store.get().phase,
+    active: acpStore.get().activeKey,
+    viewing: threads.viewing?.ref.path ?? null,
+    opening: threads.opening ? { kind: threads.opening.kind, path: threads.opening.ref.path, error: threads.opening.error } : null,
+    openThread: threadGroupsStore.get().open,
+    panes: viewerStore.get().panes.map((pane) => ({ id: pane.id, tabs: pane.tabIds, session: pane.session })),
+    focused: viewerStore.get().focusedPaneId,
+    tabs: [...document.querySelectorAll('[data-session-tab]')].map((tab) => tab.dataset.sessionTab + (tab.getAttribute('aria-selected') === 'true' ? ' (selected)' : '')),
+    inbox: Boolean(document.querySelector('[data-inbox]')),
+    main: document.querySelector('main')?.innerText.slice(0, 200) ?? null,
+  }
+})`
+
 async function checkWindow() {
   const { app, BrowserWindow } = await import("electron")
   const root = process.env.MAKO_UI_TEST_ROOT
@@ -96,6 +113,14 @@ async function checkWindow() {
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
         await capture("failure.png")
+        // What was on screen, and the picture kept where CI uploads it: "open boundary Session" timed out on #1677 and
+        // #1681 with neither, the picture left on the runner.
+        console.error(`On screen at the timeout: ${JSON.stringify(await evaluate(ON_SCREEN).catch((error) => String(error)))}`)
+        if (process.env.MAKO_TEST_EVIDENCE) {
+          const kept = join(process.env.MAKO_TEST_EVIDENCE, "inbox-ui")
+          await mkdir(kept, { recursive: true })
+          await writeFile(join(kept, "failure.png"), (await page.capturePage()).toPNG())
+        }
         throw new Error(`UI condition timed out: ${label}`)
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))

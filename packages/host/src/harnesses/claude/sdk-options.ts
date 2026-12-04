@@ -10,6 +10,7 @@ import { ClaudeModeSchema, ClaudeTuningSchema } from "./input.js"
 import { claudeRuntime } from "./runtime.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
 import { ruleFolder } from "../../base/host-environment.js"
+import { claudeThreadPlugin } from "./thread-plugin.js"
 
 /**
  * `attachments`: where Mako stages a prompt's files (`stagedAttachmentsFolder`), outside the project, where Claude Code
@@ -72,7 +73,10 @@ export async function claudeSdkOptions(
     mcpServers[MAKO_THREAD_SERVER] = { type: "sdk", name: MAKO_THREAD_SERVER, instance: await inProcess(), timeout: MAKO_TOOL_TIMEOUT_MS }
   const appended = layer.append
   const staged = ruleFolder(attachments)
-  return { account, options: {
+  // The Thread's own skills and the project's in `.agents/skills`, which Claude Code doesn't read, as Mako's plugin.
+  const threadData = primer && tools?.makoUrl ? input.threadEnvironment?.threadDataDir : undefined
+  const plugin = threadData ? await claudeThreadPlugin(threadData, cwd) : undefined
+  return { account, ...plugin && threadData && { skills: async () => void (await claudeThreadPlugin(threadData, cwd)) }, options: {
     cwd,
     env,
     // Native approval observation requires the SDK to choose its own build.
@@ -99,6 +103,7 @@ export async function claudeSdkOptions(
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
     ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },
     mcpServers,
+    ...plugin && { plugins: [{ type: "local" as const, path: plugin, skipMcpDiscovery: true }] },
     // Over stdin, in the initialize request: on the command line (`--mcp-config`) every user of the machine could read
     // a server's env and headers, the Authorization of Mako's own computer server among them. The SDK's own build and
     // the one Mako installs are the SDK's version, which reads it; a configured executable may be older, and an older

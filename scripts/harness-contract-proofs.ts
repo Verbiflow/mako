@@ -147,6 +147,7 @@ export const CONTRACT_PROOFS = {
   text: recorded("text"),
   thinking: recorded("thinking"),
   tools: recorded("tools"),
+  backgroundRows: (harness) => mentions(["test-background-rows.tsx"], harness),
   toolOutput: (harness, host, show) => recorded("toolOutput")(harness, host, show) ?? script(harness, "live-files", "shell-output"),
   planning: (harness) => pair(harness, "plan-mode") ?? (exists("fixtures", "native-decoding", harness, "plan-artifact.json") ? "fixture `plan-artifact`" : undefined),
   approvals: (harness) => script(harness, "approvals", "permissions", "permission-observer", "permission-settings") ?? mentions(["test-approval-reconciliation.ts", "test-native-approval-evidence.ts", "test-live-approvals.ts"], harness),

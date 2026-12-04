@@ -165,6 +165,7 @@ import {
   frontDoorNote,
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
+import { variablesCause } from "../contracts/ask-causes.js"
 import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
@@ -1739,7 +1740,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The person's rules for where each Fin runs go the same way: the journal keeps what a transcript heard, so a
     // restart doesn't say them again and a compaction or rewind does.
     const routing = this.policyLines().join("\n")
-    const layered = { ...this.apexes?.standing(conversation, read), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
+    // The turn about to start: past the budget, its words choose which lessons it reads (`RuleReading.words`).
+    const words = (requests.find((request) => request.status === "dispatching") ?? requests.at(-1))?.text
+    const layered = { ...this.apexes?.standing(conversation, read, words), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
     if (!policy?.forFins && !policy?.forLeads && !policy?.forApexes && !read.size) return layered
     const fin = this.childOfConversation(conversation) !== undefined
     const thread = this.store()?.journalPlacement(conversation)?.thread
@@ -7013,7 +7016,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     void this.drain()
   }
 
-  private keepReport(reporting: ThreadParent, report: Report): { report: Report; deduped: boolean } | AgentRefused {
+  /** `heard`: its Apex knows already (a sibling's ask of the same cause told it), so it's kept delivered and wakes no one. */
+  private keepReport(reporting: ThreadParent, report: Report, heard = false): { report: Report; deduped: boolean } | AgentRefused {
     // Its own report is the Fin at work; one Mako writes for it (a cut turn, a silent turn's end) isn't.
     if (!report.implicit) this.quiet.activity(reporting.child)
     const store = this.store()!
@@ -7037,7 +7041,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.keptHere.add(kept.report.id)
     this.latest.set(edge.child, kept.report)
     if (report.status === "done" || report.status === "failed") this.finishedDemand.set(true)
-    if (quietProgress(report)) store.markReportsDelivered([report.id], this.now())
+    if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
     this.childMoved(edge, false)
     for (const wake of this.waiters) wake()
@@ -7605,6 +7609,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     return escalated?.line === line ? escalated.why : undefined
   }
 
+  /**
+   * Whether another open Fin of the same Apex waits on the person for `cause` and has told its Apex so: twelve Fins
+   * blocked on one key wake their Apex once, and the person answers them together from one Inbox row.
+   */
+  private causeTold(edge: ThreadParent, cause: string | undefined): boolean {
+    if (!cause) return false
+    return this.store()!.edges().children(edge.parent).some((sibling) => {
+      if (sibling.child === edge.child || sibling.closedAt !== undefined || this.latest.get(sibling.child)?.for !== "person") return false
+      const conversation = this.answeringConversation(sibling.child)
+      const provide = conversation === undefined ? undefined : this.deps.live.pendingAsk(conversation)?.provide
+      return provide !== undefined && variablesCause(provide) === cause
+    })
+  }
+
   private passed(edge: ThreadParent, ask: FinAsk | undefined): boolean {
     return Boolean(ask && this.latest.get(edge.child)?.id === passedId(edge.child, ask.id))
   }
@@ -7763,7 +7781,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const own = personOnly(ask)
       const tier = own ? undefined : this.belowFull(edge, ask)
       if ((tier || own) && reportRoute(edge.asked, "blocked") === "apex" && !this.passed(edge, ask))
-        this.keepReport(edge, { ...asked, id: personsId(edge.child, waiting.line), question: tier ? personsApproval(waiting.line, tier) : personsOwn(waiting.line), for: "person", told: true, at: this.now() })
+        this.keepReport(edge, { ...asked, id: personsId(edge.child, waiting.line), question: tier ? personsApproval(waiting.line, tier) : personsOwn(waiting.line), for: "person", told: true, at: this.now() }, this.causeTold(edge, ask?.provide && variablesCause(ask.provide)))
       return
     }
     this.keepReport(edge, { ...asked, id: `report:${edge.child}:waiting:${namedUuid(waiting.line)}`, question: apexAsk(waiting.line, ask?.kind === "approval"), at: this.now() })

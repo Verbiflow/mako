@@ -96,7 +96,7 @@ interface Snapshot {
 const SNAPSHOTS = 8
 
 function digestOf(entry: Entry): string {
-  return createHash("sha1").update(JSON.stringify(entry)).digest("base64")
+  return createHash("sha256").update(JSON.stringify(entry)).digest("base64")
 }
 
 const MAX_SESSIONS = 20_000

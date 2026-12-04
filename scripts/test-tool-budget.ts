@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
+import { z } from "zod"
 import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
+import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { compactSchema } from "@mako/host/tools/compact-schema"
 import { makoToolList } from "./lib/mako-tool-list.ts"
 
 /**
@@ -73,3 +76,17 @@ for (const role of AGENT_TOOL_ROLES) {
 }
 assert.deepEqual(over, [], `Mako's tool definitions grew past their ceilings. Shorten them:\n${over.join("\n")}`)
 for (const role of AGENT_TOOL_ROLES) console.log(`${role}: ${Object.keys(measured[role].tools).length} tools, ${measured[role].total.tokens} tokens (ceiling ${ROLE_CEILING})`)
+
+// A harness that keeps only what fits its tool budget (agy, `toolBudget`) is listed each tool without its fields' words
+// (`withoutFieldWords`): every role's whole listing, as agy keeps a tool (name, description, schema), fits with room for
+// mako-computer, agy's own per-tool fields and some of the person's servers. Past it, agy drops the largest unnamed:
+// agents_start first.
+const budget = antigravityAcp.layer.toolBudget!.bytes
+const LEAN_SHARE = 0.87
+const Json = z.json()
+for (const role of AGENT_TOOL_ROLES) {
+  const { tools } = await makoToolList(role)
+  const lean = tools.reduce((sum, tool) => sum + JSON.stringify({ name: tool.name, description: tool.description, parameters: compactSchema(Json.parse(tool.inputSchema), true, false) }).length, 0)
+  assert.ok(lean <= budget * LEAN_SHARE, `${role}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
+  console.log(`${role} for agy: ${lean} bytes without field words (budget ${budget})`)
+}

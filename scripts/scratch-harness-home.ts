@@ -329,9 +329,10 @@ export async function scratchHarnessHome(root: string, trusted: readonly string[
 
 /**
  * On macOS, an empty keychain of the scratch home's own, unlocked, as its
- * default: a Mako host keeps its data key in the default keychain, and out of
- * the person's home it finds none (macOS looks under `HOME`), so a host there
- * could keep no secret, its cloud sign-in included. The person's keychain and
+ * default: a Mako host keeps the key that wraps its data key in the default
+ * keychain, an item it makes itself, and out of the person's home it finds
+ * none (macOS looks under `HOME`), so a host there could keep no secret, its
+ * cloud sign-in included. The person's keychain and
  * search list are never touched: `security` reads and writes the search list
  * of the `HOME` it runs with. Not named `login`: macOS unlocks a login
  * keychain with the person's own password. Idempotent, for a home used again.
@@ -356,22 +357,6 @@ export function scratchKeychain(home: string): void {
   }
   security("list-keychains", "-d", "user", "-s", keychain)
   security("default-keychain", "-d", "user", "-s", keychain)
-}
-
-/**
- * The safe-storage item a host from this checkout keeps its data key under (`<app> Safe Storage`), in the scratch
- * home's keychain, made by the host's own binary as Electron's `safeStorage` makes it. A host in Node mode reads that
- * item and never makes it, so in a fresh scratch keychain it could keep no secret, its cloud sign-in included. Made by
- * the same binary that reads it, the host reads it back with no prompt: an item another program made (`security`)
- * would ask the person. `executable` is the host's (`hostCommand`), run as Node in `cwd`, the checkout.
- */
-export function hostSafeStorage(home: string, executable: string, cwd: string): void {
-  if (process.platform !== "darwin") return
-  // Named as the host names its app (`resolveHostEnvironment`): the checkout's top-level `productName`, or its `name`.
-  const manifest = z.object({ name: z.string(), productName: z.string().optional() }).loose().parse(JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")))
-  const appName = manifest.productName ?? manifest.name
-  const script = `const { Entry } = require("@napi-rs/keyring"); const entry = new Entry(${JSON.stringify(`${appName} Safe Storage`)}, ${JSON.stringify(`${appName} Key`)}); if (entry.getPassword() == null) entry.setPassword(require("node:crypto").randomBytes(16).toString("base64"))`
-  execFileSync(executable, ["-e", script], { cwd, env: { ...process.env, HOME: home, ELECTRON_RUN_AS_NODE: "1" }, stdio: "ignore", timeout: 30_000 })
 }
 
 /**

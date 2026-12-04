@@ -121,13 +121,25 @@ const FIN_MOVE_ASK: ChildState = {
  * fallback" asks for one, which is the person's alone (`VariablesAsk`, `test-agent-ask-ui.mjs`).
  */
 const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD }
-const FIN_VARIABLES = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-variables"
-const FIN_VARIABLES_ASK: ChildState = {
+/** `&ask=server-values`: the Apex's own agent added the MCP server linear, whose value it asks for on the same card. */
+const SERVER_WANT = { kind: "variables" as const, names: ["Authorization"], why: "For the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear" }
+/** `&ask=fin-cause`: two Fins ask for the same value, which the Inbox answers once (`askCause`). */
+const FIN_CAUSE = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-cause"
+/** `&ask=server-cause`: two Fins wait on the value of one MCP server on Mako's list, which the Inbox takes once (`secrets:linear`). */
+const SERVER_CAUSE = new URLSearchParams(globalThis.location?.search).get("ask") === "server-cause"
+const FIN_VARIABLES = FIN_CAUSE || SERVER_CAUSE || new URLSearchParams(globalThis.location?.search).get("ask") === "fin-variables"
+const finVariablesAsk = (id: string): ChildState => SERVER_CAUSE ? {
+  kind: "blocked",
+  on: "approval",
+  question: "Wants Authorization for the MCP server linear (yours to answer)",
+  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["Authorization"], scope: "project", cwd: APEX_CWD, server: "linear" } },
+} : {
   kind: "blocked",
   on: "approval",
   question: "Wants SPEECH_API_KEY for this project (yours to answer)",
-  ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000c5", options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD } },
+  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD } },
 }
+const FIN_VARIABLES_ASK = finVariablesAsk("1ead1ead-7000-4000-8000-0000000000c5")
 
 const CHILDREN: ChildFixture[] = ([
   { name: "push-wording", title: "Quiet-hours push wording", harness: "codex", model: "gpt-5.6-sol", state: { kind: "blocked", on: "person", question: "Which tone for the quiet-hours notice? Plain or friendly?", ask: { kind: "report", id: "report:push-wording:tone", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, action: "Pick the tone the phone ships with." } }, minutes: 14, toolUses: 22, objective: "Write the quiet-hours notice the phone shows when pushes are held, in both tones, and ask which one ships." },
@@ -135,7 +147,7 @@ const CHILDREN: ChildFixture[] = ([
   { name: "composer-chips", title: "Composer chips on iPad", harness: "claude", model: "claude-opus-5-5", state: { kind: "working", phase: "Running the iPad cases", step: "Shell npm run test:phone" }, minutes: 18, toolUses: 64, objective: "Make the composer's chips wrap on an iPad the way they do on a Mac." },
   { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : FIN_VARIABLES ? FIN_VARIABLES_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
   { name: "token-refresh", title: "Push token refresh", harness: "grok", model: "grok-4.7", state: { kind: "blocked", on: "lead", question: "Should an expired token be dropped or retried once?" }, minutes: 9, toolUses: 12, objective: "Refresh a phone's push token when the platform rotates it, without a second registration." },
-  { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
+  { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: FIN_CAUSE || SERVER_CAUSE ? finVariablesAsk("1ead1ead-7000-4000-8000-0000000000c6") : { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
   { name: "hunks", title: "Review screen hunks", harness: "devin", model: "swe-2", state: { kind: "starting", step: "launching" }, minutes: 0.4, objective: "Read the review screen's hunks from the record instead of the file." },
   { name: "haptics", title: "Haptics audit", harness: "claude", model: "claude-sonnet-5-5", state: { kind: "queued", reason: "tree-running", ahead: 0 }, minutes: 0, objective: "List every haptic the phone plays and where." },
   { name: "share-sheet", title: "Share sheet copy", harness: "cursor", model: "composer-2.5", state: { kind: "queued", reason: "tree-running", ahead: 1 }, minutes: 0, objective: "Word the share sheet's actions in the app's copy style." },
@@ -165,7 +177,7 @@ const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out,
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
 // The host's words for the tree's notice (`limitNoticeWords`), as its row reads it.
 const LIMIT_RAN = `Cursor is out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for their Apex"
+const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for the Threads that started them"
 /** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
 const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
 const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN} · ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
@@ -650,6 +662,7 @@ export function apexSnapshot(): LiveSnapshot {
       actions: [],
       ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
       ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
+      ...(ASK_SCENE === "server-values" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000aa", at: STARTED, want: SERVER_WANT }] }),
     },
     nativeAgents: { agents: apexFins(), limited: false },
     // `wait=1`: its agent waits for CI on a pull request and a Fin, one met already (`TurnWaitLine`).

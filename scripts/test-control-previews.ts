@@ -213,6 +213,256 @@ try {
   closing.revoked("task", "binding-a")
   assert.equal(closing.read("task", false), null, "The grant of the binding it shows ends the card")
   closing.close()
+
+  // A held read: the viewer names the frame it has and the host answers with the next, with no event per frame.
+  let heldEvents = 0
+  const held = new ControlPreviews(browser, async (image) => image, () => { heldEvents++ })
+  held.observe({ ...activity, conversationId: "held" })
+  held.browserTarget("held", target, () => {}, "task")
+  const starts = fixture.calls.filter((c) => c.method === "Page.startScreencast").length
+  held.read("held", true, "card", "local", undefined, true)
+  for (let i = 0; i < 100 && fixture.calls.filter((c) => c.method === "Page.startScreencast").length === starts; i++) await delay(5)
+  emit(png, Date.now())
+  for (let i = 0; i < 100 && !held.read("held", true, "card", "local", undefined, true)?.frame; i++) await delay(5)
+  // The stream's cached frame and the one sent above have both arrived, and the activity's burst has gone out.
+  await delay(300)
+  const first = held.read("held", true, "card", "local", undefined, true)!.frame!.id
+  const quiet = heldEvents
+  let answeredAt = 0
+  const waiting = held.next("held", "card", first).then(() => { answeredAt = performance.now() })
+  await delay(40)
+  assert.equal(answeredAt, 0, "A read holding the newest frame waits for the next")
+  const sentAt = performance.now()
+  emit(png, Date.now())
+  await waiting
+  assert.ok(answeredAt - sentAt < 50, `and answers once it comes (${Math.round(answeredAt - sentAt)} ms)`)
+  assert.notEqual(held.read("held", true, "card", "local", undefined, true)?.frame?.id, first)
+  assert.equal(heldEvents, quiet, "Only held watchers: no event per frame")
+  const second = held.read("held", true, "card", "local", undefined, true)!.frame!.id
+  const stillAt = performance.now()
+  await held.next("held", "card", second, 120)
+  assert.ok(performance.now() - stillAt >= 110, "A still page answers when the wait runs out")
+  await held.next("held", "card", `${second}:576x324`, 1)
+  const scaledAt = performance.now()
+  await held.next("held", "other-watcher", second)
+  assert.ok(performance.now() - scaledAt < 20, "A watcher not yet watching is answered at once")
+  held.read("held", true, "old-desktop")
+  emit(png, Date.now())
+  await delay(50)
+  assert.equal(heldEvents, quiet + 1, "A watcher that still reads on events gets one per frame")
+  const stopping = held.next("held", "card", held.read("held", true, "card", "local", undefined, true)!.frame!.id)
+  const stoppedAt = performance.now()
+  held.revoked("held", "task")
+  await stopping
+  assert.ok(performance.now() - stoppedAt < 20, "A preview that ends answers its held reads at once")
+  held.close()
+
+  // A tab whose transport sends its frames to the frame server too: windows are told the stream and read it there.
+  const tapsClosed: string[] = [], untapped: string[] = []
+  let tapEvents = 0
+  const tapping = new ControlPreviews({
+    previewStream: browser.previewStream.bind(browser),
+    previewResized: browser.previewResized.bind(browser),
+    previewPoster: browser.previewPoster.bind(browser),
+    previewTap: async () => true,
+    previewUntap: async (_owner, _target, stream) => { untapped.push(stream) },
+  }, async (image) => image, () => { tapEvents++ }, {
+    frames: {
+      open: async () => ({ stream: "stream-tapped", inKey: "i".repeat(24), outKey: "o".repeat(24), socket: "/frames.sock" }),
+      close: (stream) => { tapsClosed.push(stream) },
+    },
+  })
+  tapping.observe({ ...activity, conversationId: "tapped" })
+  tapping.browserTarget("tapped", target, () => {}, "task")
+  tapping.read("tapped", true, "card", "local", undefined, true)
+  for (let i = 0; i < 100; i++) {
+    const seen = tapping.read("tapped", true, "card", "local", undefined, true)
+    if (seen?.frames && seen.frame) break
+    emit(png, Date.now())
+    await delay(5)
+  }
+  const tappedRead = tapping.read("tapped", true, "card", "local", undefined, true)
+  assert.deepEqual(tappedRead?.frames, { stream: "stream-tapped", key: "o".repeat(24) }, "A read names the stream and its read key")
+  const tappedFrame = tappedRead!.frame!.id
+  const tappedAt = performance.now()
+  const tappedWait = tapping.next("tapped", "card", tappedFrame, 150)
+  emit(png, Date.now() + 100)
+  await tappedWait
+  assert.ok(performance.now() - tappedAt >= 140, "and its held read waits for the activity, not for frames the window takes elsewhere")
+  const eventsBefore = tapEvents
+  emit(png, Date.now() + 200)
+  await delay(50)
+  assert.equal(tapEvents, eventsBefore, "with no event per frame")
+  tapping.revoked("tapped", "task")
+  assert.deepEqual([tapsClosed, untapped], [["stream-tapped"], ["stream-tapped"]], "Its grant ending ends the stream at once and stops the tap")
+  tapping.close()
+
+  // A tab the frame server casts itself (a browser reached over its debugging port): sized to its viewers, and when the
+  // cast is lost, the windows go back to this thread's reads, whose held reads wait for frames again.
+  const castsClosed: string[] = [], resized: Array<{ width: number; height: number } | undefined> = []
+  let castBox: (() => { width: number; height: number } | undefined) | undefined
+  let loseCast = () => {}
+  const casting = new ControlPreviews({
+    previewStream: browser.previewStream.bind(browser),
+    previewResized: browser.previewResized.bind(browser),
+    previewPoster: browser.previewPoster.bind(browser),
+    previewTap: async (_owner, _target, _authorize, sink) => {
+      assert.ok(sink.cast, "A frame server that casts offers it to the browser")
+      sink.cast({ endpoint: "ws://127.0.0.1:9/devtools/browser/x", targetId: target.tab })
+      return true
+    },
+    previewUntap: async () => {},
+  }, async (image) => image, () => {}, {
+    frames: {
+      open: async () => ({ stream: "stream-cast", inKey: "i".repeat(24), outKey: "o".repeat(24), socket: "/frames.sock" }),
+      close: (stream) => { castsClosed.push(stream) },
+      cast: (_stream, _source, box, lost) => {
+        castBox = box
+        loseCast = lost
+        return { start: async () => true, pause: async () => {}, end: async () => {} }
+      },
+      resize: (_stream, box) => { resized.push(box) },
+    },
+  })
+  casting.observe({ ...activity, conversationId: "cast" })
+  casting.browserTarget("cast", target, () => {}, "task")
+  for (let i = 0; i < 100; i++) {
+    const seen = casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)
+    if (seen?.frames && seen.frame) break
+    emit(png, Date.now())
+    await delay(5)
+  }
+  assert.equal(casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)?.frames?.stream, "stream-cast")
+  assert.deepEqual(castBox?.(), { width: 288, height: 162 }, "The cast starts at its viewers' box")
+  casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
+  for (let i = 0; i < 40 && !resized.length; i++) await delay(10)
+  assert.deepEqual(resized, [{ width: 576, height: 324 }], "and follows them")
+  loseCast()
+  assert.deepEqual(castsClosed, ["stream-cast"], "A lost cast ends its stream")
+  const after = casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
+  assert.equal(after?.frames, undefined, "and reads stop naming it")
+  const lostAt = performance.now()
+  let answered = false
+  const lostWait = casting.next("cast", "card", after!.frame!.id, 2_000).then(() => { answered = true })
+  // The resize above restarts the tab's screencast; frames go on until one lands.
+  for (let i = 0; i < 40 && !answered; i++) {
+    emit(png, Date.now() + 300 + i * 20)
+    await delay(25)
+  }
+  await lostWait
+  assert.ok(performance.now() - lostAt < 1_000, "so a held read waits for this thread's next frame again")
+  casting.close()
+
+  // A desk page a window paints from its own desktop's capture: reads name the page; once every watcher paints it this
+  // side's screencast steps back, so no frame crosses here, and comes back for a watcher that doesn't. The page is
+  // offered only while the preview may stream, and its painters' held reads wait for the activity alone.
+  {
+    let subscribed = 0, unsubscribed = 0, allowed = true
+    let deliver: ((frame: Parameters<Parameters<BrowserService["previewStream"]>[3]>[0]) => void) | undefined
+    const desk = new ControlPreviews({
+      previewStream: async (_owner, _target, authorize, frame) => {
+        subscribed++
+        deliver = (value) => { authorize(); frame(value) }
+        return async () => { unsubscribed++ }
+      },
+      previewResized: async () => {},
+      previewPoster: async () => { throw new Error("no poster") },
+    }, async (image) => image, () => {}, { deskPage: (shown) => shown.tab })
+    const box = { width: 288, height: 162 }
+    desk.observe({ ...activity, conversationId: "desk" })
+    desk.browserTarget("desk", target, () => { if (!allowed) throw new Error("paused") }, "task")
+    desk.read("desk", true, "card", "local", box, true)
+    for (let i = 0; i < 100 && !deliver; i++) await delay(5)
+    deliver!({ bytes: Buffer.from(png, "base64"), width: 1, height: 1, viewportWidth: 1, viewportHeight: 1, pageScaleFactor: 1, offsetTop: 0, capturedAt: Date.now() })
+    for (let i = 0; i < 100 && !desk.read("desk", true, "card", "local", box, true)?.frame; i++) await delay(5)
+    const named = desk.read("desk", true, "card", "local", box, true)
+    assert.equal(named?.page, target.tab, "A read names the desk page it shows")
+    assert.equal(desk.page("desk"), target.tab, "which a desktop may capture now")
+    assert.equal(subscribed, 1)
+    await delay(10)
+    desk.read("desk", true, "card", "local", box, true, target.tab)
+    for (let i = 0; i < 100 && unsubscribed < 1; i++) await delay(5)
+    assert.equal(unsubscribed, 1, "Once its only watcher paints the page itself, this side's screencast stops")
+    desk.read("desk", true, "card", "local", box, true, "another-page")
+    for (let i = 0; i < 100 && subscribed < 2; i++) await delay(5)
+    assert.equal(subscribed, 2, "A watcher painting another page isn't painting this one")
+    desk.read("desk", true, "card", "local", box, true, target.tab)
+    for (let i = 0; i < 100 && unsubscribed < 2; i++) await delay(5)
+    assert.equal(unsubscribed, 2)
+    const quietAt = performance.now()
+    await desk.next("desk", "card", "an-older-frame", 150)
+    assert.ok(performance.now() - quietAt >= 140, "A painter's held read waits for the activity, whatever frame it names")
+    desk.read("desk", true, "panel", "local", box, true)
+    for (let i = 0; i < 100 && subscribed < 3; i++) await delay(5)
+    assert.equal(subscribed, 3, "A watcher reading frames brings this side's screencast back")
+    await delay(10)
+    desk.read("desk", false, "panel")
+    for (let i = 0; i < 100 && unsubscribed < 3; i++) await delay(5)
+    assert.equal(unsubscribed, 3, "and its leaving steps it back again")
+    allowed = false
+    assert.equal(desk.page("desk"), null, "Between turns the page isn't offered")
+    assert.equal(desk.read("desk", true, "card", "local", box, true, target.tab)?.page, undefined, "nor named")
+    allowed = true
+    desk.read("desk", true, "card", "local", box, true, target.tab)
+    const waiting = desk.next("desk", "card", named!.frame!.id, 1_000)
+    const endedAt = performance.now()
+    desk.revoked("desk", "task")
+    await waiting
+    assert.ok(performance.now() - endedAt < 50, "Its grant ending answers a painter's held read at once")
+    assert.equal(desk.page("desk"), null, "and the page is offered no more")
+    desk.close()
+  }
+
+  // A still, hidden desk page changes while no preview streams it (its painters stepped this side's screencast back, or
+  // every watcher left). When a preview starts on it again, the first frame it shows is the page now: the frame kept
+  // from before is never handed out as current, a read waits for the restarted screencast's first frame instead.
+  {
+    let shownState = "before"
+    let streams = 0
+    const still = new ControlPreviews({
+      previewStream: async (_owner, _target, authorize, frame) => {
+        streams++
+        // A screencast sends the page as it is shortly after it starts, and nothing more while the page is still.
+        const first = setTimeout(() => {
+          authorize()
+          frame({ bytes: Buffer.from(shownState), width: 1, height: 1, viewportWidth: 1, viewportHeight: 1, pageScaleFactor: 1, offsetTop: 0, capturedAt: Date.now() })
+        }, 30)
+        return async () => clearTimeout(first)
+      },
+      previewResized: async () => {},
+      previewPoster: async () => { throw new Error("no poster") },
+    }, async (image) => image, () => {}, { deskPage: (shown) => shown.tab })
+    const box = { width: 288, height: 162 }
+    const shows = (preview: ControlPreview | null) => preview?.frame && Buffer.from(preview.frame.image.bytes).toString()
+    still.observe({ ...activity, conversationId: "still" })
+    still.browserTarget("still", target, () => {}, "task")
+    assert.equal(shows(await still.look("still", true, "card", "local", box, true)), "before", "A first look waits for the page's first frame")
+    still.read("still", true, "card", "local", box, true, target.tab)
+    for (let i = 0; i < 100 && still.viewers("still", "local").capturing; i++) await delay(5)
+    assert.equal(still.viewers("still", "local").capturing, false, "Its painter steps this side's screencast back")
+    shownState = "after"
+    assert.equal(shows(await still.look("still", true, "panel", "local", box, true)), "after",
+      "A preview that starts again on the still page shows the page now, not the frame kept from before")
+    assert.equal(streams, 2)
+    // Every watcher leaves, the page changes, and one comes back: the same.
+    still.read("still", false, "card")
+    still.read("still", false, "panel")
+    for (let i = 0; i < 100 && still.viewers("still", "local").capturing; i++) await delay(5)
+    shownState = "later"
+    assert.equal(shows(await still.look("still", true, "card", "local", box, true)), "later", "and so does one a window opens again")
+    // Between turns the last view answers at once: there's no stream to wait for.
+    still.revoked("still", "task")
+    still.observe({ ...activity, conversationId: "paused" })
+    let allowed = true
+    still.browserTarget("paused", target, () => { if (!allowed) throw new Error("paused") }, "task")
+    await still.look("paused", true, "card", "local", box, true)
+    allowed = false
+    const pausedAt = performance.now()
+    const paused = await still.look("paused", true, "card", "local", box, true)
+    assert.ok(paused?.paused && performance.now() - pausedAt < 50, "A paused preview's last view isn't held back")
+    still.close()
+  }
+
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -282,7 +532,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts, desk pages painted locally, fresh first frames after a still page changed and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()

@@ -12,10 +12,13 @@ const { BrowserService } = await import(pathToFileURL(join(runtime, "browser-ser
 const { BrowserCommandSchema } = await import(pathToFileURL(join(runtime, "contracts.js")).href)
 const { extensionBrowsers } = await import(pathToFileURL(join(runtime, "browser-extension-registration.js")).href)
 const { ControlPreviews } = await import(pathToFileURL(join(root, "packages/host/dist/control/previews.js")).href)
+const { PreviewFrames } = await import(pathToFileURL(join(host, "control/preview-frames.js")).href)
+const { previewFramesSocket } = await import(pathToFileURL(join(host, "contracts/runtime.js")).href)
 const { startWebHost } = await import(pathToFileURL(join(host, "transport/server.js")).href)
 const { hostCallSchema } = await import(pathToFileURL(join(host, "contracts/host-call-inputs.js")).href)
 
 let close = () => {}
+let frames
 /** Wall-clock instants the preview route answered, for the audit's per-read split. */
 const served = []
 const eventLoop = monitorEventLoopDelay({ resolution: 20 })
@@ -63,10 +66,16 @@ process.once(
           throw error
         })
       }
+      // As the host runs it: a tab whose transport can send its frames to the frame server does (the extension's).
+      const framesSocket = process.env.MAKO_PREVIEW_NO_FRAMES === "1" ? undefined : previewFramesSocket(socket)
+      frames = framesSocket && new PreviewFrames(framesSocket)
+      // As the host runs it: a window whose desktop made a desk page paints it from its own capture.
+      const pages = !extension && definition.kind === "desk" && process.env.MAKO_PREVIEW_NO_PAGES !== "1"
       const previews = new ControlPreviews(
         browser,
         async (image) => image,
-        (activity) => host.event({ type: "control-activity", activity })
+        (activity) => host.event({ type: "control-activity", activity }),
+        { ...(frames && { frames }), ...(pages && { deskPage: (target) => (target.browser === definition.id ? target.tab : undefined) }) }
       )
       const focusEvents = []
       let active = true
@@ -77,14 +86,19 @@ process.once(
             const [id] = hostCallSchema(channel).parse(args)
             return JSON.stringify(previews.viewers(id, client))
           }
+          if (channel === "mako:control-preview-page") {
+            const [id, page] = hostCallSchema(channel).parse(args)
+            return JSON.stringify(previews.page(id) === page)
+          }
           if (
             channel === "mako:control-preview" ||
             channel === "mako:audit-preview"
           ) {
-            const [id, watching, watcher, box] =
+            const [id, watching, watcher, box, after, paints] =
               hostCallSchema("mako:control-preview").parse(args)
             assert.equal(id, "preview-audit")
-            const read = previews.read(id, watching, watcher, client, box)
+            if (watching && after !== undefined) await previews.next(id, watcher, after)
+            const read = await previews.look(id, watching, watcher, client, box, after !== undefined, paints)
             const value = read && (await previews.sized(read, box))
             return JSON.stringify(watching && value ? { ...value,
                 frame: value.frame ? { ...value.frame, image: { mimeType: value.frame.image.mimeType,
@@ -153,9 +167,11 @@ process.once(
         async () => new Response("Not found", { status: 404 }),
         undefined, undefined,
         async (args, client) => {
-          const [id, watching, watcher, box] = hostCallSchema("mako:control-preview").parse(args)
+          const [id, watching, watcher, box, after, paints] = hostCallSchema("mako:control-preview").parse(args)
           assert.equal(id, "preview-audit")
-          const value = previews.read(id, watching, watcher, client, box)
+          // As the host's own handler (`control/index.ts`): a viewer naming its frame waits for the next.
+          if (watching && after !== undefined) await previews.next(id, watcher, after)
+          const value = await previews.look(id, watching, watcher, client, box, after !== undefined, paints)
           if (watching) served.push(performance.timeOrigin + performance.now())
           return watching && value ? previews.sized(value, box) : null
         }
@@ -165,6 +181,7 @@ process.once(
         if (closing) return
         closing = true
         active = false
+        void frames?.stop()
         previews.close()
         browser.close()
         host.close()

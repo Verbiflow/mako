@@ -184,7 +184,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -224,7 +224,7 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status (backlog, in-progress, in-review, done, none) and unread mark it in the list, at once.",
+    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status and unread mark it in the list, at once.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
       status: "status: backlog, in-progress, in-review, done or none.",
@@ -277,11 +277,11 @@ export const MACHINE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "machine",
     description: localWords(
-      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). add needs only that this Mac can ssh there with a key; run again, it updates it. It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
+      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
     ),
     fields: {
       action: "read, add or remove.",
-      ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config."),
+      ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config. add needs only that this Mac can ssh there with a key; run again, it updates it."),
       name: "add: its name in the account; its hostname by default.",
       harnesses: localWords("add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac."),
       clientKey: "Your own key for this: a repeat with it is the same action.",
@@ -320,7 +320,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
     name: "wait",
     description: [
       "Wait for your Fins, a pull request or a time, then end your turn: Mako wakes this Thread with a note once it's over, so never poll or sleep.",
-      "Name what you wait on in `on` ({fin: name} for its next result or end; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for this Thread's app check under way, which app_check left running; {device, ask} for the person's answer to a device call that said it waits), a time (`seconds`, or `at` as an ISO time), or both, the time then the longest it waits; up to 7 days.",
+      "Name what you wait on in `on` ({fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}, as in \"merge it once checks pass\"; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device), a time (`seconds`, or `at` as an ISO time), or both, the time then the longest; up to 7 days.",
       "`returnWhen: all` wakes on the last instead of the first. One wait per Thread: a new one replaces the last. A wait that could never end is refused.",
       "action cancel ends it; list says what it waits on. agents_wait is for a result you need within 30 seconds.",
     ].join(" "),
@@ -345,30 +345,29 @@ export const APEX_TOOL: ThreadToolDefinition = {
     name: "apex",
     description: [
       "Apexes are agents the person keeps for an area of work, each with a description of what it handles, a plan, rules and Fins.",
-      "For the person, when they ask: create one (name, description, folder), promote this Thread into one, demote it back to a Thread, update its name, list them, get one.",
-      `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns, which you're given at each turn's start; plan_write replaces it, plan_edit swaps old for new, plan_check ticks one item. Update it before ending any turn where what you're doing, waiting on or decided changed. Its sections are ${PLAN_SECTIONS.join(", ")}; items read "- [ ] fin:<name> what"; under Waiting on you, a question for the person ends in ? with its answers as [A | B], and anything else there is their to-do.`,
-      "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work this area) or fins (FIN-RULES.md, what every Fin of yours follows) whole; rules_edit swaps old for new in one, to add a line or fold one into another. Write one when the person gives a lasting instruction, or a mistake would repeat.",
-      "describe proposes a new description when the work you get has moved (they twice sent you work outside it, you handed off the same kind twice, or they said you handle something now): the person sees it and decides. You never change your description yourself, since it decides what work finds you.",
-      "gather moves Threads the person names into you; hand gives one Fin to another Apex. One of another project, or one that would lose access, waits for the person: then pass confirm.",
+      "For the person, when they ask: create one (name, description, folder), promote this Thread into one, demote it, update its name, list or get them.",
+      `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns; plan_write replaces it, plan_edit swaps old for new, plan_check ticks an item. Update it before ending a turn where what you do, wait on or decided changed. Sections: ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; a question for the person ends in ? with answers as [A | B].`,
+      "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work) or fins (FIN-RULES.md, what your Fins follow) whole; rules_edit swaps old for new. Write one when the person gives a lasting instruction, or a mistake would repeat.",
+      "describe proposes a new description when your work has moved; the person decides, never you. gather moves Threads the person names into you; hand gives one Fin to another Apex.",
     ].join(" "),
     fields: {
       action: "create, promote, demote, update, list, get, plan, plan_write, plan_edit, plan_check, rules, rules_write, rules_edit, describe, gather or hand.",
       name: "create, promote, update: a short name, as the person said it.",
-      description: `create, promote: what it handles, which decides what work finds it. describe: your whole proposed description. A first line of at most ${APEX_LINE_CHARS} characters saying who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" the folders, systems and kinds of task, and "Not:" what's another Apex's, naming it. Take it from the person's words and the work you've had; don't invent scope.`,
-      why: "describe: one sentence on what changed in the work you get, which the person reads beside the proposal.",
-      folder: "create: the folder it works in; absent, this Thread's.",
+      description: `create, promote, describe: what it handles, which decides what work finds it. A first line of at most ${APEX_LINE_CHARS} characters, who it is and what it owns, then up to ${APEX_MORE_CHARS} more: "Covers:" its folders, systems and tasks, and "Not:" what's another Apex's, naming it. From the person's words and your work; don't invent scope.`,
+      why: "describe: what changed in the work you get, in a sentence.",
+      folder: "create: its folder; absent, this Thread's.",
       harness: "create: its harness; absent, this Thread's.",
       model: "create: its model; absent, this Thread's.",
-      text: `plan_write: the whole plan. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters. A correction from the person is one dated line under ## Learned, in the same turn, and nowhere else in the layer.`,
-      old: "plan_edit, rules_edit: the exact text to replace, as it reads now.",
+      text: `plan_write: the whole plan. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person is one dated line under ## Learned, and nowhere else.`,
+      old: "plan_edit, rules_edit: the exact text to replace.",
       new: "plan_edit, rules_edit: what replaces it; empty removes it.",
-      section: "plan_check: the section the item is in.",
-      item: "plan_check: the item's place in its section, from 0.",
+      section: "plan_check: the item's section.",
+      item: "plan_check: the item's place in it, from 0.",
       done: "plan_check: true (default) ticks it, false unticks it.",
-      layer: "rules_write, rules_edit: apex (yours) or fins (every Fin's).",
+      layer: "rules_write, rules_edit: apex or fins.",
       threads: "gather: Threads by handle, title or ID. hand: the one Fin.",
-      to: "hand: the Apex that takes it. get: which Apex; absent, this one.",
-      confirm: "gather, hand: true only after the person agreed to the move the last answer named (another project, or less access).",
+      to: "hand: the Apex that takes it. get: which; absent, this one.",
+      confirm: "gather, hand: true only after the person agreed to the move the last answer named.",
       clientKey: "Your own key: a repeat is the same action.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -386,14 +385,82 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
       scope: "you (everywhere), you-folder (you, in this folder) or folder (every Thread here).",
       topic: "A few words to file it under.",
       lesson: "A sentence or two.",
+      kind: "lesson (the default) or decision, for what was settled.",
+      quote: "The person's own words it comes from, when they said it.",
+      replaces: "The topic of an older one in this scope it replaces: that one is no longer read. With rule: the rule line it replaces.",
+      rule: "true: the lesson is a standing rule of its scope (\"always run lint before committing here\": folder), read whole by every Thread there. The person approves it.",
       clientKey: "Your own key: a repeat is the same save.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 }
 
+export const SKILL_TOOL: ThreadToolDefinition = {
+  channel: "mako:skill-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "skill",
+    description: "Skills every harness can use: list, read, and create, edit or remove this Thread's, the project's or the person's (the person approves those two).",
+    fields: {
+      action: "list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it; create, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
+      name: "The skill's name: lowercase words joined by hyphens.",
+      scope: "thread (default; this Thread only), project (.agents/skills here) or you (the person's, everywhere).",
+      description: "create, edit: when to use it, in a sentence.",
+      body: "create, edit: its instructions.",
+      why: "project, you: your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
+export const HOOK_TOOL: ThreadToolDefinition = {
+  channel: "mako:hook-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "hook",
+    description: "A harness's hooks, the commands it runs on its events: list, add, edit or remove (the person approves).",
+    fields: {
+      action: "list: your harness's hooks and its events; add, edit, remove: one in the project's files or the person's settings, once the person approves (you hear their decision).",
+      harness: "Whose hooks: yours when absent.",
+      scope: "add: project (its files) or you (the person's settings).",
+      event: "add, edit: what fires it, as list names it.",
+      matcher: "add, edit: the tools it matches, where the event takes one.",
+      command: "add, edit: the command it runs.",
+      id: "edit, remove: the hook, as list names it.",
+      why: "Your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
+export const MCP_TOOL: ThreadToolDefinition = {
+  channel: "mako:mcp-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "mcp",
+    description: "MCP servers for every harness: list, add, edit, remove (the person approves the project's and theirs).",
+    fields: {
+      action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision). The way to add any MCP server, a hosted one too (\"add the Linear MCP server\"), instead of your harness's own mcp add, plugins or config files, which other harnesses never read.",
+      name: "The server's name, lowercase.",
+      scope: "add: thread (default; this Thread only), project or you (every Thread).",
+      command: "add, edit: a local server's command.",
+      args: "add, edit: its arguments.",
+      url: "add, edit: a remote server's URL.",
+      secrets: "add, edit: the names of values it needs (its environment variables, or a remote one's headers such as Authorization). Never a value: the person types each on a secure card.",
+      why: "Your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

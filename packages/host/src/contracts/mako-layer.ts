@@ -81,6 +81,8 @@ export const INSTRUCTION_BLOCKS = {
   "person-rules": { cadence: "session" },
   /** The project's instruction files the harness doesn't load itself, quoted or named (`instructionReach`). */
   "project-files": { cadence: "session" },
+  /** The skills this Thread reaches that its harness doesn't load itself, by name and description (`skillsBlock`). */
+  skills: { cadence: "session" },
 } as const satisfies Record<string, { cadence: "session" | "per-message" }>
 export type InstructionBlockId = keyof typeof INSTRUCTION_BLOCKS
 
@@ -181,6 +183,12 @@ export interface LayerCapabilities {
    * model reads them whole from the server.
    */
   serverInstructions?: { kind: "unread"; reason: string } | { kind: "cut"; at: number; reason: string }
+  /**
+   * The harness offers its model only as much of its MCP servers' tool listings as fits about `bytes`, smallest tools
+   * first, and silently leaves out the rest: Mako lists its `mako` tools to it without their fields' descriptions
+   * (`withoutFieldWords`), so every one fits.
+   */
+  toolBudget?: { bytes: number; reason: string }
 }
 
 /** One harness's mapping of the layer: its declared capabilities, and the launch fragment its driver passes on. */

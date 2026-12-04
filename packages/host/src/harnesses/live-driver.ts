@@ -341,6 +341,8 @@ export interface ConversationTools extends ToolGrant {
 export function conversationServers(tools: ConversationTools): Array<{ name: string; url: string }> {
   const servers = [{ name: MAKO_COMPUTER_SERVER, url: tools.computerUrl }]
   if (tools.makoUrl) servers.push({ name: MAKO_THREAD_SERVER, url: tools.makoUrl })
+  // The servers on Mako's list that name secrets: every adapter hands them over as it hands Mako's own.
+  if (tools.servers) servers.push(...tools.servers)
   return servers
 }
 
@@ -485,6 +487,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   projectFilesUnread?(conversationId: string): boolean
   /**
+   * Whether the person has trusted `folder`'s project in this harness itself, for a harness that reads a project's own
+   * files only in a folder they trust: what a Mac keeps for the repository in the account (`ProjectTrust`).
+   */
+  projectTrusted?(folder: string): boolean
+  /**
    * Where the harness runs Mako's code before each of its agent's tools, every
    * tool that may write included, and waits for its answer: a turn's message
    * goes at once, and its first write waits for the turn's checkpoint to hold
@@ -577,6 +584,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
    * `stoppable`), leaving the session and the rest of its work running.
    */
   stopNativeAgent?(id: string, nativeId: string): Promise<void>
+  /**
+   * A skill the session reaches was written while it runs: the session takes it now, where the harness can load what
+   * Mako hands its launch again (Claude's plugin, `reloadPlugins`). Without it, the `skills` block says it.
+   */
+  skillsChanged?(id: string): Promise<void>
   turnRecovery: TurnRecovery
   /** What its start runs first, run ahead while a cloud machine boots (`StartPrefetch`). */
   startPrefetch: StartPrefetch

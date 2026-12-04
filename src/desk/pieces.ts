@@ -30,14 +30,18 @@ export const cloudStartCode = chunk(() => import("@/components/composer/cloud-st
 
 /** A cloud Thread's machine notice above the composer, read when a Thread has one (`machine-notice.tsx`). */
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
+/** What this Mac's cloud checkpoints mean, or a Thread they keep out, above the composer (`checkpoints-notice.tsx`). */
+export const checkpointsNoticeCode = chunk(() => import("@/components/composer/checkpoints-notice-words"))
 /** A cloud Thread's machine in its Cloud chip's popover: its state, Keep awake, its time and setup (`run-place-choice.tsx`). */
 export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-machine-section"))
-
-/** An agent's ask for values: its secure fields (`variables-ask.tsx`), drawn over the composer when one asks. */
-export const variablesAskCode = chunk(() => import("@/components/composer/variables-ask"))
+/**
+ * Background work as the transcript draws it: which calls fold into which row, the standing at a row's end, an opened
+ * row's output and what later calls did (`background-work.ts`, its rows in `background-rows.tsx`). Read as a transcript is drawn (`ConversationTimeline`).
+ */
+export const backgroundWorkCode = chunk(() => import("@/components/transcript/background-work"))
 
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, cloudStartCode]
+  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

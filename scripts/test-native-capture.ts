@@ -265,3 +265,56 @@ if (process.platform === "darwin") {
     await perLease.close()
   }
 }
+
+// A cloud machine's session starts with no driver: its agent's first computer use asks the host, which starts the
+// machine's desktop and grants one. The call waits and goes through, its output saying once that a desktop started; a
+// refusal is the host's one line, and the next use asks again.
+{
+  const { createControlSession } = await import("../packages/control-runtime/src/control-session.js")
+  const { z } = await import("zod")
+  const OFF = "Computer use is off for this cloud Thread. Turn on Desktop in its Cloud chip to let the agent use it."
+  let answer: { native: { command: string; args: string[] }; note?: string } | { refused: string } = { refused: OFF }
+  let asks = 0
+  const onDemand = createControlSession(
+    undefined,
+    "desktop-on-demand",
+    async () => ({
+      async listTools() {
+        return [{ name: "list_windows", inputSchema: { type: "object" as const, properties: {} } }]
+      },
+      async callTool() {
+        const value: JsonObject = { windows: [{ pid: 42, window_id: 7, title: "Mako GUI app", kind: "document", is_on_screen: true }] }
+        return { content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value }
+      },
+      onClose() {},
+      onSuperseded() {},
+      async close() {},
+    }),
+    {
+      wantBackend: async () => {
+        asks += 1
+        return answer
+      },
+    }
+  )
+  const signal = new AbortController().signal
+  const program = { source: "return await control.native('list_windows', {})" }
+  try {
+    const status = z
+      .object({ native: z.object({ configured: z.boolean(), starts: z.string().optional() }) })
+      .parse(await onDemand.status())
+    assert.deepEqual(status.native, { configured: true, starts: "at first use" }, "configured, starting at its first use")
+    assert.equal(asks, 0, "status asks the host for nothing")
+    await assert.rejects(onDemand.execute(program, signal), (error: Error) => error.message.startsWith(OFF))
+    answer = { native: { command: "fixture", args: [] }, note: "Started a desktop for computer use (2.4 s)." }
+    const first = await onDemand.execute(program, signal)
+    assert.deepEqual(first[0], { type: "text", text: "Started a desktop for computer use (2.4 s)." }, "the call that started it says so first")
+    assert.match(JSON.stringify(first.slice(1)), /Mako GUI app/, "and goes through")
+    const next = await onDemand.execute(program, signal)
+    assert.equal(JSON.stringify(next).includes("Started a desktop"), false, "said once")
+    assert.equal(asks, 2, "asked again after the refusal, then never once it had a driver")
+    console.log("Desktop on demand: a session with no driver asks at its first computer use, waits and goes through saying a desktop started, once; a refusal is the host's line, asked again next time")
+  } finally {
+    await onDemand.close()
+  }
+}

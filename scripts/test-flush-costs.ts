@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { Executables, resolveExecutable } from "@mako/host/base/executable"
@@ -15,13 +15,16 @@ import { COMPACT_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { WorkingSet, workingThreads, type WorkingSnapshot } from "@mako/host/conversations/cloud-handoffs"
-import { HELD_BY_TABLE, heldBy, ThreadStore } from "@mako/host/threads/store"
+import { changesChildNatives, HELD_BY_TABLE, heldBy, rewritesEdgeRecord, ThreadStore, writesExecutions } from "@mako/host/threads/store"
 import { readFileSync } from "node:fs"
 import { SessionMemory } from "@mako/host/threads/session-memory"
 import { DatabaseSync } from "node:sqlite"
 import { atOnce } from "@mako/sessions/slices"
 import { JournalReaders } from "@mako/host/conversations/journal-readers"
-import { ColdJournal } from "@mako/host/conversations/live-journal"
+import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import { JournalRetirements } from "@mako/host/conversations/journal-retirements"
+import { WorktreeThreadState } from "@mako/host/conversations/worktree-thread-state"
+import { auditSnapshot } from "./performance-audit-fixtures"
 import { writeLongJournal } from "./lib/host-load-trees.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -374,6 +377,70 @@ try {
     assert.deepEqual([...direct].filter((name) => !opening.has(name)), [], "the store's connection is used directly only as it opens")
   }
 
+  // A Session's execution, asked of every row the account's report makes: kept through a commit that wrote none of what
+  // it's read from (its row, its Session's merges, its move), read again after one that did.
+  {
+    const store = new ThreadStore(join(root, "executions.sqlite"))
+    const placed = store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+    const first = store.executionsOf([placed.session]).get(placed.session)
+    assert.ok(first)
+    store.renameThread({ operationId: randomUUID(), thread: placed.thread, title: "Renamed", actor: store.person() })
+    assert.equal(store.executionsOf([placed.session]).get(placed.session), first, "a rename doesn't read executions again")
+    store.close()
+    assert.equal(writesExecutions("UPDATE executions SET generation = ? WHERE session_id = ?"), true)
+    assert.equal(writesExecutions("UPDATE sessions SET merged_into = ? WHERE id = ?"), true)
+    assert.equal(writesExecutions("INSERT INTO moves (id) VALUES (?)"), true)
+    assert.equal(writesExecutions("INSERT INTO a_table_added_later (id) VALUES (?)"), true, "a table without a line reads them again")
+    assert.equal(writesExecutions("WITH moved AS (SELECT 1) UPDATE executions SET generation = ?"), true, "as does a statement that can't be read")
+    assert.equal(writesExecutions("INSERT INTO title_changes (thread_id) VALUES (?)"), false)
+    assert.equal(writesExecutions("SELECT * FROM executions"), false)
+    // The edges' child Sessions are read again for an edge made, gone or moved to another child, not its record rewritten.
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET record = ? WHERE child_thread = ?"), true)
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET record = ?, closed_at = NULL WHERE child_thread = ?"), true)
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET child_thread = ? WHERE child_thread = ?"), false)
+    assert.equal(rewritesEdgeRecord("INSERT INTO thread_parents (child_thread) VALUES (?)"), false)
+    assert.equal(rewritesEdgeRecord("DELETE FROM thread_parents WHERE child_thread = ?"), false)
+    assert.equal(rewritesEdgeRecord("UPDATE memberships SET thread_id = ?"), false)
+    assert.equal(changesChildNatives("UPDATE thread_parents SET record = ? WHERE child_thread = ?"), false)
+    assert.equal(changesChildNatives("UPDATE threads SET revision = revision + 1 WHERE id = ?"), false, "a Thread's row leaves them")
+    assert.equal(changesChildNatives("UPDATE sessions SET merged_into = ? WHERE id = ?"), false)
+    assert.equal(changesChildNatives("INSERT INTO native_claims (session_id) VALUES (?)"), true)
+    assert.equal(changesChildNatives("UPDATE memberships SET thread_id = ? WHERE session_id = ?"), true)
+    assert.equal(changesChildNatives("DELETE FROM sources WHERE session_id = ?"), true)
+    assert.equal(changesChildNatives("INSERT INTO thread_parents (child_thread) VALUES (?)"), true)
+    assert.equal(changesChildNatives("INSERT INTO a_table_added_later (id) VALUES (?)"), true)
+  }
+
+  // The edges' child Sessions: a native session this device claims for a child Thread's Session joins them where it's
+  // claimed, without the join over every child read again; one claimed for a Thread that is no child doesn't.
+  {
+    let joins = 0
+    const prepare = DatabaseSync.prototype.prepare
+    DatabaseSync.prototype.prepare = function (this: DatabaseSync, sql: string) {
+      const statement = prepare.call(this, sql)
+      if (!sql.includes("UNION SELECT s.harness")) return statement
+      const all = statement.all.bind(statement)
+      return Object.assign(statement, { all: (...values: Parameters<typeof all>) => { joins += 1; return all(...values) } })
+    }
+    try {
+      const store = new ThreadStore(join(root, "natives.sqlite"))
+      const migration = { kind: "service", name: "migration" } as const
+      const lead = store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "codex", bindings: [] }, migration)
+      const childConversation = randomUUID(), loneConversation = randomUUID()
+      const child = store.registerJournal({ conversationId: childConversation, createdAt: 2, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1" }] }, migration)
+      store.registerJournal({ conversationId: loneConversation, createdAt: 3, harness: "codex", bindings: [] }, migration)
+      store.keepEdge({ child: child.thread, parent: lead.thread, parentSession: lead.session, name: "worker", role: "worker", origin: "started", asked: { brief: { objective: "Work" } }, op: "start:worker", startedBy: store.person(), createdAt: 4 })
+      assert.ok(store.edges().childNative("codex", "n-1"), "read whole once")
+      const read = joins
+      store.registerJournal({ conversationId: childConversation, createdAt: 2, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1" }, { provider: "codex", nativeId: "n-2" }] }, migration)
+      store.registerJournal({ conversationId: loneConversation, createdAt: 3, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-3" }] }, migration)
+      assert.ok(store.edges().childNative("codex", "n-2"), "a child's new native session joins them")
+      assert.ok(!store.edges().childNative("codex", "n-3"), "one of a Thread that is no child doesn't")
+      assert.equal(joins, read, "without the join read again")
+      store.close()
+    } finally { DatabaseSync.prototype.prepare = prepare }
+  }
+
   // Whether this host holds a session, asked at every flush: read from its row once, then answered from what was
   // read until a hold is written, by this host or another, and then at that same asking.
   {
@@ -567,6 +634,48 @@ try {
     assert.equal(onlyDeltas(Buffer.from(`{"method":"item/agentMessage/delta","params":{}}\n{"method":"item/completed","params":{}}\n`)), false)
     assert.equal(onlyDeltas(Buffer.from(`{"method":"item/agentMessage/delta","params":{"te`)), false, "a chunk that ends inside a line isn't known to be")
     assert.equal(onlyDeltas(Buffer.from(`{"id":3,"result":{"note":"a delta"}}\n`)), false)
+  }
+
+  // Whether a Thread's journals had settled, which each pass that retires scratch, worktrees or records asks of every
+  // Thread: read on a reader's thread and kept while the file stands, so a look opens no journal here. Read here, the
+  // hourly cold pass held the person's host 5.5 to 6.6 s. A journal unread, or written since, is unknown (not settled)
+  // until its read comes back.
+  {
+    const dataRoot = join(root, "retirements"), conversations = join(dataRoot, "conversations")
+    mkdirSync(conversations, { recursive: true })
+    const store = new ThreadStore(join(dataRoot, "threads.sqlite"))
+    const retirements = new JournalRetirements()
+    const id = randomUUID(), path = join(conversations, `${id}.sqlite`)
+    const base = auditSnapshot(0, "fixture", 0, 0)
+    let snapshot = { ...base, session: { ...base.session, id, status: "closed" as const, connection: "disconnected" as const } }
+    const journal = new LiveJournal(conversations, id)
+    try {
+      journal.commit(snapshot)
+      const { thread } = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+      const state = new WorktreeThreadState({ store, dataRoot, journal: (file) => retirements.state(file) })
+      assert.equal(state.quietSince(thread), undefined, "unknown until its reader has read it")
+      await retirements.settled()
+      const quiet = state.quietSince(thread)
+      assert.ok(quiet !== undefined, "read off the thread: settled")
+      assert.equal(retirements.state(path)?.finished, true, "and kept, the read leaving the file as it found it")
+      chmodSync(path, 0o000)
+      try {
+        assert.equal(state.quietSince(thread), quiet, "a look answers from what was read, opening nothing")
+        assert.equal(state.finished(thread), quiet)
+      } finally { chmodSync(path, 0o600) }
+      const previous = snapshot
+      snapshot = { ...snapshot, revision: snapshot.revision + 1 }
+      journal.commit({ ...snapshot, requests: [{ id: randomUUID(), text: "fixture", createdAt: 1, status: "queued", attachments: [] }] }, previous)
+      assert.equal(retirements.state(path), undefined, "written since: unknown again")
+      assert.equal(state.quietSince(thread), undefined)
+      await retirements.settled()
+      assert.equal(retirements.state(path)?.finished, false, "read again: its queued message keeps it")
+      assert.equal(state.quietSince(thread), undefined)
+    } finally {
+      await journal.close()
+      await retirements.stop()
+      store.close()
+    }
   }
   console.log("flush costs ok")
 } finally {

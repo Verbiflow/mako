@@ -60,11 +60,16 @@ export const VariablesWantSchema = z.object({
   scope: z.enum(["thread", "project"]),
   cwd: z.string().min(1),
   thread: z.string().max(128).optional(),
+  /**
+   * Values for an MCP server Mako serves (`mcp` tool), not the project's variables: each is kept in `Secrets` for that
+   * server alone (on Mako's list, or the Thread's own with `scope: thread`), and reaches no harness.
+   */
+  server: z.string().max(64).optional(),
 })
 export type VariablesWant = z.infer<typeof VariablesWantSchema>
 
 /** What a card needs to take the values a `variables` ask names, wherever it's drawn: a Fin's ask carries it to its Apex's surfaces. */
-export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true })
+export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true, server: true })
 export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
 
 /**
@@ -132,7 +137,7 @@ export function agentAskLine(want: AgentAskWant): string {
     case "file":
       return `Wants to file this Thread under ${want.name}`
     case "unfile":
-      return "Wants to take this Thread back out of its Apex"
+      return "Wants to make this a Thread of its own again"
     case "setting":
       return settingLine(want.setting)
     case "harness":
@@ -142,12 +147,12 @@ export function agentAskLine(want: AgentAskWant): string {
     case "proposal":
       return `${PROPOSAL_VERBS[want.change]} the ${PROPOSAL_NOUNS[want.of]} ${want.name ?? want.target}`
     case "variables":
-      return `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
+      return want.server ? `Wants ${namesWords(want.names)} for the MCP server ${want.server}` : `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
   }
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
-const PROPOSAL_NOUNS = { automation: "automation" } as const satisfies Record<ProposalKind, string>
+const PROPOSAL_NOUNS = { automation: "automation", skill: "skill", mcp: "MCP server", rule: "rules", hook: "hook" } as const satisfies Record<ProposalKind, string>
 
 /** Names in a line: "STRIPE_KEY", "STRIPE_KEY and DATABASE_URL", "A, B and C". */
 export function namesWords(names: readonly string[]): string {
@@ -229,6 +234,46 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
         keep: "Not now",
       }
     case "proposal":
+      if (want.of === "skill")
+        return {
+          title,
+          description: want.cwd ? "in this project's .agents/skills" : "in your skills, on every device",
+          detail: want.change === "delete"
+            ? "It removes this skill; Mako keeps a copy in its backups. Its card shows what it was."
+            : want.cwd
+              ? "Every agent in this project can use it once it's in the project's files. Its card shows what changes."
+              : "Every agent you start, here and on your other devices, can use it. Its card shows what changes.",
+          allow: want.change === "delete" ? "Remove" : "Approve",
+          keep: "Decline",
+        }
+      if (want.of === "mcp")
+        return {
+          title,
+          description: want.cwd ? "for this project's Threads, on Mako's list" : "for every Thread, on Mako's list",
+          detail: want.change === "delete"
+            ? "No agent gets this server once it's off Mako's list. Its card shows what it was."
+            : "Every harness Mako starts there gets it, through Mako. Values it needs are asked for on their own card. Its card shows what changes.",
+          allow: want.change === "delete" ? "Remove" : "Approve",
+          keep: "Decline",
+        }
+      if (want.of === "rule")
+        return {
+          title,
+          description: want.cwd ? "in this folder's rules" : "in your rules",
+          detail: "Agents read these rules at their next turn. Its card shows what changes.",
+          allow: "Approve",
+          keep: "Decline",
+        }
+      if (want.of === "hook")
+        return {
+          title,
+          description: want.cwd ? "in this project's files" : "in your harness's settings",
+          detail: want.change === "delete"
+            ? "It removes this hook; Mako keeps the file as it was in its backups. Its card shows the change."
+            : "The harness runs it on its own from its next session. Its card shows the change to its file.",
+          allow: want.change === "delete" ? "Remove" : "Approve",
+          keep: "Decline",
+        }
       return {
         title,
         description: "in Automations",
@@ -253,12 +298,13 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
     case "file":
       return { title, description: "as one of its Fins", detail: `It becomes one of ${want.name}'s Fins, history and all, and works under its rules. Undo takes it back out.`, allow: "File it", keep: "Keep it on its own" }
     case "unfile":
-      return { title, description: "a Thread of its own again", detail: "It leaves its Apex and keeps its history and reports.", allow: "Take it out", keep: "Keep it filed" }
+      return { title, description: "a Thread of its own again", detail: "It leaves the Thread it was filed under and keeps its history and reports.", allow: "Take it out", keep: "Keep it filed" }
     case "variables":
       return {
         title,
         description: want.why,
-        detail: `${want.names.length === 1 ? "The value goes" : "Each value goes"} to your account's variables, as in Settings › Projects › Environment, and is hidden in everything Mako keeps. The agent hears only that ${want.names.length === 1 ? "it was" : "they were"} provided.`,
+        // Where the values go is said beside the fields (`variablesDetail`), which load where they're drawn.
+        detail: "",
         allow: "Provide",
         keep: "Not now",
       }

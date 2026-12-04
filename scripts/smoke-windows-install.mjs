@@ -708,7 +708,11 @@ async function windowThread(stage, port) {
   const command = (method, params = {}) => new Promise((done, fail) => {
     const id = ++counter
     const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`Timed out: ${method}`)) }, 60_000)
-    waiting.set(id, (message) => { clearTimeout(timer); message.error ? fail(new Error(JSON.stringify(message.error))) : done(message.result) })
+    waiting.set(id, (message) => {
+      clearTimeout(timer)
+      if (message.error) fail(new Error(JSON.stringify(message.error)))
+      else done(message.result)
+    })
     socket.send(JSON.stringify({ id, method, params }))
   })
   const evaluate = async (expression) => {

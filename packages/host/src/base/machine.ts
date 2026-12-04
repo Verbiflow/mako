@@ -252,9 +252,12 @@ export interface MachineProbe {
 /**
  * The machine this host runs on, by what it has: a Mac, a Linux desktop session, or no screen at all. `MAKO_SCREENLESS=1`
  * starts a host that opens and shows nothing wherever it runs, as an end-to-end check's host does beside a person's own.
+ * A cloud machine's host, which its machine agent starts (`MAKO_MACHINE_AGENT_FD`, host-config.ts), has nobody at it
+ * even when the agent gave it a desktop for its agents to drive.
  */
 export function probeMachine({ platform, env, run, find }: MachineProbe): MachineCapability {
   if (env.MAKO_SCREENLESS === "1") return absentMachine("This host was started without a screen (MAKO_SCREENLESS=1), so it opens and shows nothing.")
+  if (env.MAKO_MACHINE_AGENT_FD !== undefined) return absentMachine("This is a cloud machine: nobody sits at it, so Mako opens and shows nothing on it for a person.")
   if (platform === "darwin") return macMachine(run)
   if (platform === "linux") {
     return hasGraphicalSession(env)

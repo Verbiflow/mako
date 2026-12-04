@@ -4,10 +4,6 @@ import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { CONTEXT_COMPACTED } from "@mako/sessions/events"
-import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
-import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
-import { accessModeId } from "@mako/host/contracts/access"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import type { LivePermissionRequest, LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { LiveUpdate } from "@mako/sessions/live-content"
@@ -15,13 +11,18 @@ import type { ApprovalSubmission } from "@mako/host/contracts/approval-response"
 import type { PromptDeliveryEvidence } from "@mako/host/contracts/prompt-delivery"
 import type { ApprovalDispatch } from "@mako/host/harnesses/live-driver"
 import type { PromptDispatch } from "@mako/host/harnesses/prompt-dispatch"
-import { admitted } from "./fixtures/admitted-start.ts"
-import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { openCodeFreeModels } from "./opencode-free-models.ts"
-
 import { allowLiveProviderTest } from "./fixtures/live-provider-test.ts"
 
+// Refused before Mako's driver and stores load: refused after them (some 800 modules compiled), a child now and then
+// stuck as it ended, on a busy runner, and the gate waited on it (`test-live-provider-test`, 2026-12-04).
 allowLiveProviderTest()
+const { CONTEXT_COMPACTED } = await import("@mako/sessions/events")
+const { createOpenCodeDriver } = await import("@mako/host/harnesses/opencode/live-driver")
+const { OpenCodeServers } = await import("@mako/host/harnesses/opencode/servers")
+const { accessModeId } = await import("@mako/host/contracts/access")
+const { admitted } = await import("./fixtures/admitted-start.ts")
+const { NativeStores } = await import("@mako/sessions/read-only-sqlite")
+const { openCodeFreeModels } = await import("./opencode-free-models.ts")
 
 const nativeStores = new NativeStores(false)
 

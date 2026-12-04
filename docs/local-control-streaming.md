@@ -868,3 +868,214 @@ hardware encoder has still never run in CI. The installer's smoke records a
 window from a Thread on the installed app to a finished MP4 with no FFmpeg on
 `PATH` (`scripts/smoke-windows-install.mjs`). A video's poster isn't made on
 Windows (`video-poster.ts`); a player draws the video's first frame.
+
+## December 3: a window waits for its next frame instead of an event per frame
+
+A window's preview of a tab took two turns of the host's thread per frame: the
+host sent every client a `control-activity` event as each frame came in, and the
+window then asked for the frame. On a busy host each turn waits behind whatever
+holds the thread, so a preview whose capture ran at 60 fps was painted at a
+fraction of it. The card's "N of M fps" says just that: M frames reached the
+host, N were drawn.
+
+Now the window names the frame it holds (`mako:control-preview`'s fifth
+argument) and the host answers once a newer one is there, or after a second
+(`ControlPreviews.next`). No event goes out per frame unless a watcher still
+reads on events (a desktop from before this, which the host tells apart by
+the argument), and a desktop asks this only of a host that says `previewHeld`.
+
+Measured with `audit-control-preview.mjs --shared-host` (desk browser, 1080p
+animating fixture, one 288×162 viewer, 10 s), against the same build without
+it. "Busy" holds the fixture host's thread 30 ms or 40 ms out of every 50 ms:
+
+| Case | Before | After |
+| --- | --- | --- |
+| Idle host, three runs | 58.0–59.6 fps, 601–606 events | 59.7–60.0 fps, 0 events |
+| Idle host, publish to the window's store p95 | 2.8–15 ms | 1.5–2.1 ms |
+| Host thread 60% busy, two runs | 34.4 and 33.2 fps | 47.8 and 45.4 fps |
+| Host thread 80% busy | 22.7 fps | 24.7 fps |
+| Recording at the same time | 56.4 fps, 1.45 cores | 58.8 fps, 1.31 cores |
+
+Click to visible is unchanged: 59–62 ms before and 59–60 ms after on idle repeats (a first run after read 78 ms; its repeats didn't). Under a thread busy 80% of the
+time the gaps it leaves bound the rate whatever the protocol, so a preview
+there stays slow until frames stop passing through the host's thread.
+## December 3: 60 fps for a viewer looking closely, while the machine has room
+
+A remote viewer's video ran at 30 fps whatever it drew: `BrowserVideo`'s rate
+was fixed, and nothing asked for another. Now the rate is chosen for the
+viewers' largest box (`liveVideoFps`): 60 while one draws at least 640×400
+and at most 1280×800 device pixels (an enlarged preview, a panel) and the
+machine's one-minute load is under half its cores, kept until it passes three
+quarters; 30 for a card, above 1280×800, or on a busy machine. A change
+restarts the capture at its rate, at most once every five seconds, since each
+costs the viewers a key frame. No client changes: the box they already send
+says how closely they look.
+
+Measured on a staging cloud machine (2 vCPU Xeon at 2.6 GHz, no GPU) with
+`bench-machine-tab-video.mjs`, the tab capture extension, a page moving six
+blocks and scrolling text, 10 s per case, whole-machine CPU:
+
+| Box | 30 fps | 60 fps |
+| --- | --- | --- |
+| 576×360 | 26% of a core, 0.75 Mbit/s | (stays 30) |
+| 1280×800 | 80%, 2.2 Mbit/s, 30.5 fps | 116%, 4.4 Mbit/s, 60.3 fps |
+| 1920×1080 | 140%, 4.4 Mbit/s | 147%, 43 fps reached: saturated (stays 30) |
+| 1280×800, page busy 40 ms a frame | 24 fps | 24 fps: the page's own rate |
+
+## December 3: a tab's frames reach the window without the host's thread
+
+Held reads take one turn of the host's thread per frame, so a host busy with
+other work still slows a preview: 22.9 fps on the extension path with the
+thread held 80% of the time. Now, where the tab's transport can, its frames
+skip that thread altogether. The Mako Browser extension's native host, its own
+process, sees every `Page.screencastFrame` first; when the host taps the tab's
+session (`Mako.tapScreencast`, the native host's own command, which a browser
+reached any other way refuses as unknown), it also posts each frame's JPEG to
+the host's frame server (`preview-frames-worker.ts`, a worker thread on a
+socket beside the host's). The preview's read names that stream and its read
+key (`frames`), and the desktop reads frames there (`mako:control-preview-frame`
+in `client-main.ts`), newest first, each read held until a newer one is
+published. The host's thread keeps what decides: it opens and ends the stream,
+and a preview that stops (its turn paused, its grant revoked, its tab
+changed) ends it at once, answering every waiting read and cutting the
+producer off. A screenshot untaps the session around its capture, so its
+transient frames never reach the stream. The host still gets every frame and
+acks it, for recordings and remote viewers. Direct CDP and the desk browser
+refuse the tap and keep held reads. A Windows host, whose pipe namespace any
+account shares, has no frame server.
+
+`audit-control-preview.mjs --shared-host --extension` on Chrome for Testing
+with this checkout's extension and native host under a scratch home (1080p
+animating fixture, one 288×162 viewer, 10 s), the fixture host's thread held
+the given share of the time:
+
+| Host thread busy | Before held reads | Held reads | Frame server |
+| --- | --- | --- | --- |
+| Idle | 55.2 fps | 60.1 fps | 56.4–60.1 fps |
+| 60% | 29.3 fps | 41.4 fps | 59.4–59.8 fps |
+| 80% | 21.0 fps | 22.9 fps | 58.8–59.5 fps |
+
+Two runs of the frame server each. Frame gaps p95 17–22 ms with it under
+every load, against 53–59 ms before; publish to the window's store p95
+1.4–1.8 ms. While a consumer takes full size (a recording, a boxless read),
+the frame server passes the tab's full frames, which the window's decoder
+scales; nothing on the way rescales them.
+
+## December 3: a directly reached Chrome's frames skip the host's thread too
+
+A Chrome reached over its debugging port (and a cloud machine's own Chromium)
+has no native host of its own to send a tab's frames to the frame server, so
+each screencast frame still crossed the host's thread on its CDP WebSocket. Now
+the frame server takes such a tab's frames itself: when a preview's tab is on a
+browser reached directly at a loopback endpoint, `BrowserService.previewTap`
+hands the frame server the browser's endpoint and the tab's target id
+(`PreviewFrames.cast`), and the worker opens its own connection, attaches a flat
+session of its own, runs `Page.startScreencast` at the viewers' box, acks each
+frame itself and publishes it to the stream (`preview-frames-cast.ts`). It
+refuses an endpoint off the loopback. The host's thread still decides: it
+starts the cast, pauses it around a screenshot (the cast's screencast stops
+before the host's own does, so a clip's transient frames never reach it), sizes
+it as the viewers resize, and ends it with the stream, at once, when the turn
+pauses, the grant is revoked or the tab changes. A cast whose connection or tab
+goes is reported back, and the windows return to the host's own reads. Mako's
+desk browser, whose endpoint is the host's own, is never cast.
+
+Two screencasts on one target run side by side in Chrome 156: each session gets
+its own frames at its own size (99.5 fps each on an animating page, 1080p and
+288×162 together), and one session's acks, late by 200 ms or never sent, don't
+pace the other's. So the host keeps its own screencast while the frame server
+runs one: it still feeds recordings and remote video, it holds the tab's
+focus emulation, it gives a new window its first picture and a boxless read
+its full-size frame, and its per-frame authorisation ends the preview at the
+first frame after the turn pauses. Its frames are viewer-sized and cost the
+host little; none of them waits for a window any more.
+
+`audit-control-preview.mjs --shared-host --direct=<port>` against a scratch
+Chrome for Testing started with `--remote-debugging-port` (1080p animating
+fixture, one 288×162 viewer, 10 s), the fixture host's thread held the given
+share of the time. Before is the same build with the frame server off
+(`MAKO_PREVIEW_NO_FRAMES=1`), which is how direct CDP ran until now:
+
+| Host thread busy | Before: held reads | After: the frame server's own screencast |
+| --- | --- | --- |
+| Idle | 57.3 and 60.1 fps, gaps p95 17 and 19 ms | 58.4 and 60.0 fps, gaps p95 19 ms |
+| 60% | 43.0 and 45.6 fps, gaps p95 50 ms | 59.9 and 60.2 fps, gaps p95 19 and 20 ms |
+| 80% | 25.3 and 24.9 fps, gaps p95 53 and 51 ms | 60.0 and 60.0 fps, gaps p95 20 and 18 ms |
+
+Two runs each. After, the window read 587–667 frames from the frame server per
+run and the host 9 or 10 times. The host process, worker included, used 0.11
+and 0.12 cores idle against 0.09 before: the second screencast's frames, taken
+on the worker.
+
+## December 4: a desk page is painted from the window's own capture
+
+A page of Mako's desk browser is a hidden window the desktop app made, yet its
+preview crossed the host: the page's screencast reached the host as base64
+inside `/desktop` frames, and each frame then waited on the host's thread for a
+window to read it. Now the window paints the page from its own desktop's
+capture, as it already does an app's window. A read of a preview showing a desk
+page names it (`page`); the window asks its desktop for the page
+(`mako:control-preview-page`), and the desktop that made the page answers
+with a tab capture id for that window (`webContents.getMediaSourceId`), on the
+host's word that the preview shows that page now and may stream. The card
+plays the capture in a `<video>` (`DeskControlPreview`), and its reads then say
+they paint the page themselves (their sixth argument, to a host that says
+`previewPages`). Once every watcher paints it, the host's own screencast of the
+page steps back and no frame of it crosses the host for the preview; a watcher
+that reads frames (an older window, a desktop that didn't make the page) brings
+it back. Recordings and remote video keep their own consumers of the page's
+screencast, as before. Until the capture plays, and where it can't, the
+host's frames show as before.
+
+The host's thread still decides. A painting window's held read is answered at
+once when the preview stops (its turn paused, its grant revoked, its tab
+changed or closed), and a read that no longer names the page unmounts the
+capture; between turns the page is neither offered nor named. Its held reads
+otherwise wait for the activity alone, so a painting window reads the host
+about once a second.
+
+The card's "N of M fps" counts frames the `<video>` presented against frames
+the capture delivered (`MediaStreamTrack.stats`, at most 60 a second, only as
+the page changes), so a still page drops nothing and a busy window shows its
+shortfall.
+
+`audit-control-preview.mjs --shared-host` (the desk path: 1080p animating
+fixture, one 288×162 viewer, 10 s), the fixture host's thread held the given
+share of the time. Before is the same build with pages off
+(`MAKO_PREVIEW_NO_PAGES=1`), which is how the desk path ran until now:
+
+| Host thread busy | Before: held reads | After: painted from the window's own capture |
+| --- | --- | --- |
+| Idle | 60.1 and 60.0 fps, gaps p95 18 ms | 59.2 and 59.1 fps, gaps p95 20 and 21 ms |
+| 60% | 51.0 and 52.0 fps, gaps p95 41 and 39 ms | 59.3 and 59.0 fps, gaps p95 22 and 24 ms |
+| 80% | 24.0 and 22.9 fps, gaps p95 52 and 51 ms | 59.3 and 59.4 fps, gaps p95 20 and 23 ms |
+
+Two runs each. After, the window read the host 9 or 10 times a run against
+about 600, and the idle host used 0.011–0.012 cores against 0.095: no frame of
+the page reached it once the window painted. The painted page matches the page
+itself, each scaled down the same way, at 47 dB, judged at first against
+`capturePage`: the host's own full frame was older (see the next section).
+
+## December 4: a preview that starts again shows the page now
+
+When a preview's stream stopped (every watcher left, or they all painted the
+desk page themselves), the host kept its last frame, and when a preview started
+again it answered at once with that frame, as if current. The restarted
+screencast's first frame, the page now, came some 40 ms later, after the
+answer: on a still page nothing newer followed, so a card could open on a
+picture from long before (in the desk audit, from the run's first second, 13 s
+earlier). Chromium wasn't at fault: on a hidden 1080p window, with and without
+a tab capture running, a screencast started again and a tab capture started
+afresh each sent the page as it is now, first.
+
+Now a stream that starts marks what's shown as not yet current, and a live read
+(`ControlPreviews.look`, which the host's handler uses) waits, at most 500 ms,
+for that stream's first frame rather than answer with the kept one; a paused
+preview's last view still answers at once. A window's first read of a preview
+waits the same way, so a card no longer opens empty until its next read.
+
+The desk audit's fidelity check now judges the painted page against the
+host's own full frame again, read after the fixture stopped: 47.1 dB, mean
+difference 0.76, in each of three runs, where the frame kept from before scored
+22.5 dB. The rate is unchanged: 59.2 and 59.1 fps idle (gaps p95 21 and 20 ms),
+59.1 fps with the host's thread held 80% of the time (gaps p95 23 ms).

@@ -4,13 +4,16 @@ import type { MethodTable } from "../base/methods.js"
 import { deletePlugin, listPlugins, pluginsDir, watchPlugins, writePlugin, type PluginWatch, type PluginWatchPort } from "./plugins.js"
 import { mcpRegistry, type McpRegistry } from "./mcp-registry.js"
 import type { McpListChange } from "../contracts/mcp-skills-integrations.js"
-import { McpList, mcpListPath } from "./mcp-list.js"
+import type { Secrets } from "../base/secrets.js"
+import { McpList, mcpListPath, type McpProjectOf } from "./mcp-list.js"
 import { mcpListingsPath } from "./mcp-listing-store.js"
 import { integrationCatalog } from "./integrations.js"
 import { mcpSync, type McpSync } from "./mcp-sync.js"
 import { nativeAuthoring, type NativeAuthoring } from "./native-authoring.js"
 import type { AuthoringChange, AuthoringTarget } from "../contracts/native-authoring.js"
 import { resolveSkillReferences, skillRegistry, type SkillRegistry } from "./skill-registry.js"
+import { SkillSnapshots } from "./skill-snapshots.js"
+import { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"
 import { skillSync, type SkillSync } from "./skill-sync.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { githubStatus } from "../git/index.js"
@@ -40,11 +43,15 @@ export { migrateRetiredMakoMcpFile, removeRetiredMakoMcp } from "./retired-mcp.j
 export interface Tools {
   mcp: McpRegistry
   mcpSync: McpSync
-  /** Mako's own MCP servers, which every harness gets; absent without a user root to keep them in. */
+  /** Mako's own MCP servers, which every harness gets; absent without a user root and a secret store to keep them in. */
   mcpList?: McpList
   skills: SkillRegistry
+  /** What a note says of the skills a Thread reaches, kept until a skill is written (`SkillSnapshots`). */
+  skillSnapshots: SkillSnapshots
   skillSync: SkillSync
   authoring: NativeAuthoring
+  /** What Mako's writes replaced, for Settings › History and Restore (`BackupHistory`). */
+  history: BackupHistory
 }
 
 /** Where Mako keeps each native config file as it was before Mako wrote it. */
@@ -52,15 +59,24 @@ export function authoringBackups(dataRoot: string): string {
   return join(dataRoot, "backups", "native-config")
 }
 
+/** Where Mako keeps each skill folder a sync replaced or removed. */
+export function skillBackups(dataRoot: string): string {
+  return join(dataRoot, "backups", "skills")
+}
+
 /**
  * `idle` resolves when no harness start is waiting: background work on a start's path waits for it. `userRoot` is where
  * the harnesses' MCP listings are kept between hosts (`mcpListingsPath`); without it they are kept in memory alone.
  * `repository` names the repository a folder is a checkout of, for a new worktree to borrow another's listing.
+ * Mako's own MCP servers (`McpList`) are kept under `userRoot`, their values in `secrets`; `projectOf` names the project a
+ * folder is, for the servers that are a project's.
  */
-export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string): Tools {
-  const mcpList = userRoot === undefined ? undefined : new McpList(mcpListPath(userRoot))
+export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string, secrets?: Secrets, projectOf?: McpProjectOf): Tools {
+  const mcpList = userRoot === undefined || !secrets ? undefined : new McpList(mcpListPath(userRoot), secrets, projectOf)
   const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
   const skills = skillRegistry(harnesses)
+  const skillSnapshots = new SkillSnapshots(skills)
+  const synced = skillSync(harnesses, skills, skillBackups(dataRoot))
   // One writer, so a sync and an edit of the same file in this process queue behind each other.
   const files = new AuthoringFiles(authoringBackups(dataRoot))
   return {
@@ -68,8 +84,11 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
     ...mcpList && { mcpList },
     mcpSync: mcpSync(harnesses, mcp, files),
     skills,
-    skillSync: skillSync(harnesses, skills),
+    skillSnapshots,
+    // A sync writes skills: what a note says of them is read again.
+    skillSync: { ...synced, apply: (snapshot, skillId, target) => synced.apply(snapshot, skillId, target).finally(() => skillSnapshots.changed()) },
     authoring: nativeAuthoring(harnesses, files),
+    history: new BackupHistory({ skills: skillBackups(dataRoot), config: authoringBackups(dataRoot), files, skillsChanged: () => skillSnapshots.changed() }),
   }
 }
 
@@ -101,6 +120,7 @@ export function declareAuthoringMethods(methods: MethodTable, authoring: NativeA
 /** Plugins, MCP servers, skills and each harness's own instructions, as people manage them. */
 export function declareToolMethods(methods: MethodTable, { tools, control, workspace, dataRoot, machine, warmLaunch }: ToolMethodsDeps): void {
   const { mcp, skills, authoring } = tools
+  declareBackupHistoryMethods(methods, () => tools.history)
   const plugins = pluginsDir(dataRoot)
   methods.handle("mako:list-plugins", () => listPlugins(plugins))
   methods.handle("mako:plugins-dir", () => plugins)
@@ -176,5 +196,16 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
   )
 }
 export { McpAccount, portableUserServers } from "./mcp-account.js"
+export { McpProxy } from "./mcp-proxy.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount } from "./rules-account.js"
+export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
+export { SkillSnapshots } from "./skill-snapshots.js"
+export { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"
+export { workspaceBases } from "./skill-registry.js"
+export { McpProposals } from "./mcp-proposals.js"
+export { HookTool, declareHookToolMethods, declareConfigProposalMethods } from "./hook-tool.js"
+export { diffLines } from "./authoring-text.js"
+export { CREDENTIAL_TEXT } from "./skill-folder.js"
+export { McpTool, ThreadServers, declareMcpToolMethods } from "./mcp-tool.js"
+export { McpListAccount } from "./mcp-list-account.js"

@@ -1,4 +1,4 @@
-import { compactionRecovering } from "../contracts/conversation-control.js"
+import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
@@ -576,6 +576,18 @@ export class LiveConversations {
     return breakdown.read(bindingId)
   }
 
+  /**
+   * A skill this conversation's agent reaches was written: its connected session takes it, where its harness can
+   * (`skillsChanged`). A conversation not in memory or not connected reads it at its next launch.
+   */
+  async skillsChanged(id: string): Promise<void> {
+    const resident = this.records.get(id)
+    const bindingId = resident && conversationControl(resident).activeBindingId
+    const changed = resident?.driver?.skillsChanged
+    if (!changed || !bindingId || resident.snapshot.session.connection !== "connected") return
+    await changed(bindingId)
+  }
+
   /** The session as the listing has it, without reading an unloaded conversation's transcript back. */
   session(id: string): LiveSessionState | undefined {
     return this.records.session(id)
@@ -611,7 +623,8 @@ export class LiveConversations {
     const held = this.pausedAll?.held ?? new Map<string, Set<string>>()
     this.pausedAll = { at: this.pausedAll?.at ?? Date.now(), held }
     let touched = 0
-    for (const resident of [...this.records.values()]) {
+    // A snapshot: records come and go across each await below.
+    for (const resident of Array.from(this.records.values())) {
       const id = resident.snapshot.session.id
       const before = new Set(resident.snapshot.requests.filter((request) => request.pause === "stop").map((request) => request.id))
       const working = this.atWork(id)
@@ -2208,6 +2221,36 @@ export class LiveConversations {
     return (resident?.snapshot.requests ?? [])
       .filter((request) => (request.status === "queued" || request.status === "held") && !request.continues)
       .map(({ id: requestId, text, attachments, tuning, displayText }) => ({ id: requestId, text, attachments, ...tuning && { tuning }, ...displayText !== undefined && { displayText } }))
+  }
+
+  /**
+   * The continue this Mac joins took its Session: Mako's own continuations of a turn here (a crash's, an exit's, a dropped
+   * connection's, each `continues.auto`) go no further, since the cloud has that turn, or, its checkpoint from before it,
+   * the person was told it doesn't go on by itself. Unsettled switches carrying one are retired with why, waiting ones
+   * canceled, and a continuation still to be scheduled let go. The person's own messages are carried, not dropped.
+   * How many it let go; asked again, none.
+   */
+  leaveContinuations(id: string): number {
+    const resident = this.records.load(id)
+    if (!resident) return 0
+    const before = resident.snapshot
+    this.autoContinue.decline(resident)
+    const control = resident.snapshot.control
+    const own = (continues: TurnContinuation | undefined) => continues?.auto === true
+    const retired = (control?.transfers ?? []).filter((transfer) => (transfer.state.kind === "queued" || transfer.state.kind === "preparing") && own(transfer.continues))
+    const waiting = resident.snapshot.requests.filter((request) => (request.status === "queued" || request.status === "held") && own(request.continues))
+    if (!retired.length && !waiting.length && resident.snapshot === before) return 0
+    const ids = new Set(waiting.map((request) => request.id))
+    const gone = new Set(retired.map((transfer) => transfer.input.id))
+    resident.snapshot = {
+      ...resident.snapshot,
+      requests: resident.snapshot.requests.map((request) => (ids.has(request.id) ? { ...request, status: "canceled" as const } : request)),
+      ...control && { control: { ...control, transfers: control.transfers.map((transfer) => (gone.has(transfer.input.id) ? retiredMove(transfer, CONTINUED_RETIRED_MOVE) : transfer)) } },
+    }
+    this.flush(resident)
+    for (const transfer of resident.snapshot.control?.transfers.filter((each) => gone.has(each.input.id)) ?? []) this.transfers.tell(transfer)
+    hostLog("live", "the cloud took this Thread: Mako's own continuations of a turn here go no further", { conversation: id, retired: retired.length, canceled: waiting.length })
+    return retired.length + waiting.length
   }
 
   /** Waiting messages sent on with their Thread, by id: they run there, never here. Asked again, it changes nothing. */

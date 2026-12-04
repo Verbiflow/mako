@@ -25,6 +25,10 @@ on:
       - package-lock.json
       - tsconfig*.json
       - vendor/harness-builds/sources.json
+      - vendor/cua-driver/release.json
+      - vendor/cua-driver/release.patch
+      - vendor/spdx-licenses/**
+      - scripts/driver-third-party-notices.mjs
 
 permissions:
   contents: read
@@ -39,7 +43,8 @@ jobs:
     # OIDC, environments, write tokens, or a self-hosted runner. The proof has
     # the network a machine has, to install the harnesses, and no account.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The image builds the computer-use driver from source, minutes of the run.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

@@ -18,6 +18,8 @@ import { DatabaseSync } from "node:sqlite"
 import { mock } from "node:test"
 import { z } from "zod"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
+import { SnapshotCatalogWriter } from "@mako/host/workspaces/snapshot-catalog-writer"
+import type { CatalogWrite } from "@mako/host/workspaces/snapshot-catalog"
 import {
   snapshotPayloadBytes,
   reclaimSnapshotOrphans,
@@ -27,13 +29,14 @@ import { SnapshotRecordSchema } from "@mako/host/workspaces/snapshot-retention"
 const gitRunner = new Git()
 
 if (process.argv[2] === "--crash-capture") {
-  const prepare = DatabaseSync.prototype.prepare
+  // The process ends as the record would be written: the catalog's writer is asked for it, and never writes it.
+  const write = SnapshotCatalogWriter.prototype.write
   mock.method(
-    DatabaseSync.prototype,
-    "prepare",
-    function (this: DatabaseSync, sql: string) {
-      if (sql.startsWith("INSERT INTO snapshots")) process.exit(74)
-      return prepare.call(this, sql)
+    SnapshotCatalogWriter.prototype,
+    "write",
+    function (this: SnapshotCatalogWriter, asked: CatalogWrite) {
+      if (asked.statements.some(({ sql }) => sql.startsWith("INSERT INTO snapshots"))) process.exit(74)
+      return write.call(this, asked)
     }
   )
   await new WorkspaceSnapshots(gitRunner, process.argv[3]).capture(process.argv[4])
@@ -177,6 +180,9 @@ try {
     orphans.every((id) => !existsSync(join(storage, id))),
     "abandoned capture payloads must be reclaimed on reopen"
   )
+  // Its owner is written awaited and renamed into place: committed, whole, and nothing left beside it.
+  assert.equal(JSON.parse(readFileSync(join(storage, recovered.id, "capture-owner.json"), "utf8")).state, "committed")
+  assert.deepEqual(readdirSync(join(storage, recovered.id)).filter((name) => name.startsWith("capture-owner")), ["capture-owner.json"])
   writeFileSync(
     join(storage, recovered.id, "capture-owner.json"),
     JSON.stringify({

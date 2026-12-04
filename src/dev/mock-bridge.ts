@@ -1,3 +1,4 @@
+import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { harnessLabel } from "@/lib/harness-label"
@@ -111,15 +112,17 @@ import {
   sessions,
 } from "./mock-fixtures"
 import { mockDiffComments } from "./mock-diff-comments"
+import { mockBackups } from "./mock-backups"
 import {
   createCapabilities,
   initialTerminalSessions,
   mockThreads,
 } from "./mock-runtime-fixtures"
-import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, RUN_THREADS } from "./mock-automations"
+import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
+import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -219,7 +222,7 @@ const utilityChoices: UtilityWorkChoices = { commit: "auto" }
 type MockHandOff = { value: boolean; checkpoints: boolean; offline: boolean; off: string[] }
 const mockHandOffOnSleep: MockHandOff = { value: true, checkpoints: true, offline: false, off: [] }
 /** The fixture's hand-off settings: cloud checkpoints on (the account's default) and moving when offline off. */
-const mockHandOffSettings = (): HandOffSettings => ({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
+const mockHandOffSettings = (): HandOffSettings => mockCheckpointSettings({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
 /**
  * Keeping the fixture's Mac awake: on, as on a new Mac. `?awake=3` has three agents at work, `?awake=lid:3` with the lid
  * held too, `?awake=battery:3` on a battery below the floor, `?awake=failed:3` with nothing held; nothing works without it.
@@ -450,7 +453,12 @@ function crowdedClock(): number {
 const MOCK_NOTIFICATIONS = new URLSearchParams(globalThis.location?.search).get("notifications")
 const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied" : MOCK_NOTIFICATIONS === "granted" ? "granted" : "unsupported"
 
+/** The MCP servers' values the mock was given, by name (`provideMcpSecret`), never a value. */
+const mcpSecretsGiven: string[] = []
+
 export function installMockBridge() {
+  // The UI checks read which names were given (`test-agent-ask-ui.mjs`).
+  Object.assign(globalThis, { mockMcpSecrets: mcpSecretsGiven })
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -1550,7 +1558,9 @@ export function installMockBridge() {
       if (!snapshot?.control || !pending) return { outcome: "missing", ask } as const
       // As the host: a proposal is approved where its change is shown (its card's `decide`); its ask only declines.
       if (pending.want.kind === "proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
-      if (pending.want.kind === "proposal") automationMock.decideByAsk(ask, allow)
+      const proposal = pending.want.kind === "proposal" ? pending.want : undefined
+      if (proposal?.of === "automation") automationMock.decideByAsk(ask, allow)
+      else if (proposal) mockConfigProposals().decide(proposal.of, proposal.proposal, allow)
       settleAgentAsk(conversationId, ask)
       return { outcome: "answered", ask, allow, want: pending.want } as const
     },
@@ -1802,6 +1812,7 @@ export function installMockBridge() {
     liveTurnHunks: async (_id: string, _requestId: string, path: string) => ({ kind: "text" as const, path, hunks: [{ oldStart: 1, newStart: 1, kinds: "-+", lines: ["const turn = 1", "const turn = 2"] }], oldLines: 1, newLines: 1, limited: false, body: "journal" as const }),
     liveTurnWriters: async () => null,
     ...mockDiffComments,
+    ...mockBackups,
     liveTurnUndoPreview: async (_id: string, scope: TurnUndoScope) => ({ scope, checkout: GIT.root ?? "", undo: [], kept: [], left: [], token: "mock" }),
     liveTurnUndo: async () => ({ files: 0, backup: "", left: [] }),
     gitDefaultBranch: async () => "main",
@@ -1984,9 +1995,11 @@ export function installMockBridge() {
     }),
     nativeWindowVideo: false,
     controlPreviewSource: async () => null,
+    controlPreviewPage: async () => null,
     ...mockAppshots,
     controlPreview: async () => null,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
+    controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
     // after it starts (a cancel before then ends it), so the whole loop,
     // chips included, can be seen without a browser.
@@ -2146,6 +2159,8 @@ export function installMockBridge() {
     githubStatus: async () => {
       const github = new URLSearchParams(globalThis.location?.search).get("github")
       if (github === "off") return { installed: true, authenticated: false }
+      // A cloud machine whose account has no GitHub access for its repository (`?app=cloud-thread&github=cloud-off`).
+      if (github === "cloud-off") return { installed: true, authenticated: false, cloud: true as const, repo: "acme/shop" }
       const user = github === "other" ? { login: "ada-work", userId: "9100224" } : { login: "you", userId: MOCK_GITHUB_USER_ID }
       return { installed: true, authenticated: true, ...user, repo: "you/mako", defaultBranch: "main" }
     },
@@ -3757,6 +3772,7 @@ export function installMockBridge() {
       return settings
     },
     changeHandOffSettings: async (change: HandOffChange): Promise<HandOffSettings> => {
+      mockCheckpointChange(change)
       if (change.checkpoints !== undefined) mockHandOffOnSleep.checkpoints = change.checkpoints
       if (change.offline !== undefined) mockHandOffOnSleep.offline = change.offline
       if (change.project) mockHandOffOnSleep.off = change.project.checkpoints ? mockHandOffOnSleep.off.filter((folder) => folder !== change.project!.folder) : [...mockHandOffOnSleep.off, change.project.folder]
@@ -3766,6 +3782,8 @@ export function installMockBridge() {
     },
     /** A Thread held for the account's word since this Mac went away runs here: nothing waits any more. */
     awayHeldConversations: async (): Promise<string[]> => [],
+    cloudCheckpoints: async () => mockCloudCheckpoints(),
+    deleteCloudCheckpoints: async (thread?: string) => mockDeleteCloudCheckpoints(thread),
     runHandedOffHere: async (): Promise<number> => {
       emit({ type: "away-held", conversations: [] })
       return 1
@@ -3862,6 +3880,15 @@ export function installMockBridge() {
     usage: async () => fixtureUsageSummary(),
     ...automationMock.bridge,
     // Deciding a proposal settles the ask that carried it, wherever it waits, as the host's `decide` does.
+    configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
+    // A server's value is kept by the host alone: the mock keeps only which names were given, for its checks.
+    provideMcpSecret: async (server: string, secret: string) => void mcpSecretsGiven.push(`${server}/${secret}`),
+    decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
+      const decided = mockConfigProposals().decide(of, proposal, approve)
+      const ask = decided && mockConfigProposals().askOf(proposal)
+      if (ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, ask)
+      return decided
+    },
     decideAutomationProposal: async (proposal: string, approve: boolean) => {
       const decided = await automationMock.bridge.decideAutomationProposal(proposal, approve)
       if (decided.ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, decided.ask)
@@ -4227,7 +4254,10 @@ export function installMockBridge() {
       const refused = cloudOpenRefusal(path)
       if (refused) throw new Error(refused)
     },
-    revealPath: async () => {},
+    revealPath: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
     notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),

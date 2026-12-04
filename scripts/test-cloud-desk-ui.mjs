@@ -12,7 +12,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  *   in its place, and says where it runs before one exists;
  * - a machine from before shells there (`&shell=older`) says so, with Bring back to this Mac;
  * - its Pull requests tab reads the folder's board, which the host sends to its machine;
- * - Open in editor says it opened this Mac's copy (`&copy=1`), or offers Bring back to edit.
+ * - Open in editor and Reveal in Finder say they opened this Mac's copy (`&copy=1`), or offer Bring back to edit;
+ * - a machine with no GitHub access for its repository (`&github=cloud-off`) offers Give access and Use your GitHub sign-in.
  * Each is captured dark and light into `MAKO_UI_SHOTS` (or the printed directory) as `cloud-desk-*.png`. The child runs
  * under a scratch HOME, so nothing of the person's is read or shown.
  */
@@ -132,7 +133,9 @@ async function checkWindow() {
     // 2. Its Pull requests tab reads the folder's board, which the host answers on its machine.
     await until(`import('/src/state/project-board.ts').then(({ boardStore }) => Object.hasOwn(boardStore.get().projects, ${JSON.stringify(folder)}))`, "the cloud folder's board")
 
-    // 3. Opening its folder here without a copy offers Bring back to edit, in the notice's words.
+    // 3. Showing or opening its folder here without a copy offers Bring back to edit, in the notice's words.
+    await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.revealPath(${JSON.stringify(folder)})).then(() => true)`)
+    await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes('no copy of it to open') && node.innerText.includes('Bring back to edit'))`, "Reveal's Bring back to edit")
     await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.openInEditor(${JSON.stringify(`${folder}/src/charges.ts`)})).then(() => true)`)
     await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes('no copy of it to open') && node.innerText.includes('Bring back to edit'))`, "Bring back to edit")
     await both("open-no-copy", ["[data-sonner-toast]"])
@@ -142,6 +145,8 @@ async function checkWindow() {
     await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.openInEditor(${JSON.stringify(folder)})).then(() => true)`)
     await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes("Opened this Mac's copy"))`, "the copy opened")
     await both("open-copy", ["[data-sonner-toast]"])
+    await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.revealPath(${JSON.stringify(folder)})).then(() => true)`)
+    await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes("Showed this Mac's copy"))`, "the copy shown in Finder")
 
     // 5. A machine from before shells there: said, with Bring back, and no shell of this Mac's in its place.
     await open("&shell=older")
@@ -150,6 +155,13 @@ async function checkWindow() {
     assert.deepEqual((await evaluate(`window.mako.terminalList()`)).filter((each) => each.cwd === folder), [], "no shell was made in its place")
     assert.equal(await evaluate(`document.querySelector('[data-terminal-panel] .xterm')`), null, "no shell of this Mac's shows in its panel")
     await both("terminal-older", ["[data-terminal-panel]"])
+    // 6. A machine whose account has no GitHub access for its repository: the pull request surface names both fixes the
+    //    person makes from here, never `gh auth login` on a machine they don't sit at.
+    await open("&github=cloud-off")
+    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]')?.click(); true`)
+    await until(`document.querySelector('[data-cloud-github-access]')?.innerText.includes('Give access') && document.querySelector('[data-cloud-github-access]').innerText.includes('Use your GitHub sign-in')`, "the cloud GitHub access row with both fixes")
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /gh auth login|Copy login command/, "no gh login on a machine")
+    await both("github-access", ["[data-cloud-github-access]"])
     console.log("Cloud desk UI: ok")
   } finally {
     clearTimeout(watchdog)

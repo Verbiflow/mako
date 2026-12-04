@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
+import { SnapshotCatalogWriter } from "@mako/host/workspaces/snapshot-catalog-writer"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
 import { LiveJournal, SnapshotSettlementReader, readSnapshotSettlement } from "@mako/host/conversations/live-journal"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -78,6 +80,57 @@ try {
   assert.ok(!catalog.held((scope) => scope === "/work/a", []).has(e.id))
   console.log("PASS: the checkpoint catalog is read once, follows its own writes, and reads again after anyone else's")
 
+  // With a writer: its writes are in the copy at once and on the disk once they settle, its own never drop the copy, and
+  // anyone else's write, even one landing while its own are in flight, is read again.
+  {
+    const writerPath = join(root, "written.sqlite")
+    const main = new DatabaseSync(writerPath)
+    main.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE groups (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+    const writer = new SnapshotCatalogWriter(writerPath)
+    const written = new SnapshotCatalog(main, writer)
+    // Another host, opened as every connection to the store is: a write while the writer's transaction holds the lock
+    // waits for its commit. Opened without the wait, its INSERT below failed "database is locked" on CI (#1757's gate).
+    const elsewhere = new DatabaseSync(writerPath)
+    elsewhere.exec("PRAGMA busy_timeout=5000")
+    const onDisk = (id: string) => elsewhere.prepare("SELECT 1 FROM snapshots WHERE id=?").get(id) !== undefined
+    try {
+      const first = record("/w/a", 1), second = record("/w/a", 2)
+      const going = written.insert(first)
+      assert.equal(written.record(first.id)?.id, first.id, "in the copy at once")
+      await going
+      assert.ok(onDisk(first.id), "and on the disk once it settles")
+      const kept = written.record(first.id)
+      await written.insert(second)
+      await written.update({ ...second, createdAt: 3 })
+      assert.equal(written.record(first.id), kept, "its own writes leave the copy as it is, nothing parsed again")
+      assert.equal(written.record(second.id)?.createdAt, 3)
+      const third = record("/w/b", 4), theirs = record("/w/b", 5)
+      const mine = written.insert(third)
+      elsewhere.prepare("INSERT INTO snapshots VALUES (?, ?)").run(theirs.id, JSON.stringify(theirs))
+      await mine
+      assert.deepEqual(ids(written.scope("/w/b")), [theirs.id, third.id], "another's write while its own was in flight is read")
+      assert.notEqual(written.record(first.id), kept, "the copy read again")
+      await written.delete(first.id)
+      assert.ok(!onDisk(first.id) && written.record(first.id) === undefined)
+      await assert.rejects(written.other("INSERT INTO nowhere VALUES (1)"), /couldn't be written/, "a failed write is the caller's to see")
+      assert.deepEqual(ids(written.scope("/w/a")), [second.id], "and the copy is read again from the disk")
+      // Another host's transaction holding the lock: the writer waits it out rather than failing.
+      const waited = record("/w/c", 6)
+      elsewhere.exec("BEGIN IMMEDIATE")
+      const waiting = written.insert(waited)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      elsewhere.exec("COMMIT")
+      await waiting
+      assert.ok(onDisk(waited.id), "a write while another connection holds the lock waits for it, and lands")
+    } finally {
+      await writer.close()
+      elsewhere.close()
+      main.close()
+    }
+    console.log("PASS: the catalog's writes go off the thread, in the copy at once, on the disk when they settle, tell their own from anyone else's, and wait out another's lock")
+  }
+
   // Settlement: the reader answers as a whole read does, after each change, reading again only what changed.
   const conversations = join(root, "conversations")
   const settled = async () => {
@@ -112,6 +165,31 @@ try {
   await rm(join(conversations, `${residents[2]!.snapshot.session.id}.sqlite`))
   assert.equal((await reader.read()).settledIds.length, 2, "a journal that's gone settles nothing")
   console.log("PASS: settlement read again only from changed journals answers as a whole read does")
+
+  // A conversation this host holds at work is busy whatever its journal says: it isn't opened while so, its scope held.
+  let working = true
+  const first0 = residents[0]!
+  const atWork = new SnapshotSettlementReader(conversations, () => false, (id) => working && id === first0.snapshot.session.id)
+  assert.equal((await atWork.read()).settledIds.length, 2, "read once, before it was known at work, as a whole read does")
+  const workPath = join(conversations, `${first0.snapshot.session.id}.sqlite`)
+  // Unreadable, a journal opened says its evidence is unavailable; one not opened says nothing.
+  const said: string[] = []
+  const hear: ChannelListener = (line) => { said.push(JSON.stringify(line)) }
+  subscribe("mako:host-log", hear)
+  await chmod(workPath, 0o000)
+  try {
+    const held = await atWork.read()
+    assert.ok(held.blockedScopes.includes(join(root, "repo-0")), "its scope is held while it works")
+    assert.equal(held.settledIds.length, 0, "and none of its checkpoints settle")
+    assert.ok(!said.some((line) => line.includes("rewind evidence is unavailable")), `its journal isn't opened: ${said.join("; ")}`)
+  } finally {
+    await chmod(workPath, 0o600)
+    unsubscribe("mako:host-log", hear)
+  }
+  working = false
+  const rest = await atWork.read()
+  assert.deepEqual(sorted(rest), sorted(await readSnapshotSettlement(conversations)), "at rest again, it's read as a whole read does")
+  console.log("PASS: a conversation at work holds its scope without its journal being read")
 } finally {
   for (const journal of journals) journal.close()
   other.close()

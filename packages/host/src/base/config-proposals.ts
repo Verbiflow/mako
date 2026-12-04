@@ -1,6 +1,6 @@
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "./host-log.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
-import type { ForwardedOutcome, ProposalCore } from "../contracts/config-proposals.js"
+import { PROPOSAL_TTL_MS, type ConfigProposalView, type ForwardedOutcome, type ProposalCore, type ProposalKind } from "../contracts/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** Where a kind keeps its proposals: pending ones and the newest decided. */
@@ -24,6 +24,12 @@ export interface ProposalKindApi<P extends ProposalCore> {
   note(proposal: P): string
   /** What a stale one's note says: approving it would undo a change made since. */
   staleNote: string
+  /**
+   * Whether what it changes changed since it was proposed, from `current`. By default a create is stale once its target
+   * exists, anything else once its target's fingerprint isn't `base`; a kind whose target is a file it edits within
+   * (a hook) says otherwise.
+   */
+  stale?(proposal: P, current: string | undefined): boolean
   /** After its status changed, for what reads it (a project's automations, their cloud registration). */
   changed?(proposal: P): Promise<void>
 }
@@ -71,6 +77,29 @@ export class ConfigProposals<P extends ProposalCore> {
     return this.#store.proposal(id)
   }
 
+  /**
+   * An agent's change as a proposal, once per its call's key: a repeat answers the proposal it made, a new one is saved
+   * pending with who made it, three days to live, and carried to the person by `want`.
+   */
+  async offer(conversation: string, clientKey: string, who: { title?: string; harness?: string; why?: string }, fields: (id: string) => Omit<P, keyof ProposalCore> & Partial<ProposalCore>, want: (id: string) => AgentAskWant): Promise<P> {
+    const id = this.id(conversation, clientKey)
+    const kept = this.#store.proposal(id)
+    if (kept) return kept
+    const now = this.#deps.now()
+    const why = who.why?.trim()
+    // SAFETY: a kind's fields and the lifecycle's together are its proposal; its store parses it as it's put.
+    const proposal = {
+      ...fields(id),
+      id,
+      ...(why && { why: why.slice(0, 2000) }),
+      by: { conversation, ...(who.title && { title: who.title.slice(0, 200) }), ...(who.harness && { harness: who.harness }) },
+      at: now,
+      expiresAt: now + PROPOSAL_TTL_MS,
+      status: "pending",
+    } as P
+    return this.raise(proposal, want(id))
+  }
+
   /** Saves a new proposal pending and carries it to the person by `want`, an ask in its agent's Thread. */
   async raise(proposal: P, want: AgentAskWant): Promise<P> {
     const raised = { ...proposal, ask: this.#deps.asks.raise(proposal.by.conversation, want) }
@@ -104,7 +133,7 @@ export class ConfigProposals<P extends ProposalCore> {
     let decided: P = { ...proposal, status: approve ? "approved" : "declined", decidedAt: now }
     if (approve) {
       const current = await this.#kind.current(proposal)
-      const stale = proposal.change === "create" ? current !== undefined : current === undefined || proposal.base === undefined || current !== proposal.base
+      const stale = this.#kind.stale ? this.#kind.stale(proposal, current) : proposal.change === "create" ? current !== undefined : current === undefined || proposal.base === undefined || current !== proposal.base
       if (stale) decided = { ...decided, status: "stale", note: this.#kind.staleNote }
       else {
         // Bound to what its card showed: a target that changes between this check and the write is refused there, and
@@ -176,5 +205,83 @@ export class ConfigProposals<P extends ProposalCore> {
       this.#store.putProposal({ ...proposal, told: false })
     }
     await this.#store.save()
+  }
+}
+
+/** What an agent's change answers once it's a proposal: it goes on, and hears the decision. */
+export const PROPOSED_NEXT = "Go on with your work: the person decides from the Inbox, and you hear the decision as Mako's note. Don't wait or ask again."
+
+/** An agent's third removal in this long is held for the person, whatever their switch says. */
+const REMOVALS_WINDOW_MS = 10 * 60_000
+const REMOVALS_HELD_AT = 3
+
+/**
+ * Each conversation's recent removals beyond its own Thread, of every kind together (`docs/agent-abilities.md`, "Mass
+ * deletions are held"): its third in ten minutes is a proposal whatever the person's switch says.
+ */
+export class RemovalHold {
+  readonly #removals = new Map<string, number[]>()
+  readonly #now: () => number
+
+  constructor(now: () => number) {
+    this.#now = now
+  }
+
+  /** Counts this removal; true when it's the third within the window. */
+  held(conversation: string): boolean {
+    const now = this.#now()
+    const recent = [...(this.#removals.get(conversation) ?? []).filter((at) => at > now - REMOVALS_WINDOW_MS), now]
+    this.#removals.set(conversation, recent)
+    return recent.length >= REMOVALS_HELD_AT
+  }
+}
+
+/** One kind's proposals as the Inbox's card reads and decides them. */
+export interface ProposalCardKind<P extends ProposalCore> {
+  /** Its proposals, read from their file. */
+  ready(): Promise<ConfigProposals<P>>
+  /** What its card shows. */
+  view(proposal: P): Promise<ConfigProposalView> | ConfigProposalView
+}
+
+export type CardKind = Exclude<ProposalKind, "automation">
+
+/** What the Inbox's card does with one kind's proposals. */
+interface CardActions {
+  read(id: string): Promise<ConfigProposalView | null>
+  decide(id: string, approve: boolean, via: "ask" | "view"): Promise<ConfigProposalView | null>
+  expire(now: number): Promise<void>
+}
+
+/** Every kind's proposals but automations', by kind: what `mako:config-proposal` reads and decides. */
+export class ProposalCards {
+  readonly #kinds = new Map<CardKind, CardActions>()
+
+  add<P extends ProposalCore>(of: CardKind, kind: ProposalCardKind<P>): void {
+    this.#kinds.set(of, {
+      read: async (id) => {
+        const proposal = (await kind.ready()).proposal(id)
+        return proposal ? kind.view(proposal) : null
+      },
+      decide: async (id, approve, via) => {
+        const proposals = await kind.ready()
+        return proposals.proposal(id) ? kind.view(await proposals.decide(id, approve, via)) : null
+      },
+      expire: async (now) => (await kind.ready()).expire(now),
+    })
+  }
+
+  async read(of: CardKind, id: string): Promise<ConfigProposalView | null> {
+    return (await this.#kinds.get(of)?.read(id)) ?? null
+  }
+
+  /** The person's decision where the change is shown (`view`), or a decline through the ask (`ask`). */
+  async decide(of: CardKind, id: string, approve: boolean, via: "ask" | "view" = "view"): Promise<ConfigProposalView | null> {
+    return (await this.#kinds.get(of)?.decide(id, approve, via)) ?? null
+  }
+
+  /** Each kind's pending ones past their time expire; one whose agent couldn't be told is told again. */
+  async expire(now: number): Promise<void> {
+    for (const kind of this.#kinds.values()) await kind.expire(now)
   }
 }

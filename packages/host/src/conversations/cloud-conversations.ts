@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
-import type { ThreadMachine } from "@mako/protocol/machine-time"
+import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
@@ -132,6 +132,8 @@ const EntrySchema = z.object({
   seq: z.number().int().nonnegative(),
   /** The window's own ID for a conversation that took one started ahead (`conversationId`), so a repeated start finds it. */
   startedAs: z.string().optional(),
+  /** Its machine was asked for a desktop as its Thread was made (`CloudPlacement.desktop`), asked again by a repeated start. */
+  desktop: z.literal(true).optional(),
   summary: LiveSummarySchema.optional(),
   /**
    * Listed by the account, not started or moved here: another device's, or one this Mac forgot. Known from the
@@ -277,7 +279,7 @@ export type CloudConversationsOptions = {
    * This Mac heard its account after it was away, or gave up waiting (`OwnerCheck`): what its own Sessions held for
    * it runs now, here or, for one the list said continued, where `continued` takes it.
    */
-  ownerChecked?(): void
+  ownerChecked?(outcome: "heard" | "gave-up"): void
   /** How long a check waits after it asks (`OWNER_CHECK_MS`), and at most (`OWNER_CHECK_MOST_MS`); a test's are short. */
   ownerCheckMs?: { check: number; most: number }
   /**
@@ -477,7 +479,7 @@ export class CloudConversations {
   constructor(options: CloudConversationsOptions) {
     this.#options = options
     this.#ownerCheck = new OwnerCheck({
-      ended: () => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.() },
+      ended: (outcome) => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.(outcome) },
       ...options.ownerCheckMs && { checkMs: options.ownerCheckMs.check, mostMs: options.ownerCheckMs.most },
     })
     this.#ownerCheck.away("start")
@@ -1175,8 +1177,10 @@ export class CloudConversations {
     let ahead: StartedAhead | undefined
     if (!entry) {
       const named = options.cloud?.repository
+      const desktop = options.cloud?.desktop === true
       const repository = named ? CloudRepositorySchema.parse(named) : await this.#options.repositoryOf(folder)
-      const prepared = await this.#take(repository)
+      // A Thread made ahead has no desktop: one asked for makes its own.
+      const prepared = desktop ? undefined : await this.#take(repository)
       ahead = prepared && (await this.#aheadFor(prepared, harness, options))
       // Ready a moment ago, it's ready now: the window goes straight to the harness starting.
       if (ahead || (prepared?.ready && Date.now() - prepared.askedAt < READY_AFTER_ASK_MS)) step = "starting"
@@ -1190,6 +1194,7 @@ export class CloudConversations {
         createdAt: Date.now(),
         created: prepared !== undefined,
         seq: 0,
+        ...(desktop && { desktop: true as const }),
       }
       if (ahead) entry.startedAs = options.conversationId
       this.#entries.set(entry.conversationId, entry)
@@ -1202,7 +1207,7 @@ export class CloudConversations {
     if (!repository) throw new Error(localWords("That conversation runs on another device; it isn't started from this Mac."))
     if (!entry.created) {
       await this.#carried(folder, "a cloud Thread started")
-      await account.createThread(entry.threadId, repository, { harness })
+      await account.createThread(entry.threadId, repository, { harness, ...(entry.desktop && { desktop: true as const }) })
       entry.created = true
       await this.#save()
       hostLog("cloud-conversations", "made a cloud Thread", { threadId: entry.threadId, conversationId: entry.conversationId, harness, repository: repository.url })
@@ -1521,6 +1526,18 @@ export class CloudConversations {
     const account = this.#account()
     if (!account.keepAwake) throw new Error("This Mako's cloud doesn't keep machines awake.")
     return this.#heardMachine(threadId, await account.keepAwake(threadId, until))
+  }
+
+  /**
+   * Whether a cloud Thread's agents may have a desktop for computer use, read (`on` undefined) or set: its Desktop
+   * switch. Undefined for a conversation not in the cloud, or a cloud without the switch.
+   */
+  async desktop(conversationId: string, on?: boolean): Promise<ThreadDesktop | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const said = await this.#account().threadDesktop?.(threadId, on)
+    if (on !== undefined && said) hostLog("cloud-conversations", "a cloud Thread's Desktop switch set", { threadId, on: said.on })
+    return said ?? undefined
   }
 
   /** The cloud's word on a Thread's machine, which this Mac's own reading follows: awake or asleep (waking passes). */

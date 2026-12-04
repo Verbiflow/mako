@@ -1,4 +1,4 @@
-import type { DeviceCheckpoint, DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
+import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -14,7 +14,7 @@ import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
 import type { UsageDigest } from "@mako/protocol/account-usage"
-import type { MachineTime, ThreadMachine } from "@mako/protocol/machine-time"
+import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
 import type { SessionListings } from "@mako/protocol/thread-listing"
@@ -35,6 +35,7 @@ import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
+import type { AccountHome, AccountHomeAnswer } from "@mako/protocol/account-home"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -77,6 +78,8 @@ export interface CloudAccount {
   skills?: SkillAccountStore
   /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
   rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
+  /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
+  homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
@@ -89,6 +92,8 @@ export interface CloudAccount {
   threadMachine?(cloudThread: string): Promise<ThreadMachine | null>
   /** Keeps a cloud Thread's machine awake until `until`, or no longer (null). */
   keepAwake?(cloudThread: string, until: number | null): Promise<ThreadMachine>
+  /** Whether a cloud Thread's agents may have a desktop, read (`on` undefined) or set; null from a cloud without the switch. */
+  threadDesktop?(cloudThread: string, on?: boolean): Promise<ThreadDesktop | null>
   /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
   githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */
@@ -180,6 +185,7 @@ export interface CloudAccount {
   sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint?(thread: string): Promise<void>
+  listCloudCheckpoints?(): Promise<DeviceCheckpointList>
   /** Whether the account keeps cloud checkpoints of idle Threads unless the person said; undefined from a cloud before them. */
   checkpointPolicy?(): Promise<boolean | undefined>
   /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
@@ -619,6 +625,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       read: () => cloud.accountRules(),
       write: (rules) => cloud.writeAccountRules(rules),
     },
+    homeInstructions: {
+      keep: (home) => cloud.keepHomeInstructions(home),
+      drop: () => cloud.dropHomeInstructions(),
+    },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
@@ -665,6 +675,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
     keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
     dropCloudCheckpoint: (thread) => cloud.dropCloudCheckpoint(thread),
+    listCloudCheckpoints: () => cloud.listCloudCheckpoints(),
     checkpointPolicy: () => cloud.checkpointPolicy(),
     autoContinue: () => cloud.autoContinue(),
     setAutoContinue: (on) => cloud.setAutoContinue(on),

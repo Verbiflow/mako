@@ -1,0 +1,76 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { SKILLS_BLOCK_CHARS, skillsBlock, unloadedSkills } from "@mako/host/contracts/skill-reach"
+import type { SkillProviderStatus, SkillRecord, SkillRegistrySnapshot } from "@mako/host/contracts/mcp-skills-integrations"
+import { claudeThreadPlugin } from "@mako/host/harnesses/claude/thread-plugin"
+import { SKILL_SNAPSHOT_MS, SkillSnapshots } from "@mako/host/tools/skill-snapshots"
+
+const record = (name: string, scope: "user" | "workspace", provider = "agents"): SkillRecord => ({
+  id: `${provider}:${name}`, name, description: `What ${name} does`, hash: name, bytes: 10, files: 1, portable: true,
+  origins: [{ provider, account: "local", scope, provenance: `/x/${name}/SKILL.md`, hash: name }],
+})
+const status = (id: string, extra: Partial<SkillProviderStatus> = {}): SkillProviderStatus => ({ id, label: id, account: "default", available: true, readsUniversalRoot: true, readsWorkspace: true, ...extra })
+const snapshot = {
+  skills: [record("release", "user"), record("deploy", "workspace"), record("ship", "user", "claude")],
+  providers: [status("codex"), status("claude", { readsUniversalRoot: false, readsUniversalWorkspace: true, readsThreadSkills: true }), status("antigravity", { readsUniversalRoot: false, readsUniversalWorkspace: true })],
+}
+const thread = [record("notes", "workspace")]
+const names = (harness: string) => unloadedSkills(snapshot, thread, harness).map((skill) => skill.name)
+
+// Who hears which skill: a harness loads what it reads itself, and hears the rest in the block.
+assert.deepEqual(names("codex"), ["notes", "ship"], "Codex reads both universal roots; the Thread's skills and Claude's own are listed")
+assert.deepEqual(names("claude"), ["release"], "Claude's plugin loads the project's and the Thread's; ~/.agents/skills it reads once Mako copies them, so until then it's listed")
+assert.deepEqual(names("antigravity"), ["notes", "release", "ship"], "Antigravity reads the project's .agents/skills only")
+assert.deepEqual(unloadedSkills(snapshot, [record("deploy", "workspace")], "codex").map((skill) => skill.name), ["deploy", "ship"], "a Thread skill takes its name's place")
+
+// The block: once a line each, and how to read one; nothing when the harness loads them all.
+const block = skillsBlock(unloadedSkills(snapshot, thread, "codex"))!
+assert.equal(block.id, "skills")
+assert.match(block.text, /skill read <name>/)
+assert.match(block.text, /^- notes: What notes does$/m)
+assert.equal(skillsBlock([]), undefined, "a harness that loads every skill hears nothing")
+const many = Array.from({ length: 80 }, (_, index) => ({ name: `skill-${index}`, description: "x".repeat(60) }))
+const capped = skillsBlock(many)!
+assert.ok(capped.text.length <= SKILLS_BLOCK_CHARS, `${capped.text.length} characters`)
+const more = Number(/…and (\d+) more: skill list names them\.$/.exec(capped.text)?.[1])
+assert.equal(more + capped.text.split("\n").filter((line) => line.startsWith("- ")).length, 80, "past the cap, how many more, all counted")
+
+// Snapshots: read once and kept, until a skill is written or the follow's tick passes.
+let reads = 0
+let clock = 0
+const snapshots = new SkillSnapshots({ discover: async (cwd) => (reads++, { cwd, generatedAt: clock, skills: [], providers: [] } satisfies SkillRegistrySnapshot) }, () => clock)
+await snapshots.folder("/a")
+await snapshots.folder("/a")
+assert.equal(reads, 1, "a second note reads nothing")
+snapshots.changed()
+await snapshots.folder("/a")
+assert.equal(reads, 2, "a skill written: read again")
+clock += SKILL_SNAPSHOT_MS
+await snapshots.folder("/a")
+assert.equal(reads, 3, "and after the follow's tick")
+
+// Claude's plugin: links to the project's .agents/skills and the Thread's own, kept to match them.
+const root = await realpath(await mkdtemp(join(tmpdir(), "mako-skills-block-")))
+try {
+  const project = join(root, "project")
+  const data = join(root, "thread")
+  const skill = async (dir: string, name: string) => { await mkdir(join(dir, name), { recursive: true }); await writeFile(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\nx\n`) }
+  await mkdir(join(project, ".git"), { recursive: true })
+  await skill(join(project, ".agents", "skills"), "deploy")
+  await skill(join(project, ".agents", "skills"), "both")
+  await skill(join(project, ".claude", "skills"), "both")
+  await skill(join(data, "skills"), "notes")
+  const plugin = await claudeThreadPlugin(data, project)
+  const linked = async () => Object.fromEntries(await Promise.all((await readdir(join(plugin, "skills"))).sort().map(async (name) => [name, await readlink(join(plugin, "skills", name))])))
+  assert.deepEqual(await linked(), { deploy: join(project, ".agents", "skills", "deploy"), notes: join(data, "skills", "notes") }, "one Claude reads from .claude/skills itself isn't linked again")
+  await rm(join(project, ".agents", "skills", "deploy"), { recursive: true })
+  await skill(join(data, "skills"), "later")
+  await symlink("/nowhere", join(plugin, "skills", "stray"))
+  await claudeThreadPlugin(data, project)
+  assert.deepEqual(Object.keys(await linked()), ["later", "notes"], "a removed skill's link goes, a new one's comes, a stray goes")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}
+console.log("Skills block: each harness hears the skills it doesn't load itself, within its cap; notes read kept snapshots; Claude's Thread plugin links the project's and the Thread's skills and follows them")

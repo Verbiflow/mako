@@ -1,8 +1,13 @@
 # Agent abilities
 
-Status: design, 2026-12-03. Nothing here is built yet except the account rules contract
-(`packages/protocol/src/account-rules.ts`). Each part lands as its own PR, in the order of "Order of work", and is
-proven on the harnesses it changes before the next starts.
+Status: design, 2026-12-03, landing part by part in the order of "Order of work", each proven on the harnesses it
+changes before the next starts. Built: the account rules contract (`packages/protocol/src/account-rules.ts`), skills
+made on a device reaching every harness (`SkillAccount`, `npm run harness:skills`), one proposal lifecycle
+(`ConfigProposals`) with automations, skills, MCP servers, rules and hooks as its kinds, one Inbox card for every
+kind but automations', a switch per kind, the hold on a run of removals across kinds, the `skill`, `hook` and `mcp`
+tools and `memory_save`'s `rule`, a server's values asked on the variables card (`secrets:<server>`). Not yet: a
+running Claude query taking a new server (`setMcpServers`); a server joins a harness's next start. Not yet: the `skills` instruction block and Claude's plugin for project and
+Thread skills (until then those reach a harness through `skill read`), and History with Restore.
 
 The person approved three tiers on 2026-12-03. Tier 1 makes skills, MCP servers, rules and memory one store that every
 harness gets, with one way for an agent to change any of them. Tier 2 lets an agent ask the person for what only they
@@ -109,16 +114,17 @@ the `mako` route keeps 15 s).
 PKCE) run by the host when the person presses Sign in on its card; tokens go into `Secrets` and are refreshed by the
 proxy. Provider-owned sign-ins (`mcp-sign-ins.ts`) stay as they are for servers in a harness's own files.
 
-**The `mcp` tool.** `list` (every server this Thread reaches, which need values, and which aren't signed in), and
-`propose {name, transport, command|url, args, envNames, headerNames, scope, why}`. A proposal whose definition holds a
+**The `mcp` tool.** `list` (every server this Thread reaches, and the values each waits on), and `add`, `edit`,
+`remove {name, scope, command|url, args, secrets, why}`. A proposal whose definition holds a
 value (inline env or headers, a secret-looking argument or URL: `parseMcpDefinition`'s portability rules) is refused
 with which part. Thread scope adds the server to this Thread at once; you and project are config proposals. Once the
-definition is in place, a server that needs values raises a `secrets` ask (person-only) whose card has one secure field
-per name, or Sign in. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
+definition is in place, a server that needs values raises a `variables` ask naming the server (person-only), the same
+card with one secure field per name, its values kept for that server alone, its cause `secrets:<server>`. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
 the next launch (Claude's running query gets it through `setMcpServers`).
 
-**Following the account.** Mako's list follows the account through the `mcp.servers` preference, names only, as
-portable servers already do (`McpAccount`). Values stay on the device that was given them. A cloud machine that needs
+**Following the account.** Mako's list follows the account through its own preference, `mcp.list` (built:
+`McpListAccount`), definitions and value names only, by name with the later edit winning. Not `mcp.servers`: a build
+before it reads that preference as harness servers to install (`McpAccount`) and writes it back as it read it. Values stay on the device that was given them. A cloud machine that needs
 a value raises the same card; carrying values to machines is a separate decision for the person.
 
 ### 4. One scope-and-approval model for config changes
@@ -139,7 +145,7 @@ ConfigProposal = {
 
 Automations are the first kind (landed): their proposals keep their ids and their file (`AutomationStore`), and the
 kinds after them share `<dataRoot>/proposals.json`; a store is the kind's, the lifecycle is one (`ConfigProposals`,
-`workspaces/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
+`base/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
 its agent hears; the card renders its diff. The lifecycle is the automation one, moved, not copied: the id from
 conversation and client key (a retry is the same proposal), the ask, the TTL tick, `decide` with the stale check,
 telling through `noteFromMako`, and the cloud relay. The ask kind `automation-proposal` became `proposal {proposal,
@@ -148,9 +154,10 @@ of, change, target}`; an old ask still reads.
 diff as today, a text diff for skills and rules, the definition for a server.
 
 - **Thread scope applies at once.** It reaches nothing else.
-- **Project and you are proposals**, unless the person switched on "Agents may add skills and servers" (account
-  preference `agents.addTools`, off by default, Settings › Agents). With it on, the change applies at once and is
-  listed in History with Undo.
+- **Project and you are proposals**, unless the person switched on that kind's "Agents may …" (account preferences,
+  off by default, each where its kind is set: `agents.addTools` for skills, `agents.addServers` for servers,
+  `agents.editRules` for rules, `agents.editHooks` for hooks). With it on, the change applies at once and is listed in
+  History with Restore.
 - **History and restore.** Every applied proposal, and every change Settings makes, keeps what it replaced in Mako's
   backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
   there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › History lists
@@ -158,12 +165,15 @@ diff as today, a text diff for skills and rules, the definition for a server.
   with a fresh fingerprint. `newestBackup` and `readBackup`, test-only today, become the reader.
 - **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
   switch says, and the card lists all three.
-- **Which tools.** `skill` and `mcp` write through it from the start. The folder rule layer gets `memory_save
-  {layer: "folder", text}` as a proposal (the person's own layers stay theirs alone). Hooks: an agent's change to a
-  harness's hooks goes through `native-authoring`'s preview, so the proposal's `after` is the previewed file and its
-  `base` the revision. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
+- **Which tools.** `skill` and `mcp` write through it from the start. A rule is `memory_save {scope, lesson, rule:
+  true}`: the lesson becomes a line of its scope's layer (`folder` the project's, `you-folder` and `you` the
+  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Memory. Hooks: the
+  `hook` tool lists, adds, edits and removes a harness's hooks through `native-authoring`'s preview, so the proposal
+  carries the previewed diff and its `base` is the file's revision. A server on Mako's list is a project's by its
+  repository's key (`project`), else everyone's. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
   with the switch off **and** a recipe the person already published, so a project's first recipe still lands without
-  a card. That keeps today's flow for new projects; the person can tighten it later.
+  a card. That keeps today's flow for new projects; the person can tighten it later. Not built yet: a recipe's
+  versions say who saved them only in words (`by`), so "the person published it" needs a field of its own first.
 
 ### 5. Rules and memory follow the account
 

@@ -168,6 +168,25 @@ try {
       assert.ok(started.kind === "refused" && started.problem.type.endsWith("forbidden"), `${runtimeId} still can't start a conversation`)
     }
     await assert.rejects(methods.invoke("mako:live-start", [], "gateway:runtime:borrower"), new RegExp(MACHINE_REFUSED.split(":")[0]!))
+    // The laptop browser's Apex dialog and menu (Make this an Apex, its drafted description, New Apex, Promote folder,
+    // Move into Apex, Back to a Thread): the person's own device makes them, as it makes a Thread; no runtime does, not a
+    // machine, a borrower or the gateway acting on a Thread, refused unrun. Which account's device may reach this host
+    // at all is the gateway's gate, before any call (`RuntimeHub.admits`, the account's gateway).
+    const apexCalls = ["mako:apex-create", "mako:apex-promote", "mako:apex-describe-draft", "mako:apex-gather", "mako:apex-demote"] as const
+    const apexRan: string[] = []
+    for (const channel of apexCalls) {
+      // SAFETY: each handler only records that it ran; its arguments are never read.
+      methods.handle(channel, (() => { apexRan.push(channel) }) as never)
+      assert.ok(gatewayAllows(channel, "gateway:web:laptop"), `${channel} is the person's browser's`)
+      assert.ok(operation(channel, { kind: "client", client: "web", deviceId: "laptop" }).kind === "call", `${channel} reaches the host from the person's browser`)
+      for (const runtimeId of ["m-1.g1", "borrower", "gateway:t-1"]) {
+        assert.equal(gatewayAllows(channel, `gateway:runtime:${runtimeId}`), false, `${channel} isn't ${runtimeId}'s`)
+        const refused = operation(channel, { kind: "runtime", runtimeId })
+        assert.ok(refused.kind === "refused" && refused.problem.type.endsWith("forbidden"), `${channel} is refused to ${runtimeId} at the gateway`)
+        await assert.rejects(methods.invoke(channel, [], `gateway:runtime:${runtimeId}`), new RegExp(MACHINE_REFUSED.split(":")[0]!), `${channel} is refused to ${runtimeId} in the method table`)
+      }
+    }
+    assert.deepEqual(apexRan, [], "no Apex handler ran for a runtime")
   }
 
   // A phone draws the screenshot `show` kept, from Mako's copy, for that conversation alone: the store is read only for

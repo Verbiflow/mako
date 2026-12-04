@@ -11,6 +11,8 @@ import { parse as parseToml } from "smol-toml"
 import { GROK_FOLDER_TRUST, GROK_TRUST_TITLE } from "@mako/host/harnesses/grok/folder-trust"
 import { grokTrustsProject } from "@mako/host/harnesses/grok/permission-policy"
 import { acpAnswer } from "@mako/host/harnesses/acp-decoder"
+import { folderTrustStep } from "@mako/host/harnesses/folder-trust-step"
+import type { ProjectTrust } from "@mako/host/harnesses/host"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-grok-folder-trust-")))
@@ -42,11 +44,36 @@ try {
   assert.ok(!GROK_FOLDER_TRUST.granted(acpAnswer(first.ask, { kind: "choice", optionId: "reject" })))
   assert.ok(!GROK_FOLDER_TRUST.granted(acpAnswer(first.ask, { kind: "choice", optionId: null })), "a card closed unanswered trusts nothing")
 
+  // On a cloud machine the card says where its settings run and that the answer is kept for every cloud Thread of it.
+  const cloud = GROK_FOLDER_TRUST.standing(join(project, "sub"), env, "cloud")
+  assert.ok(cloud.kind === "untrusted" && cloud.ask.request.detail?.includes("its cloud machine") && cloud.ask.request.detail.includes("the next one asks again"), "a cloud card names its machine and what a decline means")
+  // The person hasn't trusted it yet, whatever it holds: what a Mac sends the account (`ProjectTrust`).
+  assert.equal(GROK_FOLDER_TRUST.trusts(join(project, "sub"), env), false)
+
+  // What a new session's trust comes to, by where it starts and what the person's account keeps (`ProjectTrust`).
+  const account = (cloud: boolean, trusted: boolean | undefined): ProjectTrust & { asked: string[] } => {
+    const asked: string[] = []
+    return { cloud, asked, trusted: async (_folder, harness) => (asked.push(harness), trusted), keep: () => undefined }
+  }
+  const step = (kept: ProjectTrust | undefined, unattended: boolean) => folderTrustStep(GROK_FOLDER_TRUST, { cwd: join(project, "sub"), env, harness: "grok", unattended, ...kept && { kept } })
+  assert.deepEqual(await step(undefined, true), { kind: "none" }, "a host nobody answers, with no account, asks nothing")
+  const carried = account(true, true)
+  assert.deepEqual(await step(carried, true), { kind: "grant", folders: [project], from: "account" }, "a cloud machine takes the trust the person gave on any device")
+  assert.deepEqual(carried.asked, ["grok"])
+  const unknown = await step(account(true, undefined), true)
+  assert.ok(unknown.kind === "ask" && unknown.ask.request.detail?.includes("its cloud machine"), "never trusted, a cloud machine asks the person on their devices")
+  const declined = await step(account(true, false), true)
+  assert.equal(declined.kind, "ask", "a decline isn't kept: the next cloud Thread asks again")
+  const mac = await step(account(false, undefined), false)
+  assert.ok(mac.kind === "ask" && !mac.ask.request.detail?.includes("cloud machine"), "a Mac asks in its own words")
+
   // A grant keeps what Grok wrote, and writes the folder as Grok does.
   writeFileSync(join(grok, "trusted_folders.toml"), `[folders."/elsewhere"]\ntrusted = true\nnote = "kept"\n`)
   await GROK_FOLDER_TRUST.grant(first.folders, env)
   assert.deepEqual(JSON.parse(JSON.stringify(parseToml(readFileSync(join(grok, "trusted_folders.toml"), "utf8")))), { folders: { "/elsewhere": { trusted: true, note: "kept" }, [project]: { trusted: true } } })
   assert.equal(GROK_FOLDER_TRUST.standing(join(project, "sub"), env).kind, "trusted")
+  assert.equal(GROK_FOLDER_TRUST.trusts(join(project, "sub"), env), true, "trusted, the folder is the person's trust to keep in the account")
+  assert.deepEqual(await step(account(true, undefined), true), { kind: "none" }, "a folder Grok trusts asks nothing and reads nothing")
   assert.ok(grokTrustsProject({ cwd: project, home, grokHome: grok }))
 
   // A Fin's worktree of it, which Grok trusts by its main checkout (grok inspect on 1.0.100), asks nothing.

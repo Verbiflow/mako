@@ -7,12 +7,14 @@ import assert from "node:assert/strict"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { planAsksOf } from "@/state/apexes"
 import { inboxCount, inboxModel, type InboxAsk, type InboxModel } from "@/state/inbox"
+import { byCause } from "@/components/inbox/inbox-causes"
 import { finDefaultsStore } from "@/state/fin-defaults"
 import { threadsStore } from "@/state/thread-store"
 import { setupStore } from "@/state/setup"
 import { acpStore } from "@/state/acp"
 import type { AcpState, LiveAcpConversation } from "@/state/acp-state"
 import type { LiveRequest } from "@/lib/types"
+import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
 
 const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: "Mobile polish", handle: "mobile-polish", createdAt: 0, from: "new", by: "person" }
 const plan = `# Mobile polish
@@ -58,6 +60,42 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   // SAFETY: the reading reduced to the choice the Inbox reads.
   finDefaultsStore.set({ reading: { onRunOut: "wait" } as never })
   assert.equal(read("plan").length, 0, "under Wait for the reset it waits quietly")
+}
+
+// Three Threads of a project asking for the same values are one row, answered once; a Thread's own variable and other
+// names stay rows of their own.
+{
+  const want = (names: string[], scope: "project" | "thread" = "project") => ({ kind: "variables" as const, names, why: "Checkout tests", scope, cwd: "/Users/you/shop", ...(scope === "thread" && { thread: "t-1" }) })
+  const asking = (key: string, names: string[], scope?: "project" | "thread"): LiveAcpConversation => ({
+    kind: "live",
+    key,
+    draftKey: key,
+    harness: "codex",
+    cwd: "/Users/you/shop",
+    title: key,
+    blocks: [],
+    queued: [],
+    hiddenUserPrompt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    revision: 1,
+    session: { connection: "connected", id: key, harness: "codex", cwd: "/Users/you/shop", status: "ready", modes: [], currentMode: null, configOptions: [] },
+    permission: null,
+    sending: false,
+    canceling: false,
+    control: ConversationControlSchema.parse({ activeBindingId: crypto.randomUUID(), bindings: [], transfers: [], asks: [{ id: `ask-${key}`, at: key.charCodeAt(0), want: want(names, scope) }] }),
+  })
+  const conversations = { a: asking("a", ["STRIPE_KEY"]), b: asking("b", ["STRIPE_KEY"]), c: asking("c", ["STRIPE_KEY"]), d: asking("d", ["SENTRY_DSN"]), e: asking("e", ["STRIPE_KEY"], "thread") }
+  const asks = inboxModel({ ...acpStore.get(), activeKey: null, conversations }, threadsStore.get(), setupStore.get()).asks
+  const rows = byCause(asks)
+  assert.equal(byCause(asks), rows, "the same asks are the same rows")
+  const cause = rows.find((ask) => ask.kind === "cause")
+  assert.ok(cause?.kind === "cause", "one row for the cause")
+  assert.equal(cause.title, "STRIPE_KEY")
+  assert.deepEqual(cause.members.map((member) => member.key), ["agent-ask:a:ask-a", "agent-ask:b:ask-b", "agent-ask:c:ask-c"])
+  assert.match(cause.question, /^3 Threads wait on it: a, b and c$/)
+  assert.deepEqual(rows.filter((ask) => ask.kind === "agent-ask").map((ask) => ask.key).sort(), ["agent-ask:d:ask-d", "agent-ask:e:ask-e"], "another name, and a Thread's own variable, are their own rows")
+  assert.equal(inboxCount({ asks, toRead: [] }, []), 5, "the count still says each Thread that waits")
 }
 
 console.log("PASS: the Inbox's count is its asks and the Apex plan lines waiting on the person, and a Thread held by its limit under Ask me")

@@ -2,6 +2,7 @@ import { z } from "zod"
 import { imageSize } from "image-size"
 import type { BrowserFocus } from "./browser-focus.js"
 import type { BrowserConnection } from "./browser-connection.js"
+import { TAP_SCREENCAST, UNTAP_SCREENCAST } from "./browser-extension-protocol.js"
 
 export type CaptureConnection = Pick<
   BrowserConnection,
@@ -32,6 +33,46 @@ export interface CaptureSize {
   width: number
   height: number
 }
+/** Where a tab's screencast frames go as well, apart from this process's thread: a stream of the host's frame server. */
+export interface ScreencastSink {
+  /** The host's frame server's socket. */
+  socket: string
+  stream: string
+  key: string
+  /**
+   * For a browser reached directly over its debugging port: the frame server takes the tab's frames itself, with a
+   * screencast of its own on `source`. None where the frame server can't.
+   */
+  cast?: (source: CastSource) => ScreencastTap
+}
+/** A tab as the frame server reaches it itself: its browser's loopback DevTools endpoint and the tab's target id. */
+export interface CastSource {
+  endpoint: string
+  targetId: string
+}
+/** Something that sends a tab's screencast frames to a sink besides here: the extension's native host, or the frame server's own screencast. */
+export interface ScreencastTap {
+  /** Starts sending, or starts again after `pause`; whether it does. */
+  start(): Promise<boolean>
+  /** Stops sending until `start`, once it resolves: a screenshot's transient frames never reach the sink. */
+  pause(): Promise<void>
+  /** Stops for good. */
+  end(): Promise<void>
+}
+
+/**
+ * The Mako Browser extension's native host sends a tapped session's frames to the sink itself (`Mako.tapScreencast`);
+ * a browser reached any other way refuses the command, and the tap doesn't start.
+ */
+export function transportTap(connection: CaptureConnection, sessionId: string, sink: ScreencastSink): ScreencastTap {
+  const untap = () => connection.send(UNTAP_SCREENCAST, { sessionId, stream: sink.stream }, AbortSignal.timeout(2000)).then(() => {}, () => {})
+  return {
+    start: () => connection.send(TAP_SCREENCAST, { sessionId, socket: sink.socket, stream: sink.stream, key: sink.key }, AbortSignal.timeout(2000)).then(() => true, () => false),
+    pause: untap,
+    end: untap,
+  }
+}
+
 interface Subscriber {
   frame: (frame: BrowserFrame) => void
   ended: (reason: string) => void
@@ -56,6 +97,8 @@ export class BrowserCapture {
   private readonly sessionId: string
   private releaseFocus?: () => Promise<void>
   private ending?: Promise<void>
+  /** What sends this tab's frames to a sink as well, while one does. */
+  private tapped?: { stream: string; tap: ScreencastTap }
   constructor(connection: CaptureConnection, sessionId: string, private readonly focus?: BrowserFocus, private readonly stopMs = 2_000) {
     this.connection = connection
     this.sessionId = sessionId
@@ -261,18 +304,51 @@ export class BrowserCapture {
       })
     }
   }
+  /**
+   * Has `tap` send this tab's screencast frames to the sink of `stream` as they come, besides here, so a viewer can
+   * take them without this process's thread. Resolves whether it does: a transport that can't (an older native host
+   * passing the command to the browser) refuses, and nothing changes. One tap at a time; a new one replaces it.
+   */
+  tap(stream: string, tap: ScreencastTap): Promise<boolean> {
+    // In line with screenshots, so a tap never starts while one's transient frames could reach it.
+    return this.enqueue(async () => {
+      if (this.closed) return false
+      if (!(await tap.start().catch(() => false))) return false
+      if (this.closed) {
+        await tap.end().catch(() => {})
+        return false
+      }
+      const previous = this.tapped
+      this.tapped = { stream, tap }
+      if (previous) void previous.tap.end().catch(() => {})
+      return true
+    })
+  }
+
+  /** Stops sending frames to the sink of `stream`, if it's the one. */
+  async untap(stream: string): Promise<void> {
+    const tapped = this.tapped
+    if (tapped?.stream !== stream) return
+    this.tapped = undefined
+    await tapped.tap.end().catch(() => {})
+  }
+
   /** CDP clipped screenshots can resize the compositor. Never admit those transient frames. */
   screenshot<T>(capture: () => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
       if (this.closed) throw new Error("Browser capture attachment ended")
       this.suspended = true
       this.latest = undefined
+      // The screenshot's transient frames (another size, a clip) must not reach a sink either: its tap is paused first
+      // and started again once the screencast resumes, as this side drops them while suspended.
+      const tapped = this.tapped
+      if (tapped) await tapped.tap.pause().catch(() => {})
       try {
         await this.stop()
         return await capture()
       } finally {
         try {
-          if (this.subscribers.size && !this.closed) {
+          if ((this.subscribers.size || this.tapped) && !this.closed) {
             // Full-page/raw CDP clips temporarily resize the surface. Restore a
             // full-view capture before resuming; ordinary crops never use this path.
             await this.connection.send("Page.captureScreenshot", {
@@ -282,6 +358,10 @@ export class BrowserCapture {
           this.suspended = false
           if (!this.subscribers.size) await this.releaseFocusHold()
           await this.start()
+          if (tapped && this.tapped === tapped && !(await tapped.tap.start().catch(() => false))) {
+            this.tapped = undefined
+            void tapped.tap.end().catch(() => {})
+          }
         } catch {
           this.suspended = false
           this.end("Capture could not resume after the screenshot")
@@ -303,7 +383,10 @@ export class BrowserCapture {
       ? this.connection.send("Page.stopScreencast", {}, AbortSignal.timeout(2000), this.sessionId)
           .catch(() => this.connection.send("Target.detachFromTarget", { sessionId: this.sessionId }, AbortSignal.timeout(2000)).catch(() => {}))
       : Promise.resolve()
+    const tapped = this.tapped
+    this.tapped = undefined
     this.ending = stop.then(() => {}).finally(() => this.releaseFocusHold()).catch(() => {})
+    if (tapped) void tapped.tap.end().catch(() => {})
     this.running = false
     this.latest = undefined
     this.unlisten()

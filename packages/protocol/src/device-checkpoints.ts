@@ -82,6 +82,19 @@ export type KeptDeviceCheckpoint = z.infer<typeof KeptDeviceCheckpointSchema>
 export const CheckpointPolicySchema = z.lazy(() => z.object({ default: z.boolean() }).strict())
 export type CheckpointPolicy = z.infer<typeof CheckpointPolicySchema>
 
+/**
+ * The safeguards a device's checkpoints keep, which it names as it asks the policy (`?safeguards=`): 1 is a secret's
+ * text read per blob, dependency folders and folders of many untracked files skipped, and a Thread whose unpushed
+ * commits add a secret keeping none. The account answers its default on only to a device that names at least this, so
+ * a desktop from before them keeps checkpoints only where its person turned them on.
+ */
+export const CHECKPOINT_SAFEGUARDS = 1
+
+/** The policy's path as a device with `safeguards` asks it. */
+export function checkpointPolicyPath(safeguards: number = CHECKPOINT_SAFEGUARDS): string {
+  return `/v1/checkpoints/policy?safeguards=${safeguards}`
+}
+
 /** `PUT`, `HEAD` and `GET` of one bundle a device keeps as a cloud checkpoint, on its own token. */
 export function deviceCheckpointBundlePath(device: string, sha256: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/bundles/${sha256}`
@@ -90,6 +103,35 @@ export function deviceCheckpointBundlePath(device: string, sha256: string): stri
 /** `PUT` (keep this record) and `DELETE` (the Thread keeps none: its work is pushed, gone or opted out) of one Thread's. */
 export function deviceCheckpointPath(device: string, thread: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/threads/${encodeURIComponent(thread)}`
+}
+
+/**
+ * `GET` of every Thread the device keeps a cloud checkpoint of, its newest record each (`deviceCheckpointsPath`), as the
+ * person reads them in Settings: when it was taken and heard, its bundles' bytes counted once, what it holds and what
+ * stayed on the device.
+ */
+export function deviceCheckpointsPath(device: string): string {
+  return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/threads`
+}
+
+export const ListedDeviceCheckpointSchema = z.lazy(() => z.object({
+  thread: ThreadIdSchema,
+  at: z.number().int().nonnegative(),
+  heardAt: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  changed: z.number().int().nonnegative(),
+  unpushed: z.number().int().nonnegative(),
+  left: z.array(MoveLeftSchema).max(DEVICE_CHECKPOINT_LEFT_MAX),
+}).strip())
+export type ListedDeviceCheckpoint = z.infer<typeof ListedDeviceCheckpointSchema>
+
+export const DeviceCheckpointListSchema = z.lazy(() => z.object({ threads: z.array(ListedDeviceCheckpointSchema).max(10_000) }).strip())
+export type DeviceCheckpointList = z.infer<typeof DeviceCheckpointListSchema>
+
+/** A kept record as the list says it. */
+export function listedCheckpointOf(kept: KeptDeviceCheckpoint): ListedDeviceCheckpoint {
+  const { record } = kept
+  return { thread: record.thread, at: record.at, heardAt: kept.heardAt, bytes: checkpointBytes(record), changed: record.changed, unpushed: record.unpushed, left: record.left ?? [] }
 }
 
 /** The answer to a record's `PUT`: kept, or refused because the account doesn't hold a bundle it names. */
@@ -124,6 +166,15 @@ export function namedLikeSecret(path: string): boolean {
   if (/^credentials(\..*)?\.json$/.test(name) || /^service[-_]account.*\.json$/.test(name)) return true
   return false
 }
+
+/**
+ * Folders a cloud checkpoint never carries, even where Git doesn't ignore them: installed dependencies and build output,
+ * made again on the machine by the project's setup. Matched on any folder of a path; the folder stays on the device
+ * whole, named once in `left` (why `folder`).
+ */
+export const CHECKPOINT_HEAVY_FOLDERS: ReadonlySet<string> = new Set(["node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".gradle", "Pods"])
+/** A folder holding more untracked files than this stays on the device whole, as a heavy folder does. */
+export const CHECKPOINT_UNTRACKED_FOLDER_MAX = 2_000
 
 /** A record as an offer says it. */
 export function continueCheckpointOf(kept: KeptDeviceCheckpoint): ContinueCheckpoint {

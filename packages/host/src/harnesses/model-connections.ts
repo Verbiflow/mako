@@ -5,7 +5,6 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { Secrets } from "../base/secrets.js"
-import { GrantedSecrets } from "../base/secret-grants.js"
 import { publishFile } from "../base/published-files.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import {
@@ -208,7 +207,7 @@ export class ModelConnections {
       if (!connection.enabled || !routeAccepted(capability, connection.kind, connection.wire)) continue
       if (connection.credential) {
         try {
-          const lent = launch && this.secrets instanceof GrantedSecrets
+          const lent = launch && this.secrets.lend
             ? await this.secrets.lend("saved-key", connection.credential.name, { thread: launch.thread, repository: launch.repository }, `the ${connection.name ?? connection.id} connection's key for a launch`, `${launch.correlationId}:${connection.id}`)
             : undefined
           if (lent && "refusal" in lent) {

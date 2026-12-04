@@ -1,23 +1,31 @@
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import {
+  CHECKPOINT_HEAVY_FOLDERS,
+  CHECKPOINT_UNTRACKED_FOLDER_MAX,
   DEVICE_CHECKPOINT_FILE_MAX_BYTES,
   DEVICE_CHECKPOINT_LEFT_MAX,
   DEVICE_CHECKPOINT_MAX_BYTES,
+  DeviceCheckpointSchema,
   namedLikeSecret,
   type CheckpointTurn,
   type DeviceCheckpoint,
   type DeviceCheckpointAnswer,
+  type DeviceCheckpointList,
 } from "@mako/protocol/device-checkpoints"
 import type { QuietRepository } from "@mako/protocol/handoff"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import type { MoveCheckpoint, MoveLeft } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { NetworkCost } from "../base/network-cost.js"
 import type { PowerReading } from "../base/power.js"
-import { captureMoveCheckpoint, captureThreadCheckpoint, type CapturedBefore, type ThreadCheckpointInput } from "../workspaces/index.js"
+import { captureMoveCheckpoint, captureThreadCheckpoint, readBlobs, type CapturedBefore, type ScreenedBlob, type ThreadCheckpointInput } from "../workspaces/index.js"
+import { looksSecret } from "../contracts/cloud-global-instructions.js"
 import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
 
 /**
@@ -32,11 +40,15 @@ import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
  * What it costs this Mac: one upload at a time, the newest change first, a Thread's queued capture replaced by its
  * newer one. A Thread's next upload waits `SPACING_MS` and at least as long as its last would take at
  * `SPACING_BYTES_PER_S`, and this Mac sends `HOURLY_BYTES` an hour at most; past either, only a turn's end and the
- * flush send. Nothing goes in Low Power Mode or on battery under `LOW_BATTERY_PERCENT` but the flush. An unchanged
+ * flush send. Nothing goes in Low Power Mode or on battery under `LOW_BATTERY_PERCENT` but the flush, and nothing at all
+ * over an expensive or constrained network (a phone's hotspot, Low Data Mode) but a turn's start record. An unchanged
  * checkout costs one capture that finds its trees unchanged, and nothing is sent.
  *
- * What never leaves: anything Git ignores, files named like secrets (`namedLikeSecret`) and untracked files over
- * `DEVICE_CHECKPOINT_FILE_MAX_BYTES`, each named in the record's `left`; and a project the person opted out.
+ * What never leaves: anything Git ignores; files named like secrets (`namedLikeSecret`) or whose text looks like one
+ * (`looksSecret`, read once per blob, `SecretScan`); installed dependencies and build output (`CHECKPOINT_HEAVY_FOLDERS`)
+ * and any folder of more than `CHECKPOINT_UNTRACKED_FOLDER_MAX` untracked files, never read; untracked files over
+ * `DEVICE_CHECKPOINT_FILE_MAX_BYTES`; each named in the record's `left`. A Thread whose unpushed commits hold a secret
+ * keeps no checkpoint at all, since a commit goes whole (`held`); and a project the person opted out keeps none.
  */
 
 /** A Thread's capture after a tool call of its that wrote: a burst of edits makes one. */
@@ -54,8 +66,11 @@ const SWEEP_DAYS_MS = 7 * 24 * 60 * 60_000
 const SWEEP_THREADS = 50
 const LOW_BATTERY_PERCENT = 20
 
-/** What started a capture: a write, its turn's end, a sweep for changes made outside a turn, or this Mac going off. */
-export type CheckpointCause = "write" | "end" | "sweep" | "flush"
+/**
+ * What started a capture: a write, its turn's start (its record sent again saying the turn runs, nothing captured), its
+ * turn's end, a sweep for changes made outside a turn, or this Mac going off.
+ */
+export type CheckpointCause = "write" | "start" | "end" | "sweep" | "flush"
 
 /** One of this Mac's Threads that may keep a cloud checkpoint, as its rows say it. */
 export type CheckpointThread = {
@@ -71,17 +86,79 @@ export type CheckpointThread = {
   project: string
 }
 
-/** What keeping cloud checkpoints asks of the account. */
+/**
+ * What keeping cloud checkpoints asks of the account: sending a bundle, keeping and dropping a Thread's record, which
+ * every checkpoint needs; and listing them for Settings, which nothing kept waits on.
+ */
 export type CheckpointAccount = {
   sendCloudCheckpointBundle(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint(thread: string): Promise<void>
+  listCloudCheckpoints?(): Promise<DeviceCheckpointList>
 }
 
-/** The account's checkpoint calls, from one whose build has them. */
+/**
+ * The account's checkpoint calls, from one whose build has the three a checkpoint needs. The list is passed on where
+ * there is one: a relay missing it once made every checkpoint silently impossible (2026-12-04, pin 6).
+ */
 export function checkpointAccount(cloud: Partial<CheckpointAccount> | undefined): CheckpointAccount | undefined {
-  const { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint } = cloud ?? {}
-  return sendCloudCheckpointBundle && keepCloudCheckpoint && dropCloudCheckpoint ? { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint } : undefined
+  const { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, listCloudCheckpoints } = cloud ?? {}
+  if (!sendCloudCheckpointBundle || !keepCloudCheckpoint || !dropCloudCheckpoint) return undefined
+  return { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, ...listCloudCheckpoints && { listCloudCheckpoints } }
+}
+
+/**
+ * A Thread kept out of cloud checkpoints because an unpushed commit holds a secret (`path`, relative to its checkout):
+ * a commit goes whole or not at all, so nothing of the Thread goes until the commit drops it or the project is opted
+ * out. Said to the person once, with the fix.
+ */
+export type CheckpointHeld = { thread: string; project: string; path: string }
+
+/**
+ * Whether a blob's text looks like it holds a secret (`looksSecret`), read once per blob: a file nobody changed since is
+ * never read again, however many captures it's in. Bounded; the oldest answers go first.
+ */
+export class SecretScan {
+  static readonly KEPT = 20_000
+  readonly #seen = new Map<string, boolean>()
+  /** How many blobs were read and checked, for tests. */
+  read = 0
+
+  /** The blobs of `blobs` that look like secrets, reading only those never checked, under `maxBytes` each. */
+  async secrets(blobs: readonly string[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>, maxBytes = DEVICE_CHECKPOINT_FILE_MAX_BYTES): Promise<Set<string>> {
+    const unknown = [...new Set(blobs.filter((blob) => !this.#seen.has(blob)))]
+    if (unknown.length) {
+      const contents = await read(unknown, maxBytes)
+      for (const blob of unknown) {
+        const bytes = contents.get(blob)
+        // Past the cap, a file stays here as too large; unread, it's no secret of the checkpoint's.
+        this.#remember(blob, bytes ? looksSecret(bytes.toString("utf8")) : false)
+        if (bytes) this.read++
+      }
+    }
+    return new Set(blobs.filter((blob) => this.#seen.get(blob)))
+  }
+
+  /** The same, for bytes already in hand: keyed by their blob ID as Git would name them. */
+  holds(bytes: Buffer): boolean {
+    const blob = blobId(bytes)
+    const known = this.#seen.get(blob)
+    if (known !== undefined) return known
+    this.read++
+    return this.#remember(blob, looksSecret(bytes.toString("utf8")))
+  }
+
+  #remember(blob: string, secret: boolean): boolean {
+    this.#seen.delete(blob)
+    this.#seen.set(blob, secret)
+    if (this.#seen.size > SecretScan.KEPT) this.#seen.delete(this.#seen.keys().next().value!)
+    return secret
+  }
+}
+
+/** The object ID Git gives `bytes` as a blob. */
+export function blobId(bytes: Buffer): string {
+  return createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex")
 }
 
 export type CloudCheckpointsOptions = {
@@ -91,8 +168,8 @@ export type CloudCheckpointsOptions = {
   /** A folder of this host's own for bundles while they go up. */
   scratch: string
   account(): CheckpointAccount | undefined
-  /** Whether this Mac keeps cloud checkpoints now: the person's switch (or the account's default) and the cloud on. */
-  enabled(): Promise<boolean>
+  /** Why this Mac keeps no cloud checkpoints now (the cloud off, the person's switch or the account's default off), or undefined. */
+  off(): Promise<string | undefined>
   /** This Mac's Threads that may keep one: in a repository with a remote a machine clones, owned here. */
   threads(): CheckpointThread[]
   /** The Thread a conversation of this Mac's is in. */
@@ -104,6 +181,10 @@ export type CloudCheckpointsOptions = {
   /** Whether the person keeps this folder's project out of the cloud. */
   optedOut?(folder: string): boolean | Promise<boolean>
   power?(): Promise<PowerReading>
+  /** How this Mac reaches the network (`readNetworkCost`): nothing of a Thread's work goes over an expensive or constrained one. */
+  network?(): Promise<NetworkCost | undefined>
+  /** What the person is told changed: a Thread held or let go (`held`), or this Mac's first checkpoint kept. */
+  changed?(): void
   now?(): number
   /** `CHECKPOINT_AFTER_WRITE_MS`, shorter in a test. */
   afterWriteMs?: number
@@ -127,15 +208,18 @@ export class CloudCheckpoints {
   #kept: Record<string, Kept> | undefined
   #saving: Promise<void> = Promise.resolve()
   /** Threads waiting their turn, by Thread: the strongest cause asked, and when it was asked (the newest go first). */
-  readonly #queue = new Map<string, { cause: CheckpointCause; at: number }>()
+  readonly #queue = new Map<string, { cause: CheckpointCause; at: number; urgent: boolean }>()
   readonly #due = new Map<string, ReturnType<typeof setTimeout>>()
   #running: Promise<void> | undefined
   /** What went up in the last hour: when, and how much. */
   readonly #sent: Array<{ at: number; bytes: number }> = []
-  /** By Thread: why it keeps none, said once until it changes. */
+  /** By Thread (or conversation, or `*` for this Mac): why it keeps none, said once until it changes. */
   readonly #said = new Map<string, string>()
   /** By Thread: its worktree's last capture, which an unchanged checkout reuses without a bundle (`CapturedBefore`). */
   readonly #captured = new Map<string, CapturedBefore>()
+  /** Threads an unpushed commit's secret keeps out, by Thread (`CheckpointHeld`). */
+  readonly #held = new Map<string, CheckpointHeld>()
+  readonly scan = new SecretScan()
 
   constructor(options: CloudCheckpointsOptions) {
     this.#options = options
@@ -147,7 +231,7 @@ export class CloudCheckpoints {
 
   /** A tool call of a conversation's that may have written: its Thread's capture is due a moment from now, one burst one capture. */
   wrote(conversation: string): void {
-    const thread = this.#options.threadOf(conversation)
+    const thread = this.#threadOf(conversation)
     if (!thread || this.#due.has(thread)) return
     const timer = setTimeout(() => {
       this.#due.delete(thread)
@@ -157,9 +241,20 @@ export class CloudCheckpoints {
     this.#due.set(thread, timer)
   }
 
+  /**
+   * A conversation's turn started: its Thread's record goes again now, whatever its spacing, saying the turn runs, so a
+   * continue of it while this Mac is off goes on with that turn (`DeviceCheckpoint.running`) even if it writes nothing
+   * before this Mac dies. Its checkout was captured at the last turn's end, so nothing is captured: the record alone, a
+   * few hundred bytes. A Thread this Mac kept none of yet is captured as a write would.
+   */
+  started(conversation: string): void {
+    const thread = this.#threadOf(conversation)
+    if (thread) this.#ask(thread, "start")
+  }
+
   /** A conversation's turn ended: its Thread's capture goes now, whatever its spacing. */
   ended(conversation: string): void {
-    const thread = this.#options.threadOf(conversation)
+    const thread = this.#threadOf(conversation)
     if (!thread) return
     clearTimeout(this.#due.get(thread))
     this.#due.delete(thread)
@@ -168,7 +263,7 @@ export class CloudCheckpoints {
 
   /** Threads worked in this week, looked at for changes made outside a turn. */
   async sweep(): Promise<void> {
-    if (!(await this.#options.enabled())) return
+    if (await this.#isOff("*")) return
     const since = this.#now() - SWEEP_DAYS_MS
     const recent = this.#options.threads().filter((each) => each.activityAt >= since).sort((left, right) => right.activityAt - left.activityAt).slice(0, SWEEP_THREADS)
     for (const each of recent) this.#ask(each.thread, "sweep")
@@ -180,7 +275,7 @@ export class CloudCheckpoints {
    * at most. What doesn't make it, the account goes on without: it never waits.
    */
   async flush(by: number): Promise<void> {
-    if (!(await this.#options.enabled())) return
+    if (await this.#isOff("*")) return
     const kept = await this.#load()
     for (const timer of this.#due.values()) clearTimeout(timer)
     for (const thread of this.#due.keys()) this.#ask(thread, "flush")
@@ -189,23 +284,63 @@ export class CloudCheckpoints {
     await waitAtMost(this.#drained(), Math.max(0, by - this.#now()))
   }
 
-  /** Cloud checkpoints were turned off: every record this Mac kept goes from the account. */
-  async forgetAll(): Promise<void> {
-    for (const thread of Object.keys(await this.#load())) await this.forget(thread)
+  /** Threads an unpushed commit's secret keeps out of cloud checkpoints now. */
+  held(): CheckpointHeld[] {
+    return [...this.#held.values()]
   }
 
-  /** The Thread keeps none any more (archived, opted out): its record goes from the account. */
-  async forget(thread: string): Promise<void> {
+  /** Whether this Mac kept any Thread's cloud checkpoint, from its own file. */
+  async anyKept(): Promise<boolean> {
+    return Object.keys(await this.#load()).length > 0
+  }
+
+  /** Every Thread this Mac keeps a cloud checkpoint of, as the account holds it. */
+  async list(): Promise<DeviceCheckpointList> {
+    return (await this.#options.account()?.listCloudCheckpoints?.()) ?? { threads: [] }
+  }
+
+  /**
+   * Cloud checkpoints were turned off, or the person deleted them all: every record of this Mac's goes from the account,
+   * those its own file names and any the account holds that it doesn't (kept before this file was).
+   */
+  async forgetAll(): Promise<void> {
+    const listed = await this.list().catch(() => ({ threads: [] }))
+    const threads = new Set([...Object.keys(await this.#load()), ...listed.threads.map((each) => each.thread)])
+    for (const thread of threads) await this.forget(thread, true)
+  }
+
+  /**
+   * The Thread keeps none any more (archived, opted out, deleted by the person): its record goes from the account.
+   * `always`: asked of the account even when this Mac's file doesn't name it.
+   */
+  async forget(thread: string, always = false): Promise<void> {
     const kept = await this.#load()
-    if (!kept[thread]) return
+    if (!kept[thread] && !always) return
     await this.#options.account()?.dropCloudCheckpoint(thread)
     delete kept[thread]
+    this.#captured.delete(thread)
     await this.#save()
+  }
+
+  /** The Thread of a conversation of this Mac's; one with none is said once, since its Thread can keep no checkpoint. */
+  #threadOf(conversation: string): string | undefined {
+    const thread = this.#options.threadOf(conversation)
+    if (!thread) this.#skip(conversation, "its conversation has no Thread in the Thread store")
+    return thread
+  }
+
+  /** Whether this Mac keeps none now, said once for `key` (a Thread, or `*` for a sweep or the flush) until that changes. */
+  async #isOff(key: string): Promise<boolean> {
+    const off = await this.#options.off()
+    if (off) this.#skip(key, off)
+    else if (key === "*") this.#said.delete(key)
+    return off !== undefined
   }
 
   #ask(thread: string, cause: CheckpointCause): void {
     const held = this.#queue.get(thread)
-    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now() })
+    // A start, an end and the flush go whatever the spacing, and a capture asked beside one goes with it.
+    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now(), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
     this.#running ??= this.#drain().finally(() => {
       this.#running = undefined
     })
@@ -221,32 +356,44 @@ export class CloudCheckpoints {
       const [thread, asked] = [...this.#queue.entries()].reduce((newest, each) => (each[1].at > newest[1].at ? each : newest))
       this.#queue.delete(thread)
       try {
-        await this.#take(thread, asked.cause)
+        await this.#take(thread, asked.cause, asked.urgent)
       } catch (error) {
         this.#sayOnce(thread, errorMessage({ error }))
       }
     }
   }
 
-  async #take(thread: string, cause: CheckpointCause): Promise<void> {
+  // Every way out says why, once per Thread until it changes (`#skip`, `#sayOnce`): a silent one hid that no checkpoint
+  // was ever attempted (2026-12-04).
+  async #take(thread: string, cause: CheckpointCause, urgent: boolean): Promise<void> {
+    if (await this.#isOff(thread)) return
     const account = this.#options.account()
-    if (!account || !(await this.#options.enabled())) return
-    const found = this.#options.threads().find((each) => each.thread === thread)
-    if (!found) return
+    if (!account) return this.#sayOnce(thread, "the link to the account lacks the calls a cloud checkpoint needs")
+    const listed = this.#options.threads()
+    const found = listed.find((each) => each.thread === thread)
+    if (!found) return this.#skip(thread, `it isn't among the ${listed.length} Threads reported that may keep one: none of its Sessions is in a repository with a remote, not moving`)
     const kept = await this.#load()
     const last = kept[thread]
     const now = this.#now()
-    const urgent = cause === "end" || cause === "flush"
+    if (cause === "start" && last) return this.#turnRuns(account, thread, found, last)
     if (!urgent && last && now < last.sentAt + spacing(last.bytes)) {
       // Too soon after its last: asked again once its spacing has passed.
       this.#later(thread, last.sentAt + spacing(last.bytes) - now)
-      return
+      return this.#skip(thread, "too soon after its last: it waits its spacing")
     }
     if (cause !== "flush") {
       const power = await this.#options.power?.()
-      if (power && (power.lowPower || (power.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT))) return
+      if (power?.lowPower) return this.#skip(thread, "Low Power Mode is on")
+      if (power?.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT) return this.#skip(thread, `on battery under ${LOW_BATTERY_PERCENT}%`)
     }
-    if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return
+    if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return this.#skip(thread, "the hour's budget of checkpoints is spent")
+    // A phone's hotspot or Low Data Mode: no bundle goes, the flush's neither. A turn's start still says it runs: it's a
+    // record, no bigger than a message.
+    const network = await this.#options.network?.()
+    if (network?.expensive || network?.constrained) {
+      this.#sayOnce(thread, network.expensive ? "the network is expensive (a hotspot or a cellular link)" : "the network is in Low Data Mode")
+      return
+    }
     let plan: ReadyPlan
     try {
       plan = await this.#options.plan(found.conversation)
@@ -255,17 +402,25 @@ export class CloudCheckpoints {
       return
     }
     if (await this.#options.optedOut?.(found.project)) {
+      this.#hold(thread, undefined)
       if (last) await this.forget(thread)
-      return
+      return this.#skip(thread, "the person keeps its project out of cloud checkpoints")
     }
     await mkdir(this.#options.scratch, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.scratch, "checkpoint-"))
     try {
       const taken = plan.planned ? await this.#projectFolder(plan, thread, scratch) : await this.#worktree(plan, thread, scratch)
+      // A secret in an unpushed commit keeps the whole Thread here: the commit goes whole, or nothing does.
+      this.#hold(thread, taken && "held" in taken ? { thread, project: found.project, path: taken.held } : undefined)
+      if (taken && "held" in taken) {
+        this.#sayOnce(thread, `an unpushed commit holds ${taken.held}, which looks like a secret`)
+        if (last) await this.forget(thread)
+        return
+      }
       if (!taken) {
         // Nothing the remote lacks: the Thread keeps no checkpoint, and any it kept goes.
         if (last) await this.forget(thread)
-        return
+        return this.#skip(thread, "its remote has all its work")
       }
       const record: DeviceCheckpoint = {
         version: 1,
@@ -286,7 +441,7 @@ export class CloudCheckpoints {
       if (found.running.length) record.running = found.running
       if (taken.left.length) record.left = taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX)
       const same = JSON.stringify({ ...record, at: undefined })
-      if (last?.record === same) return
+      if (last?.record === same) return this.#skip(thread, "nothing changed since its last")
       const hashes = [taken.checkpoint.sha256, ...taken.others.map((each) => each.checkpoint.sha256)]
       let bytes = 0
       for (const bundle of taken.bundles) {
@@ -302,7 +457,9 @@ export class CloudCheckpoints {
       }
       kept[thread] = { sha256: hashes, bytes: Math.max(bytes, last?.bytes ?? 0, taken.checkpoint.bytes), at: now, sentAt: this.#now(), record: same }
       if (bytes) this.#sent.push({ at: this.#now(), bytes })
+      const first = Object.keys(kept).length === 1 && !last
       await this.#save()
+      if (first) this.#options.changed?.()
       this.#said.delete(thread)
       hostLog("checkpoints", "a Thread's cloud checkpoint kept", { thread, cause, changed: taken.changed, unpushed: taken.unpushed, left: taken.left.length, bytes, running: found.running.length })
     } finally {
@@ -310,31 +467,64 @@ export class CloudCheckpoints {
     }
   }
 
-  /** A worktree's checkout whole, its secrets and large untracked files left here; none when the remote has it all. */
-  async #worktree(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | undefined> {
-    const work = await checkoutWork(this.#options.git, plan.folder)
+  /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
+  async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
+    const record: DeviceCheckpoint = { ...DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 }), at: this.#now(), sessions: found.sessions }
+    if (found.running.length) record.running = found.running
+    else delete record.running
+    const same = JSON.stringify({ ...record, at: undefined })
+    if (same === last.record) return this.#skip(thread, "nothing changed since its last")
+    const answer = await account.keepCloudCheckpoint(record)
+    if (!answer.kept) {
+      // The account let its bundle go: the next write or the turn's end captures it whole again.
+      this.#captured.delete(thread)
+      throw new Error(`the account lacks ${answer.missing.length} of its bundles`)
+    }
+    const kept = await this.#load()
+    kept[thread] = { ...last, record: same, sentAt: this.#now() }
+    await this.#save()
+    this.#said.delete(thread)
+    hostLog("checkpoints", "a Thread's turn started: its cloud checkpoint says so", { thread, running: found.running.length })
+  }
+
+  /**
+   * A worktree's checkout whole, what never leaves left here; none when the remote has it all, and `held` when an
+   * unpushed commit holds a secret.
+   */
+  async #worktree(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | { held: string } | undefined> {
+    const git = this.#options.git
+    const work = await checkoutWork(git, plan.folder)
     if (!work.changed && !work.unpushed) {
       this.#captured.delete(thread)
       return undefined
     }
+    const held = work.unpushed ? await unpushedSecret(git, plan.folder, this.scan) : undefined
+    if (held) return { held }
     const previous = this.#captured.get(thread)
-    const captured = await captureMoveCheckpoint(this.#options.git, plan.folder, scratch, DEVICE_CHECKPOINT_MAX_BYTES, undefined, previous, [], work.left.map((each) => each.relative))
+    const screen = async (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>) => {
+      const secrets = await this.scan.secrets(blobs.map((each) => each.blob), read)
+      return blobs.filter((each) => secrets.has(each.blob)).map((each) => each.path)
+    }
+    const captured = await captureMoveCheckpoint(git, plan.folder, scratch, DEVICE_CHECKPOINT_MAX_BYTES, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
     this.#captured.set(thread, { checkpoint: captured.checkpoint, trees: captured.trees })
     // Unchanged since its last capture: the account holds that bundle already, and nothing is made again.
     const bundles = captured.reused ? [] : [{ checkpoint: captured.checkpoint, file: captured.file }]
-    return { checkpoint: captured.checkpoint, bundles, others: [], changed: work.changed, unpushed: work.unpushed, left: work.left.map(({ path, why }) => ({ path, why })) }
+    const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(plan.folder, path), why: "secret" as const }))]
+    return { checkpoint: captured.checkpoint, bundles, others: [], changed: work.changed - captured.screened.length, unpushed: work.unpushed, left }
   }
 
   /**
    * A project-folder Thread's own changes, one bundle per repository (`captureThreadCheckpoint`), as its move would take
    * them onto its own branch; none when it changed nothing the remote lacks.
    */
-  async #projectFolder(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | undefined> {
+  async #projectFolder(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | { held: string } | undefined> {
     const ledger = this.#options.ledger?.()
     if (!ledger || !plan.repositories?.length) return undefined
     const taken: Array<Awaited<ReturnType<typeof captureThreadCheckpoint>> & { folder: string | undefined; url: string | undefined }> = []
     for (const { root, branch, folder, url } of plan.repositories) {
-      const input: ThreadCheckpointInput = { git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: scratch, maxFileBytes: DEVICE_CHECKPOINT_FILE_MAX_BYTES, maxBytes: DEVICE_CHECKPOINT_MAX_BYTES }
+      const held = await unpushedSecret(this.#options.git, root, this.scan)
+      if (held) return { held }
+      const input: ThreadCheckpointInput = { git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: scratch, maxFileBytes: DEVICE_CHECKPOINT_FILE_MAX_BYTES, maxBytes: DEVICE_CHECKPOINT_MAX_BYTES, stays: (path, bytes) => (heavyFolderOf(path) ? "folder" : namedLikeSecret(path) || this.scan.holds(bytes) ? "secret" : undefined) }
       taken.push({ ...(await captureThreadCheckpoint(input)), folder, url })
     }
     const [first, ...rest] = taken
@@ -343,7 +533,7 @@ export class CloudCheckpoints {
     const others: QuietRepository[] = rest.flatMap((each) => (each.folder && each.url && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(each.url) ? [{ path: each.folder, url: each.url, checkpoint: each.checkpoint }] : []))
     const left = taken.flatMap((each) => each.left.flatMap(({ path, why }): MoveLeft[] => {
       const absolute = join(each.folder ?? plan.folder, path)
-      return absolute.startsWith("/") && why !== "ignored" ? [{ path: absolute, why: why === "too-large" || why === "over-total" ? "too-large" : "unreadable" }] : []
+      return absolute.startsWith("/") && why !== "ignored" ? [{ path: absolute, why: why === "too-large" || why === "over-total" ? "too-large" : why === "secret" || why === "folder" ? why : "unreadable" }] : []
     }))
     return {
       checkpoint: first.checkpoint,
@@ -370,10 +560,26 @@ export class CloudCheckpoints {
     return this.#sent.reduce((total, each) => total + each.bytes, 0)
   }
 
+  #hold(thread: string, held: CheckpointHeld | undefined): void {
+    const before = this.#held.get(thread)
+    if (held ? before?.path === held.path : !before) return
+    if (held) this.#held.set(thread, held)
+    else this.#held.delete(thread)
+    this.#options.changed?.()
+  }
+
+  /** Something went wrong: a warning, once per Thread until the reason changes. */
   #sayOnce(thread: string, reason: string): void {
     if (this.#said.get(thread) === reason) return
     this.#said.set(thread, reason)
     hostWarn("checkpoints", "a Thread's cloud checkpoint wasn't kept", { thread, reason })
+  }
+
+  /** Nothing went wrong, and none was taken: why, once per Thread (or conversation, or `*`) until the reason changes. */
+  #skip(key: string, reason: string): void {
+    if (this.#said.get(key) === reason) return
+    this.#said.set(key, reason)
+    hostLog("checkpoints", "no cloud checkpoint taken", { of: key, reason })
   }
 
   async #load(): Promise<Record<string, Kept>> {
@@ -409,25 +615,67 @@ export function spacing(bytes: number): number {
   return Math.max(SPACING_MS, Math.ceil((bytes / SPACING_BYTES_PER_S) * 1000))
 }
 
-const ORDER = { sweep: 0, write: 1, end: 2, flush: 3 } as const satisfies Record<CheckpointCause, number>
+const URGENT: ReadonlySet<CheckpointCause> = new Set(["start", "end", "flush"])
+// A start's record is the least: a capture asked beside it sends the turns running too.
+const ORDER = { sweep: 0, start: 1, write: 2, end: 3, flush: 4 } as const satisfies Record<CheckpointCause, number>
 function stronger(held: CheckpointCause | undefined, asked: CheckpointCause): CheckpointCause {
   return held && ORDER[held] > ORDER[asked] ? held : asked
 }
 
+/** Pathspecs a cloud checkpoint never stages: each heavy folder at any depth (`CHECKPOINT_HEAVY_FOLDERS`). */
+const HEAVY_SKIP = [...CHECKPOINT_HEAVY_FOLDERS].map((name) => `:(exclude,glob)**/${name}/**`)
+
+/** The heavy folder a path is in, as a path of its own (`node_modules` of `web/node_modules/x/y.js`), if any. */
+export function heavyFolderOf(path: string): string | undefined {
+  const parts = path.split("/")
+  const at = parts.findIndex((part, index) => index < parts.length - 1 && CHECKPOINT_HEAVY_FOLDERS.has(part))
+  return at < 0 ? undefined : parts.slice(0, at + 1).join("/")
+}
+
 /**
- * What a checkout holds that its remote lacks, read in two Git calls: how many paths changed (untracked ones Git doesn't
- * ignore included), how many commits on HEAD no remote-tracking branch has, and which changed paths stay here (named like
- * a secret, or an untracked file past `DEVICE_CHECKPOINT_FILE_MAX_BYTES`), by absolute and relative path.
+ * The shallowest folders holding more than `CHECKPOINT_UNTRACKED_FOLDER_MAX` of `untracked` (relative paths): one each,
+ * never the checkout itself, and none inside another.
  */
-export async function checkoutWork(git: Git, checkout: string): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }> }> {
-  const [status, ahead] = await Promise.all([
-    git.run({ cwd: checkout, args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, read: true, idle: true, background: true }),
-    git.run({ cwd: checkout, args: ["rev-list", "--count", "HEAD", "--not", "--remotes"], timeoutMs: 60_000, codes: [0, 128], read: true, idle: true, background: true }),
+export function crowdedFolders(untracked: readonly string[]): string[] {
+  const counts = new Map<string, number>()
+  for (const path of untracked) {
+    const parts = path.split("/")
+    for (let depth = 1; depth < parts.length; depth++) {
+      const folder = parts.slice(0, depth).join("/")
+      counts.set(folder, (counts.get(folder) ?? 0) + 1)
+    }
+  }
+  const crowded = [...counts].filter(([, count]) => count > CHECKPOINT_UNTRACKED_FOLDER_MAX).map(([folder]) => folder).sort((a, b) => a.length - b.length)
+  return crowded.filter((folder, index) => !crowded.slice(0, index).some((outer) => folder.startsWith(`${outer}/`)))
+}
+
+/**
+ * What a checkout holds that its remote lacks, in three Git calls: how many paths changed (untracked ones Git doesn't
+ * ignore included, heavy folders never read: Git prunes them as it walks), how many commits on HEAD no remote-tracking
+ * branch has, and the heavy folders it holds untracked. What stays here: each heavy folder, each folder crowded with
+ * untracked files (both skipped whole, `skip`), and each path named like a secret or untracked past
+ * `DEVICE_CHECKPOINT_FILE_MAX_BYTES`, by absolute and relative path.
+ */
+export async function checkoutWork(git: Git, checkout: string): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }>; skip: string[] }> {
+  const read = { cwd: checkout, timeoutMs: 60_000, read: true, idle: true, background: true } as const
+  const [status, ahead, heavy] = await Promise.all([
+    git.run({ ...read, args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".", ...HEAVY_SKIP], maxBytes: 32 * 1024 * 1024 }),
+    git.run({ ...read, args: ["rev-list", "--count", "HEAD", "--not", "--remotes"], codes: [0, 128] }),
+    git.run({ ...read, args: ["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--", ...[...CHECKPOINT_HEAVY_FOLDERS].map((name) => `:(glob)**/${name}/`)] }),
   ])
   const entries = status.stdout.toString("utf8").split("\0").filter(Boolean)
   const left: Array<MoveLeft & { relative: string }> = []
+  const folder = (relative: string): MoveLeft & { relative: string } => ({ path: join(checkout, relative), relative, why: "folder" })
+  const heavyFolders = heavy.stdout.toString("utf8").split("\0").filter(Boolean).map((each) => each.replace(/\/$/, ""))
+  left.push(...heavyFolders.map(folder))
+  const crowded = crowdedFolders(entries.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3)))
+  left.push(...crowded.map(folder))
+  const inCrowded = (relative: string) => crowded.some((each) => relative.startsWith(`${each}/`))
+  let changed = 0
   for (const entry of entries) {
     const relative = entry.slice(3)
+    if (inCrowded(relative)) continue
+    changed++
     const path = join(checkout, relative)
     if (namedLikeSecret(relative)) left.push({ path, relative, why: "secret" })
     else if (entry.startsWith("??")) {
@@ -435,7 +683,32 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
       if (size > DEVICE_CHECKPOINT_FILE_MAX_BYTES) left.push({ path, relative, why: "too-large" })
     }
   }
-  return { changed: entries.length, unpushed: ahead.code === 0 ? Number(ahead.stdout.toString("utf8").trim()) || 0 : 0, left }
+  return {
+    changed,
+    unpushed: ahead.code === 0 ? Number(ahead.stdout.toString("utf8").trim()) || 0 : 0,
+    left,
+    skip: [...HEAVY_SKIP, ...crowded.map((each) => `:(exclude,literal)${each}/`)],
+  }
+}
+
+/**
+ * The first file an unpushed commit of `checkout` adds or changes that is named like a secret or whose text looks like
+ * one (`scan`, once per blob), relative to the checkout; undefined when none does. One Git call lists them, a second reads
+ * the blobs never checked.
+ */
+export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan): Promise<string | undefined> {
+  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", "HEAD", "--not", "--remotes"], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
+  if (listed.code !== 0) return undefined
+  const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
+  const added: ScreenedBlob[] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, mode, , blob] = fields[i]!.replace(/^\n+/, "").split(" ")
+    if (mode?.startsWith("100") && blob) added.push({ path: fields[i + 1]!, blob })
+  }
+  const named = added.find((each) => namedLikeSecret(each.path))
+  if (named) return named.path
+  const secrets = await scan.secrets(added.map((each) => each.blob), (blobs, maxBytes) => readBlobs(git, checkout, undefined, blobs, maxBytes))
+  return added.find((each) => secrets.has(each.blob))?.path
 }
 
 async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
@@ -468,4 +741,24 @@ export function checkpointThreads(rows: readonly ReportedSession[], activeReques
     activityAt: Math.max(...sessions.map((row) => Date.parse(row.activityAt) || 0)),
     project: sessions[0]!.project?.folder ?? sessions[0]!.folder!,
   }))
+}
+
+/**
+ * The Sessions of every Thread this Mac last kept a cloud checkpoint of, read from its file as the host starts: the
+ * account may have continued any of them while this Mac was off, whatever stopped it, so none runs here until the
+ * account says whose it is (`AwayNotes.hold`).
+ */
+const KeptSessionsSchema = z.object({ sessions: z.array(z.object({ session: z.string(), generation: z.number().int().nonnegative() })) })
+
+export function keptSessions(file: string): Array<{ session: string; generation: number }> {
+  try {
+    const read = FileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")))
+    if (!read.success) return []
+    return Object.values(read.data.threads).flatMap((kept) => {
+      const record = KeptSessionsSchema.safeParse(JSON.parse(kept.record))
+      return record.success ? record.data.sessions : []
+    })
+  } catch {
+    return []
+  }
 }

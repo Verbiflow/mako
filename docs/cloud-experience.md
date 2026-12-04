@@ -132,7 +132,7 @@ device that went quiet without a note: two minutes after the account marks it qu
 limit), each Thread that was working, and each that a message is waiting for, continues from its newest checkpoint as
 if pressed. A device back before then cancels it. Off by default: it moves work without a press.
 
-**Built:** the protocol (`@mako/protocol/device-checkpoints`, `ListedSession.checkpoint`, the offer's checkpoint, link 39 for a lost turn), the Mac's uploader (`conversations/cloud-checkpoints.ts`: triggers, spacing, budget, power, secrets and large files left), the continue words on the desk and the web (`continueFromWords`), and the switches in Settings › Account › Handing off and each project's Cloud part. The account's half (records, sealing, collection, limits, continue and offline continue from a record, `CHECKPOINTS_DEFAULT`) is in the service. Differences from the design: the per-account key is derived from the environment's sealing key, not a new secret; a metered network isn't read yet (macOS says it only through `NWPathMonitor`, which the host can't reach); increments are not built.
+**Built:** the protocol (`@mako/protocol/device-checkpoints`, `ListedSession.checkpoint`, the offer's checkpoint, link 39 for a lost turn), the Mac's uploader (`conversations/cloud-checkpoints.ts`: triggers, spacing, budget, power, secrets and large files left), the continue words on the desk and the web (`continueFromWords`), and the switches in Settings › Account › Handing off and each project's Cloud part. The account's half (records, sealing, collection, limits, continue and offline continue from a record, `CHECKPOINTS_DEFAULT`) is in the service. Differences from the design: the per-account key is derived from the environment's sealing key, not a new secret; increments are not built. Since then: a metered network is read through the sleep watch helper's `NWPathMonitor`; a turn's start reaches the account as the record alone; a Mac back from a crash holds every Thread it kept a checkpoint of until the account says whose it is; and the account collects its older move checkpoints too (machines' saves but each Thread's newest, after a day), cold worktrees' never.
 
 ## 2. A cloud start says what stays behind, and can bring it
 
@@ -180,10 +180,13 @@ refused with a notice.
 - **Until each piece is routed it says where it runs**: "Shell on this Mac" in the Terminal tab of a cloud Thread,
   and no Open in editor where it would fail. No surface acts on this Mac for a cloud Thread without saying so.
 
-**Built:** mako#1622. Shells, pull requests, the Pull requests tab's board and commit drafts run on the machine
+**Built:** mako#1622, mako#1674. Shells, pull requests, the Pull requests tab's board and commit drafts run on the machine
 (the board by folder, routed there, rather than by repository); Open in editor opens the followed copy or offers Bring
 back to edit; a machine from before them says so beside Bring back to this Mac. Machines answer them once their image
-runs this Mako.
+runs this Mako. Then: a command running in a cloud shell, silent or not, keeps its machine awake and its tab says so; a
+restarted host finds the machine's running shells again; a pull request opened from a cloud folder's board is read on
+its machine; Reveal in Finder follows Open in editor; and a commit message is drafted by this Mac's model from the
+machine's changes, kept there so Commit commits exactly what it says.
 
 ## 4. Machine controls in the Local/Cloud chip
 
@@ -356,14 +359,23 @@ output, against 15 to 26 s for a clone.
 
 - **What leaves**: tracked changes, untracked files Git doesn't ignore up to 8 MiB each, and unpushed commits.
 - **What never leaves**: anything Git ignores (`.env`, `node_modules`, builds); files named like secrets even when
-  not ignored (`.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*.json`); untracked
-  files over 8 MiB; LFS objects that aren't pushed. Each is named in `left`. Gitignored files the recipe carries go
-  only by the existing encrypted path, and only after the person said Bring them for the project.
+  not ignored (`.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*.json`); files whose
+  text looks like a secret (a private key, a bearer token, a provider's key by its shape, `api_key = …`), checked once
+  per Git blob with the same check the instruction files use (`looksSecret`); dependency and build folders even when
+  not ignored (`node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.gradle`, `Pods`)
+  and any folder of more than 2,000 untracked files, which Git never reads; untracked files over 8 MiB; LFS objects
+  that aren't pushed. Each is named in `left`. A Thread whose unpushed commits add a secret keeps no checkpoint at all,
+  since a commit goes whole: the composer says which file and offers the project's switch. Gitignored files the recipe
+  carries go only by the existing encrypted path, and only after the person said Bring them for the project.
 - **At rest**: each bundle is sealed under a key of the person's account (AES-256-GCM) beside the storage's own
   encryption, and read only by the account's devices and its machines.
 - **Per project**: Settings › Projects › *project* › "Cloud checkpoints" turns it off for that project; its
   checkpoints are deleted at once.
-- **Deleting**: turning cloud checkpoints off deletes this Mac's; archiving a Thread deletes its own.
+- **Seeing and deleting**: Settings › Account › Handing off › In the cloud lists each Thread's checkpoint as the account
+  holds it (age, size, what it holds, what stayed here) with Delete and Delete all; turning cloud checkpoints off
+  deletes this Mac's; archiving a Thread deletes its own.
+- **Told once**: the first time this Mac keeps one, a line above the composer (never while the person writes) says
+  what it is, with Keep on and Turn off.
 
 ## Defaults
 

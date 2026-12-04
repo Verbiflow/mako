@@ -18,12 +18,12 @@ import {
   type ApexRefused,
   type ApexRulesReading,
   type ApexSuggestions,
-  type Memory,
   type MemorySaveInput,
   type MemorySaveResult,
   type Remembered,
   type RuleLayer,
 } from "../contracts/apexes.js"
+import type { Memory } from "../contracts/memory.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { Apexes } from "./apexes.js"
 import { ROUTED_TO_THREAD, unrouted, type ClusterProposal, type RouteAnswer, type RouteAsk, type RouteMove, type RouteMoved, type RoutedSend, type RoutingRecord } from "../contracts/routing.js"
@@ -97,7 +97,7 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:memory-put", (memory: Memory): boolean => apexes()?.putMemory(memory) ?? false)
   // The tools, the caller named by the door.
   methods.handle("mako:apex-act", async (caller: AgentCaller, input: ApexActInput): Promise<ApexActResult> => machineAsPerson(caller) ? MACHINE : (await apexes()?.act(caller, input)) ?? UNAVAILABLE)
-  methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult => machineAsPerson(caller) ? MACHINE : apexes()?.memoryAct(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult | Promise<MemorySaveResult> => machineAsPerson(caller) ? MACHINE : (input.rule ? apexes()?.ruleAct(caller, input) : apexes()?.memoryAct(caller, input)) ?? UNAVAILABLE)
 }
 
 const KeySchema = z.string().min(1).max(400)

@@ -320,7 +320,13 @@ export function checkpointAge(ms: number): string {
 }
 
 /** Why a path stayed on the device, as a continue's words say it; the reasons a cloud checkpoint never gives say nothing. */
-const LEFT_WHY = { secret: "named like a secret", "too-large": "over 8 MB", unreadable: "couldn't be read", elsewhere: undefined, folder: undefined, "older-cloud": undefined } as const satisfies Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string | undefined>
+const LEFT_WHY = { secret: "secrets", "too-large": "over 8 MB", unreadable: "couldn't be read", folder: "dependency or build folders", elsewhere: undefined, "older-cloud": undefined } as const satisfies Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string | undefined>
+
+/** How many paths stayed, as words: folders among them say so. */
+function leftCount(left: number, folders: boolean): string {
+  const things = folders ? "file or folder" : "file"
+  return left === 1 ? `One ${things} stays` : `${left} ${folders ? "files and folders" : "files"} stay`
+}
 
 /** What a continue goes on from, in words (`continueFromWords`): what leads, and what follows when it says anything. */
 export type ContinueFromWords = { from: string; after?: string; left?: string }
@@ -331,7 +337,7 @@ export type ContinueFromWords = { from: string; after?: string; left?: string }
  * and what stayed on the device; or, without one, the branch as pushed. `from` leads, `after` and `left` follow when
  * they say anything.
  */
-export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string): ContinueFromWords {
+export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string, working = false): ContinueFromWords {
   if (!checkpoint) return { from: continueWords.branch(device) }
   const before = Date.parse(since) - Date.parse(checkpoint.heardAt)
   const when = before >= 1_000 ? `${checkpointAge(before)} before ${device} went quiet` : `as ${device} went quiet`
@@ -339,13 +345,17 @@ export function continueFromWords(device: string, checkpoint: ContinueCheckpoint
     checkpoint.changed ? `${checkpoint.changed} changed file${checkpoint.changed === 1 ? "" : "s"}` : undefined,
     checkpoint.unpushed ? `${checkpoint.unpushed} commit${checkpoint.unpushed === 1 ? "" : "s"} not pushed` : undefined,
   ].filter(Boolean).join(" and ")
+  const ago = before >= 1_000 ? `${checkpointAge(before)} before that` : "taken then"
+  // The list says a turn ran, and the checkpoint is from before it: the continue goes on without that turn, said so.
   const from = checkpoint.running
-    ? `It was working when ${device} went quiet. It goes on from its checkpoint ${before >= 1_000 ? `${checkpointAge(before)} before that` : "taken then"}, and its agent checks the last step, which may not have finished.`
-    : `From its checkpoint ${when}${held ? `: ${held}` : ""}.`
+    ? `It was working when ${device} went quiet. It goes on from its checkpoint ${ago}, and its agent checks the last step, which may not have finished.`
+    : working
+      ? `It was working when ${device} went quiet, on a turn its checkpoint ${ago} doesn't hold. It goes on from that checkpoint, and the turn doesn't go on by itself: send it again in the cloud.`
+      : `From its checkpoint ${when}${held ? `: ${held}` : ""}.`
   const why = (checkpoint.leftWhy ?? []).flatMap((each) => LEFT_WHY[each] ?? [])
   return {
     from,
     ...before > 60_000 && { after: `What changed on ${device} after that stays there, and is kept when it's back.` },
-    ...checkpoint.left > 0 && { left: `${checkpoint.left === 1 ? "One file stays" : `${checkpoint.left} files stay`} on ${device}${why.length ? `: ${why.join(", ")}` : ""}.` },
+    ...checkpoint.left > 0 && { left: `${leftCount(checkpoint.left, checkpoint.leftWhy?.includes("folder") ?? false)} on ${device}${why.length ? `: ${why.join(", ")}` : ""}.` },
   }
 }

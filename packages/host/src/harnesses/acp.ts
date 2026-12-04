@@ -1,5 +1,7 @@
 import { providerCall, failureEvidenceOf, ProviderFailureError, providerTextEvidence, HostFailureError, providerExitEvidence } from "../contracts/provider-failure.js"
 import type { WriteHolds } from "./write-holds.js"
+import type { ProjectTrust } from "./host.js"
+import { folderTrustStep } from "./folder-trust-step.js"
 import { CALL_GATE_HOLD_MS } from "./call-gate.js"
 import type { ApprovalSubmission, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "./prompt-dispatch.js"
@@ -150,6 +152,8 @@ interface Live {
   }
   configOptions: SessionConfigOption[]
   mcpServers: McpServer[]
+  /** Until the session's first prompt: the agent saying the MCP servers it was handed settled (`AcpMcpStartupDecoder.settled`). */
+  mcpSettling?: Promise<void>
   turn: AcpPromptTurn | null
   /**
    * Reports the running prompt accepted. ACP answers `session/prompt` only
@@ -343,6 +347,8 @@ export interface AcpEngineDependencies {
   instructionsHeld?(conversationId: string, held: boolean): void
   /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
   trustedLate?(conversationId: string): void
+  /** Where the person's trust in a project is kept beyond this host (`HarnessContext.projectTrust`). */
+  projectTrust?: ProjectTrust
 }
 
 export type AcpEngine = ReturnType<typeof createAcpEngine>
@@ -659,7 +665,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         })
         const answer = acpAnswer(vendor.ask, response)
         // Trusted on the agent's own card, its session goes on without the files it read only as it opened.
-        if (vendor.trust && source.folderTrust?.granted(answer)) dependencies.trustedLate?.(id)
+        if (vendor.trust && source.folderTrust?.granted(answer)) {
+          dependencies.trustedLate?.(id)
+          dependencies.projectTrust?.keep(live.cwd, harness)
+        }
         return answer
       },
       async unstable_createElicitation(params: CreateElicitationRequest) {
@@ -991,6 +1000,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       })
       live.sessionId = session.sessionId
       if (live.child.pid) bindProviderPid(live.child.pid, session.sessionId)
+      if (live.mcpServers.length && mcpStartup?.settled) live.mcpSettling = mcpStartup.settled
       open(session.sessionId)
       stored?.opened(located)
       observeUsage(live.models.opened(session.reply))
@@ -1228,6 +1238,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.prompted({ text, shown: dispatch.shown, shownAt: dispatch.shownAt, attachments })
     const failure = source.watchPromptFailure?.(live.locateNativePath)
     void turn.send(async () => {
+      await mcpSettled(live)
       const response = await providerCall(connection.prompt({ sessionId, prompt }))
       if (source.promptUsage) {
         live.stream?.record({ response: "session/prompt", result: response })
@@ -1468,24 +1479,24 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     }, nativeId)
   }
 
-  /**
-   * Before a session opens in a folder whose files the agent reads only once the person trusts it, the person is asked,
-   * and nothing starts until they answer; nobody is asked where nobody is there to answer (`unattended`).
-   */
+  /** Before a session opens, its folder's trust settled (`folderTrustStep`): granted, or asked, and nothing starts until it's answered. */
   async function askFolderTrust(live: Live, cwd: string, env: NodeJS.ProcessEnv, unattended: boolean, trace: AdmittedStartOptions["trace"]): Promise<void> {
     const trust = source.folderTrust
-    if (!trust || unattended) return
-    const standing = trust.standing(cwd, env)
-    if (standing.kind === "trusted") return
-    if (standing.kind === "inherited") {
-      await trust.grant(standing.folders, env)
-      hostLog("acp", "folder trust carried from its project", { harness: live.harness, conversation: live.id })
+    const kept = dependencies.projectTrust
+    const step = await folderTrustStep(trust, { cwd, env, harness, unattended, ...kept && { kept } })
+    if (!trust || step.kind === "none") return
+    if (step.kind === "grant") {
+      await trust.grant(step.folders, env)
+      hostLog("acp", step.from === "account" ? "folder trust carried from the account" : "folder trust carried from its project", { harness: live.harness, conversation: live.id })
       return
     }
-    const response = await trace.step("human-trust", () => engine.ask(live, { id: `${live.id}-trust-${Date.now()}`, sessionId: live.id, ...standing.ask.request }))
-    const answer = acpAnswer(standing.ask, response)
+    const response = await trace.step("human-trust", () => engine.ask(live, { id: `${live.id}-trust-${Date.now()}`, sessionId: live.id, ...step.ask.request }))
+    const answer = acpAnswer(step.ask, response)
     live.trustAnswer = answer
-    if (trust.granted(answer)) await trust.grant(standing.folders, env)
+    if (trust.granted(answer)) {
+      await trust.grant(step.folders, env)
+      kept?.keep(cwd, harness)
+    }
     hostLog("acp", "folder trust answered before the session opened", { harness: live.harness, conversation: live.id, trusted: trust.granted(answer) })
   }
 
@@ -1596,4 +1607,27 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     close: liveClose,
     stop,
   }
+}
+
+/** The longest a session's first prompt waits for its agent's MCP servers to settle (`AcpMcpStartupDecoder.settled`). */
+export const MCP_SETTLE_WAIT_MS = 10_000
+
+/**
+ * Holds a session's first prompt until the agent says the MCP servers Mako handed it settled, at most
+ * `MCP_SETTLE_WAIT_MS`: an agent that runs a prompt without servers still connecting would run the first turn without
+ * Mako's own tools. Every later prompt goes at once.
+ */
+async function mcpSettled(live: { mcpSettling?: Promise<void>; harness: string }): Promise<void> {
+  const settling = live.mcpSettling
+  if (!settling) return
+  live.mcpSettling = undefined
+  const began = performance.now()
+  let timer: NodeJS.Timeout | undefined
+  const late = await Promise.race([
+    settling.then(() => false),
+    new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), MCP_SETTLE_WAIT_MS); timer.unref() }),
+  ])
+  clearTimeout(timer)
+  if (late) hostWarn("acp", "the agent's MCP servers didn't settle before its first prompt; it goes without those still connecting", { harness: live.harness, ms: MCP_SETTLE_WAIT_MS })
+  else hostLog("acp", "the first prompt waited for the agent's MCP servers", { harness: live.harness, ms: Math.round(performance.now() - began) })
 }

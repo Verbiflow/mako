@@ -67,10 +67,11 @@ async function check() {
   const evaluate = (code) => page.executeJavaScript(code)
   const frames = () => evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
-  const capture = async (name) => {
+  /** The rail, or the whole window (`whole`). */
+  const capture = async (name, whole = false) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(root, name), (await page.capturePage({ x: 0, y: 0, width: 300, height: 900 })).toPNG())
+    await writeFile(join(root, name), (await page.capturePage(whole ? undefined : { x: 0, y: 0, width: 300, height: 900 })).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)
@@ -87,7 +88,13 @@ async function check() {
     }
   }
   const move = (x, y, buttons = 0) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, ...(buttons && { button: "left", buttons }) })
-  const point = async (selector) => evaluate(`(() => { const node = ${selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`}; if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: r.top, bottom: r.bottom} })()`)
+  /**
+   * Where `selector` stands once the rail has come to rest: no folder still folding (`data-folding`) and the same
+   * centre three frames running. A fold clamps a scrolled rail as it collapses, so a header above it slides for a few
+   * hundred ms; measured two frames after the key that folded it, the header's click landed beside it and Design
+   * stayed folded (5 of about 216 CI runs, 2026-12-02 to 04).
+   */
+  const point = async (selector) => evaluate(`new Promise((done, fail) => { let last, same = 0, frames = 0; const look = () => { const node = ${selector.startsWith("(") ? selector : `document.querySelector(${JSON.stringify(selector)})`}; if (!node) return fail(new Error('Missing target ' + ${JSON.stringify(selector)})); const r = node.getBoundingClientRect(); const at = {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), top: r.top, bottom: r.bottom}; same = !document.querySelector('[data-folding]') && last && last.x === at.x && last.y === at.y ? same + 1 : 0; last = at; if (same >= 2 || ++frames > 120) return done(at); requestAnimationFrame(look) }; look() })`)
   const click = async (selector, button = "left") => {
     const at = await point(selector)
     await move(at.x, at.y)
@@ -300,7 +307,12 @@ async function check() {
   await chooseInMenu("Promote folder to Apex…")
   await until(`document.querySelector('[data-apex-dialog=promote-folder] [data-apex-field=name]')?.value === 'Polish'`, "the form, named for the folder")
   assert.match(await evaluate(`document.querySelector('[data-apex-dialog=promote-folder]').innerText`), /Promote folder to Apex[\s\S]*Its Thread becomes this Apex.s Fin, with its history\./, "it says the folder's Threads become its Fins")
-  await capture("promote-folder-light.png")
+  // The form itself, the whole window, in both themes.
+  for (const light of [false, true]) {
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({ theme: '${light ? "light" : "dark"}' }); return true })`)
+    await settled()
+    await capture(`promote-folder-${light ? "light" : "dark"}.png`, true)
+  }
   await press("Escape", "Escape", 27)
   await until(`!document.querySelector('[data-apex-dialog]')`, "the form closed, nothing made")
   console.log("PASS: Promote folder to Apex, offered for a folder of Threads")

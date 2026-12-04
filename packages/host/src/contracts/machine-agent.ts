@@ -21,10 +21,12 @@ import { GitHubPersonSchema } from "./github-person.js"
  * (`MachineRuntime.held`). 13: and takes `prepare`'s `setup`, the recipe version a snapshot is built with, answering
  * `prepared` with what its setup did (`setup`), and runs the recipe's refresh as its workspace opens and as it wakes.
  * 14: and sends `sign-ins-wanted`, the accounts its Thread is pinned to, taking `sign-ins`' `accounts`: each one's
- * sign-in by name, or that no device sent it yet.
+ * sign-in by name, or that no device sent it yet. 15: and takes `desktop`, how the machine's desktop stands, which the agent
+ * sends once after `hello` and again for each `desktop-start` (`answers`): the host asks for one as its agents first
+ * use the computer, and the agent starts it unless its Thread turned Desktop off, or its image has none.
  * An agent sends only what the host's `hello` says it takes.
  */
-export const MACHINE_AGENT_PROTOCOL = 14
+export const MACHINE_AGENT_PROTOCOL = 15
 
 /**
  * Set by the agent as it starts the host: the folder in memory that holds the machine's GitHub access, an hour-long
@@ -172,6 +174,18 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
    * reaches it through the Thread's link (`SshRelay`), never from the network. Without it, every SSH stream is refused.
    */
   z.object({ type: z.literal("ssh"), port: z.number().int().min(1).max(65_535) }).strict(),
+  // The machine's desktop (protocol 15): `running` with its display and session bus; `none` yet, one starts at its agents'
+  // first computer use; `off` while its Thread's Desktop switch is off; `unavailable` on an image with none; `failed`
+  // with why. `answers` the `desktop-start` it answers, with `ms` when it started the desktop for it.
+  z.object({
+    type: z.literal("desktop"),
+    answers: z.string().min(1).max(100).optional(),
+    state: z.enum(["none", "off", "running", "unavailable", "failed"]),
+    display: z.string().regex(/^:\d{1,3}$/).optional(),
+    bus: z.string().regex(/^unix:path=\/[^\0]{1,200}$/).optional(),
+    ms: z.number().nonnegative().optional(),
+    reason: z.string().min(1).max(500).optional(),
+  }).strict(),
 ]))
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 
@@ -277,6 +291,11 @@ export type HostMessage =
    */
   | { type: "github-person-refresh"; id: string }
   /**
+   * An agent here is about to use the computer and the machine has no desktop it may use: the agent asks its Thread
+   * whether Desktop is on, starts the desktop if it is, and answers `desktop` for this `id` (protocol 15).
+   */
+  | { type: "desktop-start"; id: string }
+  /**
    * What the machine's Thread borrows changed, as the gateway said on the link (`borrow` frames): the agent, which
    * places what the Thread borrows, acts on it, and asks for the pushes from its last `seq` when it sees a gap.
    */
@@ -286,3 +305,16 @@ export type HostMessage =
    * what the machine runtime does, a held event loop, and every warning and error. The agent keeps them with its own.
    */
   | { type: "log"; at: string; level: "info" | "warn" | "error"; scope: string; message: string; fields?: Record<string, string | number | boolean | null> }
+
+/**
+ * What a cloud machine's host gets when its agents first use the computer (`MachineRuntime.desktop`): the desktop's
+ * environment, and whether it started for this ask (`started`, in `ms`), or why there's none, in one line.
+ */
+export type MachineDesktopAnswer =
+  | { env: { DISPLAY: string; DBUS_SESSION_BUS_ADDRESS?: string }; started: boolean; ms: number }
+  | { refused: string }
+
+/** Why an agent's computer use is refused on a cloud Thread whose person turned its Desktop switch off: the one way on. */
+export const DESKTOP_OFF = "Computer use is off for this cloud Thread. Turn on Desktop in its Cloud chip to let the agent use it."
+/** A cloud machine whose agent predates desktops: the next machine of the Thread has one. */
+export const DESKTOP_AGENT_OLDER = "This cloud machine can't start a desktop: its machine agent is older than this Mako. The Thread's next machine will have one."

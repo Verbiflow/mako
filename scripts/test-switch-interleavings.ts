@@ -18,6 +18,8 @@ import { AgentsWorld, type WorldOptions } from "./lib/agents-world.ts"
  * review or a failure found is pinned in `PINNED`, with what it found, and runs first.
  */
 const HOUR = 3_600_000
+/** How long a schedule's end waits for what's under way once every gate is open: only a stuck switch gets near it. */
+const SETTLES_WITHIN_MS = 20_000
 const SCHEDULES = Number(process.env.SCHEDULES ?? 160)
 const SEED = process.env.SEED === undefined ? undefined : Number(process.env.SEED)
 const ONLY_PINNED = process.env.PINNED === undefined ? undefined : Number(process.env.PINNED)
@@ -466,12 +468,18 @@ class Schedule {
     }
   }
 
-  /** Every gate opens and every held message resumes: what's left goes, once, and the conversation still takes a message. */
+  /**
+   * Every gate opens and every held message resumes: what's left goes, once, and the conversation still takes a message.
+   * Waited for by the clock (`SETTLES_WITHIN_MS`), not by a count of rounds: a switch preparing writes its transcript and
+   * journal, and on a loaded CI runner that outlasted 120 rounds of 10 ms, so the last message met seed 86's quiet move
+   * still preparing and was refused as it should be (#1738's gate). What's still under way at the deadline is named.
+   */
   async finish(): Promise<void> {
     this.stopped = undefined
     const live = this.world.live
     const id = this.conversation
-    for (let round = 0; round < 120; round += 1) {
+    const deadline = Date.now() + SETTLES_WITHIN_MS
+    for (let round = 0; ; round += 1) {
       for (const gate of this.gates.open.splice(0)) gate.resolve()
       for (const gate of this.gates.close.splice(0)) gate.resolve()
       for (const work of this.unsent()) {
@@ -486,21 +494,28 @@ class Schedule {
       this.check(`finishing (${round})`)
       const moving = this.snapshot.session.status === "running" || this.snapshot.requests.some((request) => request.status === "queued" || request.status === "dispatching") || this.snapshot.control!.transfers.some((transfer) => transfer.state.kind === "queued" || transfer.state.kind === "preparing")
       if (!moving && !this.gates.open.length && !this.gates.close.length) break
+      assert.ok(Date.now() < deadline, `everything settles once its gates open: ${JSON.stringify(this.whatsLeft())}`)
     }
     const left = this.snapshot
     assert.ok(!left.requests.some((request) => request.status === "queued" || request.status === "held"), `the queue emptied: ${JSON.stringify(left.requests.map((request) => [request.text, request.status]))}`)
     const words = `last-${randomUUID()}.`
-    await this.settled()
     live.submit(id, randomUUID(), words, [])
-    for (let round = 0; round < 300 && !this.world.prompts.some((prompt) => prompt.text.includes(words)); round += 1) {
+    const sent = () => this.world.prompts.some((prompt) => prompt.text.includes(words))
+    for (const by = Date.now() + SETTLES_WITHIN_MS; !sent() && Date.now() < by; ) {
       for (const gate of [...this.gates.open.splice(0), ...this.gates.close.splice(0)]) gate.resolve()
       await sleep(10)
     }
-    assert.ok(this.world.prompts.some((prompt) => prompt.text.includes(words)), `the conversation takes a message at the end: ${JSON.stringify({ session: this.snapshot.session.status, transfers: this.snapshot.control!.transfers.map((transfer) => transfer.state.kind) })}`)
+    assert.ok(sent(), `the conversation takes a message at the end: ${JSON.stringify(this.whatsLeft())}`)
   }
 
-  private async settled(): Promise<void> {
-    for (let round = 0; round < 300 && this.world.live.snapshot(this.conversation)?.session.status === "running"; round += 1) await sleep(5)
+  private whatsLeft() {
+    const { session, requests, control } = this.snapshot
+    return {
+      session: session.status,
+      requests: requests.map((request) => [request.text, request.status]),
+      transfers: control!.transfers.map((transfer) => [transfer.input.text, transfer.input.provider, transfer.state.kind]),
+      gates: { open: this.gates.open.length, close: this.gates.close.length },
+    }
   }
 
   dump(): string {

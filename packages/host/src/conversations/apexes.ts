@@ -16,8 +16,6 @@ import {
   AFTER_APEX,
   APEX_NOTE_PREFIX,
   APEX_NAME_CHARS,
-  MEMORY_KEPT,
-  MemorySchema,
   PLAN_CHARS,
   PLAN_FILE,
   RULE_LAYER_CHARS,
@@ -83,14 +81,14 @@ import {
   type GatherRefused,
   type KeptLayer,
   type KeptNotes,
-  type Memory,
-  type MemoryScope,
   type MemorySaveInput,
   type MemorySaveResult,
+  type LessonSaveResult,
   type RuleLayer,
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -103,6 +101,7 @@ import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
+import type { RuleProposals } from "./rule-proposals.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -158,6 +157,8 @@ export interface ApexesDeps {
   accountApexes?(): readonly AccountApex[]
   /** The automations an Apex owns (`to: apex:<its handle>`) that are paused, and why: its turn's note says so. */
   pausedAutomations?(apex: Pick<ApexEntry, "thread" | "handle" | "name">): readonly { name: string; why: string }[]
+  /** An agent's change to a rule layer (`memory_save` with `layer`): applied or proposed as the person's switch says. */
+  rules?(): RuleProposals | undefined
   now?(): number
 }
 
@@ -1227,9 +1228,13 @@ export class Apexes {
    * The standing lines this conversation reads (`standingLines`): each layer, said whole once and again when it
    * changes; and for a deliberate Apex and its Fins, what each is to the other.
    */
-  standing(conversation: string, read: ReadonlySet<string>): ApexStandingLines {
+  standing(conversation: string, read: ReadonlySet<string>, words?: string): ApexStandingLines {
     const { reading } = this.reading(conversation)
-    const lines: ApexStandingLines = ruleLayerLines(ruleParts(reading), read)
+    let parts = ruleParts(reading)
+    // Past the budget, the turn's words choose its lessons (`lessonsForTurn`) before any layer is cut.
+    const excess = parts.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
+    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, memories: lessonsForTurn(reading.memories, words, excess) })
+    const lines: ApexStandingLines = ruleLayerLines(parts, read)
     const keeper = reading.as === "apex" ? this.keeperOf(this.threadOf(conversation)!) : undefined
     if (keeper?.led) {
       lines["apex-role"] = ledRole(keeper.name)
@@ -1386,11 +1391,13 @@ export class Apexes {
   }
 
   /** A lesson an agent keeps for the person; the same topic in the same scope replaces the last and is confirmed today. */
-  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string }): { id: string; replaced: boolean } | ApexRefused {
+  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
     const topic = input.topic.trim()
     const lesson = input.lesson.trim()
-    const parsed = MemorySchema.safeParse({ id: "x", scope: input.scope, topic, lesson, savedAt: 0, confirmedAt: 0, ...(input.folder && { folder: input.folder }) })
-    if (!parsed.success) return { refused: "invalid", why: `A lesson needs a topic of at most 80 characters and a lesson of at most 600.` }
+    const quote = input.quote?.trim() || undefined
+    const said: Pick<Memory, "kind" | "quote" | "saidBy"> = { ...(input.kind === "decision" && { kind: "decision" }), ...(quote ? { quote, saidBy: "person" } : { saidBy: "agent" }) }
+    const parsed = MemorySchema.safeParse({ id: "x", scope: input.scope, topic, lesson, savedAt: 0, confirmedAt: 0, ...(input.folder && { folder: input.folder }), ...said })
+    if (!parsed.success) return { refused: "invalid", why: `A lesson needs a topic of at most 80 characters, a lesson of at most 600 and a quote of at most ${MEMORY_QUOTE_CHARS}.` }
     if (input.scope !== "you" && !input.folder) return { refused: "invalid", why: "This Thread has no folder to keep it in: save it to scope you." }
     const file = this.layers()
     const now = this.now()
@@ -1398,20 +1405,31 @@ export class Apexes {
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
     const before = memories.find(same)
     const id = before?.id ?? namedUuid(`memory:${input.scope}:${input.folder ?? ""}:${topic.toLowerCase()}`)
-    const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }) }
-    let kept = [...memories.filter((memory) => !same(memory)), next]
+    // The older one it replaces, in the same scope and folder, by its topic.
+    const replaces = input.replaces?.trim().toLowerCase()
+    const older = replaces ? memories.find((memory) => memory.id !== id && !memory.supersededBy && memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === replaces) : undefined
+    if (replaces && !older) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Memory lists.` }
+    // Saved again in the same words with nothing new said of it: where it came from stays.
+    const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
+    const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
+    let kept = [...memories.filter((memory) => !same(memory)).map((memory) => (memory === older ? { ...memory, supersededBy: id } : memory)), next]
     const scoped = kept.filter((memory) => memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
     if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
     file.memories = kept
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
-    return { id, replaced: before !== undefined }
+    return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
   }
 
+  /** Forgets a lesson; one it had replaced is read again. */
   forgetMemory(id: string): boolean {
     const file = this.layers()
     const before = file.memories.length
-    file.memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id)
+    file.memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id).map((raw) => {
+      const memory = MemorySchema.safeParse(raw).data
+      // Read again: the file is written as JSON, which leaves the cleared field out.
+      return memory?.supersededBy === id ? { ...memory, supersededBy: undefined } : raw
+    })
     if (file.memories.length === before) return false
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
@@ -1724,13 +1742,21 @@ export class Apexes {
     return "refused" in saved ? saved : { outcome: "written", layer: input.layer, chars: saved.chars, next: AFTER_APEX.rulesWritten }
   }
 
-  memoryAct(caller: AgentCaller, input: MemorySaveInput): MemorySaveResult {
+  /** `memory_save` with `rule`: the lesson as a line of its scope's rule layer, applied or proposed (`RuleProposals`). */
+  async ruleAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
+    const own = this.callerThread(caller, input.conversation)
+    if ("refused" in own) return own
+    const rules = this.deps.rules?.()
+    return rules ? rules.act(own.conversation, this.folderOf(own.conversation), input) : { refused: "unavailable", why: "This host keeps no rule layers for agents to change." }
+  }
+
+  memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
     const folder = this.folderOf(own.conversation)
-    const saved = this.saveMemory({ scope: input.scope, topic: input.topic, lesson: input.lesson, ...(folder && { folder }), by: own.thread })
+    const saved = this.saveMemory({ scope: input.scope, topic: input.topic, lesson: input.lesson, ...(folder && { folder }), by: own.thread, ...(input.kind && { kind: input.kind }), ...(input.quote && { quote: input.quote }), ...(input.replaces && { replaces: input.replaces }) })
     if ("refused" in saved) return saved
-    return { outcome: "saved", id: saved.id, ...(saved.replaced && { replaced: true as const }), scope: input.scope, next: AFTER_APEX.memorySaved }
+    return { outcome: "saved", id: saved.id, ...(saved.replaced && { replaced: true as const }), ...(saved.superseded && { superseded: saved.superseded }), scope: input.scope, next: AFTER_APEX.memorySaved }
   }
 }
 

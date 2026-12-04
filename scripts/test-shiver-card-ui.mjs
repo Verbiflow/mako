@@ -382,13 +382,13 @@ async function checkPage({ window, page, shots, base }) {
   )
   await saveShiverInteraction({ page, shots })
 
-  // Working: the current step, time run; the Fin asking its own Apex says so with a turned-back arrow.
+  // Working: the current step, time run; the Fin asking the Thread that started it says so with a turned-back arrow.
   const working = rows12.filter((row) => row.group === "working")
   console.log("WORKING", JSON.stringify(working.map((row) => row.text)))
   assert.equal(
     working.length,
     5,
-    "composer-chips, dictation, outbox, hunks and token-refresh (asking its Apex) work"
+    "composer-chips, dictation, outbox, hunks and token-refresh (asking the Thread that started it) work"
   )
   // Each was spawned days ago: a row's time is how long its turn has run, never the Fin's age.
   const onTurn = working.find((row) => row.text.includes("Composer chips on iPad"))
@@ -401,7 +401,7 @@ async function checkPage({ window, page, shots, base }) {
   const asking = working.find((row) => row.text.includes("Push token refresh"))
   assert.ok(
     asking?.html.includes("lucide-corner-up-left"),
-    "the Fin asking its Apex draws the turned-back arrow"
+    "the Fin asking the Thread that started it draws the turned-back arrow"
   )
 
   // Done: swipe, deep-links and pull-refresh. `childState()` (packages/host/src/contracts/agents.ts, not this
@@ -517,6 +517,32 @@ async function checkPage({ window, page, shots, base }) {
     "no need left: the first row is now a working one"
   )
   assert.equal((await evaluate("window.apexScene.responds()")).length, 2)
+
+  // A Thread that leads Fins and was never made an Apex (`&apexes=none`): its Fin asking it reads "Asks the Thread that
+  // started it" in the card and in the Overview beside it, in the one wording (`finLine`), and no Fin's line calls it
+  // an Apex.
+  await navigate(window, `${base}?mock&app=apex&apexes=none`)
+  await until(
+    "[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))",
+    "the leading Thread's row"
+  )
+  await evaluate(
+    "[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true"
+  )
+  await until("Boolean(document.querySelector('[data-composer]'))", "the leading Thread's composer")
+  await evaluate("window.apexScene.setRunning(false); true")
+  await until("Boolean(document.querySelector('[data-shiver]'))", "the leading Thread's Shiver card")
+  const ledRows = await collectRows()
+  const asksLead = ledRows.find((row) => row.text.includes("Push token refresh"))
+  assert.match(asksLead?.text ?? "", /Push token refresh Asks the Thread that started it: Should an expired token/, `the card's row says who it asks: ${asksLead?.text}`)
+  for (const row of ledRows) assert.doesNotMatch(row.text, /\bApex/, `no Fin of a leading Thread says Apex in the card: ${row.text}`)
+  if (!(await evaluate("Boolean(document.querySelector('[data-apex-fins]'))"))) await click("[data-agents-toggle]")
+  await until("Boolean(document.querySelector('[data-apex-fins] [data-child-row]'))", "the leading Thread's Overview rows")
+  const ledOverview = await evaluate("[...document.querySelectorAll('[data-apex-fins] [data-child-row]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())")
+  const asksLeadThere = ledOverview.find((text) => text.includes("Push token refresh"))
+  assert.match(asksLeadThere ?? "", /Asks the Thread that started it: Should an expired token/, `the Overview's row says it the same: ${asksLeadThere}`)
+  for (const text of ledOverview) assert.doesNotMatch(text, /\bApex/, `no Fin of a leading Thread says Apex in the Overview: ${text}`)
+  console.log("leading Thread: its Fin asking it reads \"Asks the Thread that started it\" in the card and the Overview, never Apex")
 
   // Forty Fins and the re-render bench below: a fresh load first, so the Agents panel opened above (its own
   // subscription to the same roster) isn't still mounted beside the card, which would count its renders too.
@@ -972,11 +998,16 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run of reports")
-  // Scrolled to and drawn before it's read: a turn off screen is skipped (`content-visibility: auto`), and its words
-  // read as nothing until it's on screen again.
+  // Its width is a matter of layout, so it's read drawn. The phone opens pinned to its end, where a turn off screen is
+  // skipped (`content-visibility: auto`), and a scroll the reader didn't make leaves it following that end, whose next
+  // write puts it back. So the reader moves first, a wheel toward earlier turns, which lets go of the end; then the
+  // row, scrolled to, stays, and is read in the same task that sees it drawn.
+  const transcript = await evaluate(`(() => { const box = ${RUN}.closest('.scroll-fade-scroller').getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) } })()`)
+  page.sendInputEvent({ type: "mouseWheel", x: transcript.x, y: transcript.y, deltaX: 0, deltaY: 120, canScroll: true })
+  await until(`${RUN}.closest('.scroll-fade-scroller').hasAttribute('data-reading-anchor')`, "the phone's transcript let go of its end")
   await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
-  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-  const phoneRun = await evaluate(`(() => { const run = ${RUN}; return { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 } })()`)
+  await until(`(() => { const run = ${RUN}; if (!run.checkVisibility({ contentVisibilityAuto: true })) return false; window.__phoneRun = { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 }; return window.__phoneRun.line.length > 0 })()`, "the phone's row drawn")
+  const phoneRun = await evaluate("window.__phoneRun")
   assert.match(phoneRun.line, /1 failed · 5 finished$/, `the phone's row says the same: ${phoneRun.line}`)
   assert.ok(phoneRun.kept >= 1 && !phoneRun.wide, `its named reports fit the phone's width: ${JSON.stringify(phoneRun)}`)
   await both("afternoon-run-phone")
@@ -1027,11 +1058,14 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&last=wake&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run above the newest wake")
-  await evaluate("[...document.querySelectorAll('[data-exchange]')].at(-1).scrollIntoView({ block: 'end' }); true")
-  // Scrolled to, the newest turn is drawn once the browser lays out what content-visibility skipped: two frames on a
-  // fast machine, more on a busy runner, where it read as no text at all (CI, 2026-12-04). Read once it has drawn.
-  await until("[...document.querySelectorAll('[data-exchange]')].at(-1).innerText.trim().length > 0", "the phone's newest turn drawn")
-  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
+  // Opened at its end, the phone shows the Apex's newest words above the Shiver card, which takes a quarter of the
+  // screen at most: at its full height the card stood over the end and the newest turn was above the view.
+  await until(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); const view = last.closest('.scroll-fade-scroller').getBoundingClientRect(); const turn = last.getBoundingClientRect(); return Boolean(document.querySelector('[data-shiver]')) && Math.min(turn.bottom, view.bottom) - Math.max(turn.top, view.top) >= 120 })()`, "the Apex's newest words in view above the Shiver card as the phone opens")
+  // What the newest turn holds, read from the page rather than from what's drawn: the phone opens pinned to its end,
+  // where the Shiver card stands below the newest turn and the turn sits just above the view, so content-visibility
+  // skips it and its innerText is empty. Scrolling it into view from here didn't hold: a scroll the reader didn't make
+  // leaves the transcript following its end, and its next write to the end put it back (CI, 2026-12-04).
+  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.textContent.replace(/\\s+/g, ' ') } })()`)
   assert.equal(phoneNewest.turns, 4, "the phone folds the same four")
   assert.ok(!phoneNewest.lastIsRun && phoneNewest.last.includes("Push wording's tone is yours to pick"), `and reads the Apex's last words as a turn: ${JSON.stringify(phoneNewest).slice(0, 200)}`)
   await both("afternoon-newest-stands-phone")
@@ -1096,7 +1130,7 @@ async function checkPage({ window, page, shots, base }) {
   await evaluate("document.querySelector('[data-shiver] [data-stop-all]').click(); true")
   await until("Boolean(document.querySelector('[data-stop-all-confirm]'))", "the phone's Stop all question")
   const question = await evaluate("document.querySelector('[data-stop-all-confirm]').innerText.replace(/\\s+/g, ' ').trim()")
-  assert.match(question, /^Stop \d+ Fins\? The Apex keeps running\. Cancel Stop$/, `the question names how many: ${question}`)
+  assert.match(question, /^Stop \d+ Fins\? This Thread keeps running\. Cancel Stop$/, `the question names how many: ${question}`)
   assert.equal(await evaluate("document.querySelector('[data-shiver] [data-stop-all]').title"), stopTitle, "a tap alone stops nothing")
   await both("stop-all-confirm-phone")
   await evaluate("[...document.querySelectorAll('[data-stop-all-confirm] button')].find((button) => button.innerText.trim() === 'Cancel').click(); true")

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import { KeyRoundIcon } from "lucide-react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { VARIABLE_VALUE_MAX, variableValueProblem } from "@mako/host/contracts/project-variables"
+import { serverSecretsDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { AskChoice, AskSend } from "@/components/composer/ask-stepper"
 import { Field } from "@/components/ui/kit"
 import { provideVariables, readProjectVariables, useProjectVariables } from "@/state/project-variables"
@@ -12,15 +13,16 @@ import { localWords } from "@mako/protocol/computer-words"
  * Apex): one secure field per name, then Provide, which writes each value as Settings › Projects › Environment does and
  * only then answers the ask, or Not now. A value lives in this card until Provide sends it, and is cleared as it goes.
  */
-export function VariablesAsk({ provide, allow, keep, onAnswer }: { provide: VariablesProvide; allow: string; keep: string; onAnswer: (allow: boolean) => Promise<boolean> }) {
+export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { provide: VariablesProvide; allow: string; keep: string; onAnswer: (allow: boolean) => Promise<boolean>; said?: readonly (string | undefined)[] }) {
   const [values, setValues] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   // ⌘↩ reaches the field and the Inbox's own chord alike: one answer goes.
   const sending = useRef(false)
-  const here = useProjectVariables((state) => state.byFolder[provide.cwd]?.here)
+  const here = useProjectVariables((state) => (provide.server ? undefined : state.byFolder[provide.cwd]?.here))
   useEffect(() => {
-    void readProjectVariables(provide.cwd)
-  }, [provide.cwd])
+    // A server's values aren't the project's: nothing of its variables to read.
+    if (!provide.server) void readProjectVariables(provide.cwd)
+  }, [provide.cwd, provide.server])
   const ready = provide.names.every((name) => values[name] && variableValueProblem(values[name]) === undefined)
   const answer = async (allowed: boolean) => {
     if (sending.current) return
@@ -40,6 +42,9 @@ export function VariablesAsk({ provide, allow, keep, onAnswer }: { provide: Vari
   }
   return (
     <form data-variables-ask={provide.names.join(",")} aria-busy={busy || undefined} className="flex w-full min-w-0 flex-col gap-1.5" onSubmit={submit} onClick={(event) => event.stopPropagation()}>
+      {[...said, provide.server ? serverSecretsDetail(provide.server, provide.names) : variablesDetail(provide.names)].filter(Boolean).map((words) => (
+        <p key={words} className="max-w-prose text-label text-muted-foreground">{words}</p>
+      ))}
       {provide.names.map((name, index) => (
         <label key={name} className="flex min-w-0 items-center gap-2">
           <KeyRoundIcon aria-hidden className="size-3.5 shrink-0 text-faint" />

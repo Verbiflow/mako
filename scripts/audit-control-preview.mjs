@@ -115,6 +115,11 @@ if (process.versions.electron) {
       process.argv
         .find((value) => value.startsWith("--extension="))
         ?.slice("--extension=".length) ?? "",
+    // A Chrome already listening on this debugging port (a scratch profile), reached directly over CDP.
+    MAKO_PREVIEW_DIRECT:
+      process.argv
+        .find((value) => value.startsWith("--direct="))
+        ?.slice("--direct=".length) ?? "",
     MAKO_PREVIEW_NODE: process.execPath,
     MAKO_PREVIEW_RUNTIME_APP: runtimeApp ?? "",
     MAKO_PREVIEW_CPU_PROFILE: cpuProfile ? "1" : "0",
@@ -161,9 +166,12 @@ async function audit() {
     await import("@mako/host/control/previews")
   const { BrowserCommandSchema } =
     await import("@mako/control-runtime/contracts")
-  const { invokeRuntime, invokeRuntimePreview, runtimeInfo, subscribeRuntime } =
+  const { invokeRuntime, invokeRuntimePreview, requestPreviewFrame, runtimeInfo, subscribeRuntime } =
     await import("@mako/host/transport/connection")
+  const { previewFramesSocket } = await import("@mako/host/contracts/runtime")
+  const { encodeRuntimeValue } = await import("@mako/host/contracts/runtime-value")
   let sizing
+  let held
   const installedSession = process.env.MAKO_PREVIEW_INSTALLED_SESSION
   const installed = installedSession
     ? await (await import("./lib/installed-control-audit.mjs")).installedControlAudit(installedSession)
@@ -171,6 +179,11 @@ async function audit() {
   const shared = !!installed || process.env.MAKO_PREVIEW_SHARED === "1"
   const extension = process.env.MAKO_PREVIEW_EXTENSION
   assert.ok(!extension || shared, "Extension acceptance requires --shared-host")
+  const directPort = process.env.MAKO_PREVIEW_DIRECT
+  assert.ok(!directPort || (shared && !extension && !installed && /^\d+$/.test(directPort)), "Direct acceptance takes --direct=<debugging port> with --shared-host")
+  const direct = directPort ? "chromium:audit-direct" : undefined
+  /** The tab is a real browser's, not the desk's: an installed extension's or a directly reached Chrome's. */
+  const remote = extension || direct
   assert.ok(!installed || (extension && process.env.MAKO_PREVIEW_CONVERSATION), "Installed acceptance requires exact browser and conversation IDs")
   const root = process.env.MAKO_PREVIEW_AUDIT_ROOT
   assert.ok(root)
@@ -253,6 +266,7 @@ async function audit() {
     focusSamples
   let previews
   const loadProcesses = []
+  let framesRead = 0
   let notifications = 0,
     reads = 0,
     bytes = 0
@@ -296,7 +310,10 @@ async function audit() {
             process.env.MAKO_PREVIEW_LEASE_FOCUS === "1" ? "lease" : "action",
           definition: extension
             ? undefined
-            : { ...desk.definition, endpoint: await desk.definition.endpoint() },
+            : direct
+              ? { id: direct, name: "Scratch Chrome", kind: "chromium", transport: "direct", requiresApproval: false,
+                  endpoint: (await (await fetch(`http://127.0.0.1:${directPort}/json/version`)).json()).webSocketDebuggerUrl }
+              : { ...desk.definition, endpoint: await desk.definition.endpoint() },
         })
         await ready
       } else await writeFile(join(root, "installed-identity.json"), JSON.stringify(installed.identity, null, 2))
@@ -322,7 +339,7 @@ async function audit() {
           { observer: true }
         )
       })
-      if (extension) {
+      if (remote) {
         fixtureServer = createServer((_request, response) => {
           response.setHeader("content-type", "text/html; charset=utf-8")
           response.end(fixtureHTML())
@@ -354,9 +371,25 @@ async function audit() {
             }))
           }
         )
+    // As the desktop reads a tapped tab's frames (`client-main.ts`): from the frame server beside the host's socket.
+    ipcMain.handle("mako:control-preview-frame", async (_event, stream, key, after) => {
+      const frames = shared && !installed ? previewFramesSocket(socket) : undefined
+      if (!frames) return "ended"
+      framesRead++
+      return requestPreviewFrame(frames, stream, key, after).catch(() => "ended")
+    })
+    // As the desktop that made a desk page captures it for a window (`client-main.ts`): on the host's word only.
+    let paintedLocally = false
+    ipcMain.handle("mako:control-preview-page", async (event, id, page) => {
+      if (!shared || installed || remote || !source) return encodeRuntimeValue(null)
+      const shown = await invokeRuntime(socket, client, "mako:control-preview-page", [id, page])
+      if (shown !== true || source.webContents.isDestroyed()) return encodeRuntimeValue(null)
+      paintedLocally = true
+      return encodeRuntimeValue(source.webContents.getMediaSourceId(event.sender))
+    })
     ipcMain.handle(
       "mako:control-preview",
-      async (_event, id, watching, watcher, box) => {
+      async (_event, id, watching, watcher, box, after, paints) => {
         const countTransfer = (transfer) => {
           wireBytes += transfer.wireBytes
           decodedBytes += transfer.decodedBytes
@@ -368,7 +401,13 @@ async function audit() {
           ? runtimeInfo(socket).then((info) => info?.previewSizing === true)
           : Promise.resolve(true)
         const sized = box && process.env.MAKO_PREVIEW_FULL_FRAMES !== "1" && (await sizing)
-        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(sized ? [box] : [])]
+        // A viewer names the frame it holds only to a host that waits for the next one (`previewHeld`).
+        held ??= installed
+          ? runtimeInfo(socket).then((info) => info?.previewHeld === true)
+          : Promise.resolve(process.env.MAKO_PREVIEW_UNHELD !== "1")
+        const waits = after !== undefined && shared && (await held)
+        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher,
+          ...(waits ? [sized ? box : undefined, after, ...(paints !== undefined && !installed ? [paints] : [])] : sized ? [box] : [])]
         let value
         if (!shared) {
           value = previews.read(id, watching, watcher, "local", sized ? box : undefined)
@@ -468,9 +507,9 @@ async function audit() {
     const frontmostBefore = extension ? await frontmostPid() : undefined
     if (extension) focusSamples = sampleFrontmost(120)
     await viewer.loadURL(process.env.MAKO_PREVIEW_AUDIT_URL)
-    await run({ action: "connect", browser: extension || "mako" })
-    const openCommand = { action: "open", browser: extension || "mako" }
-    if (extension)
+    await run({ action: "connect", browser: remote || "mako" })
+    const openCommand = { action: "open", browser: remote || "mako" }
+    if (remote)
       openCommand.url = `http://127.0.0.1:${fixtureServer.address().port}`
     if (process.env.MAKO_PREVIEW_WINDOW === "1")
       openCommand.disposition = "window"
@@ -481,7 +520,7 @@ async function audit() {
       generation: opened.generation,
       lease: opened.lease,
     }
-    if (extension) {
+    if (remote) {
       await run({
         action: "cdp",
         target,
@@ -520,7 +559,7 @@ async function audit() {
         },
       }
     }
-    const initialPage = extension
+    const initialPage = remote
       ? await source.webContents.executeJavaScript(
           "({ready:document.readyState,visibility:document.visibilityState,focus:document.hasFocus(),width:innerWidth,height:innerHeight,canvas:!!document.querySelector('canvas')})"
         )
@@ -541,7 +580,7 @@ async function audit() {
       rectangle = await viewer.webContents.executeJavaScript(
         // The painter sets the source aspect ratio on its first paint; canvas pixels now follow the displayed box.
         // The card arrives with a scale/opacity animation; its box is final only once that has finished.
-        `(()=>{const image=document.querySelector('canvas, img');if(!image || !(image.style.aspectRatio || image.naturalWidth))return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
+        `(()=>{const image=document.querySelector('video:not(.hidden), canvas, img');if(!image || !(image.style.aspectRatio || image.naturalWidth || image.videoWidth))return null;if(${shared && !remote && !installed && process.env.MAKO_PREVIEW_NO_PAGES !== "1"} && image.tagName !== 'VIDEO')return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
       )
       return rectangle
     }, "production preview image")
@@ -586,6 +625,7 @@ async function audit() {
     reads = 0
     bytes = 0
     notifications = 0
+    framesRead = 0
     wireBytes = 0
     decodedBytes = 0
     const hostCpuBefore = shared && !installed
@@ -727,6 +767,7 @@ async function audit() {
       : 0
     const transfer = {
       reads,
+      framesRead,
       bytes,
       notifications,
       wireBytes,
@@ -841,7 +882,8 @@ async function audit() {
       assert.ok(full && !full.id.includes(":"), "A read without a box returns the full capture")
       // Releasing the full read shrinks the screencast back after the resize
       // debounce; judge the viewer only once it shows a frame from that stream.
-      if (!extension && !installed && captureStarts > startsBefore) {
+      // A window painting the desk page itself needs no frames once the full read ends: the capture stops, not shrinks.
+      if (!remote && !installed && !paintedLocally && captureStarts > startsBefore) {
         await until(() => captureStarts > startsBefore + 1, "the capture returns to the viewers' size")
         await until(
           () => (mainStages.reads.at(-1)?.publishedAt ?? 0) > captureStartedAt,
@@ -878,6 +920,20 @@ async function audit() {
           Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1500,
           "Scaling preserves the viewport aspect ratio"
         )
+      } else if (image.page) {
+        // The desk page as the window paints it from its own capture: the tab's shape, and below its picture
+        // against the host's full frame, read once the fixture stopped.
+        assert.ok(
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
+          "A painted desk page keeps the viewport aspect ratio"
+        )
+      } else if (image.frameId.includes("#")) {
+        // From the frame server, as the tab sent it: the boxless read above made it full size, and the window's
+        // decoder scales it, since nothing on the way rescales.
+        assert.ok(
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
+          "A frame from the frame server keeps the viewport aspect ratio"
+        )
       } else if (mainStages.reads.some((read) => read.box)) {
         // The page renders its screencast at the viewers' size, one 8/7 step
         // at most above it, so the host passes frames through unscaled.
@@ -893,7 +949,7 @@ async function audit() {
           Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
           "A viewer-sized capture preserves the viewport aspect ratio"
         )
-      } else if (extension) {
+      } else if (remote) {
         assert.ok(
           image.sourceWidth >= 1920 && image.sourceHeight >= 1080,
           "Browser capture must retain at least the requested viewport resolution"
@@ -934,7 +990,7 @@ async function audit() {
     observing = false
     // Viewer resizes restart the screencast at another size; consumers still
     // never hold captures of their own.
-    if (!extension)
+    if (!remote)
       assert.equal(
         concurrentCaptures,
         1,
@@ -974,11 +1030,11 @@ async function audit() {
         60_000
       )
     }
-    if (!extension)
+    if (!remote)
       await until(() => captureStarts === captureStops, "last consumer stops capture")
     let restoredPage
     if (
-      extension &&
+      remote &&
       process.env.MAKO_PREVIEW_LEASE_FOCUS !== "1" &&
       process.env.MAKO_PREVIEW_WINDOW !== "1"
     ) {
@@ -1045,7 +1101,7 @@ async function audit() {
         }
       }
     }
-    if (extension) await run({ action: "close", target })
+    if (remote) await run({ action: "close", target })
     const report = {
       runtimePackage: process.env.MAKO_PREVIEW_RUNTIME_APP || null,
       runtimeScope: installed ? "Live installed task session" : process.env.MAKO_PREVIEW_RUNTIME_APP
@@ -1053,7 +1109,7 @@ async function audit() {
       machine: { ...machine, loadAverageAtEnd: loadavg() },
       decoder: "shared JPEG ImageDecoder when supported; HTMLImage fallback",
       mediaTransport: process.env.MAKO_PREVIEW_IDENTITY === "1" ? "test-only JSON identity bridge to binary painter" : "bounded binary preview v1",
-      boundary: `production ${extension ? "installed extension" : "desk"} capture → ControlPreviews → ${installed ? "running installed host and existing task / private Unix socket → " : shared ? "separate Node fixture host / private Unix socket → " : ""}Electron IPC/preload → production React overlay fixture → offscreen compositor pixels`,
+      boundary: `production ${extension ? "installed extension" : direct ? "direct CDP" : "desk"} capture → ControlPreviews → ${installed ? "running installed host and existing task / private Unix socket → " : shared ? "separate Node fixture host / private Unix socket → " : ""}Electron IPC/preload → production React overlay fixture → offscreen compositor pixels`,
       installed: installed?.identity,
       clock:
         "input dispatch and compositor delivery use the same main-process performance.now; excludes physical display scanout",
@@ -1077,8 +1133,8 @@ async function audit() {
         : undefined,
       focusPolicy:
         process.env.MAKO_PREVIEW_LEASE_FOCUS === "1" ? "lease" : "action",
-      captureStarts: extension ? null : captureStarts,
-      captureStops: extension ? null : captureStops,
+      captureStarts: remote ? null : captureStarts,
+      captureStops: remote ? null : captureStops,
       recording: recording && {
         status: recording.status,
         error: recording.error,

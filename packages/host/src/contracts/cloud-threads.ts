@@ -54,6 +54,11 @@ export interface CloudPlacement {
    * commits, index and every file Git doesn't ignore) before the harness runs there. Without it, the clone is as pushed.
    */
   bring?: true
+  /**
+   * Its machine gets a desktop: a display, a window manager and computer use, its browser headed on the same picture,
+   * which its preview shows whole. Asked as the Thread is made; a Thread made without one never gets one.
+   */
+  desktop?: true
 }
 
 const SSH_REMOTE = /^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/
@@ -145,8 +150,17 @@ export type HandOffCandidate = {
   refusal?: string
 }
 
-/** A change to the handoff settings: cloud checkpoints for every project or one, and moving Threads when this Mac goes offline. */
-export type HandOffChange = { checkpoints?: boolean; project?: { folder: string; checkpoints: boolean }; offline?: boolean }
+/**
+ * A change to the handoff settings: cloud checkpoints for every project or one, moving Threads when this Mac goes
+ * offline, and the first checkpoint's notice read (`noticed`).
+ */
+export type HandOffChange = { checkpoints?: boolean; project?: { folder: string; checkpoints: boolean }; offline?: boolean; noticed?: true }
+
+/**
+ * A Thread's cloud checkpoint as Settings lists it (`mako:cloud-checkpoints`): its name, when it was taken, its bundles'
+ * size, what it holds and what stayed on this Mac.
+ */
+export type CloudCheckpointItem = { thread: string; title?: string; at: number; bytes: number; changed: number; unpushed: number; left: MoveLeft[] }
 
 /** How a handoff went for one Thread. */
 export type HandOffResult = { conversationId: string; outcome: ThreadMoveOutcome }
@@ -168,6 +182,13 @@ export type HandOffSettings = {
   offline?: boolean
   /** Projects the person keeps out of cloud checkpoints, by folder. */
   checkpointsOff?: string[]
+  /** This Mac kept its first cloud checkpoint and the person hasn't read what that means yet: said once, inline. */
+  checkpointsNotice?: true
+  /**
+   * Threads kept out of cloud checkpoints because an unpushed commit holds a secret (`path`, in the Thread's checkout),
+   * with the project that opts out of them. Each goes once the commit drops it or the project is opted out.
+   */
+  checkpointsHeld?: Array<{ thread: string; project: string; path: string }>
   /** Why this Mac can't hand off on sleep, when it can't (signed out of the cloud, not a Mac); absent when it can. */
   unavailable?: string
 }

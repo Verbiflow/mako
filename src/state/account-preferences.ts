@@ -16,11 +16,23 @@ import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
 
 /** One preference this window keeps in its own prefs and the account keeps for every device. */
 type Followed = {
-  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes"
+  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes" | AgentSwitch
   read: () => JsonValue
   apply: (values: PreferenceValues) => void
   /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
   chosen: () => boolean
+}
+
+/** The person's "Agents may …" switches, each off by default and the account's: a change an agent proposes applies at once while it's on. */
+type AgentSwitch = "agents.addTools" | "agents.addServers" | "agents.editRules" | "agents.editHooks"
+
+function agentSwitch(name: AgentSwitch, key: "agentsAddTools" | "agentsAddServers" | "agentsEditRules" | "agentsEditHooks"): Followed {
+  return {
+    name,
+    read: () => prefsStore.get()[key],
+    apply: (values) => values[name] !== undefined && setIfChanged(key, values[name]),
+    chosen: () => prefsStore.get()[key],
+  }
 }
 
 const FOLLOWED: Followed[] = [
@@ -49,6 +61,10 @@ const FOLLOWED: Followed[] = [
     apply: (values) => values["rail.apexes"] !== undefined && setIfChanged("railApexes", values["rail.apexes"]),
     chosen: () => JSON.stringify(prefsStore.get().railApexes) !== JSON.stringify(NO_APEX_PLACES),
   },
+  agentSwitch("agents.addTools", "agentsAddTools"),
+  agentSwitch("agents.addServers", "agentsAddServers"),
+  agentSwitch("agents.editRules", "agentsEditRules"),
+  agentSwitch("agents.editHooks", "agentsEditHooks"),
 ]
 
 /** What the host said last of each, as JSON: a change to prefs that only applies it isn't the person's, and isn't sent. */

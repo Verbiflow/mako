@@ -27,6 +27,9 @@ export const SHIVER_WORD = "Shiver"
 /** A Fin's lead as the person reads it, an Apex or not. */
 export const STARTED_IT = "the Thread that started it"
 
+/** A Fin asking its lead, as every pane says it: its row, its mark and its tab alike (`finLine`). */
+export const ASKS_STARTED_IT = `Asks ${STARTED_IT}`
+
 /** "1 Fin", "3 Fins". */
 export function finsWord(count: number): string {
   return `${count} ${FIN_WORD}${count === 1 ? "" : "s"}`
@@ -1290,8 +1293,12 @@ export interface ApexCaller {
   epoch?: number
   /** With a start: its device keeps a record of the Fin with the account (`AgentsPlaceInput.parent.records`). */
   records?: true
-  /** From another device: the grant, runner certificate and signed request this device checks it by (`agent-call-trust.ts`). */
+  /**
+   * From another device: the grant, runner certificate and signed request this device checks it by
+   * (`agent-call-trust.ts`): `auth` P-256 alone, `hybrid` with ML-DSA-65 (`CarriedAuth`).
+   */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
 }
 
 /**
@@ -1342,8 +1349,9 @@ export interface AgentsPlaceInput {
   fast?: boolean
   access: AccessTier
   workspace: PlaceWorkspace
-  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`, `CarriedAuth`). */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
   mode?: StartMode
   wake?: WakeOn
   queue?: boolean
@@ -1427,8 +1435,9 @@ export interface AgentsCancelInput {
   op: string
   parent: { device: string; thread: string; session: string; conversation?: string; access: AccessTier }
   reason?: string
-  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`). */
+  /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`, `CarriedAuth`). */
   auth?: DeviceCallAuth
+  hybrid?: DeviceCallAuth
 }
 
 /** `fin`: the Fin that start had made here, now stopped. Absent: it made none, and never will. */

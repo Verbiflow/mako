@@ -199,6 +199,11 @@ export interface BrowserVideoSources {
 export interface BrowserVideoOptions {
   /** The most frames a second sent to viewers. */
   fps?: number
+  /**
+   * Instead of `fps`, the rate for the viewers' largest box, asked again as they come, go and resize and once a second
+   * (a machine's headroom rule). A change restarts the capture at its rate.
+   */
+  fpsFor?: (demand: CaptureSize | undefined) => number
   /** Bytes a viewer may leave untaken before it skips to the next key frame. */
   backlog?: number
   /** What encodes a screencast's frames: the video helper, where none is given. */
@@ -209,6 +214,8 @@ export interface BrowserVideoOptions {
 const KEY_WAIT_MS = 2000
 /** The least time between key frames made for viewers that fell behind. */
 const RECOVERY_MS = 1000
+/** The least time a rate is kept before another is chosen: each change costs the viewers a key frame. */
+const FPS_DWELL_MS = 5_000
 /** How often the bitrate follows the viewers' links, and the least it goes to. */
 const RATE_MS = 1000
 const RATE_FLOOR = 250_000
@@ -227,7 +234,9 @@ interface ViewerState {
  */
 export class BrowserVideo {
   private readonly viewers = new Map<BrowserVideoViewer, ViewerState>()
-  private readonly fps: number
+  private fps: number
+  private readonly fpsFor: (demand: CaptureSize | undefined) => number
+  private fpsChangedAt = -Infinity
   private readonly backlogLimit: number
   private readonly order: VideoSource[]
   /** The first source worth trying; one that ended or couldn't start isn't tried again. */
@@ -250,7 +259,9 @@ export class BrowserVideo {
   private closed = false
 
   constructor(private readonly sources: BrowserVideoSources, options: BrowserVideoOptions = {}) {
-    this.fps = options.fps ?? 30
+    const fixed = options.fps ?? 30
+    this.fpsFor = options.fpsFor ?? (() => fixed)
+    this.fps = this.fpsFor(undefined)
     this.backlogLimit = options.backlog ?? 512 * 1024
     this.order = [
       ...(sources.encoded ? [sources.encoded] : []),
@@ -264,6 +275,7 @@ export class BrowserVideo {
     // Asked beside the capture's start, so the viewer paints while its first key frame is made.
     this.fetchPoster()
     try {
+      if (!this.opening) this.fps = this.fpsFor(this.demand())
       const capture = await (this.opening ??= this.open())
       await capture.resized()
     } catch (error) {
@@ -274,14 +286,40 @@ export class BrowserVideo {
     this.sendPoster()
     this.requestKey()
     this.watchRate()
+    this.retune()
     let left = false
     return async () => {
       if (left) return
       left = true
       this.viewers.delete(viewer)
       if (!this.viewers.size) await this.stop()
-      else await (await this.opening)?.resized()
+      else {
+        await (await this.opening)?.resized()
+        this.retune()
+      }
     }
+  }
+
+  /**
+   * Starts the capture again at the rate the viewers' box now gets, when it changed and the last change is
+   * `FPS_DWELL_MS` old: viewers wait for its first key frame, as when a source takes over.
+   */
+  private retune() {
+    const wanted = this.fpsFor(this.demand())
+    if (wanted === this.fps || this.closed || !this.opening || !this.viewers.size) return
+    if (performance.now() - this.fpsChangedAt < FPS_DWELL_MS) return
+    this.fps = wanted
+    this.fpsChangedAt = performance.now()
+    const previous = this.opening
+    this.capture = this.keyAskedAt = undefined
+    void previous.then((capture) => capture.stop()).catch(() => {})
+    for (const state of this.viewers.values()) state.awaitingKey = true
+    this.sendPoster()
+    const next = (this.opening = this.open())
+    next.then((capture) => capture.resized()).then(
+      () => this.requestKey(),
+      (error: Error) => { if (this.opening === next) this.end(error.message) }
+    )
   }
 
   /** The first source from the floor that starts; one that can't is passed over for good. */
@@ -329,6 +367,7 @@ export class BrowserVideo {
   /** A viewer now draws another size. */
   async resized() {
     await (await this.opening)?.resized()
+    this.retune()
   }
 
   /** A viewer that lost what it had painted starts again: the newest picture as a poster, then a key frame. */
@@ -445,6 +484,7 @@ export class BrowserVideo {
   private watchRate() {
     if (this.rateTimer) return
     this.rateTimer = setInterval(() => {
+      this.retune()
       const capture = this.capture
       if (!capture?.rate || !this.viewers.size) return
       const ceiling = liveVideoBitrate(this.demand() ?? { width: 4096, height: 4096 }, this.fps)

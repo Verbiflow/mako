@@ -2235,7 +2235,7 @@ const STAGED_READS = new Set([grokAcpSource, devinAcpSource, antigravityAcp].fil
 function permissionRequests(harness: string, messages: readonly JsonValue[], staged: string): string[] {
   return messages.flatMap((message) => {
     const record = z.looseObject({ request: z.string().optional(), method: z.string().optional(), type: z.string().optional() }).safeParse(message).data
-    const asking = record && (record.request === "session/request_permission" || /requestApproval$/.test(record.method ?? "") || record.type === "permission.asked")
+    const asking = record && (record.request === "session/request_permission" || (record.method ?? "").endsWith("requestApproval") || record.type === "permission.asked")
     if (!asking) return []
     const ask = record.request === "session/request_permission" && STAGED_READS.has(harness) ? StagedReadAsk.safeParse(message).data : undefined
     return ask && stagedReadOption(staged, ask.params.toolCall, ask.params.options) !== undefined ? [] : [JSON.stringify(message)]

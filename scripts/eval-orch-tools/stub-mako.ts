@@ -8,6 +8,7 @@ import { registerAgentTools, type AgentAnswer } from "@mako/host/conversations/a
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
 import { AFTER_MOVE, THREAD_MOVE_TOOL, THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
 import { AFTER_APEX } from "@mako/host/contracts/apexes"
+import { PROPOSED_NEXT } from "@mako/host/base/config-proposals"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
 import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
@@ -15,6 +16,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerWorkspaceTools, type WorkspaceTools } from "@mako/host/workspaces/tools"
 import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/workspaces/environment-tools"
 import { registerPullRequestTools, type PullRequestTools } from "@mako/host/git/pull-request-tools"
+import { registerThreadHistoryTools, type ThreadHistoryTools } from "@mako/host/conversations/thread-history"
+import { registerVariableTools } from "@mako/host/workspaces/project-variables"
 import { FIN_NAME, ToolArgs, type Call } from "./cases.ts"
 
 /**
@@ -45,6 +48,8 @@ const toolOf = (channel: AgentToolDefinition["channel"]) => AGENT_TOOLS.find((to
 const Named = z.object({ name: z.string().optional() }).catch({})
 const Scoped = z.object({ scope: z.string().optional() }).catch({})
 const ApexAction = z.object({ action: z.string().optional() }).catch({})
+const Served = z.object({ action: z.string().optional(), name: z.string().optional(), scope: z.string().optional() }).catch({})
+const Ruled = z.object({ rule: z.boolean().optional() }).catch({})
 const Sent = z.object({ to: z.string().optional(), deliver: z.enum(["queue", "steer", "interrupt"]).optional() }).catch({})
 /** What a send answers for a working Fin on Claude, by how it was asked to go, as the host words it. */
 const SENT = {
@@ -68,6 +73,14 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
     if (action === "plan_edit" || action === "plan_check") return { outcome: "edited", replacements: 1, chars: 400 }
     if (action === "plan") return { outcome: "read", plan: "", chars: 0 }
     return { outcome: "listed", apexes: [] }
+  }
+  // A rule, a hook (and later a server) beyond the Thread is a proposal the person decides, as the host answers one.
+  if ((tool === "memory_save" && Ruled.parse(args).rule) || tool === "hook") return { outcome: "proposed", proposal: randomUUID(), status: "pending", expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), next: PROPOSED_NEXT }
+  if (tool === "mcp") {
+    const { action = "list", name = "server", scope = "thread" } = Served.parse(args)
+    if (action === "list") return { outcome: "listed", servers: [] }
+    if (scope === "thread") return { outcome: "done", action: action === "add" ? "add" : action === "edit" ? "edit" : "remove", name, scope: "thread", next: "This Thread's harness gets it from its next start." }
+    return { outcome: "proposed", proposal: randomUUID(), status: "pending", expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), next: PROPOSED_NEXT }
   }
   if (tool === "memory_save") return { outcome: "saved", id: randomUUID(), scope: "folder", next: AFTER_APEX.memorySaved }
   const tree = { running: started.length, started: started.length, of: { running: 8, started: 32 } }
@@ -145,6 +158,7 @@ const FAMILY_ANSWERS = new Map<string, string>([
   ["recipe_publish", "Published the recipe for every Thread."],
   ["port_holder", "Port 3000 is held by pid 4121 (node vite), started by another Thread's app (Thread \"Settings polish\"). Don't stop it; this Thread's app runs on 20540-20549."],
   ["thread_history", "No earlier turns match."],
+  ["environment_variables", "No variables are set for this project. Ask for what you need with request: the person types each value on a secure card."],
 ])
 
 /** Registers Mako's own tools as the host does, with each call recorded and answered from `FAMILY_ANSWERS`. */
@@ -170,6 +184,10 @@ function familyTools(record: (conversation: string, tool: string, args: ToolArgs
     (server, conversationId) => registerEnvironmentTools(recording(server, conversationId), unused as EnvironmentTools, conversationId),
     // SAFETY: as above.
     (server, conversationId) => registerPullRequestTools(recording(server, conversationId), unused as PullRequestTools, conversationId, () => false),
+    // SAFETY: as above.
+    (server, conversationId) => registerThreadHistoryTools(recording(server, conversationId), unused as ThreadHistoryTools, conversationId),
+    // SAFETY: as above.
+    (server, conversationId) => registerVariableTools(recording(server, conversationId), unused as Parameters<typeof registerVariableTools>[1], conversationId),
   ]
 }
 

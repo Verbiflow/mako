@@ -18,6 +18,18 @@ export function withoutInstructions(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}${INSTRUCTIONS_PARAM}=0`
 }
 
+/** The query parameter of the `mako` server's URL that, as `0`, lists its tools without their fields' descriptions (`withoutFieldWords`). */
+export const FIELD_WORDS_PARAM = "fields"
+
+/**
+ * `url` asking for the `mako` server's tools without their fields' descriptions, for a harness that keeps only as much
+ * of its servers' tool listings as fits a budget (`LayerCapabilities.toolBudget`): each tool's own description stays,
+ * and every field keeps its name, type and values.
+ */
+export function withoutFieldWords(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${FIELD_WORDS_PARAM}=0`
+}
+
 /**
  * The `mako` tools an agent must never have to look up to use: starting a Fin, reporting, sending the person's message
  * on, and waiting to be woken. Claude Code defers MCP tools behind its tool search; an agent that hadn't loaded these
@@ -53,6 +65,14 @@ export const MAKO_LIST_PROVIDER = "mako"
 
 export function onMakoList(server: McpServerRecord): boolean {
   return server.origins.some((origin) => origin.provider === MAKO_LIST_PROVIDER)
+}
+
+/**
+ * A server on Mako's list that names secrets: no launch is handed its command or URL. Every harness reaches it through
+ * Mako's endpoint (`tools/mcp-proxy.ts`), which fills the values, once they're all saved.
+ */
+export function servedThroughMako(server: McpServerRecord): boolean {
+  return onMakoList(server) && server.envNames.length + server.headerNames.length > 0
 }
 
 const SCOPE_ORDER = { user: 0, workspace: 1, effective: 2 } as const
@@ -108,7 +128,8 @@ export function projectedMcpServers(
       server.availability !== "unavailable" &&
       enabledSomewhere(server) &&
       transports.includes(server.transport) &&
-      !own.has(server.name)
+      !own.has(server.name) &&
+      !servedThroughMako(server)
     )
   })
 }
@@ -125,6 +146,9 @@ export function reachableMcpServers(
     )
   )
   return snapshot.servers.filter(
-    (server) => (server.availability !== "unavailable" && ownServerEnabled(server, provider)) || projected.has(server.name)
+    (server) =>
+      (server.availability !== "unavailable" && ownServerEnabled(server, provider)) ||
+      projected.has(server.name) ||
+      (servedThroughMako(server) && enabledSomewhere(server) && !server.missing?.length)
   )
 }
