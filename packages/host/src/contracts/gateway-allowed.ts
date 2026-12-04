@@ -42,6 +42,10 @@ const ALLOWED: readonly string[] = [
   "mako:thread-controls",
   "mako:thread-stop",
   "mako:workspace-move-hold",
+  // A conversation's diff comments, read and written on the host running it (`git/diff-comments.ts`); a folder's are
+  // refused to a gateway caller there.
+  "mako:diff-comments",
+  "mako:diff-comment-write",
   // The web app and phone (`src/web-client`): its boot, starting a conversation, its rail's Thread actions and
   // worktrees, the harness picker and Fin defaults, and the file links a reply names.
   "mako:boot",
