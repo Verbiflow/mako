@@ -1497,7 +1497,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         // A message that waited in the account for one of this Mac's Sessions while it was off: sent here now, under
         // its own ID, through the same call a window's send makes, so it runs once however often it's heard.
         continued: (session, listed) => late.cloudMoves?.joinContinue(session, listed),
-        ownerChecked: () => {
+        ownerChecked: (outcome) => {
+          // Not heard: this Mac may have been quiet to its account all the while, which may have continued any Thread it
+          // keeps a cloud checkpoint of. Those Sessions wait for its word with no timer, as after a crash, before what
+          // the check held runs here; the person can still run one here.
+          if (outcome === "gave-up") late.awayNotes?.hold(keptSessions(checkpointsFile))
           late.conversations?.live.moves.ownerChecked()
           // Sessions a going-away named, which the account may have continued: whose they are is asked now, never given up on.
           // The account's link checked again is this Mac back.
