@@ -85,11 +85,14 @@ try {
   {
     const writerPath = join(root, "written.sqlite")
     const main = new DatabaseSync(writerPath)
-    main.exec(`PRAGMA journal_mode=WAL; CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    main.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE groups (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
     const writer = new SnapshotCatalogWriter(writerPath)
     const written = new SnapshotCatalog(main, writer)
+    // Another host, opened as every connection to the store is: a write while the writer's transaction holds the lock
+    // waits for its commit. Opened without the wait, its INSERT below failed "database is locked" on CI (#1757's gate).
     const elsewhere = new DatabaseSync(writerPath)
+    elsewhere.exec("PRAGMA busy_timeout=5000")
     const onDisk = (id: string) => elsewhere.prepare("SELECT 1 FROM snapshots WHERE id=?").get(id) !== undefined
     try {
       const first = record("/w/a", 1), second = record("/w/a", 2)
@@ -112,12 +115,20 @@ try {
       assert.ok(!onDisk(first.id) && written.record(first.id) === undefined)
       await assert.rejects(written.other("INSERT INTO nowhere VALUES (1)"), /couldn't be written/, "a failed write is the caller's to see")
       assert.deepEqual(ids(written.scope("/w/a")), [second.id], "and the copy is read again from the disk")
+      // Another host's transaction holding the lock: the writer waits it out rather than failing.
+      const waited = record("/w/c", 6)
+      elsewhere.exec("BEGIN IMMEDIATE")
+      const waiting = written.insert(waited)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      elsewhere.exec("COMMIT")
+      await waiting
+      assert.ok(onDisk(waited.id), "a write while another connection holds the lock waits for it, and lands")
     } finally {
       await writer.close()
       elsewhere.close()
       main.close()
     }
-    console.log("PASS: the catalog's writes go off the thread, in the copy at once, on the disk when they settle, and tell their own from anyone else's")
+    console.log("PASS: the catalog's writes go off the thread, in the copy at once, on the disk when they settle, tell their own from anyone else's, and wait out another's lock")
   }
 
   // Settlement: the reader answers as a whole read does, after each change, reading again only what changed.

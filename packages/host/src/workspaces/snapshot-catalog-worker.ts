@@ -19,7 +19,8 @@ if (parentPort && asked.success) {
   const port = parentPort
   const opened = new DatabaseSync(asked.data.path)
   exitWhenStopped(() => opened.close())
-  opened.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000")
+  // The wait first, so even the first statement waits out another connection's lock rather than failing on it.
+  opened.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL")
   catalogGeneration(opened)
   port.on("message", (message) => {
     const write = WriteSchema.parse(message)
