@@ -137,7 +137,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
         </Group>
       ) : null}
       {reading && capacity && mac ? (
-        <Group title="Fins at once" footer="How many of your Fins run at the same time in each place, across every Apex. Past it, an Apex waits for one to end only when it asks to.">
+        <Group title="Fins at once" footer="How many of your Fins run at the same time in each place, across every Thread. Past it, a Thread that starts one waits for one to end only when it asks to.">
           <Row
             label={mac}
             detail={own !== undefined ? `Your number · Auto would be ${capacity.auto}` : [capacity.pressure ?? capacity.why, ...capacity.measured ? [] : ["defaults so far"]].join(" · ")}
@@ -224,7 +224,7 @@ function FinSheet({ harness, profile, chosen, used, onDismiss, onChoose }: {
         <button type="button" aria-pressed={!chosen} onClick={() => onChoose(null)} className="web-choice">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">Same as you</span>
-            <span className="truncate text-label text-faint">Your Apex's model, or {mine ? finTuningLine(mine) : `${label}'s own default`}</span>
+            <span className="truncate text-label text-faint">The model of the Thread that starts it, or {mine ? finTuningLine(mine) : `${label}'s own default`}</span>
           </span>
           <CheckIcon aria-hidden className={cn("size-4 shrink-0", chosen && "invisible")} />
         </button>
@@ -356,7 +356,7 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
         <span aria-hidden style={SEA_MARK} className="flex size-5 shrink-0 items-center justify-center text-label font-medium">∗</span>
         <span className="min-w-0 flex-1">
           <span className="block text-ui text-muted-foreground">{policy.rules.length ? "When no rule fits" : "Every Fin, until you add a rule"}</span>
-          <span className="block truncate text-label text-faint">{policy.otherwise ? targetWords(policy.otherwise, profiles) : "The Apex's own harness"}</span>
+          <span className="block truncate text-label text-faint">{policy.otherwise ? targetWords(policy.otherwise, profiles) : "The harness of the Thread that starts it"}</span>
         </span>
         <ChevronRightIcon className="size-4 shrink-0 text-faint" />
       </button>
@@ -499,7 +499,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
           <div role="radiogroup" aria-label="Harness" className="web-scroll -mx-4 flex gap-1.5 overflow-x-auto px-4">
             {apexOwn ? (
               <button type="button" role="radio" aria-checked={!target} onClick={() => setTarget(undefined)} className="web-chip web-chip-tab shrink-0">
-                The Apex's own
+                As the Thread that starts it
               </button>
             ) : null}
             {signedIn.map((each) => (
@@ -515,7 +515,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
             <button type="button" aria-pressed={!target?.settings} onClick={() => setTarget({ harness })} className="web-choice">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">As you use it</span>
-                <span className="truncate text-label text-faint">The Apex's model there, or the one you last used</span>
+                <span className="truncate text-label text-faint">The model of the Thread that starts it there, or the one you last used</span>
               </span>
               <CheckIcon aria-hidden className={cn("size-4 shrink-0", target?.settings && "invisible")} />
             </button>
