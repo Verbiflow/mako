@@ -276,8 +276,9 @@ export class WorkspaceSnapshots {
     this.root = root
     mkdirSync(root, { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(join(root, "snapshots.sqlite"))
+    // The wait first: another host's or the catalog writer's transaction may hold the lock as this one opens.
     this.db
-      .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+      .exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS snapshots_scope_created
         ON snapshots (json_extract(value, '$.scope'), json_extract(value, '$.createdAt') DESC, id DESC);
