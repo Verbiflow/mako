@@ -212,7 +212,7 @@ export class ApexBelonging {
   /** The person files a Thread of its own under an Apex: one of its Fins from now, history and all. */
   async file(thread: string, apexThread: string): Promise<ApexFiled> {
     const own = this.#own(thread)
-    if (!own) return { refused: "not-own", why: "That Thread is part of an Apex already, or isn't on this device." }
+    if (!own) return { refused: "not-own", why: "That Thread is part of another already, or isn't on this device." }
     const apex = this.#deps.apexes().find((each) => each.thread === apexThread)
     if (!apex) return { refused: "not-apex", why: `That ${APEX_WORD} isn't on this device.` }
     if (!apex.conversation) return { refused: "not-open", why: `${apex.name} has no conversation here to lead it.` }
@@ -239,7 +239,7 @@ export class ApexBelonging {
     const id = ThreadIdSchema.safeParse(thread).data
     if (!store || !id) return { refused: "unavailable", why: "This device has no Thread store." }
     const edge = store.edges().of(id)
-    if (!edge || !filedByPerson(edge)) return { refused: "not-filed", why: "Only a Thread you filed under an Apex goes back." }
+    if (!edge || !filedByPerson(edge)) return { refused: "not-filed", why: "Only a Thread you filed under another goes back." }
     if (!store.releaseEdge(id)) return { refused: "failed", why: "Mako couldn't take it back out." }
     this.#load()
     const kept = this.#verdicts[id]

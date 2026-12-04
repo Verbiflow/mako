@@ -1,6 +1,6 @@
 import { use, useContext, useEffect, useState } from "react"
 import { HourglassIcon } from "lucide-react"
-import { childLine, childStateOf, readableStep } from "@mako/host/contracts/children"
+import { childStateOf, finLine, readableStep } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { Elapsed } from "@/components/inspector/elapsed"
 import { WorkGlyph } from "@/components/inspector/work-glyph"
@@ -128,6 +128,6 @@ export function ActivityPill() {
 
 /** What a row says of its work: a Fin's line as its Shiver row says it, anything else its last step. */
 function stateWords(agent: NativeAgent): string {
-  if (agent.child) return childLine(childStateOf(agent)) ?? ""
+  if (agent.child) return finLine(childStateOf(agent)) ?? ""
   return (agent.state.kind === "working" ? readableStep(agent.state.activity) : undefined) ?? ""
 }

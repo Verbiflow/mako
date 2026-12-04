@@ -3,10 +3,10 @@ import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { openPromoteApex, promoteOffered, useApex, usePlanNeedsCount } from "@/state/apexes"
+import { openPromoteApex, useApex, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
-import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice, STARTED_IT } from "@mako/host/contracts/agents"
-import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
+import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
+import { childGroup, childStateOf, childWord, finLine, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -80,6 +80,7 @@ export function ApexOverview({
   onOpen?: (agent: NativeAgent) => void
 }) {
   const deliberate = useApex(thread)
+  const promotable = usePromoteOffered()
   const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
@@ -123,7 +124,7 @@ export function ApexOverview({
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
-      {!deliberate && conversation && counts.total > 0 && promoteOffered() ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
+      {!deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
       {deliberate ? <PlanSection apex={deliberate} /> : thread && counts.total ? <PlanSection apex={{ thread, name: apexTitle }} /> : null}
@@ -284,10 +285,8 @@ const FinRow = memo(function FinRow({
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same words for a whole minute, so the row draws once a minute.
   const ticking = waitsOutside(state) || quiet
-  const ticked = useTickingText(ticking, (now) => (ticking ? (childLine(state, now) ?? "") : ""))
-  const said = needs ? askWords(ask) : ticking ? ticked : childLine(state)
-  const lead = ask?.on === "lead"
-  const line = (lead && said ? `Asks ${STARTED_IT}: ${said}` : said) || childWord(state)
+  const ticked = useTickingText(ticking, (now) => (ticking ? (finLine(state, now) ?? "") : ""))
+  const line = (ticking ? ticked : finLine(state)) || childWord(state)
   const where = agent.child?.place === "cloud" ? "cloud" : placeDevice(agent.child?.place)
   const tip = [
     childWord(state),

@@ -202,7 +202,7 @@ export function continueRefusalText(why: ContinueRefusal, device: string, cut?: 
     case "open-fins": return cut?.kind === "open-fins" && cut.open === 1
       ? `It leads a Fin that hasn't ended, and its reports reach it only on ${device}. It can continue in the cloud once that Fin finishes or is stopped.`
       : `It leads ${cut?.kind === "open-fins" ? `${cut.open} ` : ""}Fins that haven't ended, and their reports reach it only on ${device}. It can continue in the cloud once they finish or are stopped.`
-    case "fin": return `It's ${cut?.kind === "fin" && cut.apex ? `one of "${cut.apex}"'s Fins` : "a Fin of another Thread"}, and its reports reach its Apex from ${device}, so it continues only there.`
+    case "fin": return `It's ${cut?.kind === "fin" && cut.apex ? `one of "${cut.apex}"'s Fins` : "a Fin of another Thread"}, and its reports reach the Thread that started it from ${device}, so it continues only there.`
   }
 }
 
