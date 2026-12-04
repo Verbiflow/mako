@@ -122,8 +122,9 @@ definition is in place, a server that needs values raises a `variables` ask nami
 card with one secure field per name, its values kept for that server alone, its cause `secrets:<server>`. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
 the next launch (Claude's running query gets it through `setMcpServers`).
 
-**Following the account.** Mako's list follows the account through the `mcp.servers` preference, names only, as
-portable servers already do (`McpAccount`). Values stay on the device that was given them. A cloud machine that needs
+**Following the account.** Mako's list follows the account through its own preference, `mcp.list` (built:
+`McpListAccount`), definitions and value names only, by name with the later edit winning. Not `mcp.servers`: a build
+before it reads that preference as harness servers to install (`McpAccount`) and writes it back as it read it. Values stay on the device that was given them. A cloud machine that needs
 a value raises the same card; carrying values to machines is a separate decision for the person.
 
 ### 4. One scope-and-approval model for config changes

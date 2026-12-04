@@ -49,6 +49,8 @@ export class McpList {
   /** The names of the values saved (`secretName`), read once a server needs them. */
   #saved: Promise<Set<string>> | undefined
   #savedNow: Set<string> | undefined
+  /** After a server was put, switched or removed (never a value): what follows the list looks again (`McpListAccount`). */
+  changed?: () => void
   /** Writes queue behind each other, each on the list the last one left. */
   #writing: Promise<unknown> = Promise.resolve()
 
@@ -190,6 +192,7 @@ export class McpList {
       const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#prefix))))
       for (const server of servers)
         for (const secret of server.secrets) if (!named.has(secretName(server.name, secret, this.#prefix))) await this.#forget(secretName(server.name, secret, this.#prefix))
+      this.changed?.()
     })
     this.#writing = next.catch(() => undefined)
     return next

@@ -1,0 +1,96 @@
+import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { memorySecrets } from "@mako/host/base/secrets"
+import { PREFERENCE_SCHEMAS, type AccountMcpList } from "@mako/host/contracts/preferences"
+import { McpList } from "@mako/host/tools/mcp-list"
+import { McpListAccount } from "@mako/host/tools/mcp-list-account"
+
+/**
+ * Mako's own MCP list follows the account (`mcp.list`, `tools/mcp-list-account.ts`): a server added, changed or removed
+ * on one device reaches another at its next look, the account's standing where both changed; definitions only, a
+ * server's values staying on the device that was given them; a local folder's project server staying on its device; a
+ * removal kept for a month, then forgotten. Two devices' lists in scratch files, one account preference between them.
+ */
+const root = await mkdtemp(join(tmpdir(), "mako-mcp-list-account-"))
+try {
+  let account: AccountMcpList = {}
+  let now = 1_000_000
+  const device = (name: string) => {
+    const secrets = memorySecrets()
+    const list = new McpList(join(root, name, "mcp-servers.json"), secrets)
+    const follow = new McpListAccount({
+      list,
+      read: () => account,
+      write: async (next) => {
+        account = PREFERENCE_SCHEMAS["mcp.list"].parse(next)
+      },
+      file: join(root, name, "mcp-list-account.json"),
+      now: () => now,
+    })
+    return { list, follow, secrets }
+  }
+  const laptop = device("laptop")
+  const studio = device("studio")
+  const linear = { name: "linear", enabled: true, secrets: ["Authorization"], transport: "http" as const, url: "https://mcp.linear.app/mcp" }
+
+  // Added on the laptop with its value: the account gets the definition, the studio the server, and no value moves.
+  await laptop.list.change({ action: "put", server: linear })
+  await laptop.list.change({ action: "secret", name: "linear", secret: "Authorization", value: "Bearer laptop-only-value" })
+  assert.deepEqual(await laptop.follow.follow(), { here: [], account: ["linear"] })
+  assert.deepEqual(account.linear?.server, linear)
+  assert.ok(!JSON.stringify(account).includes("laptop-only-value"), "no value goes to the account")
+  assert.deepEqual(await studio.follow.follow(), { here: ["linear"], account: [] })
+  assert.deepEqual(await studio.list.server("linear"), linear)
+  assert.deepEqual((await studio.list.missing()).get("linear"), ["Authorization"], "the studio waits on its own value")
+  assert.equal(await studio.secrets.read("mcp-secret", "linear/authorization"), null)
+  assert.deepEqual(await laptop.follow.follow(), { here: [], account: [] }, "a look with nothing new changes nothing")
+  console.log("ok  a server added on one device reaches another by its definition; its value stays where it was given")
+
+  // Changed on the studio: the laptop takes it. Removed on the laptop: the studio removes it, and the removal stays.
+  now += 60_000
+  await studio.list.change({ action: "enable", name: "linear", enabled: false })
+  assert.deepEqual((await studio.follow.follow()).account, ["linear"])
+  assert.deepEqual((await laptop.follow.follow()).here, ["linear"])
+  assert.equal((await laptop.list.server("linear"))?.enabled, false)
+  now += 60_000
+  await laptop.list.change({ action: "remove", name: "linear" })
+  assert.deepEqual((await laptop.follow.follow()).account, ["linear"])
+  assert.equal(account.linear?.server, null, "a removal is kept as one")
+  assert.deepEqual((await studio.follow.follow()).here, ["linear"])
+  assert.equal(await studio.list.server("linear"), undefined)
+  console.log("ok  an edit and a removal on either device reach the other")
+
+  // Both changed since they last agreed: the account's stands.
+  const sentry = { name: "sentry", enabled: true, secrets: [], transport: "http" as const, url: "https://mcp.sentry.dev/mcp" }
+  await laptop.list.change({ action: "put", server: sentry })
+  await laptop.follow.follow()
+  await studio.follow.follow()
+  now += 60_000
+  await laptop.list.change({ action: "put", server: { ...sentry, url: "https://mcp.sentry.dev/v2" } })
+  await studio.list.change({ action: "put", server: { ...sentry, url: "https://mcp.sentry.dev/v3" } })
+  await studio.follow.follow()
+  assert.deepEqual((await laptop.follow.follow()).here, ["sentry"])
+  const kept = await laptop.list.server("sentry")
+  assert.equal(kept?.transport === "http" && kept.url, "https://mcp.sentry.dev/v3", "the edit the account took first stands")
+  console.log("ok  where both changed, the account's stands")
+
+  // A project's server follows by its repository; one of a folder without a GitHub remote stays on its device.
+  await laptop.list.change({ action: "put", server: { name: "docs", enabled: true, secrets: [], transport: "stdio", command: "npx", args: ["docs-mcp"], project: "github.com/acme/app" } })
+  await laptop.list.change({ action: "put", server: { name: "scratch", enabled: true, secrets: [], transport: "stdio", command: "npx", args: ["scratch-mcp"], project: "/Users/you/scratch/.git" } })
+  await laptop.follow.follow()
+  assert.ok(account.docs && !account.scratch, "a GitHub project's server follows, a local folder's doesn't")
+  console.log("ok  a project's server follows by its repository; a local folder's stays")
+
+  // A removal is forgotten a month on; a look asked for while one runs joins it.
+  now += 31 * 24 * 60 * 60_000
+  await laptop.list.change({ action: "put", server: { ...linear, name: "notes" } })
+  const [first, second] = await Promise.all([laptop.follow.follow(), laptop.follow.follow()])
+  assert.equal(first, second, "one look at a time")
+  assert.equal(account.linear, undefined, "a month-old removal is forgotten")
+  assert.ok(JSON.parse(await readFile(join(root, "laptop", "mcp-list-account.json"), "utf8")).servers.notes, "what they agreed on is kept")
+  console.log("ok  removals are forgotten after a month, and looks don't overlap")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}
