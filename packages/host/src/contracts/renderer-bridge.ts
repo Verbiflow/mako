@@ -883,6 +883,12 @@ export function createMakoBridge(transport: BridgeTransport) {
         watcher,
         ...(after !== undefined ? [box, after] : box ? [box] : [])
       ),
+    /**
+     * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
+     * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
+     */
+    controlPreviewFrame: (stream: string, key: string, after: number) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer> | "none" | "ended">("mako:control-preview-frame", stream, key, after),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),

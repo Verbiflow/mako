@@ -257,6 +257,46 @@ try {
   assert.ok(performance.now() - stoppedAt < 20, "A preview that ends answers its held reads at once")
   held.close()
 
+  // A tab whose transport sends its frames to the frame server too: windows are told the stream and read it there.
+  const tapsClosed: string[] = [], untapped: string[] = []
+  let tapEvents = 0
+  const tapping = new ControlPreviews({
+    previewStream: browser.previewStream.bind(browser),
+    previewResized: browser.previewResized.bind(browser),
+    previewPoster: browser.previewPoster.bind(browser),
+    previewTap: async () => true,
+    previewUntap: async (_owner, _target, stream) => { untapped.push(stream) },
+  }, async (image) => image, () => { tapEvents++ }, {
+    frames: {
+      open: async () => ({ stream: "stream-tapped", inKey: "i".repeat(24), outKey: "o".repeat(24), socket: "/frames.sock" }),
+      close: (stream) => { tapsClosed.push(stream) },
+    },
+  })
+  tapping.observe({ ...activity, conversationId: "tapped" })
+  tapping.browserTarget("tapped", target, () => {}, "task")
+  tapping.read("tapped", true, "card", "local", undefined, true)
+  for (let i = 0; i < 100; i++) {
+    const seen = tapping.read("tapped", true, "card", "local", undefined, true)
+    if (seen?.frames && seen.frame) break
+    emit(png, Date.now())
+    await delay(5)
+  }
+  const tappedRead = tapping.read("tapped", true, "card", "local", undefined, true)
+  assert.deepEqual(tappedRead?.frames, { stream: "stream-tapped", key: "o".repeat(24) }, "A read names the stream and its read key")
+  const tappedFrame = tappedRead!.frame!.id
+  const tappedAt = performance.now()
+  const tappedWait = tapping.next("tapped", "card", tappedFrame, 150)
+  emit(png, Date.now() + 100)
+  await tappedWait
+  assert.ok(performance.now() - tappedAt >= 140, "and its held read waits for the activity, not for frames the window takes elsewhere")
+  const eventsBefore = tapEvents
+  emit(png, Date.now() + 200)
+  await delay(50)
+  assert.equal(tapEvents, eventsBefore, "with no event per frame")
+  tapping.revoked("tapped", "task")
+  assert.deepEqual([tapsClosed, untapped], [["stream-tapped"], ["stream-tapped"]], "Its grant ending ends the stream at once and stops the tap")
+  tapping.close()
+
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -326,7 +366,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()

@@ -121,3 +121,21 @@ export class NativeMessageDecoder {
     return frames
   }
 }
+
+/**
+ * The native host's own commands, never passed to the browser: send a tab's screencast frames (`Page.screencastFrame`
+ * of the CDP session `sessionId`) to the host's frame server as well, as `stream`, and stop. A browser reached any
+ * other way refuses them as unknown methods, which is how the host tells a transport that can't.
+ */
+export const TAP_SCREENCAST = "Mako.tapScreencast"
+export const UNTAP_SCREENCAST = "Mako.untapScreencast"
+export const ScreencastTapSchema = z.lazy(() => z.object({
+  sessionId: z.string().min(1).max(200),
+  socket: z.string().min(1).max(1024),
+  stream: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
+}).strict())
+export const ScreencastUntapSchema = z.lazy(() => z.object({
+  sessionId: z.string().min(1).max(200),
+  stream: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+}).strict())
