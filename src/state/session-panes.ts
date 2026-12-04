@@ -174,7 +174,7 @@ export function closeWorkbenchPane(paneId: string): void {
  * named, and drop a binding whose Session is gone, so the focused pane
  * follows the rail again.
  */
-export function watchSessionPanes(): () => void {
+export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
   const settle = () => {
     const state = viewerStore.get()
     // A pane beside the focused one whose Session is gone (its Thread closed, archived or moved) goes with it, rather
@@ -194,7 +194,7 @@ export function watchSessionPanes(): () => void {
     }
   }
   const stops = [viewerStore, threadsStore, acpStore, threadGroupsStore].map((store) => store.subscribe(settle))
-  const stopLayout = keepPaneLayout()
+  const stopLayout = keepPaneLayout(restoreWaitMs)
   return () => {
     for (const stop of stops) stop()
     stopLayout()
@@ -247,9 +247,26 @@ function arrived(session: PaneSession): boolean | "gone" {
   return threadsStore.get().loaded && threadGroupsStore.get().groups[session.thread] ? "gone" : false
 }
 
-function keepPaneLayout(): () => void {
+/**
+ * How long a pane the window showed before its reload waits for its Session once the Thread list has loaded. One
+ * whose Thread the list and groups never name (a group the window made itself, a Session from another host) never
+ * arrives and is never known gone: it waited for the window's life, and the layout was never saved again meanwhile.
+ */
+const RESTORE_WAIT_MS = 10_000
+
+function keepPaneLayout(waitMs: number): () => void {
   let { focused, resting } = savedLayout()
   let written = focused || resting ? JSON.stringify({ focused, resting }) : ""
+  // Past the wait, what hasn't come back is let go, and the layout is saved as it stands from then on.
+  let giveUp: ReturnType<typeof setTimeout> | undefined
+  const waitFor = () => {
+    if (giveUp || !(focused || resting) || !threadsStore.get().loaded) return
+    giveUp = setTimeout(() => {
+      focused = undefined
+      resting = undefined
+      save()
+    }, waitMs)
+  }
   const restore = () => {
     // Anything you open first wins over what the window showed before.
     if (focused && (onScreenSession() || acpStore.get().activeKey || threadsStore.get().opening)) focused = undefined
@@ -296,11 +313,14 @@ function keepPaneLayout(): () => void {
   const update = () => {
     restore()
     save()
+    waitFor()
   }
   const stops = [viewerStore, threadsStore, threadGroupsStore, acpStore].map((store) => store.subscribe(update))
   restore()
+  waitFor()
   return () => {
     for (const stop of stops) stop()
+    clearTimeout(giveUp)
   }
 }
 
