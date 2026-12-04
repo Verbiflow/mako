@@ -49,6 +49,11 @@ export interface CloudPrepareLaunch {
  */
 export interface CloudPlacement {
   repository?: CloudRepository
+  /**
+   * Its machine gets a desktop: a display, a window manager and computer use, its browser headed on the same picture,
+   * which its preview shows whole. Asked as the Thread is made; a Thread made without one never gets one.
+   */
+  desktop?: true
 }
 
 const SSH_REMOTE = /^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/

@@ -87,6 +87,7 @@ interface Ask {
   threadId: string
   prepare: boolean
   harness?: string
+  desktop?: true
 }
 
 /**
@@ -177,6 +178,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
       assert.deepEqual(repository, REPOSITORY)
       const ask: Ask = { threadId, prepare: options?.prepare === true }
       if (options?.harness) ask.harness = options.harness
+      if (options?.desktop) ask.desktop = options.desktop
       asked.push(ask)
       if (!created.includes(threadId)) {
         created.push(threadId)
@@ -578,6 +580,17 @@ test("writing a new cloud conversation makes its Thread ahead, once, asked again
   // Taken up, the next draft makes a Thread of its own.
   await prepare(router)
   assert.equal(machine.created.length, 2)
+})
+
+test("a start that asks for a desktop makes its own Thread asking for one, never taking up one made ahead without", async () => {
+  const machine = await cloudMachine()
+  const { router } = conversations(machine.account, join(scratch, "desktop", "conversations.json"))
+  assert.equal(await prepare(router), "ready")
+  const conversationId = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId, cloud: { desktop: true } }])
+  assert.equal(machine.created.length, 2, "a Thread of its own, beside the one made ahead")
+  assert.deepEqual(machine.asked.at(-1), { threadId: machine.created[1], prepare: false, harness: "claude", desktop: true })
+  assert.equal(machine.asked[0]?.desktop, undefined, "the one made ahead asked for none")
 })
 
 test("a start whose machine isn't ready says its project is being got ready, then that the harness starts; with nothing made ahead, it makes its Thread then", async () => {

@@ -38,11 +38,25 @@ export interface MachineBrowserOptions {
    * (`Extensions.loadUnpacked`), as Google Chrome requires since it ignores that flag (137 on). The default is the flag.
    */
   extensionLoading?: "flag" | "pipe"
+  /**
+   * On the desktop in `DISPLAY`, made for the machine's agents (a cloud machine's that asked for one), rather than
+   * headless: the browser and the apps the agents drive are one picture. Its pages never throttle there, hidden or
+   * covered, as a headless page doesn't: an agent's page behind another window still runs its timers and draws.
+   */
+  headed?: boolean
 }
 
 /**
- * The machine's own Chromium, for a machine with no person's browser: headless, started when an agent first connects
- * to it, so a Thread that never browses pays nothing. It starts again on the next connect after it exits.
+ * The flags that keep a headed Chromium's pages working as a headless one's do: running behind another window or not,
+ * and drawing WebGL on a machine with no GPU. Headless Chromium falls back to SwiftShader by itself; headed, it
+ * refuses WebGL unless allowed (a staging machine's Debian Chromium, with GLX or without, 2026-12-04).
+ */
+const UNTHROTTLED = ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--enable-unsafe-swiftshader"]
+
+/**
+ * The machine's own Chromium, for a machine with no person's browser: headless, or headed on a desktop made for the
+ * machine's agents, started when an agent first connects to it, so a Thread that never browses pays nothing. It starts
+ * again on the next connect after it exits.
  */
 export class MachineBrowser {
   readonly definition: LocalBrowser
@@ -103,7 +117,7 @@ export class MachineBrowser {
     if (this.#closed) throw new Error("The machine's browser is shutting down")
     const piped = Boolean(extension) && this.#options.extensionLoading === "pipe"
     const child = spawn(executable, [
-      "--headless",
+      ...(this.#options.headed ? [...UNTHROTTLED, "--window-position=0,0", "--start-maximized"] : ["--headless"]),
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
       `--window-size=${window.width},${window.height}`,

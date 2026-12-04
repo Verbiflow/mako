@@ -4104,7 +4104,16 @@ started; never with `MAKO_SCREENLESS=1`) the host starts the same embedded drive
 (`cua-embedded.ts`, with `CUA_DRIVER_RS_ENABLE_WAYLAND=1` on Wayland) and grants
 task sessions as on a Mac. A display alone is no desktop: a CI job under
 `xvfb-run`, a container's Xvfb or a cloud machine's host starts no driver, and
-its computer control stays the standalone runtime's. Without the desktop app,
+its computer control stays the standalone runtime's. The exception is a cloud
+machine whose Thread asked for a desktop (`desktop: true` as it's made,
+`CloudPlacement.desktop`): its machine agent starts Xvfb, JWM and a session
+bus before the host, and gives the host `DISPLAY` and `MAKO_DESKTOP_CONTROL=1`.
+That host drives it as above, and it stays an absent machine with nobody at it
+(`probeMachine`). Its own Chromium runs headed on that display, its pages never
+throttled, so the browser and the apps an agent drives are one picture. Its
+preview shows the whole display through the video helper. The host image carries
+the driver (`runtime/host/Dockerfile`'s `driver` stage); a machine whose Thread
+didn't ask runs no display. Without the desktop app,
 a window's live video is the video helper's: XComposite on X11, and on Wayland
 the monitor the person shares through the ScreenCast portal and PipeWire, asked
 once and restored from `~/.local/state/mako/portal-monitor.token` (on wlroots,

@@ -2529,6 +2529,7 @@ const inputs = {
             repository: z
               .object({ url: z.string(), branch: z.string().optional() })
               .optional(),
+            desktop: z.literal(true).optional(),
           })
           .optional(),
         parent: z
