@@ -1,23 +1,23 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.22"
+    "version": "1.5.24"
   },
   "about": "Run exactly one subagent in the background (do not wait for it) whose whole task is to reply with a marker, then end your turn at once. A subagent left running in the background reports after the turn that started it; the harness runs a turn of its own on the report, or takes it into the turn still running.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/09634e50-910c-4ff0-ad97-ffcc58aa0f4c.db",
+      "path": ".gemini/mako-antigravity-key/conversations/ebff0d8a-fd27-4518-86c8-0275016a9450.db",
       "known": [
         {
           "side": "-",
           "line": "text: Started one subagent in the background.\\n\\nThe subagent replied marker-7.",
-          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+          "reason": "agy 1.5.22 and 1.5.24 stream the answer they give on their subagent's report as more of the turn's one message, opening with a blank line; the store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
         },
         {
           "side": "+",
           "line": "text: Started one subagent in the background.The subagent replied marker-7.",
-          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+          "reason": "agy 1.5.22 and 1.5.24 stream the answer they give on their subagent's report as more of the turn's one message, opening with a blank line; the store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
         }
       ]
     }

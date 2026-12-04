@@ -74,6 +74,14 @@ assert.deepEqual(
   Buffer.concat([Buffer.from([0x0a, 0x80, 0x01]), Buffer.from(toStandIn(before))]),
   "a length of 127 that grows to 128 takes two bytes",
 )
+// agy's planner reply: its call (field 7, whose tag is `:`) then field 12. With every length under 0x80 all of it is
+// UTF-8, but it holds a control character no text has, so it's a message, and the lengths in it are encoded again.
+const delimited = (number: number, body: Uint8Array) => Buffer.concat([Buffer.from([(number << 3) | 2, body.length]), body])
+const reply = (path: string) => {
+  const call = Buffer.concat([delimited(1, Buffer.from("call-1")), delimited(2, Buffer.from("read_file")), delimited(3, Buffer.from(JSON.stringify({ Path: path })))])
+  return delimited(1, Buffer.concat([delimited(7, call), Buffer.from([0x60, 0x02])]))
+}
+assert.deepEqual(rewriteBlob(reply("/Users/ana/notes.md"), toStandIn), reply("/Users/mako/notes.md"), "a message that reads as UTF-8 but holds a control character is rewritten as a message")
 const untouched = step("nothing to replace")
 assert.equal(rewriteBlob(untouched, toStandIn), untouched, "a value with nothing to replace is the same value")
 const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x01])
