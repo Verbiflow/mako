@@ -110,11 +110,9 @@ So no value is in a harness's process environment, where its shell could print i
 counts calls per server for the status line. `/servers/*` gets its own request timeout (a tool call can run minutes;
 the `mako` route keeps 15 s).
 
-**OAuth.** Built (`McpOAuth`): an HTTP server Mako serves that answers 401 gets the MCP SDK's client flow (dynamic
-registration, PKCE S256, the resource indicator) run by the host only when the person presses Sign in on its card, in
-their default browser, back to the loopback listener's one callback path; tokens go into `Secrets` with their issuer
-and resource, are refreshed by the proxy on demand, and stay on the device. Carrying one to a cloud machine would be a
-switch per server, off by default, and needs the person's yes. Provider-owned sign-ins (`mcp-sign-ins.ts`) stay as they are for servers in a harness's own files.
+**OAuth.** An HTTP server that answers 401 with OAuth metadata gets the MCP SDK's client flow (dynamic registration,
+PKCE) run by the host when the person presses Sign in on its card; tokens go into `Secrets` and are refreshed by the
+proxy. Provider-owned sign-ins (`mcp-sign-ins.ts`) stay as they are for servers in a harness's own files.
 
 **The `mcp` tool.** `list` (every server this Thread reaches, and the values each waits on), and `add`, `edit`,
 `remove {name, scope, command|url, args, secrets, why}`. A proposal whose definition holds a

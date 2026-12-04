@@ -60,7 +60,6 @@ const SECRET_WORDS = {
   "browser-sign-in": "Browser sign-in",
   "mako-sign-in": "Mako sign-in",
   "mcp-secret": "MCP server secret",
-  "mcp-oauth": "MCP server sign-in",
 } as const satisfies Record<SecretKind, string>
 
 /** The device's two checkout grants, by the few words a row has room for. */

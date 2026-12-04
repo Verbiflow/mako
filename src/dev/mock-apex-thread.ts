@@ -123,8 +123,6 @@ const FIN_MOVE_ASK: ChildState = {
 const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD }
 /** `&ask=server-values`: the Apex's own agent added the MCP server linear, whose value it asks for on the same card. */
 const SERVER_WANT = { kind: "variables" as const, names: ["Authorization"], why: "For the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear" }
-/** `&ask=server-sign-in`: the same agent's server signs in with OAuth; the card's one button opens the person's browser. */
-const SIGN_IN_WANT = { kind: "variables" as const, names: ["linear"], why: "To sign in to the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear", signIn: true as const }
 /** `&ask=fin-cause`: two Fins ask for the same value, which the Inbox answers once (`askCause`). */
 const FIN_CAUSE = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-cause"
 /** `&ask=server-cause`: two Fins wait on the value of one MCP server on Mako's list, which the Inbox takes once (`secrets:linear`). */
@@ -665,7 +663,6 @@ export function apexSnapshot(): LiveSnapshot {
       ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
       ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
       ...(ASK_SCENE === "server-values" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000aa", at: STARTED, want: SERVER_WANT }] }),
-      ...(ASK_SCENE === "server-sign-in" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000ab", at: STARTED, want: SIGN_IN_WANT }] }),
     },
     nativeAgents: { agents: apexFins(), limited: false },
     // `wait=1`: its agent waits for CI on a pull request and a Fin, one met already (`TurnWaitLine`).

@@ -323,20 +323,6 @@ async function check() {
   assert.ok(!(await evaluate("document.body.innerText")).includes("lin_mock_value_5"), "no value is drawn anywhere")
   console.log("PASS: a server's values ask on the same secure card, and go to that server alone")
 
-  // A server that signs in with OAuth: the same card, one button, which only the person presses; no field, no value.
-  await window.loadURL(`${base}?mock&app=apex&ask=server-sign-in`)
-  await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
-  await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
-  await until("Boolean(document.querySelector('[data-agent-ask=variables] [data-sign-in]'))", "the server's sign-in card")
-  const signInAsked = await evaluate("document.querySelector('[data-agent-ask=variables]').innerText.replace(/\\s+/g, ' ')")
-  assert.ok(signInAsked.includes("Wants you to sign in to the MCP server linear") && signInAsked.includes("Sign in to linear") && signInAsked.includes("opens linear's page in your browser"), signInAsked)
-  assert.equal(await evaluate("document.querySelectorAll('[data-agent-ask=variables] input').length"), 0, "no field: the person signs in on the server's own page")
-  await shoot("server-sign-in-desk", "[data-agent-ask=variables]")
-  await evaluate("document.querySelector('[data-agent-ask=variables] [data-ask-send]').click(); true")
-  await until("!document.querySelector('[data-agent-ask=variables]')", "the signed-in card leaving the desk")
-  assert.deepEqual(await evaluate("[...globalThis.mockMcpSecrets]"), ["linear/sign-in"], "the person's button started the sign-in")
-  console.log("PASS: a server that signs in asks on the same card, with one button the person presses")
-
   // Two Fins waiting on one server's value are one Inbox row (`secrets:linear`): typed once, then each Fin's ask allowed.
   await window.loadURL(`${base}?mock&app=apex&ask=server-cause`)
   await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")

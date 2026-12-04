@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import { KeyRoundIcon } from "lucide-react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { VARIABLE_VALUE_MAX, variableValueProblem } from "@mako/host/contracts/project-variables"
-import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
+import { serverSecretsDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { AskChoice, AskSend } from "@/components/composer/ask-stepper"
 import { Field } from "@/components/ui/kit"
-import { provideVariables, readProjectVariables, signInServer, useProjectVariables } from "@/state/project-variables"
+import { provideVariables, readProjectVariables, useProjectVariables } from "@/state/project-variables"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -23,7 +23,6 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
     // A server's values aren't the project's: nothing of its variables to read.
     if (!provide.server) void readProjectVariables(provide.cwd)
   }, [provide.cwd, provide.server])
-  if (provide.signIn && provide.server) return <SignInAsk provide={provide} keep={keep} onAnswer={onAnswer} said={said} />
   const ready = provide.names.every((name) => values[name] && variableValueProblem(values[name]) === undefined)
   const answer = async (allowed: boolean) => {
     if (sending.current) return
@@ -77,31 +76,5 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
         </AskChoice>
       </div>
     </form>
-  )
-}
-
-/**
- * An MCP server that needs the person to sign in: one button, which opens their default browser on its authorization
- * page (the host's flow, never an agent's), and answers the ask once the sign-in finished there; or Not now.
- */
-function SignInAsk({ provide, keep, onAnswer, said }: { provide: VariablesProvide; keep: string; onAnswer: (allow: boolean) => Promise<boolean>; said: readonly (string | undefined)[] }) {
-  const [busy, setBusy] = useState(false)
-  const answer = async (signIn: boolean) => {
-    setBusy(true)
-    const landed = signIn ? (await signInServer(provide)) && (await onAnswer(true)) : await onAnswer(false)
-    if (!landed) setBusy(false)
-  }
-  return (
-    <div data-variables-ask={provide.server} data-sign-in aria-busy={busy || undefined} className="flex w-full min-w-0 flex-col gap-1.5" onClick={(event) => event.stopPropagation()}>
-      {[...said, serverSignInDetail(provide.server ?? "")].filter(Boolean).map((words) => (
-        <p key={words} className="max-w-prose text-label text-muted-foreground">{words}</p>
-      ))}
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        <AskSend label={busy ? "Waiting for the browser…" : `Sign in to ${provide.server}`} ready={!busy} busy={busy} onSend={() => void answer(true)} />
-        <AskChoice n={2} data-agent-answer="keep" disabled={busy} onClick={() => void answer(false)}>
-          {keep}
-        </AskChoice>
-      </div>
-    </div>
   )
 }

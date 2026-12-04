@@ -46,8 +46,6 @@ export const SECRET_KINDS = [
   "mako-sign-in",
   /** A value a server on Mako's MCP list names (`tools/mcp-list.ts`): `<server>/<secret>`. */
   "mcp-secret",
-  /** A server on Mako's MCP list signed in with OAuth (`tools/mcp-oauth.ts`): its tokens, by the server's key. */
-  "mcp-oauth",
 ] as const
 export type SecretKind = (typeof SECRET_KINDS)[number]
 

@@ -24,7 +24,7 @@ const ProjectSchema = z.string().min(1).max(4096).optional()
 /** One server on Mako's list as its file keeps it (`tools/mcp-list.ts`): names its secrets, never holds a value. */
 export const McpListServerSchema: z.ZodType<McpListServer, unknown> = z.lazy(() => z.discriminatedUnion("transport", [
   z.object({ name: McpServerNameSchema, enabled: z.boolean(), secrets: SecretsSchema, project: ProjectSchema, transport: z.literal("stdio"), command: z.string().trim().min(1).max(1024), args: z.array(z.string().max(4096)).max(64) }).strict(),
-  z.object({ name: McpServerNameSchema, enabled: z.boolean(), secrets: SecretsSchema, project: ProjectSchema, transport: z.enum(["http", "sse"]), url: z.url({ protocol: /^https?$/ }).max(2048), auth: z.literal("oauth").optional() }).strict(),
+  z.object({ name: McpServerNameSchema, enabled: z.boolean(), secrets: SecretsSchema, project: ProjectSchema, transport: z.enum(["http", "sse"]), url: z.url({ protocol: /^https?$/ }).max(2048) }).strict(),
 ]))
 
 const ScopeSchema = z.enum(["project", "you"])

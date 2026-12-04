@@ -3776,26 +3776,6 @@ runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
 (`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
 
-A remote server Mako serves that answers 401 to an unauthenticated
-`initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when
-it's put in place, it's marked `auth: "oauth"`, which only routes it through
-Mako's endpoint and raises its card, the variables card with one button
-(`VariablesWant.signIn`, cause `secrets:<server>`). Only the person's press
-starts the sign-in (`mako:mcp-list-sign-in`, no agent's door reaches it), in
-their default browser: the MCP SDK's discovery, dynamic client registration
-(again when the listener's port changed), PKCE S256 (an authorization server
-without it is refused) and the `resource` indicator, redirecting to
-`/oauth/callback` on the loopback listener, which checks the state before
-anything else, uses it once, and answers a page with no code or token that
-clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
-server's key), with the issuer and resource that are their identity: a server
-that later names another authorization server needs a fresh sign-in. The proxy
-sets `Authorization` itself, refreshing within a minute of expiry, one refresh
-at a time, and once on a 401; a refused refresh ends the sign-in and raises the
-card again. Sign out and removal delete the record before they revoke. Nothing
-of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
-`test:agent-ask-ui`, `scripts/prove-mcp-oauth-live.ts`).
-
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
 `mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),
