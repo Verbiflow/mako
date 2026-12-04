@@ -51,7 +51,8 @@ export interface CloudPlacement {
   repository?: CloudRepository
   /**
    * Bring the folder's changes: its machine's clone is laid over with the folder's checkout (its branch, unpushed
-   * commits, index and every file Git doesn't ignore) before the harness runs there. Without it, the clone is as pushed.
+   * commits, index and files) before the harness runs there, what never leaves this Mac left here as a cloud checkpoint
+   * leaves it (ignored files, secrets, dependency and build folders, large files). Without it, the clone is as pushed.
    */
   bring?: true
   /**

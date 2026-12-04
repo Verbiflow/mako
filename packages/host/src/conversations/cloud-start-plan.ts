@@ -1,10 +1,13 @@
 import type { Git } from "@mako/git"
+import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
+import { localWords } from "@mako/protocol/computer-words"
 import { startAccess, type CloudStartAccess, type CloudStartPlan } from "../contracts/cloud-start.js"
 import { githubRepositoryUrl, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import { publicOnGitHub } from "./move-access.js"
+import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
 
 export type CloudStartPlanDeps = {
-  git: Pick<Git, "output">
+  git: Git
   /** Whether anyone can clone it (`publicOnGitHub`). */
   isPublic?(url: string): Promise<boolean>
   /** The account's word on a private one; undefined when it can't say. */
@@ -24,6 +27,8 @@ const REFUSED_KEPT_MS = 5_000
 export class CloudStartPlans {
   readonly #deps: CloudStartPlanDeps
   readonly #access = new Map<string, { at: number; access: CloudStartAccess; asking?: Promise<CloudStartAccess> }>()
+  /** Whether a blob's text looks like a secret, read once per blob across plans and captures. */
+  readonly #scan = new SecretScan()
 
   constructor(deps: CloudStartPlanDeps) {
     this.#deps = deps
@@ -50,7 +55,25 @@ export class CloudStartPlans {
     const base = upstream?.startsWith("origin/") ? upstream : defaultRef?.startsWith("origin/") ? defaultRef : "origin"
     const unpushed = base === "origin" ? 0 : Number(await read(["rev-list", "--count", `${base}..HEAD`])) || 0
     const uncommitted = status ? status.split("\n").filter(Boolean).length : 0
-    return { kind: "clones", repository: url.slice("https://github.com/".length), url, base, uncommitted, unpushed, access }
+    // A commit goes whole or not at all: one that holds a secret keeps every change here, as it keeps a cloud checkpoint.
+    const held = unpushed ? await unpushedSecret(this.#deps.git, root, this.#scan).catch(() => undefined) : undefined
+    return { kind: "clones", repository: url.slice("https://github.com/".length), url, base, uncommitted, unpushed, access, ...held && { held } }
+  }
+
+  /**
+   * The folder's checkout for a cloud start that brings it, captured into `scratch` as a cloud checkpoint takes it
+   * (`captureLeaving`): its unpushed commits, its index and its files, with what never leaves this Mac left here
+   * (anything Git ignores, files named like secrets or whose text looks like one, dependency and build folders, large
+   * untracked files). Refused when an unpushed commit holds a secret.
+   */
+  async capture(folder: string, scratch: string): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
+    const git = this.#deps.git
+    const root = (await git.output(folder, ["rev-parse", "--show-toplevel"])).trim()
+    const work = await checkoutWork(git, root)
+    const held = work.unpushed ? await unpushedSecret(git, root, this.#scan) : undefined
+    if (held) throw new Error(localWords(`An unpushed commit holds ${held}, which stays on this Mac, so this folder's changes can't be brought. Remove it from the commit, or start from what's pushed.`))
+    const { checkpoint, file } = await captureLeaving(git, root, scratch, work, this.#scan, MOVE_CHECKPOINT_MAX_BYTES)
+    return { checkpoint, file }
   }
 
   /** Whether a machine could clone `url`, kept a while: open for ten minutes, a refusal for a few seconds. */

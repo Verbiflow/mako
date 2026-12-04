@@ -86,6 +86,33 @@ test("a folder's plan says what a cloud start clones and what stays here: its up
   assert.deepEqual(await plans.plan(scratch), { kind: "away", why: "not-git" })
 })
 
+test("a start that brings the folder's changes leaves here what a cloud checkpoint leaves, and brings nothing while an unpushed commit holds a secret", async () => {
+  const { root, remote, folder } = await project("safe")
+  sh(folder, "remote", "set-url", "origin", "git@github.com:acme/shop.git")
+  const plans = new CloudStartPlans({ git, isPublic: async () => true })
+  await writeFile(join(folder, ".env.local"), "TOKEN=1\n")
+  await writeFile(join(folder, "config.ts"), "export const api_key = 'abcdefghijklmnopqrstuvwxyz012345'\n")
+  await mkdir(join(folder, "node_modules", "left-pad"), { recursive: true })
+  await writeFile(join(folder, "node_modules", "left-pad", "index.js"), "module.exports = 1\n")
+  const plan = await plans.plan(folder)
+  assert.equal(plan.kind === "clones" && plan.held, undefined, "no unpushed commit holds a secret")
+  const into = await mkdtemp(join(root, "capture-"))
+  const { checkpoint, file } = await plans.capture(folder, into)
+  const clone = join(root, "machine")
+  sh(root, "clone", "--quiet", remote, clone)
+  await applyMoveCheckpoint(git, clone, file, checkpoint, { replace: true })
+  assert.equal(readFileSync(join(clone, "untracked.txt"), "utf8"), "new\n", "the folder's own files came")
+  assert.equal(sh(clone, "rev-parse", "HEAD"), sh(folder, "rev-parse", "HEAD"), "its unpushed commits came")
+  for (const stayed of [".env.local", "config.ts", "node_modules"]) assert.ok(!existsSync(join(clone, stayed)), `${stayed} stays on this Mac`)
+
+  await writeFile(join(folder, ".env.production"), "TOKEN=2\n")
+  sh(folder, "add", "--force", ".env.production")
+  sh(folder, "commit", "--quiet", "-m", "oops", "--", ".env.production")
+  const held = await plans.plan(folder)
+  assert.equal(held.kind === "clones" && held.held, ".env.production", "the plan says which file holds it")
+  await assert.rejects(plans.capture(folder, await mkdtemp(join(root, "capture-"))), /An unpushed commit holds \.env\.production/)
+})
+
 test("a cloud start that brings the folder's changes lays them on its machine's clone before the harness starts there, once, and the folder keeps its own", async () => {
   const { root, remote, folder } = await project("bring")
   const clone = join(root, "machine")

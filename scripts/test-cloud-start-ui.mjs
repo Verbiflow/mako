@@ -10,7 +10,8 @@ import { atSize, withMotion } from "./lib/test-window.mjs"
 /**
  * A new Thread's Cloud choice saying what its start starts from and what stays here, against the production components
  * and the mock bridge: "From origin/main · 3 uncommitted files and 2 commits stay here" with Bring them, which the
- * start then carries (and Leave them undoes); a clean folder says only where it starts; a private repository Mako's
+ * start then carries (and Leave them undoes), saying what never leaves as a cloud checkpoint says it; an unpushed commit
+ * that holds a secret offers nothing to bring; a clean folder says only where it starts; a private repository Mako's
  * GitHub App can't read offers Give access before the send, and reads again on coming back; one the person's GitHub
  * account can't read offers Run on this Mac; a folder whose remote isn't on GitHub keeps the choice on this Mac and
  * says why on the chip, with nothing to press; and a project the cloud has no setup for, or whose last build failed,
@@ -140,11 +141,23 @@ async function checkWindow() {
   await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'brings'`, "brought")
   assert.equal(await text("[data-cloud-start]"), "From origin/main, bringing 3 uncommitted files and 2 commits Leave them")
   assert.deepEqual(await runPlace(), { cloud: true, bring: true }, "the next start brings them")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start] [title]').title`), /This folder keeps its own\. Ignored files, secrets, dependency and build folders, and files over 8 MB stay here\.$/, "what never leaves, in a cloud checkpoint's words")
   await both("cloud-start-02-brings")
   await click('[data-cloud-start-act="leave"]')
   assert.deepEqual(await runPlace(), { cloud: true, bring: false })
   await click('[data-run-place="cloud"]')
   await until(`!document.querySelector('[data-cloud-start]')`, "nothing said for a start on this Mac")
+
+  // 1b. An unpushed commit holding a secret keeps every change here, as it keeps a cloud checkpoint: nothing to bring,
+  // and a Bring asked before it came is dropped.
+  await open("&cloud-start=held")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'held'`, "held by a secret")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main · 3 uncommitted files and 2 commits stay here Can't bring them")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start-held]').title`), /an unpushed commit holds \.env\.production, and a commit goes whole or not at all\. Remove it from the commit to bring them\.$/)
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-cloud-start-act]'))`), false, "no Bring them")
+  await evaluate(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.set({ bring: true })).then(() => true)`)
+  await until(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.get().bring === false)`, "a Bring dropped")
+  await both("cloud-start-01b-held")
 
   // 2. A clean folder says only where it starts.
   await open("&cloud-start=clean")

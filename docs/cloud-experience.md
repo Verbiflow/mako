@@ -156,9 +156,11 @@ and fails on send.
 
 **Built:** the line beside the Cloud choice, read from the host (`mako:cloud-start-plan`, `CloudStartPlans`):
 "From origin/main · 3 uncommitted files and 2 commits stay here" with Bring them, or "From origin/main" alone. Bring
-them is better than a local start and a move: the cloud start captures the folder's checkout as a move does and its
-machine lays it on the clone (`mako:move-stage` with no sessions) before the harness starts, so nothing runs on this
-Mac first and nothing waits on a hand-over; the folder keeps its own. A folder whose remote isn't on GitHub keeps the
+them is better than a local start and a move: the cloud start captures the folder's checkout as a cloud checkpoint
+does and its machine lays it on the clone (`mako:move-stage` with no sessions) before the harness starts, so nothing
+runs on this Mac first and nothing waits on a hand-over; the folder keeps its own. What never leaves a checkpoint
+never leaves here either: ignored files, secrets, dependency and build folders, files over 8 MB stay, in the
+checkpoint's words; an unpushed commit that holds a secret keeps everything here (Can't bring them, its file named). A folder whose remote isn't on GitHub keeps the
 choice on this Mac with the reason on the chip; there is no Move it after starting here until the cloud takes
 whole-history bundles. A machine image with this Mako is needed before Bring them works in a cloud.
 

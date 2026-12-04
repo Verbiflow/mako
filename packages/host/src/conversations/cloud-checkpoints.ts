@@ -501,16 +501,11 @@ export class CloudCheckpoints {
     const held = work.unpushed ? await unpushedSecret(git, plan.folder, this.scan) : undefined
     if (held) return { held }
     const previous = this.#captured.get(thread)
-    const screen = async (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>) => {
-      const secrets = await this.scan.secrets(blobs.map((each) => each.blob), read)
-      return blobs.filter((each) => secrets.has(each.blob)).map((each) => each.path)
-    }
-    const captured = await captureMoveCheckpoint(git, plan.folder, scratch, DEVICE_CHECKPOINT_MAX_BYTES, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
+    const captured = await captureLeaving(git, plan.folder, scratch, work, this.scan, DEVICE_CHECKPOINT_MAX_BYTES, previous)
     this.#captured.set(thread, { checkpoint: captured.checkpoint, trees: captured.trees })
     // Unchanged since its last capture: the account holds that bundle already, and nothing is made again.
     const bundles = captured.reused ? [] : [{ checkpoint: captured.checkpoint, file: captured.file }]
-    const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(plan.folder, path), why: "secret" as const }))]
-    return { checkpoint: captured.checkpoint, bundles, others: [], changed: work.changed - captured.screened.length, unpushed: work.unpushed, left }
+    return { checkpoint: captured.checkpoint, bundles, others: [], changed: work.changed - captured.screened.length, unpushed: work.unpushed, left: captured.left }
   }
 
   /**
@@ -689,6 +684,22 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
     left,
     skip: [...HEAVY_SKIP, ...crowded.map((each) => `:(exclude,literal)${each}/`)],
   }
+}
+
+/**
+ * `checkout` captured into `scratch` (`captureMoveCheckpoint`) with what never leaves this device left here: what
+ * `checkoutWork` found (`work`: heavy and crowded folders, files named like secrets, large untracked files) and each
+ * file whose text looks like a secret (`scan`), all named in `left`. A cloud checkpoint and a cloud start that brings a
+ * folder's changes both take a checkout this way.
+ */
+export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
+  const screen = async (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>) => {
+    const secrets = await scan.secrets(blobs.map((each) => each.blob), read)
+    return blobs.filter((each) => secrets.has(each.blob)).map((each) => each.path)
+  }
+  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
+  const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(checkout, path), why: "secret" as const }))]
+  return { ...captured, left }
 }
 
 /**

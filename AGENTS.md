@@ -5262,7 +5262,9 @@ editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` co
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
 commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
-per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a move captures it,
+per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a cloud checkpoint takes
+it (`CloudStartPlans.capture`, `captureLeaving`: ignored files, secrets, dependency and build folders and files over
+8 MB stay here, said in the checkpoint's words; an unpushed commit holding a secret brings nothing, Can't bring them),
 goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage` with no sessions, before the harness
 starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
 lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's

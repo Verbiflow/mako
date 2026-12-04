@@ -234,8 +234,9 @@ export type CloudConversationsOptions = {
   /** What a cloud start of a folder starts from and leaves here (`CloudStartPlans`), as Cloud is chosen. */
   startPlan?(folder: string): Promise<CloudStartPlan>
   /**
-   * The folder's checkout as a move carries it (`captureMoveCheckpoint`): its commits the remote lacks, its index and
-   * its files, written to a file the caller removes with `done`. What a start that brings them lays on its machine's clone.
+   * The folder's checkout as a cloud checkpoint takes it (`CloudStartPlans.capture`): its commits the remote lacks, its
+   * index and its files, with what never leaves this Mac left here, written to a file the caller removes with `done`.
+   * What a start that brings them lays on its machine's clone.
    */
   capture?(folder: string): Promise<{ checkpoint: MoveCheckpoint; file: string; done(): Promise<void> }>
   /**
@@ -1231,10 +1232,10 @@ export class CloudConversations {
   }
 
   /**
-   * A start that brings its folder's changes: the folder's checkout, as a move carries it, sent to the cloud Thread
-   * and laid over its machine's clone before the harness runs there (`mako:move-stage` with no sessions), so the clone
-   * reads as this folder does: its branch, its unpushed commits, what's staged, every file Git doesn't ignore. The
-   * folder keeps its own; nothing here changes. Remembered by its hash, so a start repeated after it never lays it again.
+   * A start that brings its folder's changes: the folder's checkout, as a cloud checkpoint takes it, sent to the cloud
+   * Thread and laid over its machine's clone before the harness runs there (`mako:move-stage` with no sessions), so the
+   * clone reads as this folder does: its branch, its unpushed commits, what's staged, its files but those that never
+   * leave this Mac (secrets, dependency and build folders, large files). The folder keeps its own; nothing here changes. Remembered by its hash, so a start repeated after it never lays it again.
    */
   async #bring(entry: Entry, folder: string, cwd: string, conversationId: string, repository: CloudRepository): Promise<void> {
     const capture = this.#options.capture

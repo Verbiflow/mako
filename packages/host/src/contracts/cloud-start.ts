@@ -5,7 +5,8 @@ import type { GitHubAccessAnswer } from "./cloud-threads.js"
  * (`mako:cloud-start-plan`), before anything is sent:
  * - `clones`: a machine clones `repository` at `base` (`origin/main`); `uncommitted` files and `unpushed` commits are
  *   this folder's own and stay here unless the start brings them (`CloudPlacement.bring`); `access` is whether a cloud
- *   machine can read the repository, and what fixes it when it can't.
+ *   machine can read the repository, and what fixes it when it can't; `held`: an unpushed commit adds a file named
+ *   like a secret or whose text looks like one (relative to the checkout), so nothing can be brought.
  * - `away`: no machine can clone it: no Git, no remote, or a remote that isn't on GitHub (`remote` names its host).
  */
 export type CloudStartPlan =
@@ -18,6 +19,7 @@ export type CloudStartPlan =
       uncommitted: number
       unpushed: number
       access: CloudStartAccess
+      held?: string
     }
   | { kind: "away"; why: "not-git" | "no-remote" | "other-remote"; remote?: string }
 
@@ -43,6 +45,12 @@ export function staysWords(plan: { uncommitted: number; unpushed: number }): str
   const parts = [plan.uncommitted ? counted(plan.uncommitted, "uncommitted file", "uncommitted files") : "", plan.unpushed ? counted(plan.unpushed, "commit", "commits") : ""].filter(Boolean)
   return parts.join(" and ")
 }
+
+/**
+ * What a start that brings the folder's changes leaves on this Mac all the same, in the words a cloud checkpoint
+ * says it with: the same things never leave either way (`captureLeaving`).
+ */
+export const LEFT_HERE_WORDS = "Ignored files, secrets, dependency and build folders, and files over 8 MB stay here."
 
 /** Why a folder can't start in the cloud, as the Cloud choice says it in place of an offer. */
 export function awayWords(plan: Extract<CloudStartPlan, { kind: "away" }>): string {

@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { accessWords, awayWords, staysWords, type CloudStartPlan } from "@mako/host/contracts/cloud-start"
+import { accessWords, awayWords, LEFT_HERE_WORDS, staysWords, type CloudStartPlan } from "@mako/host/contracts/cloud-start"
 import { LockIcon, SparklesIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
 import { Action } from "@/components/ui/kit"
@@ -53,19 +53,31 @@ export function CloudStartLine({ folder }: { folder: string }) {
   const revision = useSession((state) => (state.git ? `${state.git.branch}\n${state.git.ahead}\n${state.git.files.length}` : ""))
   useEffect(() => void readCloudStartPlan(folder), [folder, revision])
   useEffect(() => void readEnvironmentSetup(folder), [folder])
+  // An unpushed commit holding a secret keeps every change here: a Bring asked before it came is dropped.
+  const held = plan?.kind === "clones" ? plan.held : undefined
+  useEffect(() => {
+    if (held && bring) runPlaceStore.set({ bring: false })
+  }, [held, bring])
   if (!plan || plan.kind !== "clones") return null
   const blocked = accessWords(plan.access, plan.repository)
   if (blocked) return <AccessLine folder={folder} plan={plan} words={blocked.words} action={blocked.action} />
   const need = settingUp ? undefined : cloudSetupNeed(setup)
   const stays = staysWords(plan)
+  const bringing = bring && !held
   return (
-    <span data-cloud-start={stays ? (bring ? "brings" : "stays") : "clean"} className={lineClass}>
-      <span data-collapse="2" className="truncate" title={startTitle(plan, bring)}>
-        {stays ? (bring ? `From ${plan.base}, bringing ${stays}` : `From ${plan.base} · ${stays} stay here`) : `From ${plan.base}`}
+    <span data-cloud-start={stays ? (held ? "held" : bringing ? "brings" : "stays") : "clean"} className={lineClass}>
+      <span data-collapse="2" className="truncate" title={startTitle(plan, bringing)}>
+        {stays ? (bringing ? `From ${plan.base}, bringing ${stays}` : `From ${plan.base} · ${stays} stay here`) : `From ${plan.base}`}
       </span>
-      {stays ? (
-        <Action size="xs" className={actClass} data-cloud-start-act={bring ? "leave" : "bring"} onClick={() => runPlaceStore.set({ bring: !bring })}>
-          {bring ? "Leave them" : "Bring them"}
+      {stays && held ? (
+        <span data-cloud-start-held={held} className="flex shrink-0 items-center gap-1 px-1.5" title={startTitle(plan, false)}>
+          <LockIcon className="size-3 shrink-0" />
+          Can't bring them
+        </span>
+      ) : null}
+      {stays && !held ? (
+        <Action size="xs" className={actClass} data-cloud-start-act={bringing ? "leave" : "bring"} onClick={() => runPlaceStore.set({ bring: !bringing })}>
+          {bringing ? "Leave them" : "Bring them"}
         </Action>
       ) : null}
       {settingUp ? (
@@ -140,7 +152,8 @@ function SetupAction({ folder, need, busy }: { folder: string; need: CloudSetupN
 function startTitle(plan: Extract<CloudStartPlan, { kind: "clones" }>, bring: boolean): string {
   const stays = staysWords(plan)
   if (!stays) return `A cloud machine clones ${plan.repository} at ${plan.base}. This folder has nothing that isn't pushed.`
+  if (plan.held) return `A cloud machine clones ${plan.repository} at ${plan.base}. This folder's ${stays} stay here: an unpushed commit holds ${plan.held}, and a commit goes whole or not at all. Remove it from the commit to bring them.`
   return bring
-    ? `A cloud machine clones ${plan.repository} at ${plan.base}, then lays this folder's ${stays} on it, as they are here. This folder keeps its own.`
-    : `A cloud machine clones ${plan.repository} at ${plan.base}. This folder's ${stays} stay here; Bring them to start from them instead.`
+    ? `A cloud machine clones ${plan.repository} at ${plan.base}, then lays this folder's ${stays} on it, as they are here. This folder keeps its own. ${LEFT_HERE_WORDS}`
+    : `A cloud machine clones ${plan.repository} at ${plan.base}. This folder's ${stays} stay here; Bring them to start from them instead. ${LEFT_HERE_WORDS}`
 }
