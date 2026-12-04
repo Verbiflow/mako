@@ -1657,7 +1657,7 @@ export class BrowserService {
       try {
         const targetParameters: JsonObject = {
           url: this.entry(browser).definition.kind === "desk" ? url : "about:blank",
-          background: command.background,
+          background: this.entry(browser).definition.foreground ? false : command.background,
           newWindow: command.disposition === "window",
         }
         if (this.entry(browser).definition.transport === "extension") {
