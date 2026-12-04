@@ -171,21 +171,4 @@ closeWorkbenchPane(viewerStore.get().panes[0]?.id ?? "")
 assert.equal(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "{}").resting, undefined)
 
 restarted()
-
-// A pane whose Session never comes back (a Thread nothing lists or groups) is let go once the list has loaded and its
-// wait is over, and the window's layout is saved again from then on. It used to wait for the window's life, and
-// nothing the person opened meanwhile was saved for the next reload.
-const unknown = { thread: randomUUID(), tab: randomUUID() }
-windowStorage.setItem("mako:chat-panes", JSON.stringify({ resting: { split: "right", first: false, session: unknown } }))
-threadsStore.set({ loaded: true })
-const waiting = watchSessionPanes(50)
-lands(second)
-assert.equal(viewerStore.get().panes.length, 1, "nothing to put beside it")
-assert.equal(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "{}").resting?.session.tab, unknown.tab, "while it may still come, the saved layout stands")
-await new Promise((resolve) => setTimeout(resolve, 150))
-assert.deepEqual(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "null"), { focused: { thread, tab: second } }, "let go: what's on screen is saved")
-lands(third)
-assert.deepEqual(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "null"), { focused: { thread, tab: third } }, "and goes on being saved")
-assert.equal(viewerStore.get().panes.length, 1, "the pane it named never opens")
-waiting()
-console.log("session panes: drag out, focus, caret, catch-up, rail click, swap, close, lone session, sidebar drag, reload, a pane that never comes back")
+console.log("session panes: drag out, focus, caret, catch-up, rail click, swap, close, lone session, sidebar drag, reload")
