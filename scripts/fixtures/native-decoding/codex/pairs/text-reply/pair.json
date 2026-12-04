@@ -1,0 +1,14 @@
+{
+  "harness": "codex",
+  "native": {
+    "version": "0.174.0"
+  },
+  "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
+  "stores": [
+    {
+      "reader": "codex",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-52-53-01a2418b-3cc0-79f2-b629-5fef82fea334.jsonl",
+      "known": []
+    }
+  ]
+}
