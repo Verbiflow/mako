@@ -411,6 +411,36 @@ try {
     assert.equal(changesChildNatives("INSERT INTO a_table_added_later (id) VALUES (?)"), true)
   }
 
+  // The edges' child Sessions: a native session this device claims for a child Thread's Session joins them where it's
+  // claimed, without the join over every child read again; one claimed for a Thread that is no child doesn't.
+  {
+    let joins = 0
+    const prepare = DatabaseSync.prototype.prepare
+    DatabaseSync.prototype.prepare = function (this: DatabaseSync, sql: string) {
+      const statement = prepare.call(this, sql)
+      if (!sql.includes("UNION SELECT s.harness")) return statement
+      const all = statement.all.bind(statement)
+      return Object.assign(statement, { all: (...values: Parameters<typeof all>) => { joins += 1; return all(...values) } })
+    }
+    try {
+      const store = new ThreadStore(join(root, "natives.sqlite"))
+      const migration = { kind: "service", name: "migration" } as const
+      const lead = store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "codex", bindings: [] }, migration)
+      const childConversation = randomUUID(), loneConversation = randomUUID()
+      const child = store.registerJournal({ conversationId: childConversation, createdAt: 2, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1" }] }, migration)
+      store.registerJournal({ conversationId: loneConversation, createdAt: 3, harness: "codex", bindings: [] }, migration)
+      store.keepEdge({ child: child.thread, parent: lead.thread, parentSession: lead.session, name: "worker", role: "worker", origin: "started", asked: { brief: { objective: "Work" } }, op: "start:worker", startedBy: store.person(), createdAt: 4 })
+      assert.ok(store.edges().childNative("codex", "n-1"), "read whole once")
+      const read = joins
+      store.registerJournal({ conversationId: childConversation, createdAt: 2, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1" }, { provider: "codex", nativeId: "n-2" }] }, migration)
+      store.registerJournal({ conversationId: loneConversation, createdAt: 3, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-3" }] }, migration)
+      assert.ok(store.edges().childNative("codex", "n-2"), "a child's new native session joins them")
+      assert.ok(!store.edges().childNative("codex", "n-3"), "one of a Thread that is no child doesn't")
+      assert.equal(joins, read, "without the join read again")
+      store.close()
+    } finally { DatabaseSync.prototype.prepare = prepare }
+  }
+
   // Whether this host holds a session, asked at every flush: read from its row once, then answered from what was
   // read until a hold is written, by this host or another, and then at that same asking.
   {
