@@ -270,7 +270,8 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
       return {
         title,
         description: want.why,
-        detail: `${want.names.length === 1 ? "The value goes" : "Each value goes"} to your account's variables, as in Settings › Projects › Environment, and is hidden in everything Mako keeps. The agent hears only that ${want.names.length === 1 ? "it was" : "they were"} provided.`,
+        // Where the values go is said beside the fields (`variablesDetail`), which load where they're drawn.
+        detail: "",
         allow: "Provide",
         keep: "Not now",
       }

@@ -19,6 +19,9 @@ import { LeadSuggestionRow, SplitSuggestionRow } from "@/components/inbox/apex-s
 import { markThreadReviewed, setThreadAttention } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
+
+/** The fields an agent's ask for values takes, drawn over the composer from this chunk too (`VariablesAskSlot`). */
+export { VariablesAsk } from "@/components/composer/variables-ask"
 import {
   inboxCount,
   inboxView,
