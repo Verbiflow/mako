@@ -100,7 +100,11 @@ function fixture(owner: () => LiveConversations): Fixture {
         if (!state.hang) owner().observe({ type: "live-session", session })
       },
       permission: async () => {},
-      cancel: async () => {},
+      // A cancelled turn ends, as a harness says once it stopped.
+      cancel: async (id) => {
+        const session = sessions.get(id)
+        if (session) owner().observe({ type: "live-session", session })
+      },
       setMode: async () => {},
       close: async () => {},
     },
@@ -249,7 +253,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
       },
     },
     live: {
-      handOff: async () => undefined, continueTurn: () => undefined,
+      handOff: (conversationId) => self().handOff(conversationId), continueTurn: () => undefined,
       waitingPrompts: (conversationId) => self().waitingPrompts(conversationId),
       carried: (conversationId, requestIds, to) => self().carried(conversationId, requestIds, to),
       leaveContinuations: (conversationId) => self().leaveContinuations(conversationId),
@@ -571,4 +575,34 @@ for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread th
   await delay(100)
   assert.equal(w.fx.prompts.length, prompts, "the crashed turn never ran here")
   assert.ok(!w.machine.some((call) => call.channel === "mako:live-continue-turn" || (call.channel === "mako:live-prompt" && String(call.args[2]).startsWith("Continue where"))), "nor did this Mac send its own continuation on: the cloud's continue has that turn")
+})
+
+// A live Mac, not a crash: its network dropped mid-turn, the account continued its Thread in the cloud from its
+// checkpoint (which named the turn running), and the Mac comes back with that turn still running here. Hearing the
+// account took it, the Mac stops the turn at once (it goes on in the cloud), joins the continue and runs nothing twice:
+// a message typed as it's back goes to the cloud, once.
+scenario("a live Mac back mid-turn stops the turn the cloud took, joins, and runs nothing twice", async () => {
+  const w = await world("live-mid-turn")
+  w.fx.hang = true
+  const held = randomUUID()
+  w.owner.submit(w.id, held, "run the tests", [])
+  await until(() => w.fx.prompts.some((prompt) => prompt.text === "run the tests"), "the turn runs")
+  const list = gate<SessionListings>()
+  w.answer(() => list.promise)
+  w.router.wake()
+  const typed = randomUUID()
+  w.owner.submit(w.id, typed, "typed as it came back", [])
+  await delay(50)
+  assert.equal(w.request(typed)?.status, "queued", "it waits for the account")
+  list.open({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 })
+  await until(() => w.ended.has(w.op), "the continue is joined")
+  assert.equal(w.threads.execution(w.placed.session)?.state, "elsewhere", "the Session runs in the cloud")
+  assert.ok(!["dispatching", "queued"].includes(w.request(held)?.status ?? ""), `the turn stopped here (${w.request(held)?.status}, ${w.request(held)?.interruption?.reason})`)
+  const sent = w.machine.filter((call) => call.channel === "mako:live-prompt")
+  assert.equal(sent.length, 1, "the message typed as it came back went to the cloud, once")
+  assert.deepEqual(sent[0]!.args.slice(0, 3), [w.id, typed, "typed as it came back"])
+  await delay(100)
+  assert.equal(w.fx.prompts.filter((prompt) => prompt.text === "run the tests").length, 1, "the turn ran here once, and never again")
+  assert.ok(!w.fx.prompts.some((prompt) => prompt.text === "typed as it came back"), "and nothing typed since ran here")
+  assert.ok(!w.machine.some((call) => call.channel === "mako:live-continue-turn"), "nor did this Mac send its own continuation of the turn: the cloud's continue has it")
 })
