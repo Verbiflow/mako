@@ -6,11 +6,11 @@ import { createHash, randomUUID } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
-  writeFileSync,
 } from "node:fs"
 import {
   copyFile,
   lstat,
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -49,6 +49,7 @@ import {
   snapshotPayloadBytes,
   importSnapshotObjects,
   reclaimSnapshotOrphans,
+  writeOwner,
   checkoutFactsStamp,
   headFromFiles,
   readCheckoutFacts,
@@ -1445,17 +1446,10 @@ export class WorkspaceSnapshots {
   private async take(scope: string, gitDir: string, reserve: boolean): Promise<Taken> {
     const id = randomUUID()
     const directory = join(this.root, id)
-    mkdirSync(directory, { mode: 0o700 })
-    writeFileSync(
-      join(directory, "capture-owner.json"),
-      JSON.stringify({
-        owner: "mako-checkpoint",
-        scope,
-        pid: process.pid,
-        state: "preparing",
-      }),
-      { mode: 0o600, flag: "wx" }
-    )
+    // Its folder, new (a folder already there fails the capture), and its owner, awaited: on the host's thread they
+    // waited 45 to 60 ms on a busy disk at each capture. A folder with no owner yet is no orphan's (`reclaimSnapshotOrphans`).
+    await mkdir(directory, { mode: 0o700 })
+    await writeOwner(directory, { owner: "mako-checkpoint", scope, pid: process.pid, state: "preparing" })
     try {
       const index = join(directory, "index")
       const userIndex = join(gitDir, "index")
@@ -1745,15 +1739,7 @@ export class WorkspaceSnapshots {
     } finally {
       releaseRead?.()
     }
-    writeFileSync(
-      join(directory, "capture-owner.json"),
-      JSON.stringify({
-        owner: "mako-checkpoint",
-        scope,
-        pid: process.pid,
-        state: "committed",
-      })
-    )
+    await writeOwner(directory, { owner: "mako-checkpoint", scope, pid: process.pid, state: "committed" })
     return record
   }
   private async changedPaths(
