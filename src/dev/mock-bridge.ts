@@ -110,6 +110,7 @@ import {
   sessions,
 } from "./mock-fixtures"
 import { mockDiffComments } from "./mock-diff-comments"
+import { mockBackups } from "./mock-backups"
 import {
   createCapabilities,
   initialTerminalSessions,
@@ -1802,6 +1803,7 @@ export function installMockBridge() {
     liveTurnHunks: async (_id: string, _requestId: string, path: string) => ({ kind: "text" as const, path, hunks: [{ oldStart: 1, newStart: 1, kinds: "-+", lines: ["const turn = 1", "const turn = 2"] }], oldLines: 1, newLines: 1, limited: false, body: "journal" as const }),
     liveTurnWriters: async () => null,
     ...mockDiffComments,
+    ...mockBackups,
     liveTurnUndoPreview: async (_id: string, scope: TurnUndoScope) => ({ scope, checkout: GIT.root ?? "", undo: [], kept: [], left: [], token: "mock" }),
     liveTurnUndo: async () => ({ files: 0, backup: "", left: [] }),
     gitDefaultBranch: async () => "main",
