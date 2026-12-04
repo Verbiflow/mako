@@ -7,14 +7,17 @@ import "./lib/scratch-git.mjs"
 //
 // Mako's own copies, as the pinned-builds rule says: downloaded and sha256-checked (`PinnedBuilds.install`) into
 // `<root>/home/.mako/harness-builds` or the folder `MAKO_PROOF_BUILDS` names, named by `MAKO_HARNESS_BUILDS`; `PATH`
-// holds Node's folder, the system's and the `gh` stand-in alone, and each resolved executable is asserted Mako's copy.
+// holds the `gh` stand-in, a link to Node and the system's folders alone (`pinnedProofPath`), each launch's environment
+// is `PinnedBuilds.launch`'s, and every harness process the run starts is Mako's copy by the executable the kernel ran
+// (`HarnessProcesses`).
 //
 //   npx tsx scripts/prove-worktree-target-live.ts --root /tmp/target-proof [--keep] [--evidence <file>] [harness ...]
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { realpathSync } from "node:fs"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { z } from "zod"
@@ -56,7 +59,8 @@ else if (a === "pr" && b === "view") {
 } else { process.stderr.write("gh: not part of this proof\\n"); process.exit(1) }
 `)
 await chmod(join(bin, "gh"), 0o755)
-Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` })
+const { HarnessProcesses, pinnedProofPath } = await import("./lib/pinned-processes.ts")
+Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: await pinnedProofPath(root, [bin]) })
 for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_PATH", "DEVIN_CLI_PATH"]) delete process.env[name]
 
 const { PinnedBuilds, isPinnedBuild, pinnedExecutable } = await import("@mako/host/harnesses/pinned-builds")
@@ -99,6 +103,8 @@ interface Run {
   merged: boolean
   /** `gh pr create` was given the target as its base. */
   base: string | undefined
+  /** Each harness process the run started, by the executable the kernel ran. */
+  observed: string[]
   failures: string[]
 }
 
@@ -122,7 +128,7 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   const version = HARNESS_BUILDS.builds[harness]?.version ?? "none"
   const executable = pinnedExecutable(harness, process.env) ?? ""
   assert.ok(executable && isPinnedBuild(executable), `${harness} resolves Mako's copy, not ${executable}`)
-  const run: Run = { harness, version, kept: false, merged: false, base: undefined, failures: [] }
+  const run: Run = { harness, version, kept: false, merged: false, base: undefined, observed: [], failures: [] }
 
   // The project with origin, a release branch origin moved on, and the Thread's worktree with a commit of its own.
   const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.email=p@example.com", "-c", "user.name=P", ...args], { cwd, env: { ...sandbox.env, PATH: process.env.PATH }, encoding: "utf8" }).trim()
@@ -168,7 +174,8 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     const step = steps.shift()
     return step ? { call: step } : { text: "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env, MAKO_HARNESS_BUILDS: store, PATH: process.env.PATH }
+  // The launch's environment as the host's is: Mako's copy's folder first on a PATH that holds nothing of the person's.
+  const env: NodeJS.ProcessEnv = await builds.launch(harness, { ...sandbox.env, MAKO_HARNESS_BUILDS: store, PATH: process.env.PATH }, true)
   const model = await scriptedModel({ reply: next, answers: SCRIPTED_GETS })
   await pointAt(harness, sandbox, model.url, env, "target-probe")
   if (harness === "codex") env.CODEX_HOME = join(sandbox.home, ".codex")
@@ -176,6 +183,8 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   assert.ok(driver, `no driver for ${harness}`)
   await writeFile(calls, "")
   await rm(join(root, "gh-pulls.json"), { force: true })
+  const watching = new HarnessProcesses(store)
+  watching.start()
   try {
     await driver.start(worktree, admitted(harness, {
       conversationId: id, modeId: "access:full", conversationTools: servers.mint(id, id), nativeRouting: () => ({ role: "thread" as const }),
@@ -192,6 +201,10 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     while (Date.now() < deadline && !(steps.length === 0 && bodies.at(-1)?.includes("pull/7"))) await delay(200)
     await delay(1_000)
   } finally {
+    const observed = await watching.stop()
+    run.observed = [...new Set(observed.map((each) => each.executable))]
+    if (!observed.length) run.failures.push("no harness process was seen running under the proof")
+    for (const each of observed) if (!each.pinned) run.failures.push(`${each.harness} ran ${each.executable}, not Mako's copy`)
     await Promise.resolve(driver.close(id)).catch(() => {})
     await model.close()
   }
@@ -222,5 +235,5 @@ try {
   if (values.evidence) await writeFile(values.evidence, JSON.stringify(runs, null, 1))
   if (!values.keep) await rm(root, { recursive: true, force: true })
 }
-console.log(`\n| harness | pinned build | target kept | merged from origin/release/2 | pull request base |\n|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.kept ? "yes" : "no"} | ${run.merged ? "yes" : "no"} | ${run.base ?? "none"} |`).join("\n")}`)
+console.log(`\n| harness | pinned build | ran (from ps and lsof) | target kept | merged from origin/release/2 | pull request base |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.map((path) => path.replace(realpathSync(store), "<pinned>")).join(", ")} | ${run.kept ? "yes" : "no"} | ${run.merged ? "yes" : "no"} | ${run.base ?? "none"} |`).join("\n")}`)
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness set its target and opened its pull request against it")
