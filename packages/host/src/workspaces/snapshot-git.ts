@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs"
-import { lstat, readFile, readdir, rm } from "node:fs/promises"
+import { lstat, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { z } from "zod"
 import { fileStamp, gitFileText, personalGitConfigFiles, storedRef, type Git } from "@mako/git"
@@ -14,6 +14,17 @@ const CaptureOwnerSchema = z.object({
   pid: z.number().int().positive(),
   state: z.enum(["preparing", "committed"]).default("preparing"),
 })
+
+/**
+ * A checkpoint folder's owner (`capture-owner.json`), awaited and whole: written beside it and renamed over it, so an
+ * orphan sweep reading it meanwhile finds the one before or this one, never part of one.
+ */
+export async function writeOwner(directory: string, owner: z.input<typeof CaptureOwnerSchema>): Promise<void> {
+  const marker = join(directory, "capture-owner.json")
+  const written = `${marker}.${process.pid}.tmp`
+  await writeFile(written, JSON.stringify(owner), { mode: 0o600 })
+  await rename(written, marker)
+}
 export async function reclaimSnapshotOrphans(
   root: string,
   scope: string,
