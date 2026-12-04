@@ -1,0 +1,76 @@
+{
+ "harness": "grok",
+ "source": "Grok 1.0.100 as Mako's live driver runs it, sealed against the scripted model (prove:background-rows-live, 2026-12-03): run_terminal_command with block_until_ms 0 goes on as a background task, whose <task-id> only the model reads (ACP streams the command's output instead); get_command_or_subagent_output and kill_command_or_subagent name it and come back over ACP with no output; spawn_subagent runs in the background. Routed Threads switch its spawns off at launch (GROK_SUBAGENTS=0), so no refused spawn reaches its transcript. The task's id is a stand-in for the scrubbed one; times are in the order the calls ran, the command's call ending at the kill.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_bg",
+   "name": "run_terminal_command",
+   "title": "run_terminal_command",
+   "input": "{\n  \"variant\": \"Bash\",\n  \"command\": \"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\",\n  \"description\": \"Ticks\",\n  \"is_background\": false,\n  \"block_until_ms\": 0\n}",
+   "output": "tick1\ntick2\ntick3\n",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1002200
+  },
+  {
+   "type": "tool",
+   "id": "call_read",
+   "name": "get_command_or_subagent_output",
+   "title": "get_command_or_subagent_output",
+   "input": "{\n  \"variant\": \"TaskOutput\",\n  \"task_ids\": [\n    \"01a23e00-1111-7222-8333-444455556666\"\n  ],\n  \"timeout_ms\": 2500\n}",
+   "status": "completed",
+   "at": 1001000,
+   "endedAt": 1001500
+  },
+  {
+   "type": "tool",
+   "id": "call_stop",
+   "name": "kill_command_or_subagent",
+   "title": "kill_command_or_subagent",
+   "input": "{\n  \"variant\": \"KillTask\",\n  \"task_id\": \"01a23e00-1111-7222-8333-444455556666\"\n}",
+   "status": "completed",
+   "at": 1002000,
+   "endedAt": 1002500
+  },
+  {
+   "type": "tool",
+   "id": "call_agent",
+   "name": "spawn_subagent",
+   "title": "spawn_subagent",
+   "input": "{\n  \"variant\": \"Task\",\n  \"prompt\": \"List the files here.\",\n  \"description\": \"List files\",\n  \"run_in_background\": true,\n  \"task_id\": null\n}",
+   "output": "Subagent started in background.\nsubagent_id: 01a23e00-9999-7aaa-8bbb-ccccdddd0000\ndescription: List files\n\nWhen you need its result, use get_command_or_subagent_output with task_ids=[\"01a23e00-9999-7aaa-8bbb-ccccdddd0000\"] and a positive timeout_ms.\n\nDo not only poll the child. Continue unfinished parent work now.",
+   "status": "completed",
+   "at": 1003000,
+   "endedAt": 1003500
+  }
+ ],
+ "agents": [],
+ "expect": {
+  "command": {
+   "call": "call_bg",
+   "words": "for i in 1 2 3; do echo tick$i"
+  },
+  "folded": [
+   {
+    "call": "call_read",
+    "act": "read"
+   },
+   {
+    "call": "call_stop",
+    "act": "stop"
+   }
+  ],
+  "standing": "stopped",
+  "agents": [
+   {
+    "call": "call_agent",
+    "refused": false
+   }
+  ],
+  "handles": [
+   "01a23e00-1111-7222-8333-444455556666",
+   "01a23e00-9999-7aaa-8bbb-ccccdddd0000"
+  ]
+ }
+}

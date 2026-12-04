@@ -186,6 +186,37 @@ export interface NativeTool {
 }
 
 /**
+ * How a tool takes part in work that outlives its call, which the transcript draws one way whatever the harness: a
+ * command is one row named by its command, every later read, input and stop of it folded into that row, and a
+ * subagent is one agent card. A tool's kind says most of it (`backgroundCall`): a `shell` starts a command and an
+ * `agent` an agent; `shell-output`, `shell-input` and `shell-stop` read, write to and stop a command, and
+ * `agent-wait` and `agent-message` read and write to an agent, each naming it by a common argument (`shell_id`,
+ * `task_id`, `session_id`, `agent_id`…). A harness declares what a tool's kind doesn't say in `BACKGROUND_ROLES`
+ * (`harnesses/background.ts`), apart from its vocabulary so the window reads it only once it draws such a row:
+ *
+ * - `handle`: where a call names the work for the calls that act on it later: argument keys (Devin's `exec` names its
+ *   shell), and for a call that starts work, a pattern of its result whose first group is the handle ("running in
+ *   background with ID: b1x2").
+ * - `acts`: what it does to earlier work: `read` its output, give it `input`, `stop` it, or `list` all of it, naming
+ *   none. `by` names an argument whose value says which, for one tool that does them all (agy's `manage_task`); a
+ *   value it doesn't map reads.
+ * - `on`: the work it acts on, where its kind doesn't say; `either` for a tool that reads commands and agents alike.
+ * - `input`: the argument holding what an `input` writes; a call that writes nothing only reads (Codex's poll).
+ *
+ * `npm run harness:checklist` lists each harness's (`HARNESS_CONTRACT.backgroundRows`).
+ */
+export interface BackgroundRole {
+  handle?: { args?: EffectKeys; result?: RegExp }
+  acts?: BackgroundAct
+  by?: { key: string; values: { readonly [Value in string]?: BackgroundAct } }
+  on?: BackgroundWork | "either"
+  input?: string
+}
+
+export type BackgroundWork = "command" | "agent"
+export type BackgroundAct = "read" | "input" | "stop" | "list"
+
+/**
  * Where a tool's call states what it did to the machine. A key names a
  * field of the call's arguments, or of what the harness returned when it
  * starts `result.`; a dotted key reaches into a nested object, and a list

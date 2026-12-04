@@ -1,0 +1,127 @@
+{
+ "harness": "antigravity",
+ "source": "agy 1.5.22 as Mako's live driver runs it, sealed against the scripted model (prove:background-rows-live, 2026-12-03): a run_command past its 500 ms wait goes on as background task <session>/task-2, which the model read in its result and ACP never says; manage_task list, status and kill of it, then invoke_subagent. The run_command's call stays open until the kill ends it, reported failed. The last call is a routed invoke_subagent as test:native-routing-live recorded it on the same build (2026-12-03): refused by Mako's PreToolUse hook, reported failed with the hook's words.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_1",
+   "name": "run_command",
+   "title": "for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished",
+   "toolKind": "execute",
+   "input": "{\n  \"CommandLine\": \"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\",\n  \"WaitMsBeforeAsync\": 500,\n  \"toolSummary\": \"Ticks\"\n}",
+   "output": "Command was terminated by signal or canceled.\n\nCommand output:\ntick1\n",
+   "status": "failed",
+   "at": 1000000,
+   "endedAt": 1003200
+  },
+  {
+   "type": "tool",
+   "id": "call_2",
+   "name": "manage_task",
+   "title": "Run manage_task",
+   "toolKind": "other",
+   "input": "{\n  \"Action\": \"list\"\n}",
+   "status": "completed",
+   "at": 1001000,
+   "endedAt": 1001500
+  },
+  {
+   "type": "tool",
+   "id": "call_3",
+   "name": "manage_task",
+   "title": "Run manage_task",
+   "toolKind": "other",
+   "input": "{\n  \"Action\": \"status\",\n  \"TaskId\": \"223b0dbb-5704-440c-9e03-9c90948d94d6/task-2\"\n}",
+   "status": "completed",
+   "at": 1002000,
+   "endedAt": 1002500
+  },
+  {
+   "type": "tool",
+   "id": "call_4",
+   "name": "manage_task",
+   "title": "Run manage_task",
+   "toolKind": "other",
+   "input": "{\n  \"Action\": \"kill\",\n  \"TaskId\": \"223b0dbb-5704-440c-9e03-9c90948d94d6/task-2\"\n}",
+   "status": "completed",
+   "at": 1003000,
+   "endedAt": 1003500
+  },
+  {
+   "type": "tool",
+   "id": "call_5",
+   "name": "invoke_subagent",
+   "title": "Run invoke_subagent",
+   "toolKind": "other",
+   "input": "{\n  \"Prompt\": \"List the files here.\",\n  \"Role\": \"List files\",\n  \"TypeName\": \"self\"\n}",
+   "status": "completed",
+   "at": 1004000,
+   "endedAt": 1004500
+  },
+  {
+   "type": "tool",
+   "id": "call_routed",
+   "name": "invoke_subagent",
+   "title": "Run invoke_subagent",
+   "toolKind": "other",
+   "input": "{\n  \"Prompt\": \"List the files in this folder and report their names.\",\n  \"Role\": \"List files\",\n  \"TypeName\": \"self\"\n}",
+   "output": "tool call denied by pre-tool hook: Mako runs delegated work as Fins the person can see, place and budget, so your harness's own agents don't start here. Call `agents_start` (mcp_mako_agents_start) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another). A quick look you would wait for is faster done yourself in this turn. Its report wakes you. End your turn or keep working; don't wait or poll.",
+   "status": "failed",
+   "at": 1005000,
+   "endedAt": 1005500
+  }
+ ],
+ "agents": [
+  {
+   "nativeId": "c0ffee00-0000-4000-8000-000000000005",
+   "toolId": "call_5",
+   "title": "List files",
+   "role": "self",
+   "work": "agent",
+   "background": true,
+   "detail": "List the files here.",
+   "source": "agy subagent record, summary and transcript",
+   "state": {
+    "kind": "completed",
+    "summary": "Done."
+   },
+   "bindingId": "fixture",
+   "provider": "antigravity",
+   "observedAt": 1000000
+  }
+ ],
+ "expect": {
+  "command": {
+   "call": "call_1",
+   "words": "for i in 1 2 3; do echo tick$i"
+  },
+  "folded": [
+   {
+    "call": "call_3",
+    "act": "read"
+   },
+   {
+    "call": "call_4",
+    "act": "stop"
+   }
+  ],
+  "standing": "stopped",
+  "alone": [
+   "call_2"
+  ],
+  "agents": [
+   {
+    "call": "call_5",
+    "refused": false
+   },
+   {
+    "call": "call_routed",
+    "refused": true
+   }
+  ],
+  "handles": [
+   "223b0dbb-5704-440c-9e03-9c90948d94d6/task-2",
+   "task-2"
+  ]
+ }
+}

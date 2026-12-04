@@ -15,8 +15,10 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   tools: {
     read_file: { kind: "read", keys: { path: ["Path"] } },
     run_command: { kind: "shell", keys: { command: ["CommandLine"], description: ["toolSummary"] } },
-    // Lists, reads, writes to and kills the conversation's background tasks (commands that outlived their wait, timers).
-    manage_task: { kind: "agents", label: "Background tasks", keys: { description: ["TaskId", "Action"] } },
+    // The conversation's background tasks (commands that outlived their wait, workflows): `list` them, or the one `TaskId`
+    // names (`<session>/task-2`) its `status` and log so far, `send_input` to it or `kill` it (1.5.22's enum). A read
+    // or a stop of a command, folded into that command's row (`harnesses/background.ts`), never named by the task id.
+    manage_task: { kind: "shell-output", label: "Background tasks" },
     send_message: { kind: "agent-message", keys: { prompt: ["Message"] } },
     // A one-shot timer (`DurationSeconds`, fired early by `TimerCondition`, a background task ending) or a recurring one
     // (`CronExpression`) that wakes the agent with `Prompt`: its row says how long it waits, for what, then the prompt.

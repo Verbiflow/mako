@@ -52,6 +52,8 @@
     "./codex-presentation": "./dist/providers/codex-presentation.js",
     "./codex-records": "./dist/providers/codex-records.js",
     "./tool-identity": "./dist/tool-identity.js",
+    "./background-calls": "./dist/background-calls.js",
+    "./background-roles": "./dist/harnesses/background.js",
     "./tool-effects": "./dist/tool-effects.js",
     "./turn-media": "./dist/turn-media.js",
     "./tool-effect-reading": "./dist/tool-effect-reading.js",

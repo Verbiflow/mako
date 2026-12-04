@@ -263,7 +263,7 @@ export type CloudConversationsOptions = {
    * This Mac heard its account after it was away, or gave up waiting (`OwnerCheck`): what its own Sessions held for
    * it runs now, here or, for one the list said continued, where `continued` takes it.
    */
-  ownerChecked?(): void
+  ownerChecked?(outcome: "heard" | "gave-up"): void
   /** How long a check waits after it asks (`OWNER_CHECK_MS`), and at most (`OWNER_CHECK_MOST_MS`); a test's are short. */
   ownerCheckMs?: { check: number; most: number }
   /**
@@ -463,7 +463,7 @@ export class CloudConversations {
   constructor(options: CloudConversationsOptions) {
     this.#options = options
     this.#ownerCheck = new OwnerCheck({
-      ended: () => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.() },
+      ended: (outcome) => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.(outcome) },
       ...options.ownerCheckMs && { checkMs: options.ownerCheckMs.check, mostMs: options.ownerCheckMs.most },
     })
     this.#ownerCheck.away("start")

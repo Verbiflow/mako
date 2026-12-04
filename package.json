@@ -360,6 +360,8 @@
     "test:appshot-ui": "node scripts/test-appshot-ui.mjs",
     "test:appshot-live": "node --import tsx scripts/test-appshot-live.mjs",
     "test:background-work": "tsx scripts/test-background-work.ts",
+    "test:background-rows": "esbuild scripts/test-background-rows.tsx --define:import.meta.env.DEV=false --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/background-rows --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/background-rows/test-background-rows.mjs",
+    "prove:background-rows-live": "tsx scripts/prove-background-rows-live.ts",
     "test:background-agents": "tsx scripts/test-internal-native-agents.ts && tsx scripts/test-lineage-marked.ts && tsx scripts/test-background-agents.ts",
     "test:start-interleavings": "tsx scripts/test-start-interleavings.ts",
     "test:switch-interleavings": "tsx scripts/test-switch-interleavings.ts",

@@ -137,7 +137,7 @@ function gate<Value>() {
  * A Mac with one Session at rest, its first turn done, whose account list was heard; then the Mac is away and wakes,
  * its list read waiting on `list`.
  */
-async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes } = {}) {
+async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void } = {}) {
   const folder = join(root, name)
   const threads = new ThreadStore(join(folder, "threads.sqlite"))
   let owner: LiveConversations | undefined
@@ -234,7 +234,11 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     account: () => account, readings, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => ({ url: "https://github.com/ana/api", branch: "webhooks" }),
     threads: () => threads,
     continued: (session, listed) => moves?.joinContinue(session, listed),
-    ownerChecked: () => self().moves.ownerChecked(),
+    // As the host wires it: a check not heard holds the Sessions of Threads it keeps a cloud checkpoint of first.
+    ownerChecked: (outcome) => {
+      if (outcome === "gave-up") options.gaveUp?.()
+      self().moves.ownerChecked()
+    },
     ownerCheckMs,
   })
   /** The host's moves, made with its conversations: a host that starts after a crash makes them again. */
@@ -605,4 +609,48 @@ scenario("a live Mac back mid-turn stops the turn the cloud took, joins, and run
   assert.equal(w.fx.prompts.filter((prompt) => prompt.text === "run the tests").length, 1, "the turn ran here once, and never again")
   assert.ok(!w.fx.prompts.some((prompt) => prompt.text === "typed as it came back"), "and nothing typed since ran here")
   assert.ok(!w.machine.some((call) => call.channel === "mako:live-continue-turn"), "nor did this Mac send its own continuation of the turn: the cloud's continue has it")
+})
+
+// A live Mac off the network long enough for its owner check to give up, its Thread kept as a cloud checkpoint: the
+// account may have continued it meanwhile. A continuation this host scheduled (a dropped connection's) doesn't run when
+// the check gives up: the Session waits for the account's word with no timer, as after a crash. The account answers
+// that the cloud took it, and the Mac joins; the continuation never ran here.
+scenario("offline past the owner check, a Thread with a cloud checkpoint runs nothing here until the account answers, then joins", async () => {
+  let owned: OwnerAnswer = { sessions: [] }
+  const answered = gate<void>()
+  const away = new AwayNotes({
+    file: join(root, "away-offline.json"),
+    owner: () => async () => {
+      await answered.promise
+      return owned
+    },
+    deviceId: async () => mac,
+    join: (session, listed) => w.moves.joinContinue(session, listed),
+    released: () => undefined,
+  })
+  const w = await world("offline-kept", { check: 200, most: 1_000 }, { away, gaveUp: () => away.hold([{ session: w.placed.session, generation: w.generation }]) })
+  const done = randomUUID()
+  w.owner.submit(w.id, done, "the turn before the network went", [])
+  await until(() => w.request(done)?.status === "completed", "a turn runs")
+  const prompts = w.fx.prompts.length
+  // The network goes; this host is still up. Its connection dropped mid-way, so it goes on with the turn by itself.
+  w.answer(() => Promise.reject(new Error("The Mako cloud didn't answer")))
+  w.router.wake()
+  const continuation = randomUUID()
+  w.owner.continueTurn(w.id, { requestId: continuation, reason: "connection-lost", continues: done, actor: { kind: "service", name: "auto-continue" } })
+  await delay(600)
+  assert.equal(w.router.ownerCheck(), undefined, "the owner check gave up: this Mac is offline")
+  assert.deepEqual(away.held(), [w.placed.session], "and the Session waits for the account's word, with no timer")
+  assert.equal(w.request(continuation)?.status, "queued", "so the continuation waits")
+  assert.equal(w.fx.prompts.length, prompts, "and nothing ran here")
+  // Back: the account says the cloud took the Session. The Mac joins, and its own continuation goes no further.
+  w.answer(async () => ({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 }))
+  owned = { sessions: [{ session: w.placed.session, answer: "departed", generation: w.generation + 2, cloudThread: w.cloudThread, op: w.op, phase: "continued" }] }
+  answered.open()
+  await away.ask()
+  await until(() => w.ended.has(w.op), "the continue is joined")
+  assert.equal(w.threads.execution(w.placed.session)?.state, "elsewhere", "the Session runs in the cloud")
+  await delay(100)
+  assert.equal(w.fx.prompts.length, prompts, "the continuation never ran here")
+  assert.equal(w.request(continuation)?.status, "canceled", "it went no further")
 })

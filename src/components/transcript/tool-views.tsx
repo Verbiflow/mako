@@ -2,18 +2,17 @@ import { createElement, useState, type ComponentType } from "react"
 import { editLines, fileLines, type DiffLine } from "@/lib/tool-diff"
 import { useVisible } from "@/components/transcript/use-visible"
 import { Prose } from "@/components/transcript/markdown"
-import { type ToolViewProps } from "@/extend/slots"
+import { type ToolCall, type ToolViewProps } from "@/extend/slots"
 import { Ending, Output } from "@/components/transcript/tool-row"
+import { workKit } from "@/components/transcript/work-kit"
 import type { MakoToolGroup, ToolKind } from "@mako/sessions/tool-identity"
 import {
   argAt,
   editsOf,
   normalizeToolOutput,
   parseToolExecutionOutput,
-  subagentResultId,
   subagentResultText,
   subagentStanding,
-  type SubagentStanding,
   writtenText,
 } from "@/lib/tools"
 import { cn } from "@/lib/utils"
@@ -57,6 +56,8 @@ import {
 } from "lucide-react"
 import { Shimmer } from "@/components/ui/shimmer"
 import { usePrefs } from "@/state/prefs"
+import { useBackgroundLinks } from "@/lib/background-links"
+import { backgroundWorkCode } from "@/desk/pieces"
 
 /** Icon by kind, so the transcript is scannable without reading labels. */
 const ICONS = {
@@ -219,28 +220,6 @@ export function WriteBody({ call }: ToolViewProps) {
   return <DiffBlock lines={fileLines("", content)} />
 }
 
-/** A subagent's standing in the words its row and its group say. */
-const STANDING_WORDS = {
-  working: "Running",
-  waiting: "Waiting",
-  done: "Completed",
-  failed: "Failed",
-  stopped: "Stopped",
-  "cut off": "Cut off",
-  canceled: "Canceled",
-} as const satisfies Record<SubagentStanding, string>
-
-/** The dot beside it: sea only while it works, the diff hues once it has an outcome. */
-const STANDING_DOTS = {
-  working: "animate-live bg-sea",
-  waiting: "bg-attention",
-  done: "bg-added",
-  failed: "bg-removed",
-  stopped: "bg-foreground/25",
-  "cut off": "bg-foreground/25",
-  canceled: "bg-foreground/25",
-} as const satisfies Record<SubagentStanding, string>
-
 /** The roster's entry for the agent this call started (`toolId`), as the live conversation lists it. */
 function useCallAgent(callId: string): NativeAgent | undefined {
   const { liveId } = useTranscriptSource()
@@ -250,6 +229,11 @@ function useCallAgent(callId: string): NativeAgent | undefined {
 
 export function SubagentBody({ call }: ToolViewProps) {
   const agent = useCallAgent(call.id)
+  const links = useBackgroundLinks()
+  const work = backgroundWorkCode.use()
+  const acts = links.acts.get(call.id)
+  // A spawn Mako's routing turned away says why, calmly: its work goes to a Fin.
+  if (links.refused.has(call.id)) return <p data-tool-refusal className="max-w-prose text-ui text-muted-foreground">{call.result}</p>
   const task =
     argAt(call.arguments, "task") ??
     argAt(call.arguments, "prompt") ??
@@ -260,39 +244,18 @@ export function SubagentBody({ call }: ToolViewProps) {
     argAt(call.arguments, "role") ??
     argAt(call.arguments, "agent") ??
     agent?.role
-  const agentId =
-    argAt(call.arguments, "agent_id") ??
-    argAt(call.arguments, "agentId") ??
-    argAt(call.arguments, "task_id") ??
-    subagentResultId(call.result) ??
-    agent?.nativeId
   // A harness whose call returns as the agent starts (Antigravity's) says how it stands and what it answered only in
   // the roster; a call that holds the agent's result says it itself.
   const result = subagentResultText(call.result) ?? (agent?.state.kind === "completed" ? agent.state.summary : undefined)
   const standing = (agent && rosterStanding(agent)) ?? subagentStanding(call)
   const stillRunning = standing === "working"
-  const status = STANDING_WORDS[standing]
   const step = agent?.state.kind === "working" ? agent.state.activity : undefined
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-label">
-        <span
-          className={cn(
-            "size-1.5 rounded-full",
-            STANDING_DOTS[standing]
-          )}
-        />
-        <span className="text-muted-foreground">{status}</span>
+        {work ? <work.StandingLabel standing={standing} /> : null}
         {role ? <span className="text-faint">{role}</span> : null}
-        {agentId ? (
-          <span
-            className="min-w-0 truncate font-mono text-faint"
-            title={agentId}
-          >
-            {agentId}
-          </span>
-        ) : null}
         {agent && opensTranscript(agent) ? (
           <button
             type="button"
@@ -320,6 +283,7 @@ export function SubagentBody({ call }: ToolViewProps) {
       ) : stillRunning ? (
         <p data-agent-step className="text-ui text-faint">{step ? <Shimmer text={step} /> : "Working in the background…"}</p>
       ) : null}
+      {acts && work ? <work.FoldedActs acts={acts} agent kit={workKit()} /> : null}
     </div>
   )
 }
@@ -366,6 +330,14 @@ export function WaitBody({ call }: ToolViewProps) {
 }
 
 export function BashBody({ call }: ToolViewProps) {
+  const links = useBackgroundLinks()
+  const work = backgroundWorkCode.use()
+  const dense = usePrefs((prefs) => prefs.denseTools)
+  // A command that went on past its call opens onto its newest output and what later calls did to it (`CommandBody`).
+  return work ? <work.CommandBody call={call} links={links} dense={dense} kit={workKit()} Foreground={ForegroundCommand} /> : <ForegroundCommand call={call} />
+}
+
+function ForegroundCommand({ call }: { call: ToolCall }) {
   const command = call.tool.command ?? ""
   // A shell a code-mode script ran (Codex's `exec`) reports through the
   // script's own header; the command's output is what follows it.
