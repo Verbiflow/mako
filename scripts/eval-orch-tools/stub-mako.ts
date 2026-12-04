@@ -8,6 +8,7 @@ import { registerAgentTools, type AgentAnswer } from "@mako/host/conversations/a
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
 import { AFTER_MOVE, THREAD_MOVE_TOOL, THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
 import { AFTER_APEX } from "@mako/host/contracts/apexes"
+import { PROPOSED_NEXT } from "@mako/host/base/config-proposals"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
 import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
@@ -47,6 +48,7 @@ const toolOf = (channel: AgentToolDefinition["channel"]) => AGENT_TOOLS.find((to
 const Named = z.object({ name: z.string().optional() }).catch({})
 const Scoped = z.object({ scope: z.string().optional() }).catch({})
 const ApexAction = z.object({ action: z.string().optional() }).catch({})
+const Ruled = z.object({ rule: z.boolean().optional() }).catch({})
 const Sent = z.object({ to: z.string().optional(), deliver: z.enum(["queue", "steer", "interrupt"]).optional() }).catch({})
 /** What a send answers for a working Fin on Claude, by how it was asked to go, as the host words it. */
 const SENT = {
@@ -71,6 +73,8 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
     if (action === "plan") return { outcome: "read", plan: "", chars: 0 }
     return { outcome: "listed", apexes: [] }
   }
+  // A rule, a hook (and later a server) beyond the Thread is a proposal the person decides, as the host answers one.
+  if ((tool === "memory_save" && Ruled.parse(args).rule) || tool === "hook") return { outcome: "proposed", proposal: randomUUID(), status: "pending", expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), next: PROPOSED_NEXT }
   if (tool === "memory_save") return { outcome: "saved", id: randomUUID(), scope: "folder", next: AFTER_APEX.memorySaved }
   const tree = { running: started.length, started: started.length, of: { running: 8, started: 32 } }
   if (tool === "agents_start") {

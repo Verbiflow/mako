@@ -184,7 +184,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -387,7 +387,8 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
       lesson: "A sentence or two.",
       kind: "lesson (the default) or decision, for what was settled.",
       quote: "The person's own words it comes from, when they said it.",
-      replaces: "The topic of an older one in this scope it replaces: that one is no longer read.",
+      replaces: "The topic of an older one in this scope it replaces: that one is no longer read. With rule: the rule line it replaces.",
+      rule: "true: the lesson is a standing rule of its scope (\"always run lint before committing here\": folder), read whole by every Thread there. The person approves it.",
       clientKey: "Your own key: a repeat is the same save.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -400,9 +401,9 @@ export const SKILL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "skill",
-    description: "Skills every harness can use. list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it. create, edit, remove: a skill of this Thread (at once), the project's or the person's (the person approves; you hear their decision).",
+    description: "Skills every harness can use: list, read, and create, edit or remove this Thread's, the project's or the person's (the person approves those two).",
     fields: {
-      action: "list, read, create, edit or remove.",
+      action: "list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it; create, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
       name: "The skill's name: lowercase words joined by hyphens.",
       scope: "thread (default; this Thread only), project (.agents/skills here) or you (the person's, everywhere).",
       description: "create, edit: when to use it, in a sentence.",
@@ -414,8 +415,30 @@ export const SKILL_TOOL: ThreadToolDefinition = {
   },
 }
 
+export const HOOK_TOOL: ThreadToolDefinition = {
+  channel: "mako:hook-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "hook",
+    description: "A harness's hooks, the commands it runs on its events: list, add, edit or remove (the person approves).",
+    fields: {
+      action: "list: your harness's hooks and its events; add, edit, remove: one in the project's files or the person's settings, once the person approves (you hear their decision).",
+      harness: "Whose hooks: yours when absent.",
+      scope: "add: project (its files) or you (the person's settings).",
+      event: "add, edit: what fires it, as list names it.",
+      matcher: "add, edit: the tools it matches, where the event takes one.",
+      command: "add, edit: the command it runs.",
+      id: "edit, remove: the hook, as list names it.",
+      why: "Your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

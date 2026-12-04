@@ -9,6 +9,7 @@ import { SkillProposalSchema, type SkillActResult } from "@mako/host/contracts/s
 import { discoverSkillRecords } from "@mako/host/tools/skill-registry"
 import { SkillTool } from "@mako/host/tools/skill-tool"
 import { ProposalFile } from "@mako/host/base/proposal-file"
+import { RemovalHold } from "@mako/host/base/config-proposals"
 
 /**
  * The `skill` tool: a Thread's own skill is written at once; the project's and the person's are proposals the person
@@ -44,6 +45,7 @@ try {
     addTools: () => addTools,
     spread: async () => void spread++,
     store,
+    removals: new RemovalHold(() => now),
     proposals: {
       asks: { raise: (conversation, want) => (asks.push({ conversation, want }), `ask-${asks.length}`), settle: () => {} },
       tell: async (_conversation, _request, text) => void notes.push(text),

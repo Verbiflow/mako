@@ -185,7 +185,16 @@ export interface McpServerRecord extends McpServerDefinition {
  * holds a value: a stdio server's environment variables, an HTTP server's headers. Their values are kept in Mako's
  * secret store and reach only the server, through Mako's endpoint (`tools/mcp-proxy.ts`).
  */
-export type McpListServer = { name: string; enabled: boolean; secrets: string[] } & (
+export type McpListServer = {
+  name: string
+  enabled: boolean
+  secrets: string[]
+  /**
+   * The project it's for, by its repository (`projectKey`: `github.com/<owner>/<name>[/<folder>]`), or by its folder's
+   * path where that has no GitHub remote: only Threads there get it. Absent: every Thread.
+   */
+  project?: string
+} & (
   | { transport: "stdio"; command: string; args: string[] }
   | { transport: "http" | "sse"; url: string }
 )

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { AuthoringDiffLine } from "./native-authoring.js"
 
 /**
  * An agent's change to the person's configuration beyond its own Thread, saved pending until the person decides
@@ -9,7 +10,7 @@ import { z } from "zod"
  */
 
 /** What a proposal changes: an automation, a skill, an MCP server, a rule layer, a hook, a recipe. */
-export const PROPOSAL_KINDS = ["automation", "skill"] as const
+export const PROPOSAL_KINDS = ["automation", "skill", "mcp", "rule", "hook"] as const
 export const ProposalKindSchema = z.enum(PROPOSAL_KINDS)
 export type ProposalKind = z.infer<typeof ProposalKindSchema>
 
@@ -80,3 +81,28 @@ export type AskReview = z.infer<typeof AskReviewSchema>
 /** How a forwarded proposal went on the person's Mac, as its cloud Thread's host is told. */
 export const ForwardedOutcomeSchema = z.lazy(() => z.object({ status: z.enum(["approved", "declined", "expired", "stale"]), note: z.string().max(1000).optional() }))
 export type ForwardedOutcome = z.infer<typeof ForwardedOutcomeSchema>
+
+/** Where a change beyond a Thread applies: the Thread's project (its files, or its repository), or the person everywhere. */
+export type ProposalScope = "project" | "you"
+
+/**
+ * A proposal of every kind but automations' (whose card is Automations' own) as the Inbox's card shows it
+ * (`mako:config-proposal`): what it changes and where, the agent's reason, and the change line by line.
+ */
+export interface ConfigProposalView {
+  of: Exclude<ProposalKind, "automation">
+  id: string
+  change: ProposalChange
+  status: ProposalStatus
+  scope: ProposalScope
+  /** What it changes, by name: the skill, the server, the rule layer, the hook's event. */
+  target: string
+  /** The file or folder it writes, or the project it applies in. */
+  path?: string
+  why?: string
+  /** Why approving it didn't apply. */
+  note?: string
+  lines: AuthoringDiffLine[]
+  /** A server's values by name, which the person gives on its secure card once it's in place: never on this card. */
+  secrets?: string[]
+}
