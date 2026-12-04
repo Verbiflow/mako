@@ -1,3 +1,4 @@
+import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
@@ -379,6 +380,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     forgetMemory: (id: string) => invokeTrustedHost<boolean>("mako:memory-forget", id),
     /** Everything agents are told to remember on this device: Settings › Memory. */
     remembered: () => invokeTrustedHost<Remembered>("mako:remembered"),
+    /** Settings › History: what Mako's writes replaced, newest first. */
+    backups: () => invokeTrustedHost<BackupEntry[]>("mako:backups"),
+    /** Writes a kept copy back over what's there now, which is kept in turn. */
+    restoreBackup: (id: string) => invokeTrustedHost<BackupRestore>("mako:backup-restore", id),
     /** A lesson the person edited, or put back after Forget, kept by its id. */
     putMemory: (memory: Memory) => invokeTrustedHost<boolean>("mako:memory-put", memory),
     /** Settings › Fins by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */

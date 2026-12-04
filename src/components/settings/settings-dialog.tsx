@@ -21,6 +21,7 @@ import { section as cloudAccess } from "@/components/settings/sections/cloud-acc
 import { section as integrations } from "@/components/settings/sections/integrations"
 import { section as skills } from "@/components/settings/sections/skills"
 import { section as plugins } from "@/components/settings/sections/plugins"
+import { section as history } from "@/components/settings/sections/history"
 import { section as account } from "@/components/settings/sections/account"
 import { section as updates } from "@/components/settings/sections/updates"
 import { section as storage } from "@/components/settings/sections/storage"
@@ -42,6 +43,7 @@ const SECTIONS: readonly SettingsSection[] = [
   integrations,
   skills,
   plugins,
+  history,
   account,
   updates,
   storage,
