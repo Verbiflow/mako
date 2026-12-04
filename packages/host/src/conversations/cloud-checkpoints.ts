@@ -86,18 +86,25 @@ export type CheckpointThread = {
   project: string
 }
 
-/** What keeping cloud checkpoints asks of the account. */
+/**
+ * What keeping cloud checkpoints asks of the account: sending a bundle, keeping and dropping a Thread's record, which
+ * every checkpoint needs; and listing them for Settings, which nothing kept waits on.
+ */
 export type CheckpointAccount = {
   sendCloudCheckpointBundle(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint(thread: string): Promise<void>
-  listCloudCheckpoints(): Promise<DeviceCheckpointList>
+  listCloudCheckpoints?(): Promise<DeviceCheckpointList>
 }
 
-/** The account's checkpoint calls, from one whose build has them. */
+/**
+ * The account's checkpoint calls, from one whose build has the three a checkpoint needs. The list is passed on where
+ * there is one: a relay missing it once made every checkpoint silently impossible (2026-12-04, pin 6).
+ */
 export function checkpointAccount(cloud: Partial<CheckpointAccount> | undefined): CheckpointAccount | undefined {
   const { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, listCloudCheckpoints } = cloud ?? {}
-  return sendCloudCheckpointBundle && keepCloudCheckpoint && dropCloudCheckpoint && listCloudCheckpoints ? { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, listCloudCheckpoints } : undefined
+  if (!sendCloudCheckpointBundle || !keepCloudCheckpoint || !dropCloudCheckpoint) return undefined
+  return { sendCloudCheckpointBundle, keepCloudCheckpoint, dropCloudCheckpoint, ...listCloudCheckpoints && { listCloudCheckpoints } }
 }
 
 /**
@@ -289,8 +296,7 @@ export class CloudCheckpoints {
 
   /** Every Thread this Mac keeps a cloud checkpoint of, as the account holds it. */
   async list(): Promise<DeviceCheckpointList> {
-    const account = this.#options.account()
-    return account ? account.listCloudCheckpoints() : { threads: [] }
+    return (await this.#options.account()?.listCloudCheckpoints?.()) ?? { threads: [] }
   }
 
   /**
@@ -343,8 +349,10 @@ export class CloudCheckpoints {
   }
 
   async #take(thread: string, cause: CheckpointCause, urgent: boolean): Promise<void> {
+    if (!(await this.#options.enabled())) return
     const account = this.#options.account()
-    if (!account || !(await this.#options.enabled())) return
+    // On, and no account to keep it in: said, never a silent no-op.
+    if (!account) return this.#sayOnce(thread, "the link to the account lacks the calls a cloud checkpoint needs")
     const found = this.#options.threads().find((each) => each.thread === thread)
     if (!found) return
     const kept = await this.#load()
