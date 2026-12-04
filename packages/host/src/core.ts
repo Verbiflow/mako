@@ -37,6 +37,7 @@ import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-va
 import type { HostWork } from "./base/event-loop.js"
 import { Admission } from "./base/admission.js"
 import { readPower, type PowerReading } from "./base/power.js"
+import { readNetworkCost, type NetworkCost } from "./base/network-cost.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
 import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
@@ -88,7 +89,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
@@ -1727,6 +1728,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.threadMoves?.settled(id)
     },
     // What a turn left in its worktree is read again for the rail, as its own event rather than a window's poll.
+    // A turn's start reaches the account at once: a continue while this Mac is off goes on with it (`CloudCheckpoints.started`).
+    turnStarted: (id) => late.checkpoints?.started(id),
     turnEnded: (id, cwd) => {
       // A run's Thread ended its turn: its run settles with what it said.
       void late.automations?.turnEnded(id)
@@ -1941,6 +1944,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       continueTurn: (conversationId, input) => void live.continueTurn(conversationId, input),
       waitingPrompts: (conversationId) => live.waitingPrompts(conversationId),
       carried: (conversationId, requestIds, to) => live.carried(conversationId, requestIds, to),
+      leaveContinuations: (conversationId) => live.leaveContinuations(conversationId),
       waitsDeparting: (conversationId, since) => late.conversations?.agents?.waitsDeparting(conversationId, since) ?? [],
       waitsStayed: (conversationId, since) => late.conversations?.agents?.waitsStayed(conversationId, since),
       pinnedAccount: (conversationId, harness) => live.pinnedAccount(conversationId, harness),
@@ -1962,6 +1966,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     harnesses: harnessCheck,
   })
   late.cloudMoves = cloudMoves || undefined
+  /** What this Mac last kept in the account of each Thread (`CloudCheckpoints`). */
+  const checkpointsFile = join(environment.dataRoot, "cloud", "checkpoints.json")
   if (cloudMoves) {
     const unpark = () => void cloudMoves.unpark().catch((error: Error) => hostWarn("moves", "turns paused as this Mac went off couldn't go on yet", { error: error.message }))
     // Asking the account goes on only while Sessions are held from a going-away; on at the start until a look says.
@@ -1982,6 +1988,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         late.cloud?.checkAccountWaiting?.()
       },
     })
+    // Whatever stopped this Mac last (a crash, a dead battery included), the account may have continued any Thread it
+    // kept a cloud checkpoint of: those Sessions run nothing here until it says whose they are.
+    late.awayNotes.hold(keptSessions(checkpointsFile))
     late.cloud?.checkAccountWaiting?.()
     // Asked again while any waits and the account couldn't answer: on the account's next link too, through the owner check.
     shell.jobs.every(localWords("ask the account whose the Sessions held as this Mac went away are"), 30_000, async () => {
@@ -2300,8 +2309,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // while this Mac is off: the person's choice, else the account's default.
   if (cloudHandOffs && cloudMoves) {
     let power: { reading: Promise<PowerReading>; at: number } | undefined
+    let network: { reading: Promise<NetworkCost | undefined>; at: number } | undefined
     const checkpoints = new CloudCheckpoints({
-      file: join(environment.dataRoot, "cloud", "checkpoints.json"),
+      file: checkpointsFile,
       git,
       scratch: join(environment.dataRoot, "cloud", "checkpoints"),
       account: () => checkpointAccount(late.cloud),
@@ -2315,6 +2325,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       power: () => {
         if (!power || Date.now() - power.at > 60_000) power = { reading: readPower(), at: Date.now() }
         return power.reading
+      },
+      // Read at most once a minute too, through the sleep watch helper (`NWPathMonitor`).
+      network: () => {
+        if (!network || Date.now() - network.at > 60_000) network = { reading: onMac() ? sleepWatchHelper(environment).then(readNetworkCost) : Promise.resolve(undefined), at: Date.now() }
+        return network.reading
       },
     })
     late.checkpoints = checkpoints

@@ -25,6 +25,7 @@ import {
   PromptAttachmentSchema,
   RequestRetrySchema,
 } from "../contracts/conversation-control.js"
+import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
@@ -820,9 +821,22 @@ export class LiveJournal {
   /** `keepFile`: the tidying `closing` waits to do is no longer this journal's. */
   private untidy = false
   private readonly releaseKey: string
+  /** This opening of the journal, one of its own (`writeStamp`): another opening of the same file never shares it. */
+  private readonly opening = randomUUID()
+  /** Writes this journal has begun on its file: its commits, streamed ones too, and every other write. */
+  private writesBegun = 0
   /** The journal's database file. */
   get file(): string {
     return this.path
+  }
+
+  /**
+   * What this journal has written while open, as a stamp that changes with each write it makes. Its files' times and
+   * sizes change besides, with nothing written: a checkpoint moves its log into the database file, on the worker after
+   * a commit and again as it lets go of its place there, seconds after the write it follows.
+   */
+  writeStamp(): string {
+    return `${this.opening}:${this.writesBegun}`
   }
 
   constructor(root: string, id: string) {
@@ -1125,6 +1139,7 @@ export class LiveJournal {
   }
 
   private beforeWrite(): void {
+    this.writesBegun += 1
     // A failed policy restoration must stop the next write, never leave a dead worker owning an unbounded WAL.
     if (this.checkpointPolicyDirty) this.checkpointPolicy()
   }
@@ -1397,6 +1412,7 @@ export class LiveJournal {
 
   /** `grown`: tool blocks of `next` that differ from `previous` only by these appends (`deliverLiveUpdates`). */
   commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>): void {
+    this.writesBegun += 1
     if (this.streamed(next, previous, grown)) return
     const timed = journalCommits.heard ? performance.now() : undefined
     try {

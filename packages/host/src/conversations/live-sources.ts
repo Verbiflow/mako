@@ -623,8 +623,12 @@ export class LiveSources {
    * write, and a reader makes one as it opens the journal (a read-only open of a WAL journal creates it, and the
    * hourly rewind budget reads every journal), so an empty log stamps as none: stamped by its time, the sweep found
    * every journal it remembered changed and read its 24 copies in again every 15 minutes.
+   * One this host holds open stamps as what it has written (`LiveJournal.writeStamp`): its files change with no write
+   * as a checkpoint moves its log into it, which landed after the stamp and had the sweep read it in again.
    */
   private journalStamp(id: string): string {
+    const open = this.access.resident(id)?.journal
+    if (open) return `open:${open.writeStamp()}`
     const { root } = this.access.dependencies
     const at = (path: string) => { try { const info = statSync(path); return info.size ? `${info.mtimeMs}/${info.size}` : "0" } catch { return "0" } }
     return `${at(join(root, `${id}.sqlite`))}:${at(join(root, `${id}.sqlite-wal`))}`

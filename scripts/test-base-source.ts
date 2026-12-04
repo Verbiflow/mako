@@ -630,6 +630,12 @@ async function sweepsAStoreLikeThePerson() {
     const swept = await host.settleHistoryCopies(0, 300)
     assert.equal(swept.deferred, 0, JSON.stringify({ ...swept, journals: swept.journals.length }))
     assert.deepEqual(swept.journals.map((entry) => entry.id), [running], "the conversation that worked, once quiet")
+    // Its log moved into its file by a checkpoint, as the worker does a moment after a commit and again as the journal
+    // gives up its place there: nothing in it changed. Landing after the sweep's stamp, it had the next sweep read the
+    // conversation in again (gate 34 on Linux, 2026-12-03).
+    const checkpoint = new DatabaseSync(join(f.journals, `${running}.sqlite`))
+    checkpoint.exec("PRAGMA wal_checkpoint(PASSIVE)")
+    checkpoint.close()
 
     // Every journal read once by another reader (the rewind budget reads them all, read-only): none is opened again.
     for (const name of readdirSync(f.journals).filter((file) => file.endsWith(".sqlite"))) {

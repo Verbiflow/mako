@@ -202,10 +202,25 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
     // just took, so the checks after it and this checkout's next `git status` look at a file only where it differs,
     // rather than hashing every file again.
     await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index] })
+    if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
   } finally {
     for (const ref of Object.keys(REFS)) await run(git, { cwd: checkout, args: ["update-ref", "-d", `${ARRIVED}/${ref}`] }).catch(() => undefined)
   }
   await verifyMoveCheckpoint(git, checkout, checkpoint)
+}
+
+/**
+ * A branch the checkpoint made here that tracks nothing tracks what the device's does: its own on the remote, else the
+ * remote's default branch, which a Thread's branch is cut from. So the commits the checkpoint carried read as commits
+ * not yet pushed (`ahead`), and a push or a pull request from here goes from them, with their messages and authors. A
+ * branch that already tracks one keeps it.
+ */
+async function trackPushed(git: Git, checkout: string, branch: string): Promise<void> {
+  const tracked = await git.run({ cwd: checkout, args: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", `${branch}@{upstream}`], codes: [0, 128], timeoutMs: TIMEOUT_MS })
+  if (tracked.code === 0) return
+  const own = await git.run({ cwd: checkout, args: ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], codes: [0, 1], timeoutMs: TIMEOUT_MS })
+  const base = own.code === 0 ? `origin/${branch}` : await run(git, { cwd: checkout, args: ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], codes: [0, 1] })
+  if (base) await run(git, { cwd: checkout, args: ["branch", "--quiet", `--set-upstream-to=${base}`, branch] })
 }
 
 /** Whether `checkout` reads as the checkpoint: HEAD, the index's tree and the files' tree. Throws `mismatch` if not. */

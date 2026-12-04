@@ -113,6 +113,11 @@ try {
   assert.deepEqual(arrived, macReading, "the clone reads as the Mac's checkout")
   assert.equal(sh(machine, "for-each-ref", "refs/mako"), "", "no Mako refs left behind")
   await verifyMoveCheckpoint(git, machine, checkpoint)
+  // The Thread's branch, new on the machine, tracks the remote's default as the Mac's does: its two commits are commits
+  // not yet pushed there, with their messages, not only files.
+  assert.equal(sh(machine, "rev-parse", "--abbrev-ref", "mako/thread@{upstream}"), "origin/main")
+  assert.equal(sh(machine, "rev-list", "--count", "origin/main..HEAD"), "2", "two commits ahead")
+  assert.equal(sh(machine, "log", "-1", "--format=%s", "HEAD"), "local two")
 
   // Something changes after arrival: it no longer reads as the checkpoint.
   await writeFile(join(machine, "a.txt"), "changed on the machine\n")

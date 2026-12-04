@@ -131,6 +131,9 @@ const { values } = parseArgs({
     // `NAME=value` for the host's environment, which otherwise takes none of this process's `MAKO_` settings: a
     // switch to measure with and without (`MAKO_JOURNAL_WRITER=0`).
     "host-env": { type: "string", multiple: true },
+    // Settings › Storage opened every this many milliseconds of the measured seconds (`mako:storage-plan`): each store's
+    // preview, which asks every scratch-owning, worktree-holding and cold Thread whether it has settled.
+    "storage-every": { type: "string", default: "0" },
   },
 })
 /** The harness the timed sends go through (`--harness`). */
@@ -144,7 +147,7 @@ const SCALES = {
   tiny: { threads: 2, fins: [1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 5 },
   person: PERSON,
   /** `person` in small, for changing what `--record` does; its first tree is past a tree's hourly limit on starts. */
-  "tiny-person": { threads: 4, fins: [2, 1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 20, olderSessions: 40, trees: [125, 5], journalsMb: [6, 1] },
+  "tiny-person": { threads: 4, fins: [2, 1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 20, olderSessions: 40, trees: [125, 5], journalsMb: [6, 1], scratch: 20 },
 } satisfies Record<string, WorldScale>
 const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
@@ -669,6 +672,27 @@ if (model) {
       await delay(500)
     }
   })()
+  // Settings › Storage, opened again and again: its preview runs behind the answer, read until it's no longer planning.
+  const StoragePlanning = z.object({ planning: z.boolean() }).loose()
+  const storagePlans: [number, number | null][] = []
+  const planning = (async () => {
+    const every = Number(values["storage-every"])
+    for (let deadline = Date.now() + every; every > 0 && probing; deadline += every) {
+      while (probing && Date.now() < deadline) await delay(250)
+      if (!probing) break
+      const began = performance.now()
+      let ms: number | null = null
+      try {
+        let report = StoragePlanning.parse(await call("mako:storage-plan"))
+        for (const until = Date.now() + 120_000; report.planning && Date.now() < until; ) {
+          await delay(100)
+          report = StoragePlanning.parse(await call("mako:storage", false))
+        }
+        if (!report.planning) ms = Math.round(performance.now() - began)
+      } catch { /* counted as null */ }
+      storagePlans.push([Date.now(), ms])
+    }
+  })()
   const snapshotAt = new Set((values["snapshot-sends"] ?? "").split(",").filter(Boolean).map(Number))
   /** A heap snapshot of the host (`--heapsnapshot-signal`), waited for until its file holds still. */
   const heapSnapshot = async (folder: string, why: string) => {
@@ -765,6 +789,7 @@ if (model) {
   const reportsTo = cloud?.reported?.()
   probing = false
   await reading
+  await planning
   await sending
   const proberDone = new Promise((done) => prober.once("exit", done))
   const yardstickDone = new Promise((done) => yardstick.once("exit", done))
@@ -866,7 +891,7 @@ if (model) {
   const report = {
     scale: values.scale, host: hostScript, seconds: Number(values.seconds), fins: fins.length, windows, windowCalls, windowFailures,
     ...record && { world: worldSaid, start, ...quiet && { quiet }, phases, working: { fins: workingCount, steps: [...workSteps.values()].reduce((sum, steps) => sum + steps, 0) }, ...burst && { burst }, ...recorded && { recorded }, ...sources && { sources }, ...slowCommits && { slowCommits }, ...threads && { threads } },
-    measuredWindow: { from: probedFrom, to: probedTo }, outputs,
+    measuredWindow: { from: probedFrom, to: probedTo }, outputs, ...storagePlans.length && { storagePlans },
     ...values["tool-heavy"] && { toolWorkload: { callsPerTurn: TOOL_CALLS, requestedTurns: TOOL_TURNS, steps: Object.fromEntries(toolSteps), completed: [...completedTools] } },
     ...answers, ...model && { sendSamples: sends, sendDetails }, eventLoop: health.eventLoop, peakMb: unread ? null : peakMb, memoryReadings: memory.readings, memoryMisses: memory.misses,
     nodeArgs, ...idle && { idle }, ...reportsFrom && reportsTo && { account: accountRate(reportsFrom, reportsTo, (probedTo - probedFrom) / 60_000) }, ...snapshotsTaken.length && { snapshots: snapshotsTaken }, ...rss && { rss }, ...gc && { gc },
