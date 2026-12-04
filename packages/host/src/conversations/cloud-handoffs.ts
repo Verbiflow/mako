@@ -611,13 +611,15 @@ export class WorkingSet {
 
   /** The working Threads now, each conversation of the set read again. */
   threads(ownWork = false): WorkingThread[] {
-    for (const id of [...this.#works.keys()]) this.#read(id)
+    // A snapshot: reading a Thread again can put it in or take it out of #works.
+    for (const id of Array.from(this.#works.keys())) this.#read(id)
     return oneEach(this.#works.values(), ownWork)
   }
 
   /** Every listed conversation read again: the set as `workingThreads` would count it. */
   recount(): void {
-    for (const id of [...this.#works.keys()]) this.#drop(id)
+    // A snapshot: dropping takes each out of #works.
+    for (const id of Array.from(this.#works.keys())) this.#drop(id)
     for (const summary of this.#sources.live.listed()) this.#read(summary.session.id)
   }
 

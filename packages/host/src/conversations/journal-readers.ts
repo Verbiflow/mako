@@ -96,9 +96,10 @@ export class JournalReaders {
   stop(): Promise<void> {
     if (this.closing) return this.closing
     this.stopped = true
-    for (const id of [...this.asked.keys()]) this.settle(id, { error: "the host is stopping" })
-    for (const reader of [...this.readers]) this.retire(reader)
-    return this.closing = Promise.allSettled([...this.retiring]).then(results => {
+    // Snapshots: settling and retiring take each out of its collection as they go.
+    for (const id of Array.from(this.asked.keys())) this.settle(id, { error: "the host is stopping" })
+    for (const reader of Array.from(this.readers)) this.retire(reader)
+    return this.closing = Promise.allSettled(this.retiring).then(results => {
       const failed = results.flatMap(result => result.status === "rejected" ? [result.reason] : [])
       if (failed.length) throw new AggregateError(failed, "Journal readers could not be released")
     })

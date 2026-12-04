@@ -103,7 +103,7 @@ await capturing.definition.endpoint()
 const flags = (await launches()).at(-1)!.args
 const manifest = JSON.parse(await readFile(join(capture, "manifest.json"), "utf8"))
 const { createHash } = await import("node:crypto")
-const id = [...createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex").slice(0, 32)].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("")
+const id = createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest("hex").slice(0, 32).map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("")
 for (const flag of [`--load-extension=${capture}`, `--disable-extensions-except=${capture}`, `--allowlisted-extension-id=${id}`])
   assert.ok(flags.includes(flag), `the launch has ${flag}: ${flags.join(" ")}`)
 assert.equal(await readFile(join(capture, "capture.js"), "utf8"), "/* page */")

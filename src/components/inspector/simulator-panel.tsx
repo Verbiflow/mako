@@ -164,6 +164,8 @@ function Screen({ simulator, screen }: { simulator: ListedSimulator; screen: { w
   useEffect(() => {
     orientation.current = simulator.orientation
   }, [simulator.orientation])
+  // The stream is the simulator's, by its identity: a change of its state or name starts nothing again.
+  const { id, hostId } = simulator
   useEffect(() => {
     const player = new ControlVideoPlayer(
       (picture, width, height) => {
@@ -189,7 +191,7 @@ function Screen({ simulator, screen }: { simulator: ListedSimulator; screen: { w
       () => watch.rejoin()
     )
     const watch = watchSimulatorVideo(
-      simulator,
+      { id, hostId },
       (packet) => {
         try {
           player.push(packet)
@@ -204,7 +206,7 @@ function Screen({ simulator, screen }: { simulator: ListedSimulator; screen: { w
       watch.stop()
       player.close()
     }
-  }, [simulator.id, simulator.hostId])
+  }, [id, hostId])
   return (
     <>
       <canvas
