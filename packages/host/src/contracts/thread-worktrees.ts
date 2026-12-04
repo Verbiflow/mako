@@ -192,8 +192,13 @@ export interface WorktreeReview {
   commits: number
   files: WorktreeReviewFile[]
   merge: WorktreeMergeCheck
-  /** Commits on the branch new Threads start from (`main`, or `origin/main` when only it moved) that this branch lacks. */
+  /**
+   * Commits on the branch new Threads start from (`main`, or `origin/main` when only it moved) that this branch lacks;
+   * on its `target`'s, where its Thread named one.
+   */
   behind: { from: string; commits: number } | null
+  /** The branch its Thread said its work goes into (`worktree_update {base}`), which `base` and `behind` are read against. */
+  target?: string
 }
 
 /** What Update from main did: merged the commits, found nothing to bring, or stopped on conflicts and left the merge for them to be resolved. */

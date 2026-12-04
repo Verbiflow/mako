@@ -78,6 +78,14 @@ export class WorktreeStarts {
     return chosen ?? this.automatic(repoRoot, fetch)
   }
 
+  /**
+   * A Thread's target branch (`WorktreeTargets`) as a point: origin's copy, fetched first when asked, else the local
+   * branch of that name; undefined when the repository has neither.
+   */
+  async targetPoint(repoRoot: string, branch: string, fetch: boolean): Promise<WorktreeStartPoint | undefined> {
+    return (await this.chosenPoint(repoRoot, `origin/${branch}`, fetch).catch(() => undefined)) ?? this.chosenPoint(repoRoot, branch, false).catch(() => undefined)
+  }
+
   /** Whether `ref` names a commit in the repository. */
   async resolves(repoRoot: string, ref: string): Promise<boolean> {
     return (await this.commitOf(repoRoot, ref)) !== undefined
