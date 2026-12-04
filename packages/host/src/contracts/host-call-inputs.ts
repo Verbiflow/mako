@@ -3693,9 +3693,9 @@ const inputs = {
         action: z.union([
           z.literal("list"),
           z.literal("create"),
-          z.literal("read"),
           z.literal("edit"),
           z.literal("remove"),
+          z.literal("read"),
         ]),
         name: z.string().optional(),
         scope: z
