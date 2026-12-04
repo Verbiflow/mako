@@ -59,6 +59,7 @@ const SECRET_WORDS = {
   "credentials-file": "Credentials file",
   "browser-sign-in": "Browser sign-in",
   "mako-sign-in": "Mako sign-in",
+  "mcp-secret": "MCP server secret",
 } as const satisfies Record<SecretKind, string>
 
 /** The device's two checkout grants, by the few words a row has room for. */

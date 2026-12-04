@@ -176,10 +176,16 @@ export interface McpServerRecord extends McpServerDefinition {
   conflict?: "name" | "drift"
   availability?: "available" | "unavailable" | "unknown"
   detail?: string
+  /** On Mako's list: the secrets it names whose values aren't saved yet, so no launch gets it. */
+  missing?: string[]
 }
 
-/** A server on Mako's own list (`tools/mcp-list.ts`), which every harness gets: no secret, only what starts or reaches it. */
-export type McpListServer = { name: string; enabled: boolean } & (
+/**
+ * A server on Mako's own list (`tools/mcp-list.ts`), which every harness gets. `secrets` names what it needs and never
+ * holds a value: a stdio server's environment variables, an HTTP server's headers. Their values are kept in Mako's
+ * secret store and reach only the server, through Mako's endpoint (`tools/mcp-proxy.ts`).
+ */
+export type McpListServer = { name: string; enabled: boolean; secrets: string[] } & (
   | { transport: "stdio"; command: string; args: string[] }
   | { transport: "http" | "sse"; url: string }
 )
@@ -189,6 +195,8 @@ export type McpListChange =
   | { action: "put"; server: McpListServer; replaces?: string }
   | { action: "enable"; name: string; enabled: boolean }
   | { action: "remove"; name: string }
+  /** One secret's value for a server on the list; `null` forgets it. Never read back. */
+  | { action: "secret"; name: string; secret: string; value: string | null }
 
 export interface McpRegistrySnapshot {
   cwd: string
