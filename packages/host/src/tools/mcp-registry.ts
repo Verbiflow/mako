@@ -1,6 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { z } from "zod"
 import { cliListingCache, type CliListingCache } from "./mcp-cli-cache.js"
 import { mcpListingStore, type CliListing } from "./mcp-listing-store.js"
@@ -418,16 +418,31 @@ async function declaredScopes(inputs: readonly string[], declared: McpDiscoveryR
   return { user, workspace: [...workspace] }
 }
 
+/**
+ * How a harness's CLI listing is read: `now`, as it is (`CliListingCache.read`); `behind`, as kept, listed again behind
+ * the answer (`CliListingCache.peek`), for a harness that isn't the one starting, given what says two folders are
+ * checkouts of one repository where that can be told; `unchanged`, as kept until a file it reads changes
+ * (`CliListingCache.unchanged`), and never run where none of those files is there, for work nobody waits on.
+ */
+type CliRead =
+  | { kind: "now" }
+  | { kind: "behind"; sameRepository?: (folder: string, other: string) => boolean }
+  | { kind: "unchanged" }
+
+/** Whether any of `files` is there: a harness with none of them declares no server of the person's or a project's. */
+async function anyThere(files: readonly string[]): Promise<boolean> {
+  const found = await Promise.all(files.map((file) => stat(file).then(() => true, () => false)))
+  return found.includes(true)
+}
+
 async function readCliDefinitions(
   cliListings: CliListingCache<CliListing>,
   route: McpDiscoveryRoute,
-  /**
-   * Answer with what is kept and list behind the answer (`CliListingCache.peek`), for a harness that isn't the one
-   * starting: given what says two folders are checkouts of one repository, or nothing where that can't be told.
-   */
-  kept?: { sameRepository?: (folder: string, other: string) => boolean }
+  how: CliRead
 ): Promise<McpDiscoveredDefinition[]> {
   if (!route.cliInputs || !route.command) return []
+  // No file the CLI reads its servers from: it would list none of the person's, so there's nothing to run it for.
+  if (how.kind === "unchanged" && !(await anyThere(route.cliInputs))) return []
   const command = route.command
   const executable = await findExecutable(command, route.env)
   if (!executable) return []
@@ -444,13 +459,15 @@ async function readCliDefinitions(
       })
       return { listing: stdout, ...(await declaredScopes(route.cliInputs ?? [], route.cliDeclared)) }
     }
-    const sameRepository = kept?.sameRepository
+    const sameRepository = how.kind === "behind" ? how.sameRepository : undefined
     // Another checkout's listing stands in only for the same harness, account and CLI, in the same repository.
     const sibling = sameRepository && ((other: string) => {
       const [provider, account, folder, cli] = other.split("\0")
       return provider === route.provider && account === route.account && cli === executable && folder !== undefined && folder !== route.cwd && sameRepository(route.cwd, folder)
     })
-    const listed = kept ? await cliListings.peek(key, inputs, list, sibling) : await cliListings.read(key, inputs, list)
+    const listed = how.kind === "behind" ? await cliListings.peek(key, inputs, list, sibling)
+      : how.kind === "unchanged" ? await cliListings.unchanged(key, inputs, list)
+      : await cliListings.read(key, inputs, list)
     const user = new Set(listed.user)
     const workspace = new Set(listed.workspace)
     return parseProviderJson(route.readFormat, listed.listing)
@@ -478,6 +495,13 @@ export interface McpRegistry {
    * without a server another harness lists.
    */
   discover(cwd: string, starting?: McpProvider): Promise<McpRegistrySnapshot>
+  /**
+   * As `discover`, for work nobody waits on and an idle host does (the account's follow every ten minutes): a harness's
+   * CLI runs only when a file it reads its servers from changed since it was listed, or with no listing kept, and not
+   * where none of those files is there. What changes elsewhere (a file the CLI reads that Mako doesn't name, a server's
+   * sign-in) is read when the person opens Tools or a harness starts.
+   */
+  discoverKept(cwd: string): Promise<McpRegistrySnapshot>
   /** Where `provider` reads and writes its servers for `cwd`, as its selected account. */
   route(provider: McpProvider, cwd: string): Promise<McpDiscoveryRoute>
 }
@@ -525,7 +549,8 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     }
   }
 
-  async function discover(cwd: string, starting?: McpProvider): Promise<McpRegistrySnapshot> {
+  /** The snapshot for `cwd`, each CLI harness's listing read as `how` says for it. */
+  async function snapshot(cwd: string, how: (provider: McpProvider) => CliRead): Promise<McpRegistrySnapshot> {
     const routes = await Promise.all(
       harnesses.mcpSources.list().map((source) => route(source.provider, cwd))
     )
@@ -541,7 +566,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
           // A start reads its own harness's CLI as it is now. Each start of any harness also waited for Codex's and
           // Grok's, 7 to 11 s on average on a busy Mac: another harness's servers come as last listed, here or in
           // another checkout of the repository, and only a folder with neither kept waits for them.
-          ...(await readCliDefinitions(cliListings, entry, starting !== undefined && entry.provider !== starting ? { sameRepository } : undefined)),
+          ...(await readCliDefinitions(cliListings, entry, how(entry.provider))),
         ])
       ),
       kept.list?.definitions() ?? [],
@@ -572,7 +597,11 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     }
   }
 
-  return { discover, route }
+  return {
+    discover: (cwd, starting) => snapshot(cwd, (provider) => starting !== undefined && provider !== starting ? { kind: "behind", sameRepository } : { kind: "now" }),
+    discoverKept: (cwd) => snapshot(cwd, () => ({ kind: "unchanged" })),
+    route,
+  }
 }
 
 export function projectRuntimeDefinitions(
