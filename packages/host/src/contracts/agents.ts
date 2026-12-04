@@ -1352,6 +1352,11 @@ export interface AgentsPlaceInput {
    * reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
    */
   rules?: { forFins?: string; apexFins?: string }
+  /**
+   * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
+   * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.
+   */
+  home?: Array<{ path: string; text: string }>
 }
 
 export interface AgentsPlaced {

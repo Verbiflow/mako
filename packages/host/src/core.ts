@@ -22,6 +22,8 @@ import { stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir, userInfo } from "node:os"
 import { projectKey as accountProjectKey } from "@mako/protocol/account-rules"
+import { VOCABULARIES } from "@mako/sessions/harnesses"
+import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
 import { join, resolve } from "node:path"
 import { hostLabel, type HostConfig } from "./host-config.js"
 import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js"
@@ -50,7 +52,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
@@ -1421,6 +1423,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         recipe: (checkout) => readProjectRecipe(git, checkout, workspaces.recipes),
       })
   declareCarriedFilesMethods(methods, carriedFiles)
+  // The person's own instruction files (each harness's for every project), for cloud machines: off until they say so,
+  // once. Only a person's own Mac sends them; a machine writes what comes under its home.
+  const globalInstructions = fixtureDesk || config.machineAgentFd !== undefined
+    ? undefined
+    : new CloudGlobalInstructions({
+        file: join(environment.dataRoot, "cloud", "global-instructions.json"),
+        home: homedir(),
+        userPaths: () => VOCABULARIES.flatMap((vocabulary) => vocabulary.concepts.instructions.user),
+      })
+  declareGlobalInstructionsMethods(methods, globalInstructions)
+  const carryHome = config.machineAgentFd === undefined ? undefined : async (files: readonly GlobalInstructionFile[]) => void (await placeGlobalInstructions(homedir(), files))
   declareProjectVariablesMethods(methods, projectVariables)
   // A checkout's recipe refresh, run and read the one way: as a cloud machine opens its checkout or wakes, and from the
   // machine's controls. The account's newest version first, as a start here reads it.
@@ -1611,6 +1624,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+    checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
+    deviceWork: (conversation) => late.remoteControl?.left(conversation) ?? [],
     ...(owner.start && { start: owner.start }),
     stopping: () => shell.closing(),
     streams,
@@ -1637,6 +1652,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
     ...(machineRules && { accountRules: (folder: string) => machineRules.of(folder) }),
+    ...(globalInstructions && { globalInstructions: () => globalInstructions.carried() }),
+    ...(carryHome && { carryHome }),
     finCapacity,
     lent: () => lent.count(),
     builds: () => buildSlots.reading(),
@@ -1914,6 +1931,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Its plan and rules, and the profile of the Apex it is: on the machine it keeps and reads the same notes.
     // An Apex's notes are its agent's words: what it wrote of a held value goes as the value's name.
     notes: (thread) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction()),
+    ...(globalInstructions && { globalInstructions: () => globalInstructions.carried() }),
     archived: (conversationId) => late.archivedHere?.(conversationId) ?? false,
     repositoryOf: (cwd) => folderRepository(git, cwd),
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
@@ -3074,6 +3092,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     carryTree: (tree) => late.conversations?.agents?.adoptTree(tree) ?? 0,
     carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
+    ...(carryHome && { carryHome }),
     clone: (repository) => cloneRepository(git, repository),
   }
   /** The Thread's files outside its folder that this machine's journal ties to it, with strong evidence: what a carry takes. */
