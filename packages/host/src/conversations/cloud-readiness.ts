@@ -669,7 +669,7 @@ export class CloudReadiness {
     for (;;) {
       await new Promise<void>((next) => setImmediate(next))
       if (!this.#io.size) return
-      await Promise.allSettled([...this.#io])
+      await Promise.allSettled(this.#io)
     }
   }
 }

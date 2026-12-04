@@ -111,7 +111,8 @@ export function watchGitMarkersHere(gitDir: string, changed: () => void, markers
       repairs.clear()
       for (const watcher of watchers.values()) watcher.close()
       watchers.clear()
-      for (const path of [...polls.keys()]) unpoll(path)
+      // A snapshot: unpolling takes each path out of polls.
+      for (const path of Array.from(polls.keys())) unpoll(path)
     },
   }
 }
