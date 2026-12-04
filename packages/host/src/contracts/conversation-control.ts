@@ -273,6 +273,8 @@ export function carryingWords(input: TransferInput, message: Pick<TransferInput,
 }
 /** What a quiet switch a Stop reached before it committed, or a restart, leaves, for whoever asked to ask again. */
 export const STOP_RETIRED_MOVE = "A Stop reached it before it moved. Nothing changed; ask again to move it."
+/** Why Mako's own continuation of a turn went no further: the continue this Mac joined took the Thread to the cloud. */
+export const CONTINUED_RETIRED_MOVE = "This Thread went on in the cloud, which has its turn. Nothing ran here."
 export const RESTART_RETIRED_MOVE = "Mako restarted before it moved. Nothing changed; ask again to move it."
 /** A quiet switch over before it committed: `removed` keeps it from offering a retry, and it has no message to lose. */
 export function retiredMove(transfer: ContextTransfer, error: string): ContextTransfer {

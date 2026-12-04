@@ -331,7 +331,7 @@ export type ContinueFromWords = { from: string; after?: string; left?: string }
  * and what stayed on the device; or, without one, the branch as pushed. `from` leads, `after` and `left` follow when
  * they say anything.
  */
-export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string): ContinueFromWords {
+export function continueFromWords(device: string, checkpoint: ContinueCheckpoint | undefined, since: string, working = false): ContinueFromWords {
   if (!checkpoint) return { from: continueWords.branch(device) }
   const before = Date.parse(since) - Date.parse(checkpoint.heardAt)
   const when = before >= 1_000 ? `${checkpointAge(before)} before ${device} went quiet` : `as ${device} went quiet`
@@ -339,9 +339,13 @@ export function continueFromWords(device: string, checkpoint: ContinueCheckpoint
     checkpoint.changed ? `${checkpoint.changed} changed file${checkpoint.changed === 1 ? "" : "s"}` : undefined,
     checkpoint.unpushed ? `${checkpoint.unpushed} commit${checkpoint.unpushed === 1 ? "" : "s"} not pushed` : undefined,
   ].filter(Boolean).join(" and ")
+  const ago = before >= 1_000 ? `${checkpointAge(before)} before that` : "taken then"
+  // The list says a turn ran, and the checkpoint is from before it: the continue goes on without that turn, said so.
   const from = checkpoint.running
-    ? `It was working when ${device} went quiet. It goes on from its checkpoint ${before >= 1_000 ? `${checkpointAge(before)} before that` : "taken then"}, and its agent checks the last step, which may not have finished.`
-    : `From its checkpoint ${when}${held ? `: ${held}` : ""}.`
+    ? `It was working when ${device} went quiet. It goes on from its checkpoint ${ago}, and its agent checks the last step, which may not have finished.`
+    : working
+      ? `It was working when ${device} went quiet, on a turn its checkpoint ${ago} doesn't hold. It goes on from that checkpoint, and the turn doesn't go on by itself: send it again in the cloud.`
+      : `From its checkpoint ${when}${held ? `: ${held}` : ""}.`
   const why = (checkpoint.leftWhy ?? []).flatMap((each) => LEFT_WHY[each] ?? [])
   return {
     from,
