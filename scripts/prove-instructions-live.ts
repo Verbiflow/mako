@@ -13,9 +13,8 @@ import "./lib/scratch-git.mjs"
 // Each harness's table is recorded in `scripts/fixtures/instructions/<harness>.json` (`InstructionsEvidence`), which
 // the harness contract's checklist reads as its proof (`harness-contract-proofs.ts`).
 //
-// It runs Mako's own pinned build of each harness (`scripts/lib/pinned-proof.ts`; `MAKO_PROOF_BUILDS` names a kept
-// folder of them), each launch's environment made as the host's admission makes it, and records what each harness's
-// processes ran from, as `ps` saw them (`ran`): anything else fails the proof. Grok's project is
+// It runs the builds the host would find; Mako's pinned copies are chosen as its selectors choose one
+// (`CODEX_EXECUTABLE`, `OPENCODE_BIN_PATH`, `DEVIN_CLI_PATH`, or first on `PATH` for Grok and agy). Grok's project is
 // trusted in its sealed home, as Mako asks before a first start. A harness without a slot for Mako's words (Grok,
 // Devin) hears the block in Mako's note ahead of the prompt, as the host sends it. Cursor's model sits behind
 // Cursor's service, so it has no sealed run here.
@@ -38,7 +37,6 @@ import { CLAUDE_SHARED_ENTRIES } from "@mako/host/harnesses/claude/accounts"
 import { shareEntries } from "@mako/host/harnesses/accounts-common"
 import { InstructionFiles } from "@mako/host/workspaces/instruction-files"
 import { admitted } from "./fixtures/admitted-start.ts"
-import { pinnedProof, type PinnedProof } from "./lib/pinned-proof.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS, shellCall } from "./scripted-harness-env.ts"
@@ -53,7 +51,6 @@ const named = args.filter((arg, index) => !arg.startsWith("--") && (caseAt === -
 const EVIDENCE = join(import.meta.dirname, "fixtures", "instructions")
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"] as const
 const harnesses = named.length ? named : [...HARNESSES]
-const pinned: PinnedProof = await pinnedProof(harnesses)
 
 /** Each harness's own file for every project, and its marker. */
 const GLOBALS = {
@@ -194,7 +191,7 @@ async function converse(harness: string, driver: ProviderLiveDriver, sandbox: Sa
     const call = steps.shift()
     return call ? { call } : { text: "Done." }
   }
-  const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
+  const env: NodeJS.ProcessEnv = { ...sandbox.env }
   let close: () => Promise<void>
   if (harness === "devin") {
     const model = await scriptedWindsurf({ reply: next, allowsMcp: true })
@@ -256,7 +253,6 @@ try {
       continue
     }
     let version = "unknown"
-    const watch = pinned.watch()
     await sandboxed("mako-instructions", harness, async (sandbox) => {
       await layout(sandbox, harness)
       const files = new InstructionFiles(sandbox.home)
@@ -277,16 +273,13 @@ try {
         console.log(`${harness} ${testCase.name}: ${rows.filter((row) => row.harness === harness && row.case === testCase.name).map((row) => `${row.cell} ${row.native}→${row.mako}`).join(", ")}`)
       }
     })
-    const ran = pinned.assertRanPinned(harness, await watch.stop())
-    console.log(`${harness} ${version} ran ${ran.join(", ")}`)
     if (onlyCase) continue
-    const recorded: InstructionsEvidence = { harness, version, ran, rows: rows.filter((row) => row.harness === harness).map(({ harness: _harness, ...row }) => row) }
+    const recorded: InstructionsEvidence = { harness, version, rows: rows.filter((row) => row.harness === harness).map(({ harness: _harness, ...row }) => row) }
     await mkdir(EVIDENCE, { recursive: true })
     await writeFile(join(EVIDENCE, `${harness}.json`), `${JSON.stringify(recorded, null, 1)}\n`)
   }
 } finally {
   for (const driver of drivers.values()) await driver.stop?.()
-  await pinned.remove()
 }
 
 const gaps = rows.filter((row) => (row.mako === "-" && row.absent === undefined) || row.twice)

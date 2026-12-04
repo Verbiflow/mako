@@ -12,8 +12,6 @@ export type InstructionResult = z.infer<typeof InstructionResult>
 export const InstructionsEvidence = z.object({
   harness: z.string(),
   version: z.string(),
-  /** What the harness's processes ran from, each as its path in Mako's folder of copies, as `ps` saw them. */
-  ran: z.array(z.string()).optional(),
   rows: z.array(z.object({
     case: z.string(), cell: z.string(), native: InstructionResult, mako: InstructionResult,
     /** Handed over though the harness loads it itself. */

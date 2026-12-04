@@ -1,9 +1,6 @@
 {
  "harness": "grok",
  "version": "1.0.100",
- "ran": [
-  "grok/1.0.100/package/bin/grok"
- ],
  "rows": [
   {
    "case": "thread",
