@@ -1,5 +1,4 @@
 import { execFileSync, spawn } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
 
 /** Every process of `group`, one line each, with what it's running: a hang's name. */
 function groupProcesses(group) {
@@ -11,24 +10,8 @@ function groupProcesses(group) {
   })
 }
 
-/**
- * A process's threads on Linux, one line each: its name, state and the kernel call it waits in. A Node process stuck in
- * its own exit (gate 33 and 41, 2026-12-04) said only `futex_` of its main thread, not what its other threads were doing.
- */
-function threadsOf(pid) {
-  try {
-    return readdirSync(`/proc/${pid}/task`).map((tid) => {
-      const read = (file) => { try { return readFileSync(`/proc/${pid}/task/${tid}/${file}`, "utf8").trim() } catch { return "?" } }
-      return `  thread ${tid} ${read("comm")} ${read("stat").replace(/^.*\) /, "").split(" ")[0]} ${read("wchan")}`
-    }).join("\n")
-  } catch {
-    return ""
-  }
-}
-
-/** Where a process is stuck: on a Mac every thread's native stack, without `sample`'s header and its list of libraries; on Linux its threads (`threadsOf`). */
+/** Where a process is stuck, on a Mac: every thread's native stack, without `sample`'s header and its list of libraries. */
 function stackOf(pid) {
-  if (process.platform === "linux") return threadsOf(pid)
   if (process.platform !== "darwin") return ""
   try {
     const report = execFileSync("sample", [String(pid), "1"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 })
