@@ -1984,6 +1984,7 @@ export function installMockBridge() {
     }),
     nativeWindowVideo: false,
     controlPreviewSource: async () => null,
+    controlPreviewPage: async () => null,
     ...mockAppshots,
     controlPreview: async () => null,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),

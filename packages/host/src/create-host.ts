@@ -508,6 +508,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     methods: socketCalls(hostChannels),
     previewSizing: true,
     previewHeld: true,
+    previewPages: true,
     ...(previewFramesSocket(config.socket) && { previewFrames: true as const }),
   }
   if (config.fixtureDesk) runtime.fixture = true

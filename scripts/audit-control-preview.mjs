@@ -169,6 +169,7 @@ async function audit() {
   const { invokeRuntime, invokeRuntimePreview, requestPreviewFrame, runtimeInfo, subscribeRuntime } =
     await import("@mako/host/transport/connection")
   const { previewFramesSocket } = await import("@mako/host/contracts/runtime")
+  const { encodeRuntimeValue } = await import("@mako/host/contracts/runtime-value")
   let sizing
   let held
   const installedSession = process.env.MAKO_PREVIEW_INSTALLED_SESSION
@@ -377,9 +378,18 @@ async function audit() {
       framesRead++
       return requestPreviewFrame(frames, stream, key, after).catch(() => "ended")
     })
+    // As the desktop that made a desk page captures it for a window (`client-main.ts`): on the host's word only.
+    let paintedLocally = false
+    ipcMain.handle("mako:control-preview-page", async (event, id, page) => {
+      if (!shared || installed || remote || !source) return encodeRuntimeValue(null)
+      const shown = await invokeRuntime(socket, client, "mako:control-preview-page", [id, page])
+      if (shown !== true || source.webContents.isDestroyed()) return encodeRuntimeValue(null)
+      paintedLocally = true
+      return encodeRuntimeValue(source.webContents.getMediaSourceId(event.sender))
+    })
     ipcMain.handle(
       "mako:control-preview",
-      async (_event, id, watching, watcher, box, after) => {
+      async (_event, id, watching, watcher, box, after, paints) => {
         const countTransfer = (transfer) => {
           wireBytes += transfer.wireBytes
           decodedBytes += transfer.decodedBytes
@@ -396,7 +406,8 @@ async function audit() {
           ? runtimeInfo(socket).then((info) => info?.previewHeld === true)
           : Promise.resolve(process.env.MAKO_PREVIEW_UNHELD !== "1")
         const waits = after !== undefined && shared && (await held)
-        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(waits ? [sized ? box : undefined, after] : sized ? [box] : [])]
+        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher,
+          ...(waits ? [sized ? box : undefined, after, ...(paints !== undefined && !installed ? [paints] : [])] : sized ? [box] : [])]
         let value
         if (!shared) {
           value = previews.read(id, watching, watcher, "local", sized ? box : undefined)
@@ -569,7 +580,7 @@ async function audit() {
       rectangle = await viewer.webContents.executeJavaScript(
         // The painter sets the source aspect ratio on its first paint; canvas pixels now follow the displayed box.
         // The card arrives with a scale/opacity animation; its box is final only once that has finished.
-        `(()=>{const image=document.querySelector('canvas, img');if(!image || !(image.style.aspectRatio || image.naturalWidth))return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
+        `(()=>{const image=document.querySelector('video:not(.hidden), canvas, img');if(!image || !(image.style.aspectRatio || image.naturalWidth || image.videoWidth))return null;if(${shared && !remote && !installed && process.env.MAKO_PREVIEW_NO_PAGES !== "1"} && image.tagName !== 'VIDEO')return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
       )
       return rectangle
     }, "production preview image")
@@ -871,7 +882,8 @@ async function audit() {
       assert.ok(full && !full.id.includes(":"), "A read without a box returns the full capture")
       // Releasing the full read shrinks the screencast back after the resize
       // debounce; judge the viewer only once it shows a frame from that stream.
-      if (!remote && !installed && captureStarts > startsBefore) {
+      // A window painting the desk page itself needs no frames once the full read ends: the capture stops, not shrinks.
+      if (!remote && !installed && !paintedLocally && captureStarts > startsBefore) {
         await until(() => captureStarts > startsBefore + 1, "the capture returns to the viewers' size")
         await until(
           () => (mainStages.reads.at(-1)?.publishedAt ?? 0) > captureStartedAt,
@@ -882,6 +894,9 @@ async function audit() {
         )
       }
       capture = full.image.data ?? Buffer.from(full.image.bytes).toString("base64")
+      // A window painting the desk page itself is judged against the page as it is now. A screencast that starts
+      // again on a still hidden window can hand back an older surface, so the host's frames aren't the reference.
+      if (paintedLocally) capture = (await source.webContents.capturePage()).toJPEG(95).toString("base64")
     }
     const fidelity = await viewer.webContents.executeJavaScript(
       `previewAudit.fidelity(${capture ? JSON.stringify(capture) : ""})`
@@ -907,6 +922,13 @@ async function audit() {
         assert.ok(
           Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1500,
           "Scaling preserves the viewport aspect ratio"
+        )
+      } else if (image.page) {
+        // The desk page as the window paints it from its own capture: the tab's shape, and below its picture
+        // against the page as it is now.
+        assert.ok(
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
+          "A painted desk page keeps the viewport aspect ratio"
         )
       } else if (image.frameId.includes("#")) {
         // From the frame server, as the tab sent it: the boxless read above made it full size, and the window's

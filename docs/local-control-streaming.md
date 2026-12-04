@@ -1006,3 +1006,53 @@ Two runs each. After, the window read 587–667 frames from the frame server per
 run and the host 9 or 10 times. The host process, worker included, used 0.11
 and 0.12 cores idle against 0.09 before: the second screencast's frames, taken
 on the worker.
+
+## December 4: a desk page is painted from the window's own capture
+
+A page of Mako's desk browser is a hidden window the desktop app made, yet its
+preview crossed the host: the page's screencast reached the host as base64
+inside `/desktop` frames, and each frame then waited on the host's thread for a
+window to read it. Now the window paints the page from its own desktop's
+capture, as it already does an app's window. A read of a preview showing a desk
+page names it (`page`); the window asks its desktop for the page
+(`mako:control-preview-page`), and the desktop that made the page answers
+with a tab capture id for that window (`webContents.getMediaSourceId`), on the
+host's word that the preview shows that page now and may stream. The card
+plays the capture in a `<video>` (`DeskControlPreview`), and its reads then say
+they paint the page themselves (their sixth argument, to a host that says
+`previewPages`). Once every watcher paints it, the host's own screencast of the
+page steps back and no frame of it crosses the host for the preview; a watcher
+that reads frames (an older window, a desktop that didn't make the page) brings
+it back. Recordings and remote video keep their own consumers of the page's
+screencast, as before. Until the capture plays, and where it can't, the
+host's frames show as before.
+
+The host's thread still decides. A painting window's held read is answered at
+once when the preview stops (its turn paused, its grant revoked, its tab
+changed or closed), and a read that no longer names the page unmounts the
+capture; between turns the page is neither offered nor named. Its held reads
+otherwise wait for the activity alone, so a painting window reads the host
+about once a second.
+
+The card's "N of M fps" counts frames the `<video>` presented against frames
+the capture delivered (`MediaStreamTrack.stats`, at most 60 a second, only as
+the page changes), so a still page drops nothing and a busy window shows its
+shortfall.
+
+`audit-control-preview.mjs --shared-host` (the desk path: 1080p animating
+fixture, one 288×162 viewer, 10 s), the fixture host's thread held the given
+share of the time. Before is the same build with pages off
+(`MAKO_PREVIEW_NO_PAGES=1`), which is how the desk path ran until now:
+
+| Host thread busy | Before: held reads | After: painted from the window's own capture |
+| --- | --- | --- |
+| Idle | 60.1 and 60.0 fps, gaps p95 18 ms | 59.2 and 59.1 fps, gaps p95 20 and 21 ms |
+| 60% | 51.0 and 52.0 fps, gaps p95 41 and 39 ms | 59.3 and 59.0 fps, gaps p95 22 and 24 ms |
+| 80% | 24.0 and 22.9 fps, gaps p95 52 and 51 ms | 59.3 and 59.4 fps, gaps p95 20 and 23 ms |
+
+Two runs each. After, the window read the host 9 or 10 times a run against
+about 600, and the idle host used 0.011–0.012 cores against 0.095: no frame of
+the page reached it once the window painted. The painted page matches the page
+itself, each scaled down the same way, at 47 dB. The audit judges it against
+`capturePage` of the page rather than against the host's frames: a screencast
+started again on the still hidden window handed back an older surface.
