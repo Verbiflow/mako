@@ -171,7 +171,7 @@ try {
     // The laptop browser's Apex dialog and menu (Make this an Apex, its drafted description, New Apex, Promote folder,
     // Move into Apex, Back to a Thread): the person's own device makes them, as it makes a Thread; no runtime does, not a
     // machine, a borrower or the gateway acting on a Thread, refused unrun. Which account's device may reach this host
-    // at all is the gateway's gate, before any call (`RuntimeHub.admits`, mako-cloud).
+    // at all is the gateway's gate, before any call (`RuntimeHub.admits`, the account's gateway).
     const apexCalls = ["mako:apex-create", "mako:apex-promote", "mako:apex-describe-draft", "mako:apex-gather", "mako:apex-demote"] as const
     const apexRan: string[] = []
     for (const channel of apexCalls) {
