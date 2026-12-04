@@ -294,9 +294,9 @@ export function registerVariableTools(
     "environment_variables",
     {
       description:
-        "List the environment variables the person set for this project (names and where each comes from, never values), or request ones you need, such as an API key, instead of hard-coding one. They're in every new shell's environment where this Thread runs; read one as $NAME, and never print, echo or write a value into a file, a commit or your reply. request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined.",
+        "List the environment variables the person set for this project (names and where each comes from, never values), or request ones you need, such as an API key, instead of hard-coding one. They're in every new shell's environment where this Thread runs; read one as $NAME, and never print, echo or write a value into a file, a commit or your reply.",
       inputSchema: z.object({
-        action: z.enum(["list", "request"]).optional().describe("list (the default) or request."),
+        action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),
         why: z.string().max(300).optional().describe("request: one sentence the person reads, what it's for."),
         scope: z.enum(["project", "thread"]).optional().describe("request: project (every Thread of it, the default) or thread (this Thread only)."),

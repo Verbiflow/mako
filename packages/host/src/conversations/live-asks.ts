@@ -1,4 +1,5 @@
-import { AGENT_ASK_ALLOW, AGENT_ASK_KEEP, PROPOSAL_ELSEWHERE, agentAskWords, personOnlyAsk, type AgentAsk } from "../contracts/agent-asks.js"
+import { AGENT_ASK_ALLOW, AGENT_ASK_KEEP, PROPOSAL_ELSEWHERE, personOnlyAsk, type AgentAsk } from "../contracts/agent-asks.js"
+import { agentAskWords } from "../contracts/agent-ask-words.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import type { LivePermissionResponse } from "../contracts/providers-acp.js"
 import type { LiveAccess } from "./live-runtime.js"
