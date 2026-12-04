@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
 import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { access, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -162,6 +163,10 @@ try {
   console.log("terminal remote: ok")
 } finally {
   machineTerminals.dispose()
+  // The daemon saves its shells' state into the folder as it stops, and ends its shells with it: the folder goes only
+  // once it has exited, or a write in flight meets the removal (ENOTEMPTY).
+  const exited = daemon.exitCode === null ? once(daemon, "exit") : Promise.resolve()
   daemon.kill()
+  await exited
   await rm(root, { recursive: true, force: true })
 }
