@@ -69,7 +69,7 @@ const { installNotificationEnvironment, notificationsStore, reconcileVisible, su
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
 const { answerLiveApproval } = await import("../src/state/live-approvals")
-const { answerAgentAsk } = await import("../src/state/agent-asks")
+const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { readBackLive } = await import("../src/state/live-recovery")
 const { receivingLive } = await import("../src/state/live-door")
 const { watchDoor } = await import("./live-door-watch")

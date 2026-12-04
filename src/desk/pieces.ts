@@ -28,6 +28,8 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
 /** What a new Thread's cloud start starts from and leaves here, beside its Local/Cloud choice (`run-place-choice.tsx`). */
 export const cloudStartCode = chunk(() => import("@/components/composer/cloud-start-line"))
 
+/** An agent's asks over the composer, their cards and words, read once a Thread on screen has one (`agent-asks-slot.tsx`). */
+export const agentAsksCode = chunk(() => import("@/components/composer/agent-ask-card"))
 /** A cloud Thread's machine notice above the composer, read when a Thread has one (`machine-notice.tsx`). */
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
 /** What this Mac's cloud checkpoints mean, or a Thread they keep out, above the composer (`checkpoints-notice.tsx`). */
@@ -42,6 +44,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
 
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

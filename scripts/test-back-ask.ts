@@ -41,7 +41,7 @@ const bridge = {
 }
 Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configurable: true })
 Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
-const { agentAskCard } = await import("../src/state/agent-asks")
+const { agentAskCard } = await import("../src/state/agent-ask-cards")
 const request = async () => {
   const result = await tool.move({ kind: "agent", session: "own" }, { to: "back", clientKey: "back" })
   assert.ok("ask" in result)

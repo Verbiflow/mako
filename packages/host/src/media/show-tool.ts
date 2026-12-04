@@ -10,7 +10,6 @@ const MAX_SHOWN = 12
 const DESCRIPTION = [
   "Put images, videos, audio, HTML pages or PDFs you made in front of the person, in your reply where you call it, each with a caption. Use it for screenshots, recordings and pages they asked for, or ones that show your work.",
   "Paths are absolute, or relative to your working folder. Mako keeps a copy of each, so the person still sees what you showed after the file changes. Other file types are refused.",
-  "Showing a page or report again as it changes? Give it the same `name` each time: each is its next version, and the earlier ones link the newest.",
 ].join("\n")
 
 const Input = z.object({
@@ -19,7 +18,7 @@ const Input = z.object({
     caption: z.string().trim().min(1).max(500).optional().describe("What it shows, in a few words."),
   }).strict()).min(1).max(MAX_SHOWN),
   title: z.string().trim().min(1).max(200).optional().describe("A heading over them, when they belong together."),
-  name: z.string().trim().min(1).max(SHOW_NAME_CHARS).optional().describe("What this is, to show newer versions of it under."),
+  name: z.string().trim().min(1).max(SHOW_NAME_CHARS).optional().describe("What this is: showing a page or report again as it changes, give it the same name each time, and each is its next version, the earlier ones linking the newest."),
 }).strict()
 
 export interface ShowToolDeps {

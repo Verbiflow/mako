@@ -49,7 +49,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { Orb } from "@/components/ui/orb/orb"
-import { AgentAsks } from "@/components/composer/agent-ask-card"
+import { AgentAsksSlot } from "@/components/composer/agent-asks-slot"
 import { AskCard, AskChoice, AskQuiet, AskSend, QuestionStep } from "@/components/composer/ask-stepper"
 import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { ExitScene } from "@/components/ui/exit"
@@ -114,7 +114,7 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
             <ExitScene scene={session.id}>
               <Permission />
               <SessionQuestion />
-              <AgentAsks />
+              <AgentAsksSlot />
             </ExitScene>
           )}
         </div>
