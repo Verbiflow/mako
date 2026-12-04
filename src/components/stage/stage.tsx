@@ -25,6 +25,7 @@ import { apexOnScreen } from "@/state/agents-offered"
 import { useTabs } from "@/state/tabs"
 import { useThreads } from "@/state/threads"
 import { activeAcp, useAcp } from "@/state/acp"
+import { shallowEqual } from "@/state/store"
 import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import {
   clampCompanionWidth,
@@ -405,12 +406,12 @@ function ContinueFromPanel({ device }: { device: string }) {
   const offer = useAcp((state) => {
     const active = activeAcp(state)
     const choice = active?.kind === "live" && active.copy ? active.cloudContinue : undefined
-    return choice && choice.refusal === undefined && !choice.continued ? active?.key : undefined
-  })
-  const pressed = useCloudContinues((state) => (offer ? Boolean(state.continuing[offer]) : false))
+    return choice && choice.refusal === undefined && !choice.continued ? { key: active!.key, working: choice.working === true } : undefined
+  }, shallowEqual)
+  const pressed = useCloudContinues((state) => (offer ? Boolean(state.continuing[offer.key]) : false))
   if (!offer || pressed) return null
   return (
-    <Action tone="quiet" data-continue-panel onClick={() => void confirmContinue(offer, device)}>
+    <Action tone="quiet" data-continue-panel onClick={() => void confirmContinue(offer.key, device, offer.working)}>
       Continue in the cloud
     </Action>
   )

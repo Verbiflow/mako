@@ -81,7 +81,7 @@ export function ContinueSheet({ open, thread, session, mac, onDismiss, onContinu
   const behind = ready?.sessions.some((each) => each.freshness.behind) ?? false
   const sent = ready?.sessions.flatMap((each) => (each.freshness.originalsAt ? [Date.parse(each.freshness.originalsAt)] : [])) ?? []
   const refused = offer && "offer" in offer && !offer.offer ? offer.detail : offer && "failed" in offer ? offer.failed : undefined
-  const from = ready?.checkpoint ? continueFromWords(mac.name, ready.checkpoint, ready.since) : undefined
+  const from = ready?.checkpoint ? continueFromWords(mac.name, ready.checkpoint, ready.since, session.row.state === "working" || thread.sessions.some((each) => each.row.state === "working")) : undefined
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Continue in the cloud?">
       <div className="web-move-ask" data-continue-ask={ready ? "ready" : refused ? "refused" : "asking"}>

@@ -200,7 +200,11 @@ conversations?.live`) rather than a domain importing another's files.
   copy and the one that lets conversations go over the memory budget go a
   slice at a time (`listJournals`, `LiveClosing.stop`, `settleNow`,
   `unloadOverBudget`), and a whole catalog is placed a batch a turn
-  (`ThreadStore.placeAll`). Awaiting a step that finishes within its slice
+  (`ThreadStore.placeAll`). Whether a Thread's journals had settled, which
+  the scratch, worktree, record and collector passes and Settings › Storage
+  ask of every Thread, is read on a worker and kept while the file's stat
+  stands (`JournalRetirements`); read on the thread, the hourly cold pass held
+  the person's host 5.5 to 6.6 s. Awaiting a step that finishes within its slice
   doesn't leave the thread: a loop over many such steps keeps one slice's
   time for all of them.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
@@ -6369,7 +6373,23 @@ device says the checkpoint's age against the quiet (`continueFromWords`). Settin
 › Account › Handing off holds the switch (the account's default until the person
 sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
 account's `handoff-auto`), and a project's Cloud part its opt-out.
-`test-cloud-checkpoints.ts` covers the Mac's side.
+A turn's start sends the record again saying the turn runs (`started`, the
+record alone, no capture), so a continue goes on with a turn that wrote nothing
+before the Mac died; a continue whose checkpoint predates the turn the list says
+ran says that turn doesn't go on by itself. Nothing goes over an expensive or
+constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
+that record. Whatever stopped this Mac last, a crash included, the Sessions of
+every Thread it kept a checkpoint of wait for the account's word as the host
+starts (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
+continuation of a crashed turn never runs here once the cloud took it. A
+live Mac back from a network drop with a turn still running for a Session the
+account continued stops that turn as it joins (`live.handOff`, then
+`leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the
+checkpoint stays in the worktree for the way back to weigh. A branch a checkpoint
+makes on a machine tracks the remote's (`trackPushed`), so its unpushed commits
+read as commits ahead, not only files.
+`test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
+crash.
 
 A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
 awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word
