@@ -5,30 +5,29 @@ import "./lib/scratch-git.mjs"
 // and merges origin's release branch in, then `pull_request_open`, whose default base must be the target: a script
 // standing in for `gh` records the `--base` it was given.
 //
-// Mako's own copies, as the pinned-builds rule says: downloaded and sha256-checked (`PinnedBuilds.install`) into
-// `<root>/home/.mako/harness-builds` or the folder `MAKO_PROOF_BUILDS` names, named by `MAKO_HARNESS_BUILDS`; `PATH`
-// holds the `gh` stand-in, a link to Node and the system's folders alone (`pinnedProofPath`), each launch's environment
-// is `PinnedBuilds.launch`'s, and every harness process the run starts is Mako's copy by the executable the kernel ran
-// (`HarnessProcesses`).
+// It runs on Mako's own pinned builds (`pinnedProof`, `scripts/lib/pinned-proof.ts`): downloaded and sha256-checked, or
+// taken from the folder `MAKO_PROOF_BUILDS` names; PATH the `gh` stand-in, a link to Node and the system's folders,
+// nvm's variables gone; each launch's environment as admission makes it; and every harness process the run starts
+// checked by the executable the kernel ran.
 //
-//   npx tsx scripts/prove-worktree-target-live.ts --root /tmp/target-proof [--keep] [--evidence <file>] [harness ...]
+//   npx tsx scripts/prove-worktree-target-live.ts [--evidence <file>] [harness ...]
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { realpathSync } from "node:fs"
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { z } from "zod"
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { root: { type: "string" }, keep: { type: "boolean", default: false }, evidence: { type: "string" } } })
-assert.ok(values.root, "Pass --root <new scratch folder>")
-const root = resolve(values.root)
-const store = process.env.MAKO_PROOF_BUILDS ?? join(root, "home", ".mako", "harness-builds")
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { evidence: { type: "string" } } })
+const ArgsSchema = z.array(z.string())
+const HARNESSES = ["claude", "codex", "grok", "opencode"] as const
+const harnesses = positionals.length ? positionals : [...HARNESSES]
+const root = await realpath(await mkdtemp(join(tmpdir(), "mako-target-proof-")))
 const bin = join(root, "bin")
 const calls = join(root, "gh-calls.jsonl")
-await mkdir(store, { recursive: true })
 await mkdir(bin, { recursive: true })
 // GitHub as a script, as test-git-actions.ts stands in for it: the repository, the signed-in person, and one pull request
 // per branch, kept beside the calls it records, so `pr create`'s `--base` is read back.
@@ -59,14 +58,11 @@ else if (a === "pr" && b === "view") {
 } else { process.stderr.write("gh: not part of this proof\\n"); process.exit(1) }
 `)
 await chmod(join(bin, "gh"), 0o755)
-const { HarnessProcesses, pinnedProofPath } = await import("./lib/pinned-processes.ts")
-Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: await pinnedProofPath(root, [bin]) })
-// Mako's executable search reads NVM_BIN, where nvm keeps the person's global codex and grok.
-for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_PATH", "DEVIN_CLI_PATH", "NVM_BIN", "NVM_DIR", "NVM_INC"]) delete process.env[name]
-
-const { PinnedBuilds, isPinnedBuild, pinnedExecutable } = await import("@mako/host/harnesses/pinned-builds")
-const { HARNESS_BUILDS } = await import("@mako/host/harnesses/harness-builds")
-const { claudeRuntime } = await import("@mako/host/harnesses/claude/runtime")
+// Before any resolver is loaded: Mako's copies in place, PATH and the overrides held to them (`pinnedProof`), then the
+// `gh` stand-in ahead of the rest.
+const { pinnedProof } = await import("./lib/pinned-proof.ts")
+const proof = await pinnedProof(harnesses)
+process.env.PATH = `${bin}:${process.env.PATH}`
 const { startConversationMcp } = await import("@mako/host/tools/conversation-mcp")
 const { pullRequestTools, registerPullRequestTools } = await import("@mako/host/git/pull-request-tools")
 const { registerWorkspaceTools, repositoryPlace, workspaceTools } = await import("@mako/host/workspaces/tools")
@@ -81,9 +77,6 @@ const { pointAt, SCRIPTED_GETS } = await import("./scripted-harness-env.ts")
 const { scriptedModel } = await import("./scripted-model.ts")
 type Call = NonNullable<import("./scripted-model.ts").ScriptedReply["call"]>
 
-const ArgsSchema = z.array(z.string())
-const HARNESSES = ["claude", "codex", "grok", "opencode"] as const
-const harnesses = positionals.length ? positionals : [...HARNESSES]
 
 /** A `mako` tool call, as each harness calls an MCP tool: Claude after ToolSearch loads it, Codex and OpenCode from code, Grok by `server__tool`. */
 function call(harness: string, id: string, tool: string, input: Record<string, string>): Call[] {
@@ -123,13 +116,10 @@ const servers = await startConversationMcp({ authorizeAgent: () => {} }, async (
   (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, () => false),
 ])
 const drivers = sealedDrivers()
-const builds = new PinnedBuilds({ root: store, progress: () => {} })
 const runs: Run[] = []
 
 async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sandbox): Promise<Run> {
-  const version = HARNESS_BUILDS.builds[harness]?.version ?? "none"
-  const executable = pinnedExecutable(harness, process.env) ?? ""
-  assert.ok(executable && isPinnedBuild(executable), `${harness} resolves Mako's copy, not ${executable}`)
+  const { version } = proof.builds[harness]!
   const run: Run = { harness, version, kept: false, merged: false, base: undefined, observed: [], failures: [] }
 
   // The project with origin, a release branch origin moved on, and the Thread's worktree with a commit of its own.
@@ -177,7 +167,7 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     return step ? { call: step } : { text: "Done." }
   }
   // The launch's environment as the host's is: Mako's copy's folder first on a PATH that holds nothing of the person's.
-  const env: NodeJS.ProcessEnv = await builds.launch(harness, { ...sandbox.env, MAKO_HARNESS_BUILDS: store, PATH: process.env.PATH }, true)
+  const env: NodeJS.ProcessEnv = await proof.launchEnv(harness, { ...sandbox.env, ...proof.env, PATH: process.env.PATH })
   const model = await scriptedModel({ reply: next, answers: SCRIPTED_GETS })
   await pointAt(harness, sandbox, model.url, env, "target-probe")
   if (harness === "codex") env.CODEX_HOME = join(sandbox.home, ".codex")
@@ -185,11 +175,7 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   assert.ok(driver, `no driver for ${harness}`)
   await writeFile(calls, "")
   await rm(join(root, "gh-pulls.json"), { force: true })
-  // Claude's resolver runs the build Mako's Agent SDK package ships, of the pinned version, before any pinned copy.
-  const claude = claudeRuntime(process.env)
-  if (claude?.kind === "bundled") assert.ok(execFileSync(claude.executable, ["--version"], { encoding: "utf8" }).startsWith(`${HARNESS_BUILDS.builds.claude?.version} `), "the SDK's build is the pinned version")
-  const watching = new HarnessProcesses(store, claude?.kind === "bundled" ? [claude.executable] : [])
-  watching.start()
+  const watching = proof.watch()
   try {
     await driver.start(worktree, admitted(harness, {
       conversationId: id, modeId: "access:full", conversationTools: servers.mint(id, id), nativeRouting: () => ({ role: "thread" as const }),
@@ -207,9 +193,11 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
     await delay(1_000)
   } finally {
     const observed = await watching.stop()
-    run.observed = [...new Set(observed.map((each) => each.executable))]
-    if (!observed.length) run.failures.push("no harness process was seen running under the proof")
-    for (const each of observed) if (!each.pinned) run.failures.push(`${each.harness} ran ${each.executable}, not Mako's copy`)
+    try {
+      run.observed = proof.assertRanPinned(harness, observed)
+    } catch (error) {
+      run.failures.push(error instanceof Error ? error.message : String(error))
+    }
     await Promise.resolve(driver.close(id)).catch(() => {})
     await model.close()
   }
@@ -227,7 +215,6 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
 
 try {
   for (const harness of harnesses) {
-    await builds.install(harness)
     if (!drivers.get(harness)?.available(process.cwd())) throw new Error(`${harness}: Mako's copy is in place but its driver says it isn't available`)
     const run = await sandboxed("mako-target", harness, (sandbox) => prove(harness, sandbox))
     runs.push(run)
@@ -238,7 +225,8 @@ try {
   for (const driver of drivers.values()) await driver.stop?.()
   threads.close()
   if (values.evidence) await writeFile(values.evidence, JSON.stringify(runs, null, 1))
-  if (!values.keep) await rm(root, { recursive: true, force: true })
+  await proof.remove()
+  await rm(root, { recursive: true, force: true })
 }
-console.log(`\n| harness | pinned build | ran (from ps and lsof) | target kept | merged from origin/release/2 | pull request base |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.map((path) => path.replace(realpathSync(store), "<pinned>").replace(/^.*\/node_modules\//, "<Mako's Agent SDK>/")).join(", ")} | ${run.kept ? "yes" : "no"} | ${run.merged ? "yes" : "no"} | ${run.base ?? "none"} |`).join("\n")}`)
+console.log(`\n| harness | pinned build | ran (from ps and lsof) | target kept | merged from origin/release/2 | pull request base |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.join(", ")} | ${run.kept ? "yes" : "no"} | ${run.merged ? "yes" : "no"} | ${run.base ?? "none"} |`).join("\n")}`)
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness set its target and opened its pull request against it")
