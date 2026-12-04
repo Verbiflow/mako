@@ -1054,7 +1054,9 @@ async function checkPage({ window, page, shots, base }) {
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&last=wake&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run above the newest wake")
   await evaluate("[...document.querySelectorAll('[data-exchange]')].at(-1).scrollIntoView({ block: 'end' }); true")
-  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  // Scrolled to, the newest turn is drawn once the browser lays out what content-visibility skipped: two frames on a
+  // fast machine, more on a busy runner, where it read as no text at all (CI, 2026-12-04). Read once it has drawn.
+  await until("[...document.querySelectorAll('[data-exchange]')].at(-1).innerText.trim().length > 0", "the phone's newest turn drawn")
   const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
   assert.equal(phoneNewest.turns, 4, "the phone folds the same four")
   assert.ok(!phoneNewest.lastIsRun && phoneNewest.last.includes("Push wording's tone is yours to pick"), `and reads the Apex's last words as a turn: ${JSON.stringify(phoneNewest).slice(0, 200)}`)
