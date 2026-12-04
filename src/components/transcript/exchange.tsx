@@ -38,6 +38,7 @@ import { ToolGlyph } from "@/components/transcript/tool-views"
 import { ExchangeFailure, TurnError } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
 import { AgentGroup } from "./agent-group"
+import { useBackgroundLinks, type BackgroundLinks } from "@/lib/background-links"
 import { groupAgentCalls } from "@/lib/agent-groups"
 import { FollowingList, LiveRow, TurnClock, type LiveStepData } from "./live-step"
 import { TurnChanges } from "./turn-changes"
@@ -260,9 +261,10 @@ function TurnExchange({
     return entries
   }, [wake, promptLine, opened, notes])
   const stop = stopShown ? (interrupted === true || (interrupted !== undefined && interrupted !== false && endedAsChosen(interrupted.reason)) ? "chosen" as const : "cut" as const) : undefined
+  const links = useBackgroundLinks()
   const rows = useMemo(
-    () => turnRows({ opening, sections, began, mode: foldable ? "settled" : "head", ...(foldable && stop && { stop }) }),
-    [opening, sections, began, foldable, stop]
+    () => turnRows({ opening, sections, began, mode: foldable ? "settled" : "head", calm: calmIn(links), ...(foldable && stop && { stop }) }),
+    [opening, sections, began, foldable, stop, links]
   )
   // The answer's own last section: what it made may be drawn after it, but the turn is still at work there.
   const lastSection = answered.at(-1)
@@ -860,16 +862,20 @@ interface WorkSummaryData extends ToolWorkSummary {
   duration?: number
 }
 
+/** A call whose error isn't a failure: a native spawn Mako refused, a command a later call stopped. */
+const calmIn = (links: BackgroundLinks) => (call: ToolCall) => links.refused.has(call.id) || Boolean(links.acts.get(call.id)?.some((each) => each.act === "stop"))
+
 /** With `settled`, the running step's calls: count only calls that have finished, and none of those. */
 function summarizeWork(
   messages: readonly ChatMessage[],
+  links: BackgroundLinks,
   started?: number,
   settled?: readonly ToolCall[]
 ): WorkSummaryData {
   const paired = messages.flatMap((message) => pairTools(message.blocks))
   const running = new Set(settled?.map((call) => call.id))
   const calls = settled ? paired.filter((call) => !call.pending && !running.has(call.id)) : paired
-  const summary = summarizeToolWork(calls, messages.find((message) => message.provider)?.provider)
+  const summary = summarizeToolWork(calls, messages.find((message) => message.provider)?.provider, calmIn(links))
   const agents = Math.max(summary.agents, ...calls.map(reportedSubagentCount))
   const completed = messages.at(-1)?.timestamp
   return {
@@ -915,13 +921,14 @@ function WorkSection({
   onOpenSteps?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const links = useBackgroundLinks()
   const work = useMemo(
-    () => summarizeWork(messages, startedAt),
-    [messages, startedAt]
+    () => summarizeWork(messages, links, startedAt),
+    [messages, links, startedAt]
   )
   const step = useMemo(() => (live ? liveStep(messages) : undefined), [live, messages])
   // While it runs, the summary says only what has finished; the running step is its own rows.
-  const done = useMemo(() => (step ? summarizeWork(messages, undefined, step.calls) : undefined), [step, messages])
+  const done = useMemo(() => (step ? summarizeWork(messages, links, undefined, step.calls) : undefined), [step, messages, links])
   // The open list leaves out what the live row under it says, so the row stays its last entry.
   // The thought is the newest message's only; earlier messages lose only the step's calls.
   const shown = useMemo(() => {
@@ -1217,6 +1224,7 @@ function Response({
   live?: LiveShown
 }) {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
+  const links = useBackgroundLinks()
 
   const { thinking, tools, text } = useMemo(() => {
     const thinkingParts: string[] = []
@@ -1227,11 +1235,12 @@ function Response({
     const paired = pairTools(message.blocks)
     return {
       thinking: thinkingParts.join("\n\n"),
-      tools: live?.calls.size ? paired.filter((call) => !live.calls.has(call.id)) : paired,
+      // A read, input or stop of earlier work is drawn in that work's row (`BackgroundLinks`), not as one of its own.
+      tools: paired.filter((call) => !live?.calls.has(call.id) && !links.into.has(call.id)),
       // The same words the timeline parses ahead of this turn's mounting (`replyProse`).
       text: replyProse(message.blocks),
     }
-  }, [message.blocks, live])
+  }, [message.blocks, live, links])
 
   const attachments = message.blocks.flatMap((block) =>
     block.type === "attachment" ? [block] : []
@@ -1255,7 +1264,7 @@ function Response({
           {thinking && showThinking ? (
             <Thinking text={thinking} live={Boolean(message.streaming && !text && !tools.length)} />
           ) : null}
-          {groupAgentCalls(tools).map((item) =>
+          {groupAgentCalls(tools, links.refused).map((item) =>
             item.kind === "agents" ? (
               <AgentGroup key={item.id} calls={item.calls} provider={message.provider} />
             ) : (

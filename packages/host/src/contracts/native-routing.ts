@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { AFTER_START } from "./agent-tools.js"
 import type { JsonObject } from "./json.js"
+import { ROUTED_LEAD } from "./routed-lead.js"
 
 /**
  * A harness's own agent-starting tools never start an agent on a Thread that
@@ -72,8 +73,7 @@ export function routedMessage(start: string, instead?: string): string {
   return `${ROUTED_LEAD} Call \`agents_start\` (${start}) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another).${instead ? ` ${instead}` : ""} A quick look you would wait for is faster done yourself in this turn. ${AFTER_START}`
 }
 
-/** How every refusal begins: what the model reads first, whatever the harness. */
-export const ROUTED_LEAD = "Mako runs delegated work as Fins the person can see, place and budget, so your harness's own agents don't start here."
+export { ROUTED_LEAD } from "./routed-lead.js"
 
 /** Told to every native subagent where its harness lets Mako add to what the subagent starts with. */
 export const NATIVE_CHILD_INSTRUCTIONS = "You're a native subagent of a Mako Thread. Do the task and return. Don't start background agents or agent CLIs. If the task needs parallel or durable work, say so in your result, and your parent will start it with `agents_start`."
