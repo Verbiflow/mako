@@ -35,6 +35,7 @@ import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { AccountRules, AccountRulesAnswer } from "@mako/protocol/account-rules"
+import type { AccountHome, AccountHomeAnswer } from "@mako/protocol/account-home"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
@@ -77,6 +78,8 @@ export interface CloudAccount {
   skills?: SkillAccountStore
   /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
   rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
+  /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
+  homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Internal control transport; no caller-selected URL or clone authority. */
@@ -618,6 +621,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     rules: {
       read: () => cloud.accountRules(),
       write: (rules) => cloud.writeAccountRules(rules),
+    },
+    homeInstructions: {
+      keep: (home) => cloud.keepHomeInstructions(home),
+      drop: () => cloud.dropHomeInstructions(),
     },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     githubAuthorship: () => cloud.githubAuthorship(),

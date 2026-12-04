@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MachineHomeSchema, type MachineHome } from "@mako/protocol/account-home"
 import { AccountMemorySchema, ProjectKeySchema, type ProjectKey, type ProjectRules } from "@mako/protocol/account-rules"
 import { hostWarn } from "../base/host-log.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
@@ -20,6 +21,8 @@ const ProjectRulesAnswerSchema = z.object({
   shared: z.string().optional(),
   memories: z.array(AccountMemorySchema).catch([]),
   trusted: z.array(z.string()).catch([]).optional(),
+  /** The person's own instruction files, when they keep them in the account (`@mako/protocol/account-home`). */
+  home: MachineHomeSchema.optional().catch(undefined),
 })
 
 /** How long a project's rules as last read stand before a turn's reading asks again, in the background. */
@@ -30,6 +33,8 @@ export interface MachineRulesDeps {
   link(): MachineLink | null
   /** The project a folder is, by its GitHub repository and the folder inside it (`projectKey`); none for one with no GitHub origin. */
   projectOf(folder: string): Promise<ProjectKey | undefined>
+  /** The person's own instruction files the account keeps, as each read hears them: written under this machine's home. */
+  home?(home: MachineHome): Promise<void>
   now?(): number
 }
 
@@ -124,6 +129,8 @@ export class MachineRules {
     if (response.status === 404) return undefined
     if (response.status !== 200) throw new Error(`Mako's cloud answered ${response.status} for the account's rules`)
     const answer = ProjectRulesAnswerSchema.parse(JSON.parse(text))
+    // Written before the read is answered, so the turn that waited on it starts with them in place.
+    if (answer.home) await this.#deps.home?.(answer.home).catch((error: Error) => hostWarn("apexes", "the person's instruction files couldn't be written under this machine's home", { error: error.message }))
     return { ...answer.you && { you: answer.you }, ...answer.youInProject && { youInProject: answer.youInProject }, ...answer.shared && { shared: answer.shared }, memories: answer.memories, ...answer.trusted?.length && { trusted: answer.trusted } }
   }
 }
