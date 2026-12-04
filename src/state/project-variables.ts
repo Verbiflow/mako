@@ -140,6 +140,22 @@ export async function provideVariables(provide: VariablesProvide, values: Readon
   return true
 }
 
+/**
+ * The person's Sign in to an MCP server (`VariablesProvide.signIn`): their default browser opens on its authorization
+ * page, and this answers once the sign-in finished there. True once it did; the card answers the ask only then.
+ */
+export async function signInServer(provide: VariablesProvide): Promise<boolean> {
+  if (!provide.server) return false
+  try {
+    const result = await getMako().signInMcpServer(provide.server, provide.scope === "thread" ? provide.thread : undefined)
+    if (!result.signedIn) toast.error(`${provide.server} isn't signed in`, { description: result.why ?? "Try again." })
+    return result.signedIn
+  } catch (error) {
+    toast.error(`${provide.server} isn't signed in`, { description: error instanceof Error ? error.message : "Try again." })
+    return false
+  }
+}
+
 /** An MCP server's values (`VariablesProvide.server`): each kept by Mako for that server alone, not the project's. */
 async function provideServerValues(server: string, provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
   try {

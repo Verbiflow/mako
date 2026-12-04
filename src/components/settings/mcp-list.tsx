@@ -4,6 +4,7 @@ import { Action, Eyebrow, Field, IconAction, Segmented, SettingRow, Toggle } fro
 import { setPref, usePrefs } from "@/state/prefs"
 import type { McpListServer, McpServerRecord } from "@/lib/types"
 import { mcp } from "@/state/mcp"
+import { signInServer, signOutServer } from "@/state/mcp-list-sign-ins"
 
 /**
  * Mako's own MCP servers: added here once, every harness Mako starts gets them, and no harness's file is written. A
@@ -60,7 +61,8 @@ function MakoServerRow({ server, busy }: { server: McpServerRecord; busy: boolea
           </>
         ) : null}
       </div>
-      {secrets.map((secret) => <SecretLine key={secret} server={server.name} secret={secret} saved={!server.missing?.includes(secret)} busy={busy} />)}
+      {secrets.filter((secret) => !(server.signIn && secret === "Authorization")).map((secret) => <SecretLine key={secret} server={server.name} secret={secret} saved={!server.missing?.includes(secret)} busy={busy} />)}
+      {server.signIn ? <SignInLine server={server.name} signedIn={server.signIn === "signed-in"} busy={busy} /> : null}
     </div>
   )
 }
@@ -154,4 +156,20 @@ function commandWords(line: string): string[] {
   const words: string[] = []
   for (const match of line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) words.push(match[1] ?? match[2] ?? match[3]!)
   return words
+}
+
+/** A server that signs in with OAuth: Sign in opens the person's browser; Sign out forgets the token here, then revokes it. */
+function SignInLine({ server, signedIn, busy }: { server: string; signedIn: boolean; busy: boolean }) {
+  const [working, setWorking] = useState(false)
+  const act = async () => {
+    setWorking(true)
+    await (signedIn ? signOutServer(server) : signInServer(server))
+    setWorking(false)
+  }
+  return (
+    <div data-mcp-sign-in={server} className="mt-1.5 flex items-center gap-2">
+      <span className="w-40 shrink-0 truncate text-label text-muted-foreground">{signedIn ? "Signed in" : "Needs you to sign in"}</span>
+      <Action tone="tonal" disabled={busy || working} onClick={() => void act()}>{working && !signedIn ? "Waiting for the browser…" : signedIn ? "Sign out" : "Sign in"}</Action>
+    </div>
+  )
 }

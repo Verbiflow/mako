@@ -95,7 +95,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, McpTool, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -306,6 +306,8 @@ interface LateParts {
   ruleProposals?: RuleProposals
   hookTool?: HookTool
   mcpTool?: McpTool
+  mcpOAuth?: McpOAuth
+  mcpProxy?: McpProxy
   threadServers?: ThreadServers
   proposalCards?: ProposalCards
   agentAsks?: AgentAskGate
@@ -2327,7 +2329,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!data) throw new Error("This host keeps no Thread data folders.")
       return data
     }
-    late.threadServers = new ThreadServers((thread) => threadData().path(ThreadIdSchema.parse(thread)), (fixtureDesk ? detachedSecrets() : secrets).secrets)
+    const listSecrets = (fixtureDesk ? detachedSecrets() : secrets).secrets
+    // Sign-ins to the servers that ask for one: only the person's button starts one, in their default browser.
+    const oauth = new McpOAuth({
+      secrets: listSecrets,
+      openUrl: async (url) => {
+        if (machine.kind === "absent") return hostLog("tools", "no browser here; an MCP server's sign-in page waits for whoever opens it", { reason: machine.reason })
+        await presentMachine(machine).openUrl(url)
+      },
+      endpoint: () => late.mcpProxy?.endpoint(),
+    })
+    late.mcpOAuth = oauth
+    mcpList.signOut = (key) => oauth.signOut(key)
+    mcpList.signedIn = (key) => oauth.signedIn(key)
+    late.threadServers = new ThreadServers((thread) => threadData().path(ThreadIdSchema.parse(thread)), listSecrets)
+    late.threadServers.signOut = (key) => oauth.signOut(key)
     const mcpTool = new McpTool({
       conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
       cwdOf: (id) => live.session(id)?.cwd,
@@ -2340,6 +2356,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       },
       threads: late.threadServers,
       list: mcpList,
+      oauth,
       proposals: servers,
       discover: (cwd) => tools.mcp.discoverKept(cwd),
       addServers: () => preferences.value("agents.addServers") === true,
@@ -2936,6 +2953,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Each routing note once per conversation, for the harnesses whose hooks post to the conversation server.
   const callNotes = new CallNotes()
   const pendingNotes = new PendingNotes()
+  // The servers on Mako's list (and a Thread's own) reach harnesses through this endpoint; it's also where an MCP
+  // server's sign-in redirects back to (`McpOAuth`).
+  const mcpProxy = tools.mcpList && new McpProxy({
+    list: tools.mcpList,
+    cwd: (conversationId) => live.session(conversationId)?.cwd,
+    threadList: (conversationId) => {
+      const thread = threads.store?.journalPlacement(conversationId)?.thread
+      return thread && workspaces.threadData ? late.threadServers?.of(thread) : undefined
+    },
+    ...(late.mcpOAuth && { oauth: late.mcpOAuth }),
+    signInNeeded: (conversationId, server, own) => late.mcpTool?.signInNeeded(conversationId, server, own),
+  })
+  late.mcpProxy = mcpProxy
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
@@ -2974,14 +3004,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // with no report is sent back once to make one.
     return conversationGateAnswer(event, body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
-  tools.mcpList && new McpProxy({
-    list: tools.mcpList,
-    cwd: (conversationId) => live.session(conversationId)?.cwd,
-    threadList: (conversationId) => {
-      const thread = threads.store?.journalPlacement(conversationId)?.thread
-      return thread && workspaces.threadData ? late.threadServers?.of(thread) : undefined
-    },
-  }))
+  mcpProxy)
   trace("conversation tools ready")
   /**
    * The control domain's load: the modules a turn at a time, as the core's own load (`CORE_IMPORTS`), then control

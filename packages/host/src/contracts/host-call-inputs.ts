@@ -3490,6 +3490,7 @@ const inputs = {
               z.object({
                 transport: z.union([z.literal("http"), z.literal("sse")]),
                 url: z.string(),
+                auth: z.literal("oauth").optional(),
               })
             ),
           ]),
@@ -3509,6 +3510,8 @@ const inputs = {
         }),
       ]),
     ]),
+  "mako:mcp-list-sign-in": () => z.tuple([z.string(), z.string().optional()]),
+  "mako:mcp-list-sign-out": () => z.tuple([z.string(), z.string().optional()]),
   "mako:mcp-secret-provide": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
@@ -5173,6 +5176,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:mcp-act", "tools"],
   ["mako:mcp-discover", "tools"],
   ["mako:mcp-list-change", "tools"],
+  ["mako:mcp-list-sign-in", "tools"],
+  ["mako:mcp-list-sign-out", "tools"],
   ["mako:mcp-secret-provide", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],
