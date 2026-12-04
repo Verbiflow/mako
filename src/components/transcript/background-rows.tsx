@@ -118,6 +118,13 @@ function outputOf(call: ToolCall, kit: WorkKit): string | undefined {
   return text && kit.printed(text).trim() ? text : undefined
 }
 
+/** A list of every background task or agent, in words: "Listed background tasks", sweeping "Listing agents" while it runs. */
+export function ListWords({ call, on, running, kit }: { call: ToolCall; on: "command" | "agent"; running: boolean; kit: Pick<WorkKit, "Shimmer"> }): ReactNode {
+  const what = on === "agent" ? "agents" : "background tasks"
+  if (running) return <kit.Shimmer text={`Listing ${what}`} />
+  return <span className={`min-w-0 truncate ${call.isError ? "text-negative" : "text-muted-foreground"}`}>{`Listed ${what}`}</span>
+}
+
 /** The first text among a call's arguments under `keys`. */
 function argument(call: ToolCall, keys: readonly string[], raw = false): string | undefined {
   const args = argumentsOf(call)

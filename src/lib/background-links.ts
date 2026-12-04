@@ -20,6 +20,8 @@ export interface BackgroundLinks {
   names: ReadonlyMap<string, string>
   /** Native spawns Mako's routing refused (`spawnRefusal`): they didn't fail, their work goes to Fins. */
   refused: ReadonlySet<string>
+  /** Calls that list every background task (`command`) or agent, which their rows say in words: "Listed background tasks". */
+  lists: ReadonlyMap<string, "command" | "agent">
   /** The roster's entry for the work each call started, where it lists it: what its row's standing reads. */
   entries: ReadonlyMap<string, NativeAgent>
 }
@@ -29,6 +31,6 @@ export interface FoldedAct {
   call: ToolCall
 }
 
-export const NO_LINKS: BackgroundLinks = { into: new Map(), acts: new Map(), handles: new Map(), names: new Map(), refused: new Set(), entries: new Map() }
+export const NO_LINKS: BackgroundLinks = { into: new Map(), acts: new Map(), handles: new Map(), names: new Map(), refused: new Set(), entries: new Map(), lists: new Map() }
 export const BackgroundLinksContext = createContext<BackgroundLinks>(NO_LINKS)
 export const useBackgroundLinks = () => useContext(BackgroundLinksContext)
