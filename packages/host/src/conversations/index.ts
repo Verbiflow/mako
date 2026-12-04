@@ -88,7 +88,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
@@ -1284,6 +1284,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:handoff-away-held", holdsNothing)
   const runNothingHere: (conversationId: string) => number = () => 0
   methods.handle("mako:handoff-run-here", runNothingHere)
+  /** This Mac's cloud checkpoints: on a person's Mac `CloudCheckpoints` answers first; elsewhere none are kept. */
+  const keepsNone: () => CloudCheckpointItem[] = () => []
+  methods.handle("mako:cloud-checkpoints", keepsNone)
+  const deletesNone: (thread?: string) => boolean = () => false
+  methods.handle("mako:cloud-checkpoints-delete", deletesNone)
   /** Keeping this Mac awake while agents work: on a person's Mac `KeepAwake` answers first; elsewhere there's no Mac to keep. */
   const noKeepAwake: KeepAwakeState = { settings: { on: false, lidClosed: false }, hold: { kind: "rest" }, unavailable: "This Mako doesn't keep a Mac awake." }
   methods.handle("mako:keep-awake", () => noKeepAwake)

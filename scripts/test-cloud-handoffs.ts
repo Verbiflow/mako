@@ -149,6 +149,16 @@ try {
     assert.equal(await again.onSleep(), false, "kept across a restart")
     const kept = new CloudHandOffs({ file: join(root, "handoff-account.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {}, account: () => account })
     assert.equal(await kept.checkpointsOn(), false, "the person's choice outlasts a restart, over the account's default")
+    // The first checkpoint kept is said once, until answered; a Thread an unpushed commit's secret keeps out is said
+    // while it lasts; neither while checkpoints are off.
+    let told = { anyKept: true, held: [{ thread: "t-1", project: "/work/api", path: ".env.production" }] }
+    const telling = new CloudHandOffs({ file: join(root, "handoff-told.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {}, account: () => account, checkpoints: async () => told })
+    assert.deepEqual(await telling.settings(), { onSleep: true, checkpoints: true, offline: true, checkpointsNotice: true, checkpointsHeld: told.held })
+    assert.equal((await telling.change({ noticed: true })).checkpointsNotice, undefined, "answered")
+    told = { anyKept: true, held: [] }
+    assert.deepEqual(await telling.settings(), { onSleep: true, checkpoints: true, offline: true }, "answered for good, and the hold gone with the commit")
+    told = { anyKept: true, held: [{ thread: "t-1", project: "/work/api", path: ".env" }] }
+    assert.deepEqual(await telling.change({ checkpoints: false }), { onSleep: true, checkpoints: false, checkpointsChosen: true, offline: true }, "off: nothing said")
   }
 
   // This Mac shutting down hands every Thread at work to the cloud, as a sleep does, within its hold, and the cloud hears

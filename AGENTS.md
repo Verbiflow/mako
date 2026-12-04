@@ -6515,7 +6515,16 @@ every 15 minutes for changes made outside a turn, and as this Mac goes off
 but for a turn's end, 200 MB an hour at most, none in Low Power Mode or on battery
 under 20% but the flush; an unchanged checkout reuses its last capture and sends
 nothing. Files named like secrets (`namedLikeSecret`) and untracked files over
-8 MB stay here (`captureMoveCheckpoint`'s `leave`), named in the record's `left`.
+8 MB stay here (`captureMoveCheckpoint`'s `leave`), named in the record's `left`;
+so do files whose text looks like a secret (`looksSecret`, run on each blob the
+files' tree adds by the capture's `screen` and remembered by blob ID in
+`SecretScan`, so an unchanged file is never read again), and dependency and build
+folders and folders of more than 2,000 untracked files (`checkoutWork`'s `skip`
+pathspecs, which Git prunes as it walks). An unpushed commit that adds a secret
+keeps the whole Thread out (`unpushedSecret`, `held`), said once in the composer
+(`useCheckpointsNotice`) with the project's switch; so is the first checkpoint
+kept (`checkpointsNotice`, answered once), and Settings › Account › Handing off ›
+In the cloud lists them from the account (`mako:cloud-checkpoints`), with Delete.
 The account seals each bundle under the person's account, keeps a Thread's two
 newest records, marks its rows (`ListedSession.checkpoint`) and collects what no
 record names a day later. With the mark, `continueRefusal` lets a Thread at work,

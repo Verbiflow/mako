@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import {
   CopyIcon,
   ExternalLinkIcon,
@@ -319,6 +319,31 @@ function InstallAccountAgents({ rows }: { rows: CloudSignInRow[] }) {
   )
 }
 
+const CloudCheckpointsList = lazy(() => import("./cloud-checkpoints-list").then((module) => ({ default: module.CloudCheckpointsList })))
+
+/** What this Mac keeps in the account as cloud checkpoints, read from the account only when the person opens it. */
+function InTheCloud() {
+  const [open, setOpen] = useState(false)
+  return (
+    <ListCardRow className="flex flex-col gap-3" data-handoff-in-the-cloud>
+      <div className="flex items-center justify-between gap-6">
+        <div className="min-w-0">
+          <div className="text-ui font-medium">In the cloud</div>
+          <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
+            {localWords("Each Thread's checkpoint this Mac keeps in your account, with what stayed here.")}
+          </p>
+        </div>
+        <Action onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</Action>
+      </div>
+      {open ? (
+        <Suspense fallback={<Spinner className="size-4 text-muted-foreground" />}>
+          <CloudCheckpointsList />
+        </Suspense>
+      ) : null}
+    </ListCardRow>
+  )
+}
+
 /**
  * When this Mac's agents at work go to the cloud by themselves: as it sleeps (a closed lid), held a few seconds while
  * they're handed over, and when the person quits. A handoff pauses each turn, moves its Thread, and the turn goes on
@@ -370,7 +395,7 @@ function HandOffSettings() {
             <div className="text-ui font-medium">Keep a cloud checkpoint of unpushed work</div>
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
               {settings?.unavailable ??
-                localWords("Each Thread with uncommitted changes or commits not pushed keeps its newest checkout in your account, sealed, so Continue in the cloud goes on from it while this Mac is off. Files Git ignores, files named like secrets and files over 8 MB stay here. Turning it off deletes what this Mac kept.")}
+                localWords("Each Thread with uncommitted changes or commits not pushed keeps its newest checkout in your account, sealed, so Continue in the cloud goes on from it while this Mac is off. Files Git ignores, secrets, dependency and build folders, and files over 8 MB stay here. Turning it off deletes what this Mac kept.")}
             </p>
           </div>
           <Toggle
@@ -380,6 +405,7 @@ function HandOffSettings() {
             onChange={() => void handOff.change({ checkpoints: !settings?.checkpoints })}
           />
         </ListCardRow>
+        {settings?.checkpoints && !settings.unavailable ? <InTheCloud /> : null}
         <ListCardRow className="flex items-center justify-between gap-6">
           <div className="min-w-0">
             <div className="text-ui font-medium">When you quit while agents work</div>

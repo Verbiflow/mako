@@ -27,6 +27,7 @@ import { appendFile } from "node:fs/promises"
 const SUITES = [
   "test:approval-answer-ui",
   "test:grok-trust-ui",
+  "test:checkpoints-ui",
   "test:authoring-ui",
   "test:background-work-ui",
   "test:fin-pips-ui",

@@ -14,7 +14,7 @@ import { namedUuid } from "./cloud-moves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** The person's choices: `checkpoints` absent until they set it, when the account's default stands. */
-const SettingsFileSchema = z.object({ version: z.literal(1), onSleep: z.boolean(), checkpoints: z.boolean().optional(), checkpointsOff: z.array(z.string()).optional() })
+const SettingsFileSchema = z.object({ version: z.literal(1), onSleep: z.boolean(), checkpoints: z.boolean().optional(), checkpointsOff: z.array(z.string()).optional(), noticed: z.literal(true).optional() })
 type SettingsFile = z.infer<typeof SettingsFileSchema>
 /** How long the account's word on its defaults and switches is taken as said. */
 const ACCOUNT_WORD_MS = 10 * 60_000
@@ -100,6 +100,8 @@ export type CloudHandOffsOptions = {
    * Undefined from a cloud before them; absent where there's no account.
    */
   account?(): { checkpointPolicy(): Promise<boolean | undefined>; autoContinue(): Promise<boolean | undefined>; setAutoContinue(on: boolean): Promise<boolean> } | undefined
+  /** What the person is told of this Mac's cloud checkpoints (`CloudCheckpoints`): whether it kept any, and the Threads held. */
+  checkpoints?(): Promise<{ anyKept: boolean; held: Array<{ thread: string; project: string; path: string }> }> | undefined
 }
 
 /**
@@ -298,12 +300,15 @@ export class CloudHandOffs {
   /** The person's choices, and whether this Mac can act on them now. */
   async settings(): Promise<HandOffSettings> {
     const unavailable = await this.#options.unavailable()
-    const [file, offline] = await Promise.all([this.#read(), unavailable ? undefined : this.#offline()])
+    const [file, offline, kept] = await Promise.all([this.#read(), unavailable ? undefined : this.#offline(), this.#options.checkpoints?.()])
+    const checkpoints = await this.checkpointsOn()
     return {
       onSleep: file.onSleep,
-      checkpoints: await this.checkpointsOn(),
+      checkpoints,
       ...file.checkpoints !== undefined && { checkpointsChosen: true },
       ...file.checkpointsOff?.length && { checkpointsOff: file.checkpointsOff },
+      ...checkpoints && kept?.anyKept && !file.noticed && { checkpointsNotice: true },
+      ...checkpoints && kept?.held.length && { checkpointsHeld: kept.held },
       ...offline !== undefined && { offline },
       ...unavailable && { unavailable },
     }
@@ -329,7 +334,10 @@ export class CloudHandOffs {
 
   /** The person turned cloud checkpoints, for every project or one, or moving Threads when this Mac goes offline, on or off. */
   async change(change: HandOffChange): Promise<HandOffSettings> {
-    if (change.checkpoints !== undefined) await this.#write({ ...(await this.#read()), checkpoints: change.checkpoints })
+    if (change.checkpoints !== undefined || change.noticed) {
+      const file = await this.#read()
+      await this.#write({ ...file, ...change.checkpoints !== undefined && { checkpoints: change.checkpoints }, ...change.noticed && { noticed: true } })
+    }
     if (change.project) {
       const file = await this.#read()
       const off = new Set(file.checkpointsOff)
@@ -345,6 +353,11 @@ export class CloudHandOffs {
     const settings = await this.settings()
     this.#options.changed(settings)
     return settings
+  }
+
+  /** What the person is told of cloud checkpoints changed (`CloudCheckpoints`): windows hear it. */
+  async checkpointsChanged(): Promise<void> {
+    this.#options.changed(await this.settings())
   }
 
   async #offline(): Promise<boolean | undefined> {

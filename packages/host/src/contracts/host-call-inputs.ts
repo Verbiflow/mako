@@ -1902,6 +1902,8 @@ const inputs = {
   "mako:cloud-carried-files-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:cloud-carried-files-keep": () =>
     z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:cloud-checkpoints": () => z.tuple([]),
+  "mako:cloud-checkpoints-delete": () => z.tuple([z.string().optional()]),
   "mako:cloud-desktop": () => z.tuple([z.string(), z.boolean().optional()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
@@ -2521,6 +2523,7 @@ const inputs = {
           .object({ folder: z.string(), checkpoints: z.boolean() })
           .optional(),
         offline: z.boolean().optional(),
+        noticed: z.literal(true).optional(),
       }),
     ]),
   "mako:handoff-settings-set": () => z.tuple([z.boolean()]),
@@ -4859,6 +4862,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files", "workspaces"],
   ["mako:cloud-carried-files-decide", "workspaces"],
   ["mako:cloud-carried-files-keep", "workspaces"],
+  ["mako:cloud-checkpoints", "conversations"],
+  ["mako:cloud-checkpoints-delete", "conversations"],
   ["mako:cloud-desktop", "conversations"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],

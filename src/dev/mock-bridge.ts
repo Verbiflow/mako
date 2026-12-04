@@ -120,6 +120,7 @@ import { automationRefs, automationSnapshots, automationSummaries, mockAutomatio
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
+import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -219,7 +220,7 @@ const utilityChoices: UtilityWorkChoices = { commit: "auto" }
 type MockHandOff = { value: boolean; checkpoints: boolean; offline: boolean; off: string[] }
 const mockHandOffOnSleep: MockHandOff = { value: true, checkpoints: true, offline: false, off: [] }
 /** The fixture's hand-off settings: cloud checkpoints on (the account's default) and moving when offline off. */
-const mockHandOffSettings = (): HandOffSettings => ({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
+const mockHandOffSettings = (): HandOffSettings => mockCheckpointSettings({ onSleep: mockHandOffOnSleep.value, checkpoints: mockHandOffOnSleep.checkpoints, offline: mockHandOffOnSleep.offline, ...mockHandOffOnSleep.off.length && { checkpointsOff: mockHandOffOnSleep.off } })
 /**
  * Keeping the fixture's Mac awake: on, as on a new Mac. `?awake=3` has three agents at work, `?awake=lid:3` with the lid
  * held too, `?awake=battery:3` on a battery below the floor, `?awake=failed:3` with nothing held; nothing works without it.
@@ -3762,6 +3763,7 @@ export function installMockBridge() {
       return settings
     },
     changeHandOffSettings: async (change: HandOffChange): Promise<HandOffSettings> => {
+      mockCheckpointChange(change)
       if (change.checkpoints !== undefined) mockHandOffOnSleep.checkpoints = change.checkpoints
       if (change.offline !== undefined) mockHandOffOnSleep.offline = change.offline
       if (change.project) mockHandOffOnSleep.off = change.project.checkpoints ? mockHandOffOnSleep.off.filter((folder) => folder !== change.project!.folder) : [...mockHandOffOnSleep.off, change.project.folder]
@@ -3771,6 +3773,8 @@ export function installMockBridge() {
     },
     /** A Thread held for the account's word since this Mac went away runs here: nothing waits any more. */
     awayHeldConversations: async (): Promise<string[]> => [],
+    cloudCheckpoints: async () => mockCloudCheckpoints(),
+    deleteCloudCheckpoints: async (thread?: string) => mockDeleteCloudCheckpoints(thread),
     runHandedOffHere: async (): Promise<number> => {
       emit({ type: "away-held", conversations: [] })
       return 1

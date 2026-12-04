@@ -115,7 +115,7 @@ import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnecti
 import type { CommitAuthor, GitHubAuthorship } from "./github-authorship.js"
 import type { GitHubAccessAnswer } from "./cloud-threads.js"
 import type { ThreadHarnessCheck } from "./cloud-harnesses.js"
-import type { CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "./cloud-threads.js"
 import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
@@ -655,6 +655,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     runHandedOffHere: (conversationId: string) => invokeTrustedHost<number>("mako:handoff-run-here", conversationId),
     /** The conversations whose Thread waits for the account's word since this Mac went away, as `away-held` says them. */
     awayHeldConversations: () => invokeTrustedHost<string[]>("mako:handoff-away-held"),
+    cloudCheckpoints: () => invokeTrustedHost<CloudCheckpointItem[]>("mako:cloud-checkpoints"),
+    deleteCloudCheckpoints: (thread?: string) => invokeTrustedHost<boolean>("mako:cloud-checkpoints-delete", thread),
     /** Whether this Mac is kept awake while agents work, the person's choice for it, and what's held now. */
     keepAwake: () => invokeTrustedHost<KeepAwakeState>("mako:keep-awake"),
     setKeepAwake: (change: Partial<KeepAwakeSettings>) => invokeTrustedHost<KeepAwakeState>("mako:keep-awake-set", change),
