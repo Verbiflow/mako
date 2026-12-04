@@ -4443,7 +4443,9 @@ panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws t
 
 A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git
 and pull requests go to its machine through the conversation's route (`ELSEWHERE_CALLS`), its Pull requests tab's
-board when it asks of that folder alone, and a pull request opened from that board when the board named its
+board when it asks of that folder alone (a machine with no GitHub access for its repository says so,
+`GitHubStatus.cloud`, and the pull request surface offers Give access and Use your GitHub sign-in, never `gh auth
+login`), and a pull request opened from that board when the board named its
 repository (`ElsewhereBoards`). A commit message is drafted by this Mac's model, since machines hold none of the
 person's model connections: the machine reads the changes' evidence (`mako:git-draft-evidence`) and keeps the written
 draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit commits exactly what the message says
@@ -4457,7 +4459,8 @@ flow control; reads are passive and never wake a sleeping machine, typing and a 
 within a minute is the machine's work, and so is one running a command, silent or not: the daemon lists each running
 shell's foreground program when it isn't the shell (`TerminalSession.foreground`, from the PTY), the machine reads that
 every 10 s (`TerminalReads.watchForeground`), names it in its work ("Running npm in a shell") and the tab says it
-keeps the machine awake. A new host lists the machine's running shells for the cloud Thread in front, without waking
+keeps the machine awake. A host started without `$SHELL`, as a machine's is, opens the login shell the user database
+names (`loginShell`), never `/bin/sh` reading bash's profile. A new host lists the machine's running shells for the cloud Thread in front, without waking
 it, and a new shell asked at a folder where one still runs is that one, so a restart never leaves shells unseen. These calls reach a host through
 the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
 a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never

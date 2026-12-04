@@ -12,7 +12,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  *   in its place, and says where it runs before one exists;
  * - a machine from before shells there (`&shell=older`) says so, with Bring back to this Mac;
  * - its Pull requests tab reads the folder's board, which the host sends to its machine;
- * - Open in editor and Reveal in Finder say they opened this Mac's copy (`&copy=1`), or offer Bring back to edit.
+ * - Open in editor and Reveal in Finder say they opened this Mac's copy (`&copy=1`), or offer Bring back to edit;
+ * - a machine with no GitHub access for its repository (`&github=cloud-off`) offers Give access and Use your GitHub sign-in.
  * Each is captured dark and light into `MAKO_UI_SHOTS` (or the printed directory) as `cloud-desk-*.png`. The child runs
  * under a scratch HOME, so nothing of the person's is read or shown.
  */
@@ -154,6 +155,13 @@ async function checkWindow() {
     assert.deepEqual((await evaluate(`window.mako.terminalList()`)).filter((each) => each.cwd === folder), [], "no shell was made in its place")
     assert.equal(await evaluate(`document.querySelector('[data-terminal-panel] .xterm')`), null, "no shell of this Mac's shows in its panel")
     await both("terminal-older", ["[data-terminal-panel]"])
+    // 6. A machine whose account has no GitHub access for its repository: the pull request surface names both fixes the
+    //    person makes from here, never `gh auth login` on a machine they don't sit at.
+    await open("&github=cloud-off")
+    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]')?.click(); true`)
+    await until(`document.querySelector('[data-cloud-github-access]')?.innerText.includes('Give access') && document.querySelector('[data-cloud-github-access]').innerText.includes('Use your GitHub sign-in')`, "the cloud GitHub access row with both fixes")
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /gh auth login|Copy login command/, "no gh login on a machine")
+    await both("github-access", ["[data-cloud-github-access]"])
     console.log("Cloud desk UI: ok")
   } finally {
     clearTimeout(watchdog)

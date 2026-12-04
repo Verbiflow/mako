@@ -11,7 +11,7 @@ import {
 import { childProcessEnv } from "../base/child-environment.js"
 import { TerminalHistoryFilter } from "./history-filter.js"
 import { killTerminalProcessGroups } from "./process-groups.js"
-import { terminalShell } from "./shell.js"
+import { loginShell, terminalShell } from "./shell.js"
 import { readKeptPipe } from "../base/kept-pipe.js"
 import { requireProof } from "../base/pipe-handshake.js"
 import { restrictPipe } from "../base/pipe-restriction.js"
@@ -282,6 +282,8 @@ async function createSession(
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
   }
+  // A host started without `$SHELL` (a cloud machine's) still tells its shells, and what they run, whose shell it is.
+  if (!env.SHELL && process.platform !== "win32") env.SHELL = loginShell()
   delete env.ELECTRON_RUN_AS_NODE
   await prepareMacosTerminalLogin()
   const shell = wrapMacosTerminalLogin(terminalShell(), env)
