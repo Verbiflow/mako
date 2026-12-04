@@ -129,7 +129,9 @@ try {
   await assert.rejects(draft(RecipeSchema.parse({ processes: { web: { command: "x", cwd: "server" } } })), /Not saved: processes\.web\.cwd: server doesn't exist in this checkout/, "a recipe this checkout can't run isn't saved")
   await assert.rejects(draft(RecipeSchema.parse({ processes: { web: { command: "vite --port {port}", port: "{port}" } } })), /^Error: Not saved: processes\.web\.command: \{port\} isn't filled in inside a command; .*"PORT": "\{port\}", and write "\$PORT" in the command$/, "a placeholder in a command would reach the app as written")
   await assert.rejects(draft(RecipeSchema.parse({ checks: { full: "curl {url}/health" } })), /Not saved: checks\.full: \{url\} isn't filled in/)
-  await assert.rejects(draft(RecipeSchema.parse({ prepare: [{ command: "mkdir -p {data}/db", inputs: ["package.json"] }] })), /Not saved: prepare\.0\.command: \{data\} isn't filled in/)
+  // Named as the recipe writes its steps (`setup`), whichever name it was read under.
+  await assert.rejects(draft(RecipeSchema.parse({ setup: [{ command: "mkdir -p {data}/db", inputs: ["package.json"] }] })), /Not saved: setup\.0\.command: \{data\} isn't filled in/)
+  await assert.rejects(draft(RecipeSchema.parse({ prepare: [{ command: "mkdir -p {data}/db", inputs: ["package.json"] }] })), /Not saved: setup\.0\.command: \{data\} isn't filled in/)
   await assert.rejects(draft(RecipeSchema.parse({ processes: { db: { command: "x", ready: "pg_isready -p {port}" } } })), /Not saved: processes\.db\.ready: \{port\} isn't filled in/)
   await assert.rejects(draft(RecipeSchema.parse({ processes: { web: { command: "x" } }, targets: { web: { processes: ["web", "api"] } } })), /Not saved: targets\.web\.processes: the recipe has no process named api/)
   await assert.rejects(draft(RecipeSchema.parse({ verify: { check: "Open {prot}" } })), /Not saved: verify\.check: \{prot\} isn't one of Mako's values/)

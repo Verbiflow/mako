@@ -31,6 +31,8 @@ const TESTS = [
   "scripts/test-held-leases.ts",
   "scripts/test-host-secrets.ts",
   "scripts/test-secret-key-handover.ts",
+  "scripts/test-data-key.ts",
+  "scripts/test-data-key-rotation.ts",
   "scripts/test-keychain-safe-storage.ts",
   "scripts/test-desktop-channel.ts",
   "scripts/test-host-domains.ts",

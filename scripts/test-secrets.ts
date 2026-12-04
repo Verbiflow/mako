@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createDecipheriv } from "node:crypto"
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,35 +7,23 @@ import {
   adoptingLegacy,
   aesSealer,
   fileSecrets,
-  handedKey,
   memorySecrets,
   plainSealer,
   SecretUnavailable,
-  wrappedKey,
   type SecretKey,
   type SecretKind,
   type Secrets,
 } from "@mako/host/base/secrets"
-import type { SecretEncryption } from "@mako/host/base/secure-storage"
+import { handedKey, wrappedKey } from "@mako/host/base/data-key"
+import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
+import { wrappingKeyItem } from "@mako/host/base/wrapping-keys"
+import { standInHolder, standInKeychain, standInSafeStorage, standInWrapping, type StandInKeychain } from "./lib/stand-in-keychain.ts"
 
 const root = await mkdtemp(join(tmpdir(), "mako-secrets-"))
 
-/** A stand-in keychain: reversible, refusing what another keychain sealed, counting every unwrap. */
-function keychain(id = "one"): SecretEncryption & { open: boolean; decrypts: number } {
-  const state = {
-    open: true,
-    decrypts: 0,
-    available: async () => state.open,
-    encrypt: async (value: string) => Buffer.from(`${id}:${Buffer.from(value).toString("base64")}`),
-    async decrypt(value: Buffer) {
-      state.decrypts++
-      if (!state.open) throw new Error("keychain locked")
-      const [owner, body] = value.toString().split(":")
-      if (owner !== id || body === undefined) throw new Error("not this keychain's")
-      return Buffer.from(body, "base64").toString()
-    },
-  }
-  return state
+/** The data key at `path`, wrapped by `binary`'s own key in `chain`, as a fresh process opens it. */
+function keyed(path: string, chain: StandInKeychain = standInKeychain(), binary = "desktop") {
+  return wrappedKey(path, { wrapping: standInWrapping(chain, binary), safeStorage: NO_SAFE_STORAGE, migrate: true })
 }
 
 function memoryKey(): SecretKey {
@@ -89,22 +78,22 @@ try {
   await contract("memory", memorySecrets())
   await contract("file, sealed", fileSecrets(join(root, "aes"), aesSealer(memoryKey())))
   await contract("file, plain (tmpfs)", fileSecrets(join(root, "plain"), plainSealer()))
-  await contract("file, keychain key", fileSecrets(join(root, "wrapped"), aesSealer(wrappedKey(join(root, "wrapped", "data-key"), keychain()))))
+  await contract("file, keychain key", fileSecrets(join(root, "wrapped"), aesSealer(keyed(join(root, "wrapped", "data-key")))))
 
   // Nothing kept where nothing can be: the caller decides what to do instead.
   await assert.rejects(memorySecrets({ durable: false }).write("saved-key", "cursor", "v"), SecretUnavailable)
-  const closed = keychain()
+  const closed = standInKeychain()
   closed.open = false
-  const shut = fileSecrets(join(root, "shut"), aesSealer(wrappedKey(join(root, "shut", "data-key"), closed)))
+  const shut = fileSecrets(join(root, "shut"), aesSealer(keyed(join(root, "shut", "data-key"), closed)))
   assert.equal(await shut.durable(), false)
   await assert.rejects(shut.write("saved-key", "cursor", "v"), SecretUnavailable)
-  assert.deepEqual(await readdir(join(root, "shut")).catch(() => []), [], "a refused write leaves nothing behind")
+  assert.deepEqual((await readdir(join(root, "shut")).catch(() => [])).filter((name) => name !== "data-key.lock"), [], "a refused write leaves no key or record behind")
 
   // The Mac's records on disk.
   {
     const directory = join(root, "disk")
-    const encryption = keychain()
-    const secrets = fileSecrets(directory, aesSealer(wrappedKey(join(directory, "data-key"), encryption)))
+    const chain = standInKeychain()
+    const secrets = fileSecrets(directory, aesSealer(keyed(join(directory, "data-key"), chain)))
     await secrets.write("saved-key", "cursor", "the-real-value")
     await secrets.write("saved-key", "utility/openai", "other-value")
     const path = join(directory, "saved-key", "cursor.json")
@@ -115,22 +104,33 @@ try {
     assert.equal(text.includes("the-real-value"), false, "the value is sealed")
     assert.match(text, /"name":"cursor"/, "what it's for stays readable")
     const keyFile = JSON.parse(await readFile(join(directory, "data-key"), "utf8"))
-    assert.deepEqual(Object.keys(keyFile).sort(), ["format", "id", "wrapped"])
-    assert.equal(Buffer.from(keyFile.wrapped, "base64").toString().startsWith("one:"), true, "the data key is kept wrapped by the keychain")
+    assert.deepEqual(Object.keys(keyFile).sort(), ["format", "id", "rotation", "wraps"])
+    assert.equal(keyFile.format, 2)
+    assert.deepEqual(keyFile.wraps.map((entry: { holder: string }) => entry.holder), [standInHolder("desktop")], "wrapped once, for the binary that made it")
+    // The wrap is AES-256-GCM under the 32 random bytes the keychain item holds, bound to the key's id and its holder.
+    const wrapping = Buffer.from(chain.items.get(`${wrappingKeyItem("mako", standInHolder("desktop")).service}/${standInHolder("desktop")}`) ?? "", "base64")
+    assert.equal(wrapping.length, 32, "the wrapping key is 256 bits")
+    const [entry] = keyFile.wraps
+    const sealed = Buffer.from(entry.sealed, "base64url")
+    const decipher = createDecipheriv("aes-256-gcm", wrapping, Buffer.from(entry.iv, "base64url"))
+    decipher.setAAD(Buffer.from(`mako-data-key\0${keyFile.id}\0${entry.holder}`))
+    decipher.setAuthTag(sealed.subarray(32))
+    const dataKey = Buffer.concat([decipher.update(sealed.subarray(0, 32)), decipher.final()])
+    assert.equal(dataKey.length, 32, "the data key is 256 bits")
 
     // One unwrap per process, however many secrets are read.
-    const reopened = keychain()
-    const again = fileSecrets(directory, aesSealer(wrappedKey(join(directory, "data-key"), reopened)))
+    const readsBefore = chain.reads
+    const again = fileSecrets(directory, aesSealer(keyed(join(directory, "data-key"), chain)))
     for (let i = 0; i < 5; i++) assert.equal((await again.read("saved-key", "cursor"))?.value, "the-real-value")
     assert.equal((await again.read("saved-key", "utility/openai"))?.value, "other-value")
-    assert.equal(reopened.decrypts, 1, "the keychain is asked once")
+    assert.equal(chain.reads - readsBefore, 1, "the keychain is asked once")
 
     // A record moved, relabelled or changed doesn't open.
     const swapped = join(root, "swapped")
     await mkdir(join(swapped, "saved-key", "utility"), { recursive: true })
     await copyFile(join(directory, "data-key"), join(swapped, "data-key"))
     await copyFile(join(directory, "saved-key", "utility", "openai.json"), join(swapped, "saved-key", "cursor.json"))
-    const swap = fileSecrets(swapped, aesSealer(wrappedKey(join(swapped, "data-key"), keychain())))
+    const swap = fileSecrets(swapped, aesSealer(keyed(join(swapped, "data-key"), chain)))
     await assert.rejects(swap.read("saved-key", "cursor"), isLocked("unreadable"), "a record copied over another is refused")
     const record = JSON.parse(text)
     await writeFile(join(swapped, "saved-key", "cursor.json"), JSON.stringify({ ...record, version: crypto.randomUUID() }))
@@ -148,16 +148,16 @@ try {
     assert.deepEqual((await swap.list("saved-key")).map((entry) => entry.name), [], "a broken record is left out of the list")
 
     // Another keychain, a locked one, or a lost data key.
-    await assert.rejects(fileSecrets(directory, aesSealer(wrappedKey(join(directory, "data-key"), keychain("two")))).read("saved-key", "cursor"), isLocked("unreadable"))
-    const locked = keychain()
+    await assert.rejects(fileSecrets(directory, aesSealer(keyed(join(directory, "data-key"), standInKeychain()))).read("saved-key", "cursor"), isLocked("unreadable"), "another keychain holds no key that opens it")
+    const locked = standInKeychain(Object.fromEntries(chain.items))
     locked.open = false
-    await assert.rejects(fileSecrets(directory, aesSealer(wrappedKey(join(directory, "data-key"), locked))).read("saved-key", "cursor"), isLocked("unavailable"))
-    assert.deepEqual((await fileSecrets(directory, aesSealer(wrappedKey(join(directory, "data-key"), locked))).list("saved-key")).map((entry) => entry.name), ["cursor", "utility/openai"], "listing never needs the keychain")
-    await assert.rejects(fileSecrets(directory, aesSealer(wrappedKey(join(root, "nowhere", "data-key"), keychain()))).read("saved-key", "cursor"), isLocked("unreadable"))
+    await assert.rejects(fileSecrets(directory, aesSealer(keyed(join(directory, "data-key"), locked))).read("saved-key", "cursor"), isLocked("unavailable"))
+    assert.deepEqual((await fileSecrets(directory, aesSealer(keyed(join(directory, "data-key"), locked))).list("saved-key")).map((entry) => entry.name), ["cursor", "utility/openai"], "listing never needs the keychain")
+    await assert.rejects(fileSecrets(directory, aesSealer(keyed(join(root, "nowhere", "data-key"), chain))).read("saved-key", "cursor"), isLocked("unreadable"))
     const relabelled = join(root, "relabelled")
     await mkdir(relabelled)
     await writeFile(join(relabelled, "data-key"), JSON.stringify({ ...keyFile, id: "A".repeat(43) }))
-    await assert.rejects(fileSecrets(directory, aesSealer(wrappedKey(join(relabelled, "data-key"), keychain()))).read("saved-key", "cursor"), isLocked("unreadable"), "a key file naming another key is refused")
+    await assert.rejects(fileSecrets(directory, aesSealer(keyed(join(relabelled, "data-key"), chain))).read("saved-key", "cursor"), isLocked("unreadable"), "a key file naming another key is refused")
 
     // Handed over by a process that reaches the keychain, to one that can't.
     const handed = handedKey(join(directory, "data-key"))
@@ -166,7 +166,7 @@ try {
     await assert.rejects(served.read("saved-key", "cursor"), isLocked("unavailable"), "a record waits for the key, it isn't broken")
     await assert.rejects(served.write("saved-key", "cursor", "v"), SecretUnavailable)
     assert.deepEqual((await served.list("saved-key")).map((entry) => entry.name), ["cursor", "utility/openai"])
-    const real = await wrappedKey(join(directory, "data-key"), keychain()).key(false)
+    const real = await keyed(join(directory, "data-key"), chain).key(false)
     assert.ok(real)
     await assert.rejects(handed.offer(Buffer.alloc(32, 9)), /isn't this store's/, "another key is refused")
     await assert.rejects(handed.offer(real.subarray(0, 16)), /32 bytes/)
@@ -182,7 +182,8 @@ try {
   // Two hosts sharing the user's store make one data key between them.
   {
     const shared = join(root, "shared")
-    const hosts = Array.from({ length: 6 }, () => fileSecrets(shared, aesSealer(wrappedKey(join(shared, "data-key"), keychain()))))
+    const sharedChain = standInKeychain()
+    const hosts = Array.from({ length: 6 }, (_, i) => fileSecrets(shared, aesSealer(keyed(join(shared, "data-key"), sharedChain, i % 2 ? "desktop" : "helper"))))
     await Promise.all(hosts.map((host, i) => host.write("saved-key", `host-${i}`, `value-${i}`)))
     for (const host of hosts)
       for (let i = 0; i < hosts.length; i++) assert.equal((await host.read("saved-key", `host-${i}`))?.value, `value-${i}`, "every host opens every other's")
@@ -194,8 +195,8 @@ try {
     const directory = join(root, "legacy")
     const old = join(directory, "old")
     await mkdir(old, { recursive: true })
-    const encryption = keychain()
-    const seal = async (name: string, value: string) => writeFile(join(old, `${name}.bin`), await encryption.encrypt(value))
+    const encryption = standInSafeStorage()
+    const seal = async (name: string, value: string) => writeFile(join(old, `${name}.bin`), encryption.seal(value))
     const legacy = (store: Secrets, files = encryption) =>
       adoptingLegacy(store, {
         encryption: files,
@@ -204,7 +205,7 @@ try {
       })
     const inner = fileSecrets(join(directory, "store"), aesSealer(memoryKey()))
     const secrets = legacy(inner)
-    await contract("adopting, nothing older", legacy(memorySecrets(), keychain()))
+    await contract("adopting, nothing older", legacy(memorySecrets(), standInSafeStorage()))
 
     await seal("alpha", "alpha-value")
     const reads = await Promise.all([secrets.read("saved-key", "alpha"), secrets.read("saved-key", "alpha")])
@@ -214,7 +215,7 @@ try {
     assert.equal((await inner.read("saved-key", "alpha"))?.value, "alpha-value")
 
     await seal("beta", "beta-value")
-    const shut = keychain()
+    const shut = standInSafeStorage()
     shut.open = false
     await assert.rejects(legacy(inner, shut).read("saved-key", "beta"), isLocked("unavailable"), "a locked keychain reads as locked, as before")
     await stat(join(old, "beta.bin"))

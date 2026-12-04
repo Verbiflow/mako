@@ -152,6 +152,8 @@ interface Live {
   }
   configOptions: SessionConfigOption[]
   mcpServers: McpServer[]
+  /** Until the session's first prompt: the agent saying the MCP servers it was handed settled (`AcpMcpStartupDecoder.settled`). */
+  mcpSettling?: Promise<void>
   turn: AcpPromptTurn | null
   /**
    * Reports the running prompt accepted. ACP answers `session/prompt` only
@@ -998,6 +1000,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       })
       live.sessionId = session.sessionId
       if (live.child.pid) bindProviderPid(live.child.pid, session.sessionId)
+      if (live.mcpServers.length && mcpStartup?.settled) live.mcpSettling = mcpStartup.settled
       open(session.sessionId)
       stored?.opened(located)
       observeUsage(live.models.opened(session.reply))
@@ -1235,6 +1238,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.prompted({ text, shown: dispatch.shown, shownAt: dispatch.shownAt, attachments })
     const failure = source.watchPromptFailure?.(live.locateNativePath)
     void turn.send(async () => {
+      await mcpSettled(live)
       const response = await providerCall(connection.prompt({ sessionId, prompt }))
       if (source.promptUsage) {
         live.stream?.record({ response: "session/prompt", result: response })
@@ -1603,4 +1607,27 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     close: liveClose,
     stop,
   }
+}
+
+/** The longest a session's first prompt waits for its agent's MCP servers to settle (`AcpMcpStartupDecoder.settled`). */
+export const MCP_SETTLE_WAIT_MS = 10_000
+
+/**
+ * Holds a session's first prompt until the agent says the MCP servers Mako handed it settled, at most
+ * `MCP_SETTLE_WAIT_MS`: an agent that runs a prompt without servers still connecting would run the first turn without
+ * Mako's own tools. Every later prompt goes at once.
+ */
+async function mcpSettled(live: { mcpSettling?: Promise<void>; harness: string }): Promise<void> {
+  const settling = live.mcpSettling
+  if (!settling) return
+  live.mcpSettling = undefined
+  const began = performance.now()
+  let timer: NodeJS.Timeout | undefined
+  const late = await Promise.race([
+    settling.then(() => false),
+    new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), MCP_SETTLE_WAIT_MS); timer.unref() }),
+  ])
+  clearTimeout(timer)
+  if (late) hostWarn("acp", "the agent's MCP servers didn't settle before its first prompt; it goes without those still connecting", { harness: live.harness, ms: MCP_SETTLE_WAIT_MS })
+  else hostLog("acp", "the first prompt waited for the agent's MCP servers", { harness: live.harness, ms: Math.round(performance.now() - began) })
 }

@@ -1946,6 +1946,19 @@ browser can't write a value and say where to; a cloud machine's agent is told
 the names go in Settings, since nothing carries a new value to a machine but
 the account (`test-project-variables.ts`, `test:agent-ask-ui`).
 
+An ask other Threads may wait on too has a cause (`contracts/ask-causes.ts`,
+worked out from what the ask carries, never kept): `variables:<project>:<NAMES>`
+for a project's values, read from a Fin's ask by what its card takes
+(`FinAsk.provide`); a Thread's own variable has none. The Inbox makes every ask
+of one cause a single row (`inbox-causes.ts`, in the Inbox's own chunk, so
+nothing of it loads before first paint; its count still says each Thread),
+whose one answer goes to each Thread's ask in turn, its own way (`answerCause`:
+the card's call, or a Fin's through its Apex); values are typed and written
+once. A Fin's person-only ask whose cause a sibling Fin of the same Apex already
+told it is kept delivered (`causeTold`), so twelve Fins blocked on one key wake
+their Apex once (`test:orch-answer`, `test:inbox-count`, `test:agent-ask-ui`).
+Kinds that join name their cause there: `secrets:<server>`, `device:<device>`.
+
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
 stamp (the catalog's bytes, mtime and revision of its records, plus its
@@ -4412,6 +4425,54 @@ steady 20 ms a daemon 2.6 s behind was asked 130 times a read.
 late. Tests that start apps reap them in `finally` and on a signal
 (`scripts/lib/reap-apps.ts`): they're detached, so they outlived failed runs.
 
+## Secrets
+
+Every secret the host keeps (harness sign-ins, saved API keys, Mako's own sign-in) is one record in
+`<userRoot>/secrets` (`base/secrets.ts`), sealed with AES-256-GCM under one 256-bit data key. The data key's file
+(`base/data-key.ts`, format 2) wraps it with AES-256-GCM once for each binary that opens the store, under that
+binary's own 256-bit wrapping key, 32 random bytes in a keychain item it made itself (`<app> Wrapping Key`, account a
+hash of its path: `base/wrapping-keys.ts`). macOS reads an item without asking only for the binary that made it, so
+Mako, Mako Helper, and Electron and Node in development each read their own and never prompt for another's, unless
+they have never held the key any other way; the first time one does, it wraps the key for itself. The desktop opens
+the key and hands it to its host (`/secret-key`), and the host, handed it, wraps it for itself behind the answer, so
+on its own later it reads its own item. Each item is read once per process; a refusal holds for the process. Making a
+binary's key takes a lock in the home (`~/.mako/locks`), since the keychain can't add an item only if it is absent and
+a second writer would replace the first's key; every change to the data key's file is made under its own lock from
+what it holds then, so racing hosts keep each other's wraps. A file holds 16 wraps at most; removing a wrap at the cap
+leaves its keychain item orphaned (cleanup is a follow-up).
+
+Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`v10`, AES-128-CBC under a
+PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
+`electronSafeStorage`, which seal nothing). The desktop moves a format 1 store on first open and rotates its data
+key once, including a format 2 store an earlier version moved without rotating. Under the data-key file lock it
+stages every record re-sealed under a fresh 32-byte key with a key-id prefix, publishes that key and the previous
+one, each wrapped with AES-256-GCM, puts the records in place by atomic rename, then retires the previous key and
+marks rotation complete. A record that can't be opened (sealed under a key the store doesn't have, cut short, not a
+record, too large, sealed some other way) moves to `secrets/quarantine/` and is logged by kind and name; the rest
+rotate, and the domain finds no record and asks for it again. A move that can't start (no keychain item can be kept,
+or a record can't be staged) changes nothing: the desktop hands over the key it opened and moves the store later. A
+sweep killed after publishing resumes on the next desktop open; fresh stores start complete. The keychain is never
+asked while the lock is held: whatever it gives is fetched first, then the lock is taken briefly to check the file
+and apply the change. Writes and deletes check the key file by a stat before and after, and run again under the
+lock only if it changed in between (a rotation publishes its keys before it moves a record, so none can cross
+them); reads and listings take no lock (a record is replaced by rename and names its key), and listing needs no key.
+The key file is re-read only when its stat changes; a read trusts a check from the last half second, and checks
+again at once when a record doesn't open. Versions, save times and expiry stay unchanged, so grants and borrowing leases survive. A host detects a
+stale handed key by the key file and says so at once: the desktop's waiting `/secret-key?wait=1` is answered, and it
+hands the new key over; until it does, operations wait once from the moment the key went stale, not each in turn.
+Off macOS a keychain counts as reachable only where one can be: Linux needs a session bus for its Secret Service,
+and a read the Secret Service fails ends keychain use for the run. No AES-128 copy of the new key is ever written, and a v10 copy from a
+backup opens none of the re-sealed records. A host never moves the store: the desktop's
+`safeStorage` reads the old wrap without asking, and a host that moved it would leave the desktop asking for the
+host's item. A build older than format 2 finds the moved store locked: it can't open or replace the key, and every
+record waits for a newer build. Off macOS a host keeps its key in a file of its own (`secretKeyFile`), and the
+desktop's item is the platform's (Credential Manager; the Secret Service on Linux, never the kernel keyring, which a
+reboot clears). `test-data-key.ts`, `test-secrets.ts`, `test-keychain-safe-storage.ts` and
+`test-secret-key-handover.ts` hold this with stand-in keychains, the last with a real second process rotating under
+a handed host, and `test-data-key.ts` with one stuck on a keychain prompt. `test-data-key-rotation.ts` kills real processes
+with SIGKILL at each persistence boundary, resumes, races two rotators, quarantines unopenable records, and checks a live host, grants and rollback;
+`npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
+
 ## Files
 
 The Files view (the right sidebar's Files, the web app's Files over a Thread or beside its transcript, and the
@@ -4504,12 +4565,12 @@ Drafting lives in the package too: `draftCommit`, `draftPullRequest` and `commit
 
 `ChangesPanel` stages, commits, and pushes. Commit drafting uses the host-only
 AI SDK connections in `utility-models.ts`, configured in Settings › Git ›
-Commit messages, never a coding-agent session. API keys are encrypted through Electron
-safeStorage; no key is returned in a settings snapshot. Connections are per
+Commit messages, never a coding-agent session. API keys are sealed in the host's secret
+store (Secrets, above); no key is returned in a settings snapshot. Connections are per
 user, not per profile: they live in `~/.mako/utility-models` beside the other
 per-user state, so the installed app, `npm run dev`, and every review or
-sandbox profile read the same files (`utility-model-location.ts`; the keychain
-key `safeStorage` wraps them with was always shared). A host whose data root
+sandbox profile read the same files (`utility-model-location.ts`; the data key
+that seals them was always shared). A host whose data root
 lies outside the platform's application-data directory (a temporary fixture
 root) keeps them inside that root so a test never reads or disconnects the
 user's real connections. The rule is the root's location, never whether
@@ -6443,6 +6504,8 @@ every Thread it kept a checkpoint of wait for the account's word as the host
 starts, and whenever its owner check gives up without hearing the account
 (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
 continuation of a crashed turn never runs here once the cloud took it. A
+Session this Mac claimed since at a newer generation (a return) is never held,
+and an account's word older than that claim never joins it (`claimed`). A
 live Mac back from a network drop with a turn still running for a Session the
 account continued stops that turn as it joins (`live.handOff`, then
 `leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the
@@ -6685,8 +6748,8 @@ at bind time never matches again once the SDK has written to the store.
 
 Who the SDK runs as is `CursorSdkAuth` (`auth.ts`), one object per host.
 Keys are tried in order: `CURSOR_API_KEY` in the host's environment, the key
-Mako holds (`credentials.ts`: browser-minted or pasted, encrypted with
-`safeStorage` under the state root, never in a snapshot or log), the key
+Mako holds (`credentials.ts`: browser-minted or pasted, sealed in the host's
+secret store, never in a snapshot or log), the key
 `cursor-agent login` left in the keychain (`cli-keychain.ts`, read once), and
 last the SDK's own `~/.cursor/sdk/auth.json`, which the SDK reads itself.
 A child's environment is resolved without the network; the verified state

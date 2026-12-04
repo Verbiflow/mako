@@ -1213,7 +1213,7 @@ export async function inputsDigest(git: Git, checkout: string, inputs: string[])
       return
     }
     files += 1
-    if (files > DIGEST_MAX_FILES) throw new Error(`prepare inputs cover more than ${DIGEST_MAX_FILES} files; name the lockfiles or migration folders themselves`)
+    if (files > DIGEST_MAX_FILES) throw new Error(`setup inputs cover more than ${DIGEST_MAX_FILES} files; name the lockfiles or migration folders themselves`)
     hash.update(`file ${relativePath}\n`)
     hash.update(bytes)
   }
