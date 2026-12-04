@@ -73,7 +73,7 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
         {scratch ? (
           <SettingRow
             title="Fins' data"
-            description="Proofs and reports a Fin keeps. Removed, it goes once the Fin finished and every Apex above it is closed or archived; an archived Thread's always can."
+            description="Proofs and reports a Fin keeps. Removed, it goes once the Fin finished and every Thread above it is closed or archived; an archived Thread's always can."
           >
             <Select aria-label="Fins' data" value={scratch.dataMode ?? "preview"} onChange={(event) => {
               const dataMode = event.target.value
