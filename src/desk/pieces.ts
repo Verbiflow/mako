@@ -28,8 +28,6 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
 
 /** A cloud Thread's machine notice above the composer, read when a Thread has one (`machine-notice.tsx`). */
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
-/** What this Mac's cloud checkpoints mean, or a Thread they keep out, above the composer (`checkpoints-notice.tsx`). */
-export const checkpointsNoticeCode = chunk(() => import("@/components/composer/checkpoints-notice-words"))
 /** A cloud Thread's machine in its Cloud chip's popover: its state, Keep awake, its time and setup (`run-place-choice.tsx`). */
 export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-machine-section"))
 /**

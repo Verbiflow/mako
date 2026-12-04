@@ -27,7 +27,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
-import { CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
+import { CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, deviceCheckpointPath, type DeviceCheckpoint, type DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -1413,13 +1413,6 @@ export class CloudAccounts {
   /** This device keeps no cloud checkpoint of `thread` any more. */
   async dropCloudCheckpoint(thread: string): Promise<void> {
     await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
-  }
-
-  /** Every Thread this device keeps a cloud checkpoint of, its newest record each; none from a cloud before the list. */
-  async listCloudCheckpoints(): Promise<DeviceCheckpointList> {
-    const response = await this.#call("checkpoints.list", "GET", deviceCheckpointsPath(await this.#ownDevice()), undefined, false, [404])
-    if (response.status === 404) return { threads: [] }
-    return DeviceCheckpointListSchema.parse(await response.json())
   }
 
   /** Whether this account keeps cloud checkpoints of idle Threads unless its person said; undefined from a cloud before them. */

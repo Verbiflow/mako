@@ -320,13 +320,7 @@ export function checkpointAge(ms: number): string {
 }
 
 /** Why a path stayed on the device, as a continue's words say it; the reasons a cloud checkpoint never gives say nothing. */
-const LEFT_WHY = { secret: "secrets", "too-large": "over 8 MB", unreadable: "couldn't be read", folder: "dependency or build folders", elsewhere: undefined, "older-cloud": undefined } as const satisfies Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string | undefined>
-
-/** How many paths stayed, as words: folders among them say so. */
-function leftCount(left: number, folders: boolean): string {
-  const things = folders ? "file or folder" : "file"
-  return left === 1 ? `One ${things} stays` : `${left} ${folders ? "files and folders" : "files"} stay`
-}
+const LEFT_WHY = { secret: "named like a secret", "too-large": "over 8 MB", unreadable: "couldn't be read", elsewhere: undefined, folder: undefined, "older-cloud": undefined } as const satisfies Record<NonNullable<ContinueCheckpoint["leftWhy"]>[number], string | undefined>
 
 /** What a continue goes on from, in words (`continueFromWords`): what leads, and what follows when it says anything. */
 export type ContinueFromWords = { from: string; after?: string; left?: string }
@@ -356,6 +350,6 @@ export function continueFromWords(device: string, checkpoint: ContinueCheckpoint
   return {
     from,
     ...before > 60_000 && { after: `What changed on ${device} after that stays there, and is kept when it's back.` },
-    ...checkpoint.left > 0 && { left: `${leftCount(checkpoint.left, checkpoint.leftWhy?.includes("folder") ?? false)} on ${device}${why.length ? `: ${why.join(", ")}` : ""}.` },
+    ...checkpoint.left > 0 && { left: `${checkpoint.left === 1 ? "One file stays" : `${checkpoint.left} files stay`} on ${device}${why.length ? `: ${why.join(", ")}` : ""}.` },
   }
 }

@@ -20,7 +20,6 @@ import { useTransferNotice } from "@/components/viewer/transfer-notice"
 import { useLiveActionNotice } from "@/components/viewer/live-action-notice"
 import { useApprovalStatusNotice } from "@/components/viewer/approval-status-notice"
 import { useStaleSendNotice } from "@/components/composer/stale-send-notice"
-import { useCheckpointsNotice } from "@/components/composer/checkpoints-notice"
 import { registerNotice } from "@/extend/notices"
 
 /**
@@ -56,7 +55,6 @@ export function installComposerNotices(): Array<() => void> {
     registerNotice("setup-ask", useSetupAskNotice),
     registerNotice("thread-move", useThreadMoveNotice),
     registerNotice("cloud-machine", useMachineNotice),
-    registerNotice("checkpoints", useCheckpointsNotice),
     registerNotice("moved-review", useMovedReviewNotice),
   ]
 }

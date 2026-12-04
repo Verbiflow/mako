@@ -26,7 +26,7 @@ import { kept } from "../base/path-style.js"
 /** The largest file a Thread's checkpoint takes. */
 export const THREAD_CHECKPOINT_FILE_BYTES = 2 * 1024 * 1024
 
-export type LeftOut = "ignored" | "not-a-file" | "submodule" | "lfs" | "too-large" | "over-total" | "unreadable" | "secret" | "folder"
+export type LeftOut = "ignored" | "not-a-file" | "submodule" | "lfs" | "too-large" | "over-total" | "unreadable"
 
 export class ThreadCheckpointRefused extends Error {
   readonly kind: "no-commits" | "conflicts" | "in-progress" | "changing"
@@ -57,11 +57,6 @@ export interface ThreadCheckpointInput {
   /** Wait for the journal until then at most (`MoveHaste.by`). */
   by?: number
   maxFileBytes?: number
-  /**
-   * Why one of the Thread's files stays on this device whatever Git says of it (a cloud checkpoint's secrets and heavy
-   * folders), by its path and the bytes the capture holds of it; undefined when it may go.
-   */
-  stays?(path: string, bytes: Buffer): "secret" | "folder" | undefined
   /** The most the Thread's files may come to, before compression; the bundle keeps the move's own limit. */
   maxBytes?: number
 }
@@ -177,11 +172,9 @@ async function changesOf(input: ThreadCheckpointInput, head: string, files: read
       if (sides === "unknown") left.push({ path, why: "unreadable" })
       else if (sides.thread && sides.thread.byteLength > maxFileBytes) left.push({ path, why: "too-large" })
       else if (sides.thread === null ? was !== undefined : !(was && sides.thread.equals(was.bytes))) {
-        const stays = sides.thread ? input.stays?.(path, sides.thread) : undefined
         // A side that's HEAD's keeps HEAD's mode; anything else, the file's on disk.
         const executable = sides.thread === was?.bytes || !now ? Boolean(was && was.mode & 0o111) : Boolean(now.perm & 0o111)
-        if (stays) left.push({ path, why: stays })
-        else changes.push({ path, bytes: sides.thread, executable })
+        changes.push({ path, bytes: sides.thread, executable })
       }
     }
   }

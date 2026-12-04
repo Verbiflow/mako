@@ -1,4 +1,4 @@
-import type { CloudCheckpointItem, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings } from "@mako/host/contracts/cloud-threads"
+import type { HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings } from "@mako/host/contracts/cloud-threads"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -48,18 +48,6 @@ export const handOff = {
   reset(): void {
     handOffStore.set({ running: null, candidates: null })
   },
-  /** This Mac's cloud checkpoints as the account holds them, for Settings › Account › Handing off › In the cloud. */
-  listCheckpoints(): Promise<CloudCheckpointItem[]> {
-    return getMako().cloudCheckpoints()
-  },
-  /** One Thread's cloud checkpoint deleted from the account, or every one of this Mac's. */
-  deleteCheckpoints(thread?: string): Promise<boolean> {
-    return getMako().deleteCloudCheckpoints(thread)
-  },
-  /** Whether the host's settings were read in this window yet, or heard. */
-  loadedSettings(): boolean {
-    return handOffStore.get().settings !== null
-  },
   async loadSettings(): Promise<void> {
     if (!hasBridge()) return
     const settings = await getMako().handOffSettings().catch(() => null)
@@ -100,14 +88,10 @@ function changed(settings: HandOffSettings, change: HandOffChange): HandOffSetti
     if (change.project.checkpoints) off.delete(change.project.folder)
     else off.add(change.project.folder)
   }
-  const next: HandOffSettings = {
+  return {
     ...settings,
     ...change.checkpoints !== undefined && { checkpoints: change.checkpoints, checkpointsChosen: true as const },
     ...change.offline !== undefined && { offline: change.offline },
     checkpointsOff: [...off],
   }
-  // Answered, or turned off: the first checkpoint's notice goes at once; a project turned off lets its Threads go.
-  if (change.noticed || change.checkpoints === false) delete next.checkpointsNotice
-  if (change.project && !change.project.checkpoints) next.checkpointsHeld = settings.checkpointsHeld?.filter((each) => each.project !== change.project!.folder)
-  return next
 }

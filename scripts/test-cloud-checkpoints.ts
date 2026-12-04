@@ -11,7 +11,7 @@ import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
 import type { PowerReading } from "@mako/host/base/power"
 import { parseNetworkCost, type NetworkCost } from "@mako/host/base/network-cost"
-import { blobId, checkoutWork, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
+import { checkoutWork, CloudCheckpoints, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 
 /*
@@ -20,10 +20,6 @@ import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
  * like a secret or an untracked one past 8 MB, each named as left; the same checkout not sent twice; uploads spaced by
  * their size but for a turn's end; nothing in Low Power Mode but the flush; a Thread whose work is pushed lets its
  * record go; a project the person opted out keeps none. And the words a continue says of it.
- *
- * What never leaves, past what Git ignores: a file whose text looks like a secret, each blob read once however many
- * captures it's in; dependency and build folders and folders crowded with untracked files, named once each and never
- * read; and a Thread whose unpushed commits hold a secret keeps nothing at all, said, until the commit drops it.
  */
 
 const git = new Git()
@@ -57,12 +53,7 @@ function world() {
     async dropCloudCheckpoint(thread) {
       dropped.push(thread)
     },
-    async listCloudCheckpoints() {
-      const newest = new Map(records.filter((each) => !dropped.includes(each.thread)).map((each) => [each.thread, each]))
-      return { threads: [...newest.values()].map((each) => ({ thread: each.thread, at: each.at, heardAt: each.at, bytes: each.checkpoint.bytes, changed: each.changed, unpushed: each.unpushed, left: each.left ?? [] })) }
-    },
   }
-  const told = { changed: 0 }
   const clock = { now: 10_000_000 }
   const power: PowerReading = { lowPower: false, onBattery: false, percent: 100 }
   const optedOut = new Set<string>()
@@ -83,9 +74,8 @@ function world() {
     network: async () => network,
     now: () => clock.now,
     afterWriteMs: 5,
-    changed: () => void told.changed++,
   })
-  return { dir, work, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, work, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
 test("a clean, pushed checkout keeps none; uncommitted, untracked and unpushed work does, secrets and large files left", async () => {
@@ -236,136 +226,9 @@ test("a continue says its checkpoint's age against when the Mac went quiet, what
   const older = continueFromWords("Ada's MacBook", { ...checkpoint, heardAt: "2026-11-01T09:54:00.000Z", left: 2, leftWhy: ["secret", "too-large"] }, since)
   assert.equal(older.from, "From its checkpoint 12 min before Ada's MacBook went quiet: 3 changed files and 2 commits not pushed.")
   assert.equal(older.after, "What changed on Ada's MacBook after that stays there, and is kept when it's back.")
-  assert.equal(older.left, "2 files stay on Ada's MacBook: secrets, over 8 MB.")
-  assert.equal(continueFromWords("Ada's MacBook", { ...checkpoint, left: 3, leftWhy: ["folder", "secret"] }, since).left, "3 files and folders stay on Ada's MacBook: dependency or build folders, secrets.")
+  assert.equal(older.left, "2 files stay on Ada's MacBook: named like a secret, over 8 MB.")
   assert.equal(continueFromWords("Ada's MacBook", { ...checkpoint, heardAt: "2026-11-01T10:05:52.000Z", running: true }, since).from, "It was working when Ada's MacBook went quiet. It goes on from its checkpoint 8 s before that, and its agent checks the last step, which may not have finished.")
   assert.equal(continueFromWords("Ada's MacBook", undefined, since).from, "As pushed to GitHub. Changes on Ada's MacBook that weren't pushed stay there.")
   assert.equal(continueFromWords("Ada's MacBook", { ...checkpoint, heardAt: "2026-11-01T10:03:00.000Z" }, since, true).from, "It was working when Ada's MacBook went quiet, on a turn its checkpoint 3 min before that doesn't hold. It goes on from that checkpoint, and the turn doesn't go on by itself: send it again in the cloud.", "a checkpoint from before the turn the list says ran says what becomes of that turn")
   assert.deepEqual([checkpointAge(400), checkpointAge(89_000), checkpointAge(3 * 3_600_000), checkpointAge(50 * 3_600_000)], ["1 s", "89 s", "3 h", "2 days"])
-})
-
-/** The files a kept record's bundle holds in its files' tree, read as a machine reads them: into a clone of the remote. */
-function bundleFiles(w: ReturnType<typeof world>, record: DeviceCheckpoint): string[] {
-  const machine = mkdtempSync(join(w.dir, "machine-"))
-  sh(w.dir, "clone", "--quiet", join(w.dir, "remote.git"), machine)
-  sh(machine, "fetch", "--quiet", join(w.dir, "bundles", record.checkpoint.sha256), "refs/*:refs/bundle/*")
-  return sh(machine, "ls-tree", "-r", "--name-only", record.checkpoint.work).split("\n")
-}
-
-test("a file whose text looks like a secret stays, named, and each blob is read once however many captures it's in", async () => {
-  const w = world()
-  try {
-    writeFileSync(join(w.work, "config.ts"), "export const api_key = 'abcdefghijklmnopqrstuvwxyz012345'\n")
-    writeFileSync(join(w.work, "notes.md"), "plain notes\n")
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    const [record] = w.records
-    assert.ok(record, "a checkpoint kept")
-    assert.deepEqual(record.left?.map((each) => [each.path.slice(w.work.length + 1), each.why]), [["config.ts", "secret"]])
-    assert.equal(record.changed, 1, "the secret isn't counted among what it holds")
-    const files = bundleFiles(w, record)
-    assert.ok(files.includes("notes.md") && !files.includes("config.ts"), "the secret's file isn't in the bundle")
-    const read = w.checkpoints.scan.read
-    assert.equal(read, 2, "both changed blobs read once")
-    // Nothing changed: no blob is read again. One more file changed: only its blob is.
-    w.clock.now += 120_000
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.equal(w.checkpoints.scan.read, read, "an unchanged blob is never read again")
-    writeFileSync(join(w.work, "more.md"), "more\n")
-    w.clock.now += 120_000
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.equal(w.checkpoints.scan.read, read + 1, "only the new blob is read")
-    assert.equal(w.checkpoints.scan.holds(Buffer.from("export const api_key = 'abcdefghijklmnopqrstuvwxyz012345'\n")), true, "known by its blob ID")
-    assert.equal(w.checkpoints.scan.read, read + 1, "answered from memory")
-    assert.equal(blobId(Buffer.from("hi\n")), execFileSync("git", ["hash-object", "--stdin"], { input: "hi\n", encoding: "utf8" }).trim(), "a blob's ID is Git's")
-  } finally {
-    w.done()
-  }
-})
-
-test("dependency and build folders, and a folder crowded with untracked files, stay whole, named once each", async () => {
-  const w = world()
-  try {
-    mkdirSync(join(w.work, "node_modules", "left-pad"), { recursive: true })
-    writeFileSync(join(w.work, "node_modules", "left-pad", "index.js"), "module.exports = 1\n")
-    mkdirSync(join(w.work, "web", "dist"), { recursive: true })
-    writeFileSync(join(w.work, "web", "dist", "app.js"), "bundled\n")
-    mkdirSync(join(w.work, "fixtures", "frames"), { recursive: true })
-    for (let i = 0; i < 2_100; i++) writeFileSync(join(w.work, "fixtures", "frames", `${i}.txt`), `${i}\n`)
-    writeFileSync(join(w.work, "src.ts"), "export {}\n")
-    const work = await checkoutWork(git, w.work)
-    assert.deepEqual(work.left.map((each) => [each.relative, each.why]).sort(), [["fixtures", "folder"], ["node_modules", "folder"], ["web/dist", "folder"]])
-    assert.equal(work.changed, 1, "only the source file counts")
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    const [record] = w.records
-    assert.ok(record)
-    const files = bundleFiles(w, record)
-    assert.ok(files.includes("src.ts"), "the source file goes")
-    assert.ok(!files.some((each) => each.startsWith("node_modules/") || each.startsWith("web/dist/") || each.startsWith("fixtures/")), "no heavy or crowded folder goes")
-    assert.equal(heavyFolderOf("web/node_modules/x/y.js"), "web/node_modules")
-    assert.equal(heavyFolderOf("src/build.ts"), undefined, "a file named like a folder isn't one")
-    assert.deepEqual(crowdedFolders(Array.from({ length: 2_001 }, (_, i) => `a/b/${i}`)), ["a"], "the shallowest crowded folder, once")
-  } finally {
-    w.done()
-  }
-})
-
-test("a secret in an unpushed commit keeps the Thread out whole, said once, until the commit drops it", async () => {
-  const w = world()
-  try {
-    writeFileSync(join(w.work, "notes.md"), "notes\n")
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.equal(w.records.length, 1, "kept before the commit")
-    assert.equal(w.told.changed, 1, "the first checkpoint kept is said")
-    writeFileSync(join(w.work, "deploy.sh"), "curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz' https://example.invalid\n")
-    sh(w.work, "add", "deploy.sh")
-    sh(w.work, "commit", "-m", "deploy script")
-    w.clock.now += 120_000
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.equal(w.records.length, 1, "nothing more kept")
-    assert.deepEqual(w.dropped, [w.thread.thread], "its record goes")
-    assert.deepEqual(w.checkpoints.held(), [{ thread: w.thread.thread, project: w.work, path: "deploy.sh" }])
-    assert.equal(w.told.changed, 2, "the hold is said")
-    // The commit drops it: kept again, the hold let go.
-    sh(w.work, "reset", "--soft", "HEAD~1")
-    sh(w.work, "rm", "--cached", "--quiet", "deploy.sh")
-    rmSync(join(w.work, "deploy.sh"))
-    w.clock.now += 120_000
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.equal(w.records.length, 2, "kept again")
-    assert.deepEqual(w.checkpoints.held(), [])
-    assert.equal(w.told.changed, 4, "the hold's end is said, and so is a checkpoint kept again where none was")
-    // A commit adding a file named like a secret holds it too, whatever its text.
-    writeFileSync(join(w.work, ".env.production"), "NAME=value\n")
-    sh(w.work, "add", "-f", ".env.production")
-    sh(w.work, "commit", "-m", "env")
-    w.clock.now += 120_000
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    assert.deepEqual(w.checkpoints.held().map((each) => each.path), [".env.production"])
-  } finally {
-    w.done()
-  }
-})
-
-test("the list is the account's, and deleting them all reaches a record this Mac's file doesn't name", async () => {
-  const w = world()
-  try {
-    writeFileSync(join(w.work, "notes.md"), "notes\n")
-    w.checkpoints.ended(w.thread.conversation)
-    await w.checkpoints.sweep()
-    const listed = await w.checkpoints.list()
-    assert.deepEqual(listed.threads.map((each) => each.thread), [w.thread.thread])
-    await w.checkpoints.forgetAll()
-    assert.deepEqual(w.dropped, [w.thread.thread])
-    assert.deepEqual((await w.checkpoints.list()).threads, [])
-  } finally {
-    w.done()
-  }
 })

@@ -36,8 +36,6 @@ const reads = [
   "mako:handoff-settings",
   /** The conversations held since this Mac went away; reads what `AwayNotes` holds. */
   "mako:handoff-away-held",
-  /** This Mac's cloud checkpoints as the account lists them; changes nothing. */
-  "mako:cloud-checkpoints",
   "mako:conversation-settings",
   /** Whether agents' commits and pull requests credit Mako; reads what `CommitAttribution` holds. */
   "mako:commit-attribution",
@@ -541,8 +539,6 @@ const replays = [
   "mako:handoff-settings-change",
   /** Sessions let go once are let go: a repeat lets go of none. */
   "mako:handoff-run-here",
-  /** A record deleted once is gone: a repeat deletes nothing more. */
-  "mako:cloud-checkpoints-delete",
   /** The same settings saved twice are one choice. */
   "mako:conversation-settings-set",
   /** The same choice saved twice is one choice. */
