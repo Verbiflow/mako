@@ -550,7 +550,7 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string, paints?: string) => {
       // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
       if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
-      const preview = previews.read(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
+      const preview = await previews.look(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
       return watching && preview ? previews.sized(preview, box) : null
     }
   )

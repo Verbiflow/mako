@@ -413,6 +413,56 @@ try {
     desk.close()
   }
 
+  // A still, hidden desk page changes while no preview streams it (its painters stepped this side's screencast back, or
+  // every watcher left). When a preview starts on it again, the first frame it shows is the page now: the frame kept
+  // from before is never handed out as current, a read waits for the restarted screencast's first frame instead.
+  {
+    let shownState = "before"
+    let streams = 0
+    const still = new ControlPreviews({
+      previewStream: async (_owner, _target, authorize, frame) => {
+        streams++
+        // A screencast sends the page as it is shortly after it starts, and nothing more while the page is still.
+        const first = setTimeout(() => {
+          authorize()
+          frame({ bytes: Buffer.from(shownState), width: 1, height: 1, viewportWidth: 1, viewportHeight: 1, pageScaleFactor: 1, offsetTop: 0, capturedAt: Date.now() })
+        }, 30)
+        return async () => clearTimeout(first)
+      },
+      previewResized: async () => {},
+      previewPoster: async () => { throw new Error("no poster") },
+    }, async (image) => image, () => {}, { deskPage: (shown) => shown.tab })
+    const box = { width: 288, height: 162 }
+    const shows = (preview: ControlPreview | null) => preview?.frame && Buffer.from(preview.frame.image.bytes).toString()
+    still.observe({ ...activity, conversationId: "still" })
+    still.browserTarget("still", target, () => {}, "task")
+    assert.equal(shows(await still.look("still", true, "card", "local", box, true)), "before", "A first look waits for the page's first frame")
+    still.read("still", true, "card", "local", box, true, target.tab)
+    for (let i = 0; i < 100 && still.viewers("still", "local").capturing; i++) await delay(5)
+    assert.equal(still.viewers("still", "local").capturing, false, "Its painter steps this side's screencast back")
+    shownState = "after"
+    assert.equal(shows(await still.look("still", true, "panel", "local", box, true)), "after",
+      "A preview that starts again on the still page shows the page now, not the frame kept from before")
+    assert.equal(streams, 2)
+    // Every watcher leaves, the page changes, and one comes back: the same.
+    still.read("still", false, "card")
+    still.read("still", false, "panel")
+    for (let i = 0; i < 100 && still.viewers("still", "local").capturing; i++) await delay(5)
+    shownState = "later"
+    assert.equal(shows(await still.look("still", true, "card", "local", box, true)), "later", "and so does one a window opens again")
+    // Between turns the last view answers at once: there's no stream to wait for.
+    still.revoked("still", "task")
+    still.observe({ ...activity, conversationId: "paused" })
+    let allowed = true
+    still.browserTarget("paused", target, () => { if (!allowed) throw new Error("paused") }, "task")
+    await still.look("paused", true, "card", "local", box, true)
+    allowed = false
+    const pausedAt = performance.now()
+    const paused = await still.look("paused", true, "card", "local", box, true)
+    assert.ok(paused?.paused && performance.now() - pausedAt < 50, "A paused preview's last view isn't held back")
+    still.close()
+  }
+
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -482,7 +532,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts, desk pages painted locally and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts, desk pages painted locally, fresh first frames after a still page changed and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()

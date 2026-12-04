@@ -98,7 +98,7 @@ process.once(
               hostCallSchema("mako:control-preview").parse(args)
             assert.equal(id, "preview-audit")
             if (watching && after !== undefined) await previews.next(id, watcher, after)
-            const read = previews.read(id, watching, watcher, client, box, after !== undefined, paints)
+            const read = await previews.look(id, watching, watcher, client, box, after !== undefined, paints)
             const value = read && (await previews.sized(read, box))
             return JSON.stringify(watching && value ? { ...value,
                 frame: value.frame ? { ...value.frame, image: { mimeType: value.frame.image.mimeType,
@@ -171,7 +171,7 @@ process.once(
           assert.equal(id, "preview-audit")
           // As the host's own handler (`control/index.ts`): a viewer naming its frame waits for the next.
           if (watching && after !== undefined) await previews.next(id, watcher, after)
-          const value = previews.read(id, watching, watcher, client, box, after !== undefined, paints)
+          const value = await previews.look(id, watching, watcher, client, box, after !== undefined, paints)
           if (watching) served.push(performance.timeOrigin + performance.now())
           return watching && value ? previews.sized(value, box) : null
         }

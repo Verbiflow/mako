@@ -894,9 +894,6 @@ async function audit() {
         )
       }
       capture = full.image.data ?? Buffer.from(full.image.bytes).toString("base64")
-      // A window painting the desk page itself is judged against the page as it is now. A screencast that starts
-      // again on a still hidden window can hand back an older surface, so the host's frames aren't the reference.
-      if (paintedLocally) capture = (await source.webContents.capturePage()).toJPEG(95).toString("base64")
     }
     const fidelity = await viewer.webContents.executeJavaScript(
       `previewAudit.fidelity(${capture ? JSON.stringify(capture) : ""})`
@@ -925,7 +922,7 @@ async function audit() {
         )
       } else if (image.page) {
         // The desk page as the window paints it from its own capture: the tab's shape, and below its picture
-        // against the page as it is now.
+        // against the host's full frame, read once the fixture stopped.
         assert.ok(
           Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
           "A painted desk page keeps the viewport aspect ratio"
