@@ -62,7 +62,7 @@ import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
-import { runCommand } from "@/extend/commands"
+import { runCommand, useCommandOffered } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexesMenu, ApexSection } from "@/components/rail/apex-section"
@@ -1601,7 +1601,8 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
   pages: number
   onMore: () => void
 }) {
-  const routed = useWindowRoutes((state) => state.routes !== null)
+  // New Apex wherever its form is: the desk's, and the laptop browser's, which mounts the same dialog.
+  const apexNew = useCommandOffered("apex.new")
   const settledSet = useMemo(() => new Set(settled.split("\n").filter(Boolean)), [settled])
   const open = settledSet.size ? sections.others.filter((row) => !settledSet.has(row.key)) : sections.others
   const rested = settledSet.size ? sections.others.filter((row) => settledSet.has(row.key)) : []
@@ -1621,13 +1622,13 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         count={apexRows.filter((row) => row.made).length}
         className={cn("transition-colors duration-100", dropOnTop && "bg-fill-selected")}
         action={<>
-          {routed ? null : <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction>}
+          {apexNew ? <SectionAction label="New Apex" onClick={() => runCommand("apex.new")}><PlusIcon className="size-3.5" /></SectionAction> : null}
           <ApexesMenu />
         </>}
       />
       {apexRows.length ? (
         <ApexSection rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
-      ) : routed ? (
+      ) : !apexNew ? (
         <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
       ) : (
         <button type="button" data-new-apex-row onClick={() => runCommand("apex.new")} className={cn(ROW_SURFACE, "h-11 gap-2.5 text-faint hover:text-foreground")}>

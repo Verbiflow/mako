@@ -22,8 +22,8 @@ import {
   GitPullRequestIcon,
   SquareIcon,
 } from "lucide-react"
-import { CHILD_GROUPS, askWords, childGroup, childLine, childStateOf, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type Rollup } from "@mako/host/contracts/children"
-import { APEX_WORD, FIN_WORD, finsWord, STARTED_IT } from "@mako/host/contracts/agents"
+import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type Rollup } from "@mako/host/contracts/children"
+import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { buildRows, waitsOutside, type ShiverRow } from "@/lib/shiver-rows"
@@ -223,8 +223,8 @@ const ShiverLineRow = memo(function ShiverLineRow({
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same string for a whole minute, so the row repaints once a minute.
   const ticking = waiting || quiet
-  const waited = useTickingText(ticking, (now) => (ticking ? childLine(state, now) ?? "" : ""))
-  const line = ticking ? waited : childLine(state)
+  const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
+  const line = ticking ? waited : finLine(state)
   const live = (state.kind === "working" && !quiet) || state.kind === "starting"
   const lead = openAsk(state)?.on === "lead"
   const moved = finMoved(agent)
@@ -292,7 +292,7 @@ const ShiverLineRow = memo(function ShiverLineRow({
             <Shimmer text={line} className="min-w-0 truncate" />
           ) : (
             <span className="min-w-0 truncate" title={line}>
-              {lead ? `Asks ${STARTED_IT}: ${line}` : line}
+              {line}
             </span>
           )}
         </span>
@@ -467,7 +467,7 @@ function ShiverCardBody({
       {compact && confirmingStop && stoppable ? (
         <div role="group" aria-label="Stop all" data-stop-all-confirm className="flex items-center gap-2 bg-raised/60 px-3 py-1.5">
           <span className="min-w-0 flex-1 text-ui text-foreground">
-            Stop {finsWord(stoppable)}? <span className="text-muted-foreground">The {APEX_WORD} keeps running.</span>
+            Stop {finsWord(stoppable)}? <span className="text-muted-foreground">This Thread keeps running.</span>
           </span>
           <button type="button" onClick={() => setConfirmingStop(false)} className="pressable h-9 shrink-0 px-3 text-ui text-muted-foreground hover:bg-fill-hover">
             Cancel
