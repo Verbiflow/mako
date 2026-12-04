@@ -851,8 +851,12 @@ async function checkWindow() {
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
+  /**
+   * Where `selector` stands once it has stopped moving: the same centre three frames running, so a popover still
+   * opening or a line arriving above it can't move it from under the click (as "Bring back anyway" was, 2026-12-03).
+   */
   const point = (selector) =>
-    evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+    evaluate(`new Promise((done, fail) => { let last, same = 0, frames = 0; const look = () => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return fail(new Error('Missing target ' + ${JSON.stringify(selector)})); const r = node.getBoundingClientRect(); const at = {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)}; same = last && last.x === at.x && last.y === at.y ? same + 1 : 0; last = at; if (same >= 2 || ++frames > 120) return done(at); requestAnimationFrame(look) }; look() })`)
   const press = async (selector, button) => {
     const at = await point(selector)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })

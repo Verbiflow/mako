@@ -33,13 +33,18 @@ export interface MachineRulesDeps {
 /**
  * The person's rules and lessons that follow their account, as a cloud machine reads them (`Apexes`' layers there).
  * A turn's reading is synchronous, so it takes what was last read for its folder and asks again in the background
- * once that's a minute old; a folder is read as its workspace opens, so a Thread's first turn has them. A cloud from
- * before, with no such route, reads as none, as does a folder that's no GitHub project.
+ * once that's a minute old; a folder is read as its workspace opens, so a Thread's first turn has them. A read before
+ * the machine is linked asks nothing and stands for nothing: a machine's workspace opens before its link is up, and a
+ * "none" kept from then hid the account's rules from the first turn for a minute. Once linked (`linked`), every folder
+ * asked about is read again. A cloud from before, with no such route, reads as none, as does a folder that's no
+ * GitHub project.
  */
 export class MachineRules {
   readonly #deps: MachineRulesDeps
   readonly #read = new Map<string, { at: number; rules: ProjectRules | undefined }>()
   readonly #reading = new Map<string, Promise<ProjectRules | undefined>>()
+  /** Every folder asked about, read again when the machine is linked. */
+  readonly #asked = new Set<string>()
 
   constructor(deps: MachineRulesDeps) {
     this.#deps = deps
@@ -58,9 +63,12 @@ export class MachineRules {
 
   /** Reads the folder's project's rules from the account now: one read a folder at a time. */
   read(folder: string): Promise<ProjectRules | undefined> {
+    this.#asked.add(folder)
     const running = this.#reading.get(folder)
     if (running) return running
-    const reading = this.#fetch(folder)
+    const link = this.#deps.link()
+    if (!link) return Promise.resolve(this.#read.get(folder)?.rules)
+    const reading = this.#fetch(folder, link)
       .then((rules) => {
         this.#read.set(folder, { at: this.#now(), rules })
         return rules
@@ -73,10 +81,14 @@ export class MachineRules {
     return reading
   }
 
-  async #fetch(folder: string): Promise<ProjectRules | undefined> {
-    const link = this.#deps.link()
+  /** The machine is linked, or its credential renewed: each folder asked about is read now, on it. */
+  linked(): void {
+    for (const folder of this.#asked) void this.read(folder)
+  }
+
+  async #fetch(folder: string, link: MachineLink): Promise<ProjectRules | undefined> {
     const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
-    if (!link || !project) return undefined
+    if (!project) return undefined
     const lifetime = hostStopping()?.signal
     const within = AbortSignal.any([AbortSignal.timeout(READ_MS), ...(lifetime ? [lifetime] : [])])
     const response = await untilStopped(fetch(new URL(machineRulesPath(link.machine, project), link.gatewayUrl), { headers: { authorization: `Bearer ${link.credential}` }, signal: within }), within)
