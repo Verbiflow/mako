@@ -71,6 +71,8 @@ export interface SkillProviderStatus {
   readsUniversalWorkspace?: boolean
   /** Whether it loads this snapshot's project skills; Grok doesn't in a folder its person hasn't trusted. */
   readsWorkspace: boolean
+  /** Whether a launch of it by Mako loads the Thread's own skills (`ProviderSkillSource.readsThreadSkills`). */
+  readsThreadSkills?: boolean
 }
 
 /**

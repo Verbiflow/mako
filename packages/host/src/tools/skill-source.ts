@@ -20,6 +20,11 @@ export interface ProviderSkillSource {
    */
   readsUniversalWorkspace?: boolean
   /**
+   * Whether a launch of it by Mako loads the Thread's own skills (`<MAKO_THREAD_DATA_DIR>/skills`): Claude does, through
+   * the plugin Mako hands its launch (`claudeThreadPlugin`). Every other harness hears them in the `skills` block.
+   */
+  readsThreadSkills?: boolean
+  /**
    * Whether the CLI loads the project's skills in `cwd`, its own folder's
    * and `.agents/skills`; always, when absent. A project skill it won't load
    * there is handed over like one from another provider.

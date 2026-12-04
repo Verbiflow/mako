@@ -30,7 +30,7 @@ export interface AgentLoadInput {
 /**
  * What the composer's harness loads with the next message, from the same rules a launch reads: Mako's primer and its
  * server's instructions (`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers as the note carries them
- * (`ruleParts`, cut to its budget), the skills it reaches (`skillDelivery`: loaded by the harness, or handed over when used),
+ * (`ruleParts`, cut to its budget), the skills it reaches (`skillDelivery`: loaded by the harness, or listed by Mako),
  * and the MCP servers it reaches (`reachableMcpServers`). Pure: it reads the snapshots the composer already holds.
  */
 export function agentLoad(input: AgentLoadInput): LoadGroup[] {
@@ -49,11 +49,9 @@ export function agentLoad(input: AgentLoadInput): LoadGroup[] {
   if (skills.length)
     groups.push({
       title: "Skills",
-      // A skill the harness loads itself costs its name and description until the agent reads it; one it doesn't
-      // load costs nothing until the person uses it, when its instructions ride the message (`skillDelivery`).
-      items: skills.map((skill) => skill.delivery?.kind === "native"
-        ? { name: skill.name, how: "loads it itself", chars: skill.name.length + skill.description.length + 2 }
-        : { name: skill.name, how: "handed over when you use it" }),
+      // A skill costs its name and description until the agent reads it: in the harness's own list where it loads
+      // the skill itself, else in Mako's `skills` block (`skillsBlock`).
+      items: skills.map((skill) => ({ name: skill.name, how: skill.delivery?.kind === "native" ? "loads it itself" : "listed by Mako", chars: skill.name.length + skill.description.length + 2 })),
     })
   const servers = mcpItems(input.servers, input.harness, input.transports)
   if (servers.length)

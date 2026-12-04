@@ -33,6 +33,11 @@ export interface SkillToolDeps {
   addTools(): boolean
   /** Copies a new skill of the person's to the harnesses that don't read `~/.agents/skills` (the account follow). */
   spread(): Promise<void>
+  /**
+   * A skill was written in `scope` for `conversation`'s agent: what notes say of skills is read again, and its harness
+   * takes it in the session it runs where it can (`ProviderLiveDriver.skillsChanged`).
+   */
+  changed?(conversation: string, scope: SkillToolScope): void
   /** Where proposals are kept, read before the first use (`ProposalFile.load`), and the lifecycle's own deps. */
   store: ProposalStore<SkillProposal> & { load(): Promise<void> }
   proposals: ConfigProposalsDeps
@@ -89,7 +94,7 @@ export class SkillTool {
     this.proposals = new ConfigProposals<SkillProposal>({
       name: "skill",
       current: async (proposal) => fingerprint(await manifest(proposal.folder)),
-      apply: (proposal) => this.#apply(proposal.scope, proposal.folder, proposal.change, proposal.after),
+      apply: (proposal) => this.#apply(proposal.by.conversation, proposal.scope, proposal.folder, proposal.change, proposal.after),
       note: decisionNote,
       staleNote: STALE_NOTE,
       changed: () => deps.store.save(),
@@ -124,7 +129,7 @@ export class SkillTool {
     }
     const change: ProposalChange = input.action === "create" ? "create" : input.action === "edit" ? "update" : "delete"
     if (scope === "thread" || (this.#deps.addTools() && !(change === "delete" && this.#heldRemoval(conversation)))) {
-      await this.#apply(scope, folder, change, after)
+      await this.#apply(conversation, scope, folder, change, after)
       return { outcome: "done", action: input.action, name, scope, path: folder, next: scope === "thread" ? "It's this Thread's: read it with skill read; your harness may list it after a restart." : "It's in place." }
     }
     return this.#propose(conversation, input, { scope, name, folder, change, before, after })
@@ -168,7 +173,7 @@ export class SkillTool {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  async #apply(scope: SkillToolScope, folder: string, change: ProposalChange, after: string | undefined): Promise<void> {
+  async #apply(conversation: string, scope: SkillToolScope, folder: string, change: ProposalChange, after: string | undefined): Promise<void> {
     if (change === "delete") await rename(folder, await skillBackupFolder(this.#deps.backups, dirname(folder), basename(folder)))
     else {
       if (after === undefined) throw new Error("A skill's change names what it writes.")
@@ -176,6 +181,7 @@ export class SkillTool {
       await publishFile(join(folder, "SKILL.md"), after, { mode: 0o644 })
     }
     if (scope === "you" && change === "create") await this.#deps.spread()
+    this.#deps.changed?.(conversation, scope)
   }
 
   async #folder(conversation: string, cwd: string | undefined, scope: SkillToolScope, name: string): Promise<string | undefined> {

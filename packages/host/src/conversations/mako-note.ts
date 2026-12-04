@@ -19,6 +19,8 @@ export interface MakoNoteSources {
   layer?(conversationId: string): LayerCapabilities | undefined
   /** The project's instruction files the conversation's harness doesn't load itself, as Mako's `project-files` block (`instructionReach`). */
   projectFiles?(conversationId: string): Promise<InstructionBlock | undefined>
+  /** The skills the conversation reaches that its harness doesn't load itself, as Mako's `skills` block (`skillsBlock`). */
+  skills?(conversationId: string): Promise<InstructionBlock | undefined>
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
 }
 
@@ -50,7 +52,9 @@ async function promptNotices(sources: MakoNoteSources, conversationId: string): 
  * (`standingLines`): whole to a process that hasn't heard them, then as they change.
  * One that never shows the model the `mako` server's instructions hears them
  * here too, as the `server` block, and the project's instruction files it
- * doesn't load itself as the `project-files` block.
+ * doesn't load itself as the `project-files` block. Every harness hears the
+ * skills it doesn't load itself as the `skills` block, a standing line on the
+ * same cadence, so a skill made mid-session is said at the next message.
  */
 export function makoNote(sources: MakoNoteSources) {
   return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): Promise<ControlInstructions> => {
@@ -58,10 +62,11 @@ export function makoNote(sources: MakoNoteSources) {
     const launched = sources.launchedWith(conversationId)
     const carried = sources.layer?.(conversationId)
     const ownSlot = sources.ownSlot(conversationId)
-    const projectFiles = ownSlot === false ? await sources.projectFiles?.(conversationId) : undefined
-    const blocks = ownSlot === false
-      ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []]
-      : []
+    const [projectFiles, skills] = await Promise.all([ownSlot === false ? sources.projectFiles?.(conversationId) : undefined, sources.skills?.(conversationId)])
+    const blocks = [
+      ...ownSlot === false ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []] : [],
+      ...skills ? [skills] : [],
+    ]
     return {
       standing: {
         machine: sources.cloudMachine ? CLOUD_MACHINE_INSTRUCTIONS : undefined,

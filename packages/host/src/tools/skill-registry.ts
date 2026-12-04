@@ -194,7 +194,8 @@ async function findSkillDirectories(
   return directories
 }
 
-function workspaceBases(cwd: string): string[] {
+/** The folders a project's skills are read from for `cwd`: it and each folder above it, up to its repository's root. */
+export function workspaceBases(cwd: string): string[] {
   const bases: string[] = []
   let current = resolve(cwd)
   while (true) {
@@ -359,6 +360,7 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           available,
           readsUniversalRoot: source.readsUniversalRoot,
           ...(source.readsUniversalWorkspace !== undefined && { readsUniversalWorkspace: source.readsUniversalWorkspace }),
+          ...(source.readsThreadSkills && { readsThreadSkills: true }),
           readsWorkspace: source.readsWorkspace?.(cwd) ?? true,
         }
       })

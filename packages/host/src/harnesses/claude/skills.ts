@@ -13,4 +13,8 @@ export const claudeSkillSource: ProviderSkillSource = {
   targetUserRoot: (account) =>
     join(account.dir ?? join(homedir(), ".claude"), "skills"),
   readsUniversalRoot: false,
+  // Not the CLI itself: a Mako launch hands it a plugin linking the project's `.agents/skills` and the Thread's own
+  // skills (`claudeThreadPlugin`), which it loads as `mako:<name>` (2.1.335, checked live on Mako's pinned build).
+  readsUniversalWorkspace: true,
+  readsThreadSkills: true,
 }

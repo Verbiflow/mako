@@ -81,6 +81,8 @@ export const INSTRUCTION_BLOCKS = {
   "person-rules": { cadence: "session" },
   /** The project's instruction files the harness doesn't load itself, quoted or named (`instructionReach`). */
   "project-files": { cadence: "session" },
+  /** The skills this Thread reaches that its harness doesn't load itself, by name and description (`skillsBlock`). */
+  skills: { cadence: "session" },
 } as const satisfies Record<string, { cadence: "session" | "per-message" }>
 export type InstructionBlockId = keyof typeof INSTRUCTION_BLOCKS
 
