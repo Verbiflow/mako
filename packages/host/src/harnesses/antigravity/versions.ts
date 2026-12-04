@@ -9,12 +9,12 @@ const MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1
  * definitions check holds the two to each other. Cloud machines' images install exactly `tested`.
  */
 export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
-  tested: "1.5.22",
+  tested: "1.5.24",
   oldest: "1.5.15",
   interchangeable: {
     from: "1.5.19",
-    through: "1.5.22",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call (`run_command`), written by one build over ACP with a Gemini key in a home of its own against a scripted Gemini endpoint, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively (`session/load`), the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 1.5.22 into 1.5.19 and 1.5.19 into 1.5.22. Google publishes each build under an id of its own, so only the build builds.ts keeps and one already installed could be measured",
+    through: "1.5.24",
+    how: "scripts/measure-cross-version.ts on 2026-12-04, 1.5.24 into 1.5.22 and 1.5.22 into 1.5.24, and on 2026-12-02: a session with a shell call (`run_command`), written by one build over ACP with a Gemini key in a home of its own against a scripted Gemini endpoint, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively (`session/load`), the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 1.5.22 into 1.5.19 and 1.5.19 into 1.5.22. Google publishes each build under an id of its own, so only the build builds.ts keeps and one already installed could be measured",
   },
   // This machine's own manifest, named when it's first read: which build a Linux machine runs is a file it has.
   get feed() {
@@ -25,5 +25,5 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
     targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-02", how: "agy 1.5.22: its Gemini function declarations through harness:native-tools, harness:self-report, and its 23 decode pairs (`harness-decode-pairs.ts`), each a session against a scripted Gemini endpoint in a sealed home. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
+  checked: { on: "2026-12-04", how: "agy 1.5.24: its Gemini function declarations through harness:native-tools, harness:self-report, and its 25 decode pairs (`harness-decode-pairs.ts`), each a session against a scripted Gemini endpoint in a sealed home. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
 }
