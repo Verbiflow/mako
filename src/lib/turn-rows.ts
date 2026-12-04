@@ -82,6 +82,8 @@ export interface TurnRowsInput {
   mode?: "settled" | "head"
   /** A call whose error isn't a failure: a native spawn Mako refused, a command a later call stopped. */
   calm?: (call: ToolCall) => boolean
+  /** A call drawn inside another's row (a read or stop of a command it started): part of that row, counted with it. */
+  folded?: (call: ToolCall) => boolean
   /** How the turn was cut, for its last stretch's words: the person's own stop, or one that happened to it. */
   stop?: "chosen" | "cut"
 }
@@ -200,7 +202,7 @@ function titleOf(parts: readonly FoldPart[]): string | undefined {
  * what the agent showed or made are messages; an empty reply is drawn nowhere. In `head` mode nothing but what opened the turn folds, so the line a wake's reports stand
  * behind is already there while the turn runs, and takes the work in when it settles without moving.
  */
-export function turnRows({ opening = [], sections, began, mode = "settled", stop, calm }: TurnRowsInput): TurnRow[] {
+export function turnRows({ opening = [], sections, began, mode = "settled", stop, calm, folded }: TurnRowsInput): TurnRow[] {
   const rows: TurnRow[] = []
   const message = (entry: TurnEntry): TurnRow => ({ kind: "message", id: entry.id, entry })
   const entryOf = (index: number): Extract<TurnEntry, { kind: "section" }> => ({ kind: "section", id: sections[index]!.id, index, section: sections[index]! })
@@ -227,7 +229,7 @@ export function turnRows({ opening = [], sections, began, mode = "settled", stop
     }
     for (const entry of standing) rows.push({ kind: "report", id: entry.id, entry })
     const messages = span.flatMap((entry) => (entry.kind === "section" ? messagesOf(entry.section) : []))
-    const calls = messages.flatMap((each) => pairTools(each.blocks))
+    const calls = messages.flatMap((each) => pairTools(each.blocks)).filter((call) => !folded?.(call))
     const work = summarizeToolWork(calls, messages.find((each) => each.provider)?.provider, calm)
     const did = didWords(calls, work)
     const time = head ? undefined : workedFor(sections.slice(start, end), from)

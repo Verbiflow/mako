@@ -19,7 +19,8 @@ import { backgroundWorkCode } from "../src/desk/pieces"
 import { TranscriptSourceContext, TurnRunningContext } from "../src/components/transcript/source-context"
 import { BackgroundLinksContext } from "../src/lib/background-links"
 import { entriesToMessages } from "../src/lib/entry-messages"
-import { pairTools } from "../src/lib/tools"
+import { pairTools, summarizeToolWork } from "../src/lib/tools"
+import { workHeadline } from "../src/lib/work-headline"
 
 // The desk preloads its lazy panels when idle; a static render has no idle time.
 Reflect.set(globalThis, "window", { requestIdleCallback: () => 0, cancelIdleCallback: () => undefined })
@@ -49,6 +50,10 @@ const Fixture = z.object({
     alone: z.array(z.string()).default([]),
     /** The agent calls, and whether Mako's routing refused each. */
     agents: z.array(z.object({ call: z.string(), refused: z.boolean() })).default([]),
+    /** What the turn's summary line says of this work, as the fold over it words it. */
+    summary: z.string().optional(),
+    /** Calls that list every background task, which say so in words. */
+    lists: z.array(z.string()).default([]),
     /** Handles the harness named its work by: no row's words may hold one. */
     handles: z.array(z.string()).default([]),
   }),
@@ -107,6 +112,19 @@ for (const file of files) {
     if (folded.length) assert.ok(/Read its output|Stopped it|Sent|Couldn't stop it/.test(body), `${harness}: the body says what later calls did: ${body}`)
   }
   for (const id of expect.alone) assert.ok(rows.has(byEntry(id).id), `${harness}: ${id} stands as a row of its own`)
+  for (const id of expect.lists) assert.equal(text(rows.get(byEntry(id).id)!), "Listed background tasks", `${harness}: ${id} says what it did`)
+
+  // The summary over the work counts what its rows show: a folded read or stop is the command's row, and a refused
+  // spawn started no agent, in the words the turn's fold line says (`workHeadline`).
+  const calm = (call: (typeof calls)[number]) => links.refused.has(call.id) || Boolean(links.acts.get(call.id)?.some((each) => each.act === "stop"))
+  const work = summarizeToolWork(shown, harness, calm)
+  // Every agent call drawn as an agent counts, a failed one too (its card says it failed); a refused one doesn't.
+  const started = shown.filter((call) => call.tool.kind === "agent" && !links.refused.has(call.id)).length
+  assert.equal(started, shown.filter((call) => call.tool.kind === "agent").length - expect.agents.filter((agent) => agent.refused).length, `${harness}: each refused spawn is known as refused`)
+  assert.equal(work.agents, started, `${harness}: the summary counts ${started} agents started, not the refused`)
+  assert.equal(work.tools, shown.length, `${harness}: the summary counts the rows drawn, the folded calls with their command`)
+  const said = workHeadline(work).text
+  if (expect.summary) assert.equal(said.toLowerCase(), expect.summary.toLowerCase(), `${harness}: the turn's summary`)
 
   // An agent is one card with the same marks; a refused spawn didn't start, and isn't a failure.
   for (const agent of expect.agents) {
@@ -126,7 +144,7 @@ for (const file of files) {
     for (const handle of expect.handles) assert.ok(!text(row).includes(handle), `${harness}: row ${id} holds the handle ${handle}: ${text(row)}`)
   const command = expect.command ? `; ${expect.folded.length} folded into the command, which stands ${expect.standing ?? "as its roster says"}` : ""
   const alone = expect.alone.length ? `; ${expect.alone.length} standing alone, named by no handle` : ""
-  lines.push(`${harness}: ${shown.length} rows of ${calls.length} calls${command}${alone}${expect.agents.map((agent) => `; agent ${agent.refused ? "refused calmly" : "with its standing"}`).join("")}`)
+  lines.push(`${harness}: "${said}"; ${shown.length} rows of ${calls.length} calls${command}${alone}${expect.agents.map((agent) => `; agent ${agent.refused ? "refused calmly" : "with its standing"}`).join("")}`)
 }
 
 console.log(lines.join("\n"))
