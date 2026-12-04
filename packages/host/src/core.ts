@@ -18,7 +18,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import type { CloudRunStart } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -2389,6 +2389,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const { checkpointPolicy, autoContinue, setAutoContinue } = cloud ?? {}
       return checkpointPolicy && autoContinue && setAutoContinue ? { checkpointPolicy, autoContinue, setAutoContinue } : undefined
     },
+    checkpoints: () => {
+      const checkpoints = late.checkpoints
+      return checkpoints ? checkpoints.anyKept().then((anyKept) => ({ anyKept, held: checkpoints.held() })) : undefined
+    },
   })
   const sleepHandOff = cloudHandOffs && onMac() ? new SleepHandOff({
     helper: () => sleepWatchHelper(environment),
@@ -2443,6 +2447,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         if (!network || Date.now() - network.at > 60_000) network = { reading: onMac() ? sleepWatchHelper(environment).then(readNetworkCost) : Promise.resolve(undefined), at: Date.now() }
         return network.reading
       },
+      // The first one kept, or a Thread held for a secret in its unpushed commits or let go: windows hear it.
+      changed: () => void cloudHandOffs.checkpointsChanged(),
     })
     late.checkpoints = checkpoints
     shell.jobs.every("keep cloud checkpoints of Threads changed outside a turn", SWEEP_EVERY_MS, () => checkpoints.sweep())
@@ -3553,6 +3559,24 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // Turned off: what this Mac kept in the account goes with it.
           if (change.checkpoints === false) void late.checkpoints?.forgetAll().catch((error: Error) => hostWarn("checkpoints", "cloud checkpoints weren't all let go as they were turned off", { error: error.message }))
           return { handled: true, value: encodeRuntimeValue(settings) }
+        }
+        if (channel === "mako:cloud-checkpoints") {
+          const listed = (await late.checkpoints?.list())?.threads ?? []
+          // The account's Threads are this host's by ID: each one's title, from this store when it keeps it.
+          const ids = listed.map((each) => ThreadIdSchema.safeParse(each.thread).data)
+          const titles = threads.store?.titlesOf(ids.filter((id) => id !== undefined))
+          const items: CloudCheckpointItem[] = listed.map((each, at) => {
+            const title = ids[at] && titles?.get(ids[at])?.title
+            return { thread: each.thread, ...title && { title }, at: each.at, bytes: each.bytes, changed: each.changed, unpushed: each.unpushed, left: each.left }
+          })
+          return { handled: true, value: encodeRuntimeValue(items) }
+        }
+        if (channel === "mako:cloud-checkpoints-delete") {
+          // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-checkpoints-delete`'s schema before routing it.
+          const [thread] = args as [string | undefined]
+          if (thread) await late.checkpoints?.forget(thread, true)
+          else await late.checkpoints?.forgetAll()
+          return { handled: true, value: encodeRuntimeValue(true) }
         }
         if (channel === "mako:handoff-away-held") return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }
         if (channel === "mako:handoff-run-here") {

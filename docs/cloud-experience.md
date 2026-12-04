@@ -343,14 +343,23 @@ output, against 15 to 26 s for a clone.
 
 - **What leaves**: tracked changes, untracked files Git doesn't ignore up to 8 MiB each, and unpushed commits.
 - **What never leaves**: anything Git ignores (`.env`, `node_modules`, builds); files named like secrets even when
-  not ignored (`.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*.json`); untracked
-  files over 8 MiB; LFS objects that aren't pushed. Each is named in `left`. Gitignored files the recipe carries go
-  only by the existing encrypted path, and only after the person said Bring them for the project.
+  not ignored (`.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*.json`); files whose
+  text looks like a secret (a private key, a bearer token, a provider's key by its shape, `api_key = …`), checked once
+  per Git blob with the same check the instruction files use (`looksSecret`); dependency and build folders even when
+  not ignored (`node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.gradle`, `Pods`)
+  and any folder of more than 2,000 untracked files, which Git never reads; untracked files over 8 MiB; LFS objects
+  that aren't pushed. Each is named in `left`. A Thread whose unpushed commits add a secret keeps no checkpoint at all,
+  since a commit goes whole: the composer says which file and offers the project's switch. Gitignored files the recipe
+  carries go only by the existing encrypted path, and only after the person said Bring them for the project.
 - **At rest**: each bundle is sealed under a key of the person's account (AES-256-GCM) beside the storage's own
   encryption, and read only by the account's devices and its machines.
 - **Per project**: Settings › Projects › *project* › "Cloud checkpoints" turns it off for that project; its
   checkpoints are deleted at once.
-- **Deleting**: turning cloud checkpoints off deletes this Mac's; archiving a Thread deletes its own.
+- **Seeing and deleting**: Settings › Account › Handing off › In the cloud lists each Thread's checkpoint as the account
+  holds it (age, size, what it holds, what stayed here) with Delete and Delete all; turning cloud checkpoints off
+  deletes this Mac's; archiving a Thread deletes its own.
+- **Told once**: the first time this Mac keeps one, a line above the composer (never while the person writes) says
+  what it is, with Keep on and Turn off.
 
 ## Defaults
 

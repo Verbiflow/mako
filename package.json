@@ -217,6 +217,7 @@
     "test:moves-ui": "node scripts/test-thread-move-ui.mjs",
     "test:machine-notice-ui": "node scripts/test-machine-notice-ui.mjs",
     "test:cloud-desk-ui": "node scripts/test-cloud-desk-ui.mjs",
+    "test:checkpoints-ui": "node scripts/test-checkpoints-ui.mjs",
     "test:cloud-machine-ui": "node scripts/test-cloud-machine-ui.mjs",
     "test:approval-answer-ui": "node scripts/test-approval-answer-ui.mjs",
     "test:grok-trust-ui": "node scripts/test-grok-trust-card-ui.mjs",
