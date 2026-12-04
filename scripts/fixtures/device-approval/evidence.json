@@ -1,0 +1,190 @@
+[
+ {
+  "harness": "claude",
+  "build": "pinned 2.1.335",
+  "ran": [
+   "claude/2.1.335/package/claude"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-fde54b56 |  | Seed the shop's products for the checkout test",
+   "echo deny-fde54b56 |  | Seed the shop's products for the checkout test",
+   "echo later-fde54b56 |  | Seed the shop's products for the checkout test",
+   "echo thread-fde54b56 |  | Seed the shop's products for the checkout test",
+   "echo always-fde54b56 |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "codex",
+  "build": "pinned 0.173.0",
+  "ran": [
+   "codex/0.173.0/package/vendor/aarch64-apple-darwin/bin/codex",
+   "codex/0.173.0/package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-c5d6beef |  | Seed the shop's products for the checkout test",
+   "echo deny-c5d6beef |  | Seed the shop's products for the checkout test",
+   "echo later-c5d6beef |  | Seed the shop's products for the checkout test",
+   "echo thread-c5d6beef |  | Seed the shop's products for the checkout test",
+   "echo always-c5d6beef |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "grok",
+  "build": "pinned 1.0.100",
+  "ran": [
+   "grok/1.0.100/package/bin/grok"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-429abe2e |  | Seed the shop's products for the checkout test",
+   "echo deny-429abe2e |  | Seed the shop's products for the checkout test",
+   "echo later-429abe2e |  | Seed the shop's products for the checkout test",
+   "echo thread-429abe2e |  | Seed the shop's products for the checkout test",
+   "echo always-429abe2e |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "opencode",
+  "build": "pinned 2.4.4",
+  "ran": [
+   "opencode/2.4.4/package/bin/opencode"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-6c1fe093 |  | Seed the shop's products for the checkout test",
+   "echo deny-6c1fe093 |  | Seed the shop's products for the checkout test",
+   "echo later-6c1fe093 |  | Seed the shop's products for the checkout test",
+   "echo thread-6c1fe093 |  | Seed the shop's products for the checkout test",
+   "echo always-6c1fe093 |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "antigravity",
+  "build": "pinned 1.5.22",
+  "ran": [
+   "antigravity/1.5.22/antigravity"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-79563190 |  | Seed the shop's products for the checkout test",
+   "echo deny-79563190 |  | Seed the shop's products for the checkout test",
+   "echo later-79563190 |  | Seed the shop's products for the checkout test",
+   "echo thread-79563190 |  | Seed the shop's products for the checkout test",
+   "echo always-79563190 |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "devin",
+  "build": "pinned 3000.16.11",
+  "ran": [
+   "devin/3000.16.11/bin/devin"
+  ],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-9036d9c5 |  | Seed the shop's products for the checkout test",
+   "echo deny-9036d9c5 |  | Seed the shop's products for the checkout test",
+   "echo later-9036d9c5 |  | Seed the shop's products for the checkout test",
+   "echo thread-9036d9c5 |  | Seed the shop's products for the checkout test",
+   "echo always-9036d9c5 |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ },
+ {
+  "harness": "cursor",
+  "build": "none: its agent's MCP client at the boundary",
+  "ran": [],
+  "results": {
+   "once": true,
+   "deny": true,
+   "unanswered": true,
+   "wait": true,
+   "again": true,
+   "thread": true,
+   "thread-next": true,
+   "always": true,
+   "always-next": true
+  },
+  "cards": [
+   "echo once-b8af2c22 |  | Seed the shop's products for the checkout test",
+   "echo deny-b8af2c22 |  | Seed the shop's products for the checkout test",
+   "echo later-b8af2c22 |  | Seed the shop's products for the checkout test",
+   "echo thread-b8af2c22 |  | Seed the shop's products for the checkout test",
+   "echo always-b8af2c22 |  | Seed the shop's products for the checkout test"
+  ],
+  "woke": true,
+  "failures": []
+ }
+]

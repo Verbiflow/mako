@@ -21,6 +21,23 @@ export interface BrowserProtocolEvent {
   params: JsonObject
 }
 
+/**
+ * A command that got no answer before its time ran out, with why as the Mako Browser extension tells it
+ * (`Mako.stallDiagnosis`): whether its service worker started since the command was sent, how long ago the tab last
+ * sent anything, and whether the tab is still there; or what kept the extension from answering at all.
+ */
+export type BrowserStall = {
+  method: string
+  sessionId?: string
+  waitedMs: number
+} & (
+  | { answer: { restarted: boolean; lastEventMsAgo: number | null; tabExists: boolean | null } }
+  | { unanswered: string }
+)
+
+const StallAnswerSchema = z.object({ restarted: z.boolean(), lastEventMsAgo: z.number().nullable(), tabExists: z.boolean().nullable() })
+const STALL_DIAGNOSIS = "Mako.stallDiagnosis"
+
 /** Exactly one upstream connection. Requests are never retried or retargeted. */
 const mousePointSchema = z.object({
   x: z.number().finite(),
@@ -39,6 +56,7 @@ export class BrowserConnection {
   >()
   private readonly listeners = new Set<(event: BrowserProtocolEvent) => void>()
   private readonly closedListeners = new Set<() => void>()
+  private stallListener: ((stall: BrowserStall) => void) | undefined
 
   private readonly inputListeners = new Set<
     (event: {
@@ -182,6 +200,27 @@ export class BrowserConnection {
     }
   }
 
+  /**
+   * Hears, once per command that got no answer before its time ran out, why the browser says it didn't: asked of the
+   * Mako Browser extension only then, never on the way to an answer. Only a connection to the extension sets it.
+   */
+  onStall(listener: (stall: BrowserStall) => void): void {
+    this.stallListener = listener
+  }
+
+  private diagnoseStall(method: string, sessionId: string | undefined, sentAt: number): void {
+    const listener = this.stallListener
+    if (!listener || method === STALL_DIAGNOSIS) return
+    const waitedMs = Date.now() - sentAt
+    void this.send(STALL_DIAGNOSIS, { sentAt, method }, AbortSignal.timeout(5_000), sessionId).then(
+      (answer) => {
+        const read = StallAnswerSchema.safeParse(answer)
+        listener(read.success ? { method, sessionId, waitedMs, answer: read.data } : { method, sessionId, waitedMs, unanswered: "its answer wasn't a diagnosis" })
+      },
+      (error: Error) => listener({ method, sessionId, waitedMs, unanswered: error.message })
+    )
+  }
+
   onClose(listener: () => void): () => void {
     this.closedListeners.add(listener)
     return () => {
@@ -204,6 +243,7 @@ export class BrowserConnection {
         })
       )
     const dispatchedAt = performance.now()
+    const sentAt = Date.now()
     const id = ++this.sequence
     return new Promise((resolve, reject) => {
       const finish = (error: BrowserFault | null, result: JsonObject = {}) => {
@@ -215,7 +255,7 @@ export class BrowserConnection {
           resolve(result)
         }
       }
-      const abort = () =>
+      const abort = () => {
         finish(
           new BrowserFault({
             code: "cancelled",
@@ -224,18 +264,20 @@ export class BrowserConnection {
             outcome: "unknown",
           })
         )
-      const timer = setTimeout(
-        () =>
-          finish(
-            new BrowserFault({
-              code: "timed-out",
-              message:
-                `Browser request ${method} timed out after dispatch. Its outcome is unknown; observe before retrying.`,
-              outcome: "unknown",
-            })
-          ),
-        30_000
-      )
+        // Its caller's time ran out, not the person's cancel: why is asked once.
+        if (signal.reason instanceof DOMException && signal.reason.name === "TimeoutError") this.diagnoseStall(method, sessionId, sentAt)
+      }
+      const timer = setTimeout(() => {
+        finish(
+          new BrowserFault({
+            code: "timed-out",
+            message:
+              `Browser request ${method} timed out after dispatch. Its outcome is unknown; observe before retrying.`,
+            outcome: "unknown",
+          })
+        )
+        this.diagnoseStall(method, sessionId, sentAt)
+      }, 30_000)
       this.pending.set(id, { finish })
       signal.addEventListener("abort", abort, { once: true })
       this.socket.send(
