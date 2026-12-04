@@ -98,7 +98,7 @@ Object.assign(window, {
       const full = capture
         ? await decode(Uint8Array.from(atob(capture), (c) => c.charCodeAt(0)), "image/jpeg")
         : undefined
-      const compare = (canvas: HTMLCanvasElement, source: CanvasImageSource) => {
+      const compare = (canvas: HTMLCanvasElement, source: HTMLImageElement) => {
         const reference = document.createElement("canvas")
         reference.width = canvas.width
         reference.height = canvas.height
@@ -124,42 +124,7 @@ Object.assign(window, {
           bytes: actual.length,
         }
       }
-      // A desk page the window paints from its own capture: its picture now, as displayed, against `capture`, the
-      // page as it is now (the retained frame is older: the host sent none while the window painted).
-      const painted = Array.from(document.querySelectorAll("video"), (video) => {
-        const box = video.getBoundingClientRect()
-        const scale = Math.min((box.width * devicePixelRatio) / video.videoWidth, (box.height * devicePixelRatio) / video.videoHeight, 1)
-        // At its own size first, then scaled down as the reference is.
-        const frame = document.createElement("canvas")
-        frame.width = video.videoWidth
-        frame.height = video.videoHeight
-        frame.getContext("2d")!.drawImage(video, 0, 0)
-        const canvas = document.createElement("canvas")
-        canvas.width = Math.round(video.videoWidth * scale)
-        canvas.height = Math.round(video.videoHeight * scale)
-        const context = canvas.getContext("2d")!
-        context.imageSmoothingQuality = "high"
-        context.drawImage(frame, 0, 0, canvas.width, canvas.height)
-        // The reference takes the same path: at the video's size first, then down, so only the pictures differ.
-        const against = document.createElement("canvas")
-        against.width = video.videoWidth
-        against.height = video.videoHeight
-        const drawn = against.getContext("2d")!
-        drawn.imageSmoothingQuality = "high"
-        drawn.drawImage(full ?? image, 0, 0, against.width, against.height)
-        return {
-          frameId: "page",
-          page: true,
-          box: [box.width * devicePixelRatio, box.height * devicePixelRatio],
-          width: canvas.width,
-          height: canvas.height,
-          displayed: [canvas.width, canvas.height],
-          sourceWidth: video.videoWidth,
-          sourceHeight: video.videoHeight,
-          ...compare(canvas, against),
-        }
-      })
-      return [...painted, ...Array.from(document.querySelectorAll("canvas"), (canvas) => {
+      return Array.from(document.querySelectorAll("canvas"), (canvas) => {
         const box = canvas.getBoundingClientRect()
         const scale = Math.min(
           (box.width * devicePixelRatio) / image.naturalWidth,
@@ -178,7 +143,7 @@ Object.assign(window, {
           ...compare(canvas, image),
           capture: full && { width: full.naturalWidth, height: full.naturalHeight, ...compare(canvas, full) },
         }
-      })]
+      })
     },
   },
 })

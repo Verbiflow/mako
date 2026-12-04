@@ -353,66 +353,6 @@ try {
   assert.ok(performance.now() - lostAt < 1_000, "so a held read waits for this thread's next frame again")
   casting.close()
 
-  // A desk page a window paints from its own desktop's capture: reads name the page; once every watcher paints it this
-  // side's screencast steps back, so no frame crosses here, and comes back for a watcher that doesn't. The page is
-  // offered only while the preview may stream, and its painters' held reads wait for the activity alone.
-  {
-    let subscribed = 0, unsubscribed = 0, allowed = true
-    let deliver: ((frame: Parameters<Parameters<BrowserService["previewStream"]>[3]>[0]) => void) | undefined
-    const desk = new ControlPreviews({
-      previewStream: async (_owner, _target, authorize, frame) => {
-        subscribed++
-        deliver = (value) => { authorize(); frame(value) }
-        return async () => { unsubscribed++ }
-      },
-      previewResized: async () => {},
-      previewPoster: async () => { throw new Error("no poster") },
-    }, async (image) => image, () => {}, { deskPage: (shown) => shown.tab })
-    const box = { width: 288, height: 162 }
-    desk.observe({ ...activity, conversationId: "desk" })
-    desk.browserTarget("desk", target, () => { if (!allowed) throw new Error("paused") }, "task")
-    desk.read("desk", true, "card", "local", box, true)
-    for (let i = 0; i < 100 && !deliver; i++) await delay(5)
-    deliver!({ bytes: Buffer.from(png, "base64"), width: 1, height: 1, viewportWidth: 1, viewportHeight: 1, pageScaleFactor: 1, offsetTop: 0, capturedAt: Date.now() })
-    for (let i = 0; i < 100 && !desk.read("desk", true, "card", "local", box, true)?.frame; i++) await delay(5)
-    const named = desk.read("desk", true, "card", "local", box, true)
-    assert.equal(named?.page, target.tab, "A read names the desk page it shows")
-    assert.equal(desk.page("desk"), target.tab, "which a desktop may capture now")
-    assert.equal(subscribed, 1)
-    await delay(10)
-    desk.read("desk", true, "card", "local", box, true, target.tab)
-    for (let i = 0; i < 100 && unsubscribed < 1; i++) await delay(5)
-    assert.equal(unsubscribed, 1, "Once its only watcher paints the page itself, this side's screencast stops")
-    desk.read("desk", true, "card", "local", box, true, "another-page")
-    for (let i = 0; i < 100 && subscribed < 2; i++) await delay(5)
-    assert.equal(subscribed, 2, "A watcher painting another page isn't painting this one")
-    desk.read("desk", true, "card", "local", box, true, target.tab)
-    for (let i = 0; i < 100 && unsubscribed < 2; i++) await delay(5)
-    assert.equal(unsubscribed, 2)
-    const quietAt = performance.now()
-    await desk.next("desk", "card", "an-older-frame", 150)
-    assert.ok(performance.now() - quietAt >= 140, "A painter's held read waits for the activity, whatever frame it names")
-    desk.read("desk", true, "panel", "local", box, true)
-    for (let i = 0; i < 100 && subscribed < 3; i++) await delay(5)
-    assert.equal(subscribed, 3, "A watcher reading frames brings this side's screencast back")
-    await delay(10)
-    desk.read("desk", false, "panel")
-    for (let i = 0; i < 100 && unsubscribed < 3; i++) await delay(5)
-    assert.equal(unsubscribed, 3, "and its leaving steps it back again")
-    allowed = false
-    assert.equal(desk.page("desk"), null, "Between turns the page isn't offered")
-    assert.equal(desk.read("desk", true, "card", "local", box, true, target.tab)?.page, undefined, "nor named")
-    allowed = true
-    desk.read("desk", true, "card", "local", box, true, target.tab)
-    const waiting = desk.next("desk", "card", named!.frame!.id, 1_000)
-    const endedAt = performance.now()
-    desk.revoked("desk", "task")
-    await waiting
-    assert.ok(performance.now() - endedAt < 50, "Its grant ending answers a painter's held read at once")
-    assert.equal(desk.page("desk"), null, "and the page is offered no more")
-    desk.close()
-  }
-
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -482,7 +422,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts, desk pages painted locally and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()

@@ -99,11 +99,6 @@ export const RuntimeInfoSchema = z.lazy(() => z.object({
    * the host's thread, with `mako:control-preview-frame`; older hosts have none.
    */
   previewFrames: z.literal(true).optional(),
-  /**
-   * A preview of a page of Mako's desk browser names it (`page`), and a desktop that made that page paints it from its
-   * own capture (`mako:control-preview-page`), saying so in its reads' sixth argument; older hosts refuse a sixth.
-   */
-  previewPages: z.literal(true).optional(),
   methods: z.array(z.string()),
   /** Each domain's state, in `/health` only; a call to one still loading waits for it. */
   domains: z.array(HostDomainSchema).optional(),

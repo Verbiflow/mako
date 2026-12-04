@@ -1,7 +1,6 @@
 import { NativeControlPreview } from "./native-control-preview"
 import { ControlPreviewImage } from "./control-preview-image"
 import { RemoteControlPreview } from "./remote-control-preview"
-import { DeskControlPreview } from "./desk-control-preview"
 import { useEffect, useState } from "react"
 import {
   controlPreviewRateDescription,
@@ -127,16 +126,6 @@ export function ControlPreviewPanel() {
                 id={conversationId}
                 className="block h-auto w-full object-contain"
                 label="Browser tab on this task’s cloud machine"
-                onRate={setRate}
-              />
-            ) : preview?.page !== undefined && !preview.paused ? (
-              <DeskControlPreview
-                key={`${conversationId}:${preview.page}`}
-                id={conversationId}
-                page={preview.page}
-                frame={frame ?? undefined}
-                className="block h-auto w-full object-contain"
-                label="Browser tab observed by this task"
                 onRate={setRate}
               />
             ) : frame ? (

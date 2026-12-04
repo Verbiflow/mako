@@ -31,25 +31,6 @@ export function zoomControlPreview(conversationId: string | null) {
 }
 
 const watches = new Map<string, { users: number; stop: () => void }>()
-/** The desk page each conversation's card paints from this window's own capture of it (`DeskControlPreview`). */
-const painting = new Map<string, { page: string; users: number }>()
-
-/**
- * The card now paints `page` itself, from its desktop's capture: reads say so, and the host sends no frames of it while
- * no other viewer needs them. Released when the capture ends.
- */
-export function paintControlPreviewPage(conversationId: string, page: string): () => void {
-  const current = painting.get(conversationId)
-  const entry = current?.page === page ? current : { page, users: 0 }
-  entry.users++
-  painting.set(conversationId, entry)
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    if (--entry.users === 0 && painting.get(conversationId) === entry) painting.delete(conversationId)
-  }
-}
 /** A read that took this long with no newer frame was held by the host, which reads are then left to pace. */
 const HELD_ANSWERED_MS = 500
 
@@ -144,14 +125,12 @@ function startWatchingControlPreview(conversationId: string): () => void {
       sent = controlPreviewDemand()
       const asked = held
       const began = performance.now()
-      const paints = painting.get(conversationId)?.page
       const preview = await getMako().controlPreview(
         conversationId,
         true,
         watcher,
         sent,
-        asked,
-        asked === undefined ? undefined : paints
+        asked
       )
       const frame = preview?.frame
       held = frame && frame.sequence !== undefined && !preview.paused ? frame.id : undefined
@@ -171,7 +150,6 @@ function startWatchingControlPreview(conversationId: string): () => void {
           previous?.activity.updatedAt !== shown?.activity.updatedAt ||
           previous?.paused !== shown?.paused ||
           previous?.frames?.stream !== shown?.frames?.stream ||
-          previous?.page !== shown?.page ||
           previous?.window?.windowId !== shown?.window?.windowId ||
           previous?.window?.pid !== shown?.window?.pid ||
           controlPreviewStore.get().errors[conversationId]
@@ -345,35 +323,6 @@ export function receiveControlActivity(activity: ControlActivity) {
     }
   })
 }
-/** Chromium's own constraints for a tab capture source, which `getUserMedia`'s types don't declare. */
-interface TabCaptureConstraints {
-  mandatory: {
-    chromeMediaSource: "tab"
-    chromeMediaSourceId: string
-    maxWidth: number
-    maxHeight: number
-    /** With a floor below the ceiling Chromium keeps the tab's own shape rather than letterboxing it to the ceiling. */
-    minWidth: number
-    minHeight: number
-    maxFrameRate: number
-  }
-}
-
-/**
- * The desk page a conversation's preview shows, captured by this window's own desktop (which made the page) on the
- * host's word that the preview shows it now: none when it doesn't, or another app made the page.
- */
-export async function controlPreviewPageStream(id: string, page: string): Promise<MediaStream | null> {
-  const source = await getMako().controlPreviewPage(id, page)
-  if (!source) return null
-  const video: TabCaptureConstraints = {
-    mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: source, maxWidth: 1920, maxHeight: 1080, minWidth: 2, minHeight: 2, maxFrameRate: 60 },
-  }
-  // SAFETY: Chromium reads `mandatory` from a video constraint (its tab capture predates the standard constraints and
-  // still needs it to name the source); the DOM library declares only the standard fields.
-  return navigator.mediaDevices.getUserMedia({ audio: false, video: video as MediaTrackConstraints })
-}
-
 /** Electron captures only the already-authorized native window. No AX query or input is involved. */
 const nativeStreams = new Map<string, { users: number; stream: Promise<MediaStream> }>()
 export async function controlPreviewStream(

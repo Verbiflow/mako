@@ -876,23 +876,15 @@ export function createMakoBridge(transport: BridgeTransport) {
       watcher = "panel",
       box?: { width: number; height: number },
       /** The frame this viewer holds: the host answers once a newer one is there, or after a second. */
-      after?: string,
-      /** The desk page (`page`) this viewer paints from its desktop's own capture: the host sends it no frames of it. */
-      paints?: string
+      after?: string
     ) =>
       invokeTrustedHost<import("@mako/control-runtime/contracts").ControlPreview | null>(
         "mako:control-preview",
         conversationId,
         watching,
         watcher,
-        ...(paints !== undefined && after !== undefined ? [box, after, paints] : after !== undefined ? [box, after] : box ? [box] : [])
+        ...(after !== undefined ? [box, after] : box ? [box] : [])
       ),
-    /**
-     * A capture of the desk page a conversation's preview shows (`page`), which the desktop that made it names for
-     * this window (a `chromeMediaSource: "tab"` id); none when the preview no longer shows it, or another app made it.
-     */
-    controlPreviewPage: (conversationId: string, page: string) =>
-      invokeTrustedHost<string | null>("mako:control-preview-page", conversationId, page),
     /**
      * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
      * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
