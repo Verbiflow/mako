@@ -91,7 +91,7 @@ import { SyncRecorder } from "./contracts/sync-readings.js"
 import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
-import { AccountLandLeases, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
+import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, Updates, type Application } from "./application/index.js"
@@ -2669,6 +2669,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     emit,
     warn: (message, facts) => hostWarn("workspace", message, facts),
   })
+  declareDiffCommentMethods(methods, workspaceMovers.diffComments)
   declareRemoteAppMethods(methods, {
     apps: workspaceMovers.appTools?.desk,
     sampler: workspaceMovers.sampler,

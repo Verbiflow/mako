@@ -16,6 +16,7 @@ import type { UnopenedConversation } from "./unopened-conversations.js"
 import type { AgentAskAnswer } from "./agent-asks.js"
 import type { GitRemoteInput, GitRemoteResult, ExternalEditor, FileContents, FileReadPurpose, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitHubStatus, GitStatus, GitPushInput, PullRequest, SearchOptions, SearchResults, StagedFile, WorkspaceFile } from "./git-workspace-search.js"
 import type { TurnFileHunks, TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "./turn-review.js"
+import type { DiffComment, DiffCommentOwner, DiffCommentWrite } from "./diff-comments.js"
 import type { AuthoringApplied, AuthoringCatalog, AuthoringChange, AuthoringPlan, AuthoringTarget, AuthoringView } from "./native-authoring.js"
 import type {
   ThreadTarget,
@@ -521,6 +522,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<TurnFileHunks>("mako:live-turn-hunks", id, requestId, path, options),
     liveTurnWriters: (id: string, requestId: string, path: string) =>
       invokeTrustedHost<TurnFileWriters | null>("mako:live-turn-writers", id, requestId, path),
+    /** An owner's diff comments, on the host running its conversation (`DiffComments`). */
+    diffComments: (owner: DiffCommentOwner) => invokeTrustedHost<DiffComment[]>("mako:diff-comments", owner),
+    diffCommentWrite: (owner: DiffCommentOwner, change: DiffCommentWrite) =>
+      invokeTrustedHost<DiffComment[]>("mako:diff-comment-write", owner, change),
     liveTurnUndoPreview: (id: string, scope: TurnUndoScope) =>
       invokeTrustedHost<TurnUndoPreview>("mako:live-turn-undo-preview", id, scope),
     liveTurnUndo: (id: string, scope: TurnUndoScope, token: string) =>

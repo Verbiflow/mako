@@ -21,7 +21,7 @@ target.addEventListener("mako:add-context", (event) => {
 const { addReviewToMessage, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
 
 const start = (path: string, line: number, side: "additions" | "deletions", body: string, base?: string, workspace = "/work/mako") => {
-  review.start({ workspace, path, line, side, code: `code ${line}`, base })
+  review.start({ owner: { folder: workspace }, workspace, path, line, side, code: `code ${line}`, ...base !== undefined && { base } })
   review.save(body)
 }
 
@@ -49,7 +49,7 @@ assert.equal(chips[2]?.detail.kind === "comment" ? chips[2].detail.side : undefi
   assert.equal(chip?.detail.kind === "comment" ? chip.detail.path : undefined, "/other/src/elsewhere.ts", "a repository outside the workspace keeps its whole path")
 }
 {
-  const [chip] = reviewContext([{ id: "x", workspace: "/work/mako", path: "x.ts", line: 2, side: "additions", body: "no code" }], "/work/mako")
+  const [chip] = reviewContext([{ id: "x", owner: { folder: "/work/mako" }, workspace: "/work/mako", path: "x.ts", line: 2, side: "additions", body: "no code", by: { kind: "person" }, at: 0 }], "/work/mako")
   assert.deepEqual(chip?.detail, { kind: "comment", path: "x.ts", startLine: 2, endLine: 2, side: "new", source: "diff", code: "", comment: "no code" }, "a note without its line or base still makes a chip")
 }
 

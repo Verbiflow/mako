@@ -1,3 +1,7 @@
+import { toast } from "sonner"
+import { z } from "zod"
+import type { DiffComment, DiffCommentAnchor, DiffCommentOwner, DiffCommentWrite } from "@mako/host/contracts/diff-comments"
+import { getMako, hasBridge } from "@/lib/bridge"
 import type { CommentDetail, ContextInput } from "@/lib/context-detail"
 import { commentInput, commentSide, workspacePath } from "@/lib/line-comments"
 import { addContext } from "@/state/composer-context"
@@ -17,144 +21,160 @@ import { createHook, createStore } from "@/state/store"
  * resolve. `src/net.ts:42` is neither.
  *
  * Each note becomes a chip in the draft (`reviewContext`), beside whatever
- * the person has already written, never instead of it.
+ * the person has already written, never instead of it. It goes the other
+ * way too: an agent leaves comments on the same lines (`diff_comments`),
+ * and reads and resolves the person's.
  */
 
-export interface ReviewComment {
-  id: string
-  workspace: string
-  /** Workspace-relative, matching the diff's own paths. */
-  path: string
-  line: number
-  /** Which side of the diff the line is on. */
-  side: "additions" | "deletions"
-  /** The source line itself, so the message can quote what was meant. */
-  code?: string
-  /** What the diff compares against (`HEAD`, a branch, a commit's parent). */
-  base?: string
-  body: string
+/**
+ * A comment on the diff, as the window holds it: what the host keeps (`DiffComments`), and whose list it's in. A
+ * conversation's comments are kept on the host running it, where its agent reads and answers them with
+ * `diff_comments`; a folder's are the person's notes on a diff with no conversation on screen.
+ */
+export interface ReviewComment extends DiffComment {
+  owner: DiffCommentOwner
 }
 
-export interface Draft {
-  workspace: string
-  path: string
-  line: number
-  side: "additions" | "deletions"
-  code?: string
-  base?: string
+export interface Draft extends DiffCommentAnchor {
+  /** Whose list a new comment goes into. */
+  owner: DiffCommentOwner
   /** Set when editing an existing comment rather than writing a new one. */
   id?: string
 }
 
 interface ReviewState {
+  /** Each owner's comments as the host last answered, by `ownerKey`. */
+  held: Readonly<Record<string, readonly DiffComment[]>>
+  /** Every held owner's comments, each with its owner. */
   comments: ReviewComment[]
   draft?: Draft
 }
 
+/** Where a window kept its notes before the host did; read once, handed to the host, then removed. */
 const KEY = "mako.review.v1"
 const LEGACY_KEY = "pi.review.v1"
 
-interface JsonObject {
-  [key: string]: JsonValue
-}
-
-type JsonValue = null | boolean | number | string | JsonObject | JsonValue[]
-type StoredValue = JsonValue | undefined
-
-function isJsonObject(value: StoredValue): value is JsonObject {
-  return Object(value) === value && !Array.isArray(value)
-}
-
-function isJsonArray(value: StoredValue): value is JsonValue[] {
-  return Array.isArray(value)
-}
-
-function isJsonString(value: StoredValue): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isJsonNumber(value: StoredValue): value is number {
-  return (
-    Object.prototype.toString.call(value) === "[object Number]" &&
-    Number.isFinite(Number(value))
-  )
-}
-
-function isReviewSide(
-  value: StoredValue
-): value is ReviewComment["side"] {
-  return value === "additions" || value === "deletions"
-}
-
-function parseComment(value: JsonValue): ReviewComment | null {
-  if (
-    !isJsonObject(value) ||
-    !isJsonString(value.id) ||
-    !isJsonString(value.workspace) ||
-    !isJsonString(value.path) ||
-    !isJsonNumber(value.line) ||
-    !Number.isInteger(value.line) ||
-    !isReviewSide(value.side) ||
-    !isJsonString(value.body) ||
-    (value.code !== undefined && !isJsonString(value.code)) ||
-    (value.base !== undefined && !isJsonString(value.base))
-  ) {
-    return null
-  }
-  const comment: ReviewComment = {
-    id: value.id,
-    workspace: value.workspace,
-    path: value.path,
-    line: value.line,
-    side: value.side,
-    code: value.code,
-    body: value.body,
-  }
-  if (value.base !== undefined) comment.base = value.base
-  return comment
-}
-
-function parseComments(value: JsonValue): ReviewComment[] {
-  if (!isJsonArray(value)) return []
-  const comments: ReviewComment[] = []
-  for (const entry of value) {
-    const comment = parseComment(entry)
-    if (comment) comments.push(comment)
-  }
-  return comments
-}
-
-/**
- * Persisted, because losing a page of review notes to an accidental reload is
- * the kind of small disaster that stops people trusting a feature. The
- * workspace key keeps identical relative paths in different projects apart.
- */
-function load(): ReviewComment[] {
-  try {
-    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY)
-    if (!raw) return []
-    const parsed: JsonValue = JSON.parse(raw)
-    return parseComments(parsed)
-  } catch {
-    return []
-  }
-}
-
-export const reviewStore = createStore<ReviewState>({ comments: load() })
+export const reviewStore = createStore<ReviewState>({ held: {}, comments: [] })
 export const useReview = createHook(reviewStore)
 
-let queued = false
-reviewStore.subscribe(() => {
-  if (queued) return
-  queued = true
-  queueMicrotask(() => {
-    queued = false
-    try {
-      localStorage.setItem(KEY, JSON.stringify(reviewStore.get().comments))
-    } catch {
-      // Storage being unavailable must not break the review itself.
-    }
+export function ownerKey(owner: DiffCommentOwner): string {
+  return "conversation" in owner ? `conversation:${owner.conversation}` : `folder:${owner.folder}`
+}
+
+function ownerOf(key: string): DiffCommentOwner {
+  return key.startsWith("conversation:") ? { conversation: key.slice("conversation:".length) } : { folder: key.slice("folder:".length) }
+}
+
+function hold(key: string, comments: readonly DiffComment[]): void {
+  // A read that brings back what's shown changes nothing, so the panes drawing it don't draw again.
+  const shown = reviewStore.get().held[key]
+  if (shown && (shown === comments || JSON.stringify(shown) === JSON.stringify(comments))) return
+  reviewStore.set((state) => {
+    const held = { ...state.held, [key]: comments }
+    return { held, comments: Object.entries(held).flatMap(([each, list]) => list.map((comment) => ({ ...comment, owner: ownerOf(each) }))) }
   })
+}
+
+const reading = new Map<string, Promise<void>>()
+
+let following = false
+
+/** Reads an owner's comments from the host; a read under way is joined. From the first read on, follows the host's word that comments changed. */
+export function loadComments(owner: DiffCommentOwner): Promise<void> {
+  if (!hasBridge()) return Promise.resolve()
+  if (!following) {
+    following = true
+    getMako().onEvent((event) => {
+      if (event.type === "diff-comments-changed") diffCommentsChanged(event.owner)
+    })
+  }
+  const key = ownerKey(owner)
+  const known = reading.get(key)
+  if (known) return known
+  const read = (async () => {
+    await adoptKept()
+    try {
+      hold(key, await getMako().diffComments(owner))
+    } catch {
+      // Unreachable (a cloud Thread's machine asleep): what was shown stays until the next read.
+    } finally {
+      reading.delete(key)
+    }
+  })()
+  reading.set(key, read)
+  return read
+}
+
+/** The host says an owner's comments changed: read again when this window shows them. */
+function diffCommentsChanged(owner: DiffCommentOwner): void {
+  if (ownerKey(owner) in reviewStore.get().held) void loadComments(owner)
+}
+
+async function write(owner: DiffCommentOwner, change: DiffCommentWrite): Promise<void> {
+  // A page with no host (a check of the components alone) keeps what it shows.
+  if (!hasBridge()) return
+  const key = ownerKey(owner)
+  try {
+    hold(key, await getMako().diffCommentWrite(owner, change))
+  } catch (error) {
+    toast.error("The comment wasn't saved", { description: error instanceof Error ? error.message : String(error) })
+    await loadComments(owner)
+  }
+}
+
+/** Takes a change into the held list before the host answers, so a comment shows the moment it's saved. */
+function shown(owner: DiffCommentOwner, change: (comments: readonly DiffComment[]) => readonly DiffComment[]): void {
+  const key = ownerKey(owner)
+  hold(key, change(reviewStore.get().held[key] ?? []))
+}
+
+let adopting: Promise<void> | undefined
+
+/**
+ * Notes this window's earlier builds kept in its own storage go to the host once, each folder's into its list under
+ * the ids they had, so a second window or a second try adds none twice; the storage is cleared once all are taken.
+ */
+function adoptKept(): Promise<void> {
+  adopting ??= (async () => {
+    let raw: string | null
+    try {
+      raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY)
+    } catch {
+      return
+    }
+    if (!raw) return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      parsed = undefined
+    }
+    const kept = KeptListSchema.safeParse(parsed).data?.flatMap((entry) => {
+      const comment = KeptSchema.safeParse(entry)
+      return comment.success ? [comment.data] : []
+    }) ?? []
+    try {
+      for (const folder of new Set(kept.map((comment) => comment.workspace)))
+        await getMako().diffCommentWrite({ folder }, { op: "adopt", comments: kept.filter((comment) => comment.workspace === folder) })
+      localStorage.removeItem(KEY)
+      localStorage.removeItem(LEGACY_KEY)
+    } catch {
+      // Kept where it was; the next window to start hands it over.
+    }
+  })()
+  return adopting
+}
+
+const KeptListSchema = z.array(z.unknown())
+const KeptSchema = z.object({
+  id: z.string().min(1).max(64),
+  workspace: z.string().min(1),
+  path: z.string().min(1),
+  line: z.number().int().positive(),
+  side: z.enum(["additions", "deletions"]),
+  code: z.string().max(2_000).optional(),
+  base: z.string().max(256).optional(),
+  body: z.string().min(1),
 })
 
 let counter = 0
@@ -174,70 +194,55 @@ export const review = {
     const draft = reviewStore.get().draft
     if (!draft) return
     const text = body.trim()
-    const comments = reviewStore.get().comments
-
-    if (draft.id) {
-      reviewStore.set({
-        comments: text
-          ? comments.map((comment) => (comment.id === draft.id ? { ...comment, body: text } : comment))
-          : comments.filter((comment) => comment.id !== draft.id),
-        draft: undefined,
-      })
+    reviewStore.set({ draft: undefined })
+    const { owner, id, ...anchor } = draft
+    if (id) {
+      if (!text) return review.remove({ id, owner })
+      shown(owner, (comments) => comments.map((comment) => (comment.id === id ? { ...comment, body: text } : comment)))
+      void write(owner, { op: "edit", id, body: text })
       return
     }
-    if (!text) {
-      reviewStore.set({ draft: undefined })
-      return
-    }
-    const comment: ReviewComment = {
-      id: nextId(),
-      workspace: draft.workspace,
-      path: draft.path,
-      line: draft.line,
-      side: draft.side,
-      code: draft.code,
-      body: text,
-    }
-    if (draft.base !== undefined) comment.base = draft.base
-    reviewStore.set({ comments: [...comments, comment], draft: undefined })
+    if (!text) return
+    const comment: DiffComment = { ...anchor, id: nextId(), body: text, by: { kind: "person" }, at: Date.now() }
+    shown(owner, (comments) => [...comments, comment])
+    void write(owner, { op: "add", id: comment.id, anchor, body: text })
   },
 
   edit(comment: ReviewComment) {
-    reviewStore.set({
-      draft: {
-        workspace: comment.workspace,
-        path: comment.path,
-        line: comment.line,
-        side: comment.side,
-        code: comment.code,
-        base: comment.base,
-        id: comment.id,
-      },
-    })
+    const { owner, id, workspace, path, line, side, code, base } = comment
+    reviewStore.set({ draft: { owner, id, workspace, path, line, side, code, base } })
   },
 
-  remove(id: string) {
-    reviewStore.set({ comments: reviewStore.get().comments.filter((c) => c.id !== id) })
+  remove(comment: Pick<ReviewComment, "id" | "owner">) {
+    shown(comment.owner, (comments) => comments.filter((each) => each.id !== comment.id))
+    void write(comment.owner, { op: "remove", ids: [comment.id] })
   },
 
-  clear(workspace?: string) {
-    reviewStore.set({
-      comments: workspace
-        ? reviewStore
-            .get()
-            .comments.filter((comment) => comment.workspace !== workspace)
-        : [],
-      draft: undefined,
-    })
+  /** Marks a comment addressed, or open again. */
+  resolve(comment: ReviewComment, resolved: boolean) {
+    void write(comment.owner, resolved ? { op: "resolve", id: comment.id } : { op: "reopen", id: comment.id })
   },
 
-  forFile(workspace: string, path: string): ReviewComment[] {
-    return reviewStore
-      .get()
-      .comments.filter(
-        (comment) => comment.workspace === workspace && comment.path === path
-      )
+  /** Removes the person's open notes on the workspace's diff: what the review bar counts. */
+  clear(workspace: string) {
+    removeAll(reviewStore.get().comments.filter((comment) => noteToSend(comment) && comment.workspace === workspace))
   },
+}
+
+/** The person's notes still to send: what the review bar counts and adds to the message. */
+export function noteToSend(comment: ReviewComment): boolean {
+  return comment.by.kind === "person" && !comment.resolved
+}
+
+function removeAll(comments: readonly ReviewComment[]): void {
+  const byOwner = new Map<string, string[]>()
+  for (const comment of comments) byOwner.set(ownerKey(comment.owner), [...(byOwner.get(ownerKey(comment.owner)) ?? []), comment.id])
+  for (const [key, ids] of byOwner) {
+    const owner = ownerOf(key)
+    const gone = new Set(ids)
+    shown(owner, (held) => held.filter((comment) => !gone.has(comment.id)))
+    void write(owner, { op: "remove", ids })
+  }
 }
 
 /**
@@ -286,7 +291,5 @@ function noteDetail(comment: ReviewComment, cwd: string | undefined): CommentDet
  * composer took stays on the diff.
  */
 export function addReviewToMessage(comments: readonly ReviewComment[], cwd: string | undefined, conversation?: string): void {
-  const added = new Set<string>()
-  for (const comment of inMessageOrder(comments)) if (addContext(commentInput(noteDetail(comment, cwd)), conversation)) added.add(comment.id)
-  reviewStore.set((state) => ({ comments: state.comments.filter((comment) => !added.has(comment.id)) }))
+  removeAll(inMessageOrder(comments).filter((comment) => addContext(commentInput(noteDetail(comment, cwd)), conversation)))
 }

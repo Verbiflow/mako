@@ -220,7 +220,7 @@ async function check() {
     await note("context", 10, "Leave this one alone")
     await until("Boolean([...document.querySelectorAll('[data-changes] button')].find(b => b.textContent === 'Add 3 notes to message'))", "the bar counts the notes")
     // One note on its own.
-    await press(await evaluate("(() => { const button = [...document.querySelectorAll('[data-changes] p')].find(p => p.textContent === 'Leave this one alone').parentElement.querySelector('[aria-label=\"Add this note to the message\"]'); const r = button.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()"))
+    await press(await evaluate("(() => { const button = [...document.querySelectorAll('[data-changes] p')].find(p => p.textContent === 'Leave this one alone').closest('[data-diff-comment]').querySelector('[aria-label=\"Add this note to the message\"]'); const r = button.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()"))
     await until("import('/src/dev/line-comments-check.tsx').then(m => m.added.length === 5)", "a note's own button adds it")
     assert.deepEqual((await added())[4], {
       label: "review.ts:10",

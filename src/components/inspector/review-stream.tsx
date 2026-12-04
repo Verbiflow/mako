@@ -11,7 +11,7 @@ import { TurnUndoDialog } from "@/components/inspector/turn-undo"
 import { WriterRow } from "@/components/inspector/turn-writers"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
-import { useCommentTarget } from "@/components/inspector/comment-target"
+import { useCommentOwner, useCommentTarget } from "@/components/inspector/comment-target"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
 import { LineCounts, StatusLetter, UnsureCount } from "@/components/inspector/change-marks"
 import { FileIcon } from "@/components/ui/file-icon"
@@ -703,6 +703,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   const marks = useViewed((state) => state.marks)
   const allComments = useReview((state) => state.comments)
   const draft = useReview((state) => state.draft)
+  const owner = useCommentOwner(workspace)
   const base = scopeBase(scope, only)
   const handle = useRef<CodeViewHandle<undefined>>(null)
   const harness = useAcp((state) => {
@@ -1102,7 +1103,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
                     ? side === "deletions" ? loaded.fileDiff.deletionLines : loaded.fileDiff.additionLines
                     : undefined
                   letGo()
-                  review.start({ workspace, path: item.id, line: hovered.lineNumber, side, code: lines?.[hovered.lineNumber - 1]?.replace(/\r?\n$/, ""), base })
+                  review.start({ owner, workspace, path: item.id, line: hovered.lineNumber, side, code: lines?.[hovered.lineNumber - 1]?.replace(/\r?\n$/, ""), base })
                 }}
               />
             )}
