@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
-import type { Borrower, Grant, Kind, Lease, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
+import type { Borrower, Grant, Kind, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "./local-borrowing.js"
-import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type SecretKind, type SecretListing, type SecretRecord, type Secrets, type SecretWrite } from "./secrets.js"
+import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type Lent, type SecretKind, type SecretListing, type SecretRecord, type Secrets, type SecretWrite } from "./secrets.js"
 
 /**
  * The host's secrets as borrowing's vault on this device: every saved record stands as a grant of the device's own
@@ -41,7 +41,6 @@ export function secretGrant(record: SecretListing, at: number): Grant {
   return grant
 }
 
-export type Lent = { lease: Lease; record: SecretRecord } | { refusal: Refusal }
 
 export class GrantedSecrets implements Secrets {
   readonly broker: LocalBorrowing

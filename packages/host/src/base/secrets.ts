@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, join, sep } from "node:path"
 import { z } from "zod"
-import { borrowSealContext } from "@mako/protocol/borrow"
+import { borrowSealContext, type Borrower, type Lease, type Refusal } from "@mako/protocol/borrow"
 import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from "./atomic-file.js"
 import { hostWarn } from "./host-log.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
@@ -89,6 +89,9 @@ export interface SecretWrite {
   signal?: AbortSignal
 }
 
+/** A value lent to a Thread (`Secrets.lend`), or why it wasn't. */
+export type Lent = { lease: Lease; record: SecretRecord } | { refusal: Refusal }
+
 export interface Secrets {
   /** Whether a write outlives this process: the keychain answers, or the cloud's store is mounted. */
   durable(): Promise<boolean>
@@ -104,6 +107,11 @@ export interface Secrets {
   delete(kind: SecretKind, name: string): Promise<void>
   /** Every saved record of this kind, by name, without values. */
   list(kind: SecretKind): Promise<SecretListing[]>
+  /**
+   * A saved value for a Thread on this device, under a lease of the device's grant (`GrantedSecrets.lend`): the lease
+   * log records it by name and version, never by value. Absent where the store keeps no grants; a reader reads then.
+   */
+  lend?(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent>
 }
 
 /**

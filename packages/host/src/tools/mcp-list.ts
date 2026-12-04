@@ -47,7 +47,7 @@ export function mcpListPath(userRoot: string): string {
 
 export class McpList {
   readonly #file: string
-  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list">
+  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
   #servers: Promise<McpListServer[]> | undefined
   /** The list as last read, for what a launch's grant is handed without waiting. */
   #current: McpListServer[] = []
@@ -57,7 +57,7 @@ export class McpList {
   /** Writes queue behind each other, each on the list the last one left. */
   #writing: Promise<unknown> = Promise.resolve()
 
-  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list">) {
+  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">) {
     this.#file = file
     this.#secrets = secrets
   }
@@ -79,12 +79,22 @@ export class McpList {
     return this.#current.filter((server) => server.enabled && server.secrets.length > 0 && this.#missingNow(server).length === 0)
   }
 
-  /** The values of a server's secrets, by the names it gives them; undefined with what's missing when one isn't saved. */
-  async values(server: McpListServer): Promise<{ values: Record<string, string> } | { missing: string[] }> {
+  /**
+   * The values of a server's secrets, by the names it gives them, or what's missing when one isn't saved. For a Thread
+   * (`lease`) each value is lent under the device's grant (`GrantedSecrets.lend`), so the lease log records which
+   * Thread took which value by name and version, never by value; one `correlationId` (a grant's server) is one lease.
+   * A value the grant no longer lends (replaced or deleted since) reads as missing.
+   */
+  async values(server: McpListServer, lease?: { thread: string; correlationId: string }): Promise<{ values: Record<string, string> } | { missing: string[] }> {
     const values: Record<string, string> = {}
     const missing: string[] = []
     for (const secret of server.secrets) {
-      const record = await this.#secrets.read("mcp-secret", secretName(server.name, secret))
+      const name = secretName(server.name, secret)
+      const lent = lease && this.#secrets.lend
+        ? await this.#secrets.lend("mcp-secret", name, { thread: lease.thread }, `${server.name}'s ${secret} on Mako's MCP list`, `${lease.correlationId}:${secret}`)
+        : undefined
+      if (lent && "refusal" in lent) hostWarn("tools", "a value for a server on Mako's list wasn't lent", { server: server.name, refused: lent.refusal.refused })
+      const record = lent ? ("record" in lent ? lent.record : null) : await this.#secrets.read("mcp-secret", name)
       if (record) values[secret] = record.value
       else missing.push(secret)
     }

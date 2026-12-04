@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { memorySecrets } from "@mako/host/base/secrets"
+import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { McpList } from "@mako/host/tools/mcp-list"
 import { McpProxy } from "@mako/host/tools/mcp-proxy"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
@@ -37,7 +38,8 @@ const upstream = createServer((request, response) => {
 })
 await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
 const port = z.object({ port: z.number() }).parse(upstream.address()).port
-const secrets = memorySecrets()
+// The host's secrets as borrowing's vault (`GrantedSecrets`): a Thread takes a value only under a lease.
+const secrets = new GrantedSecrets(memorySecrets())
 const list = new McpList(join(root, "mcp-servers.json"), secrets)
 const checkout = join(root, "checkout")
 await mkdir(checkout)
@@ -82,6 +84,14 @@ try {
   assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [] })}`, "started in the Thread's checkout with its own variable and none of Mako's")
   await local.close()
   console.log("ok  a stdio server is started by the host in the Thread's checkout with only its own variables")
+
+  // Each value went to the Thread under the device's grant: one lease per value for this grant, recorded by name.
+  const leased = await secrets.broker.leases({ borrower: { thread: conversation } })
+  const refs = (await secrets.broker.grants()).filter((each) => leased.some((lease) => lease.grant === each.id)).map((each) => each.resource.ref).sort()
+  assert.deepEqual(refs, ["mcp-secret/local/fixture_token", "mcp-secret/remote/x-api-key"], "the Thread borrowed each server's value under its grant")
+  assert.equal(leased.length, 2, "one lease a value for the grant, however many requests it made")
+  assert.ok(!JSON.stringify(leased).includes(HEADER_VALUE) && !JSON.stringify(leased).includes(STDIO_VALUE), "a lease never holds a value")
+  console.log("ok  each value reaches the Thread under a lease of the device's grant, recorded by name")
 
   endpoint.revoke("binding", conversation)
   const revoked = await fetch(grant.servers![0]!.url, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })

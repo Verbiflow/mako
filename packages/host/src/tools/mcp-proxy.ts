@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
@@ -71,7 +72,7 @@ export class McpProxy {
     }
     try {
       if (server.transport === "stdio") await this.#stdio(grant, conversationId, server, response, message, signal)
-      else await this.#http(server, request, response, body, message, signal)
+      else await this.#http(grant, conversationId, server, request, response, body, message, signal)
     } catch (error) {
       hostLog("tools", "a server on Mako's list didn't answer", { server: name, problem: errorMessage({ error }).slice(0, 200) })
       if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" })
@@ -87,8 +88,8 @@ export class McpProxy {
     for (const started of running.values()) void started.then((each) => each.transport.close(), () => undefined)
   }
 
-  async #http(server: Extract<McpListServer, { transport: "http" | "sse" }>, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
-    const values = await this.#deps.list.values(server)
+  async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    const values = await this.#deps.list.values(server, leaseOf(grant, conversationId, server))
     if ("missing" in values) {
       answerMissing(response, message, server.name, values.missing)
       return
@@ -158,7 +159,7 @@ export class McpProxy {
     const known = servers.get(server.name)
     if (known) return known
     const started = (async (): Promise<Running> => {
-      const values = await this.#deps.list.values(server)
+      const values = await this.#deps.list.values(server, leaseOf(grant, conversationId, server))
       if ("missing" in values) throw new MissingValues(values.missing)
       const { StdioClientTransport, getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
@@ -207,4 +208,12 @@ function answerMissing(response: ServerResponse, message: JSONRPCMessage | undef
   const text = `${server} needs ${missing.join(", ")}: the person adds ${missing.length === 1 ? "it" : "them"} in Settings › Integrations › MCP servers.`
   if (id === undefined) response.writeHead(202).end()
   else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
+}
+
+/**
+ * The lease a grant's requests to one server take its values under: the conversation, one lease per grant and server.
+ * The grant is a bearer token, so the lease log names it by a digest.
+ */
+function leaseOf(grant: string, conversationId: string, server: McpListServer): { thread: string; correlationId: string } {
+  return { thread: conversationId, correlationId: `mcp-proxy:${createHash("sha256").update(grant).digest("hex").slice(0, 16)}:${server.name}` }
 }
