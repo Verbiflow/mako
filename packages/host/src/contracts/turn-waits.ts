@@ -42,6 +42,8 @@ export const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pull"), pull: z.string().min(1).max(300), until: z.enum(["checks", "review", "merge"]).optional() }),
   /** This Thread's app check of a tier: the run going now, or the next one. */
   z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional() }),
+  /** The person's answer, on one of their devices, to a call of this Thread's that waits for it (`RemoteControl.watchAsk`). */
+  z.object({ kind: z.literal("device"), device: z.string().min(1).max(200), ask: z.string().min(1).max(200) }),
 ]))
 export type TurnWaitItem = z.infer<typeof TurnWaitItemSchema>
 
@@ -49,6 +51,7 @@ export type TurnWaitItem = z.infer<typeof TurnWaitItemSchema>
 export function turnWaitItemKey(item: TurnWaitItem): string {
   if (item.kind === "fin") return `fin:${item.fin}`
   if (item.kind === "pull") return `pull:${item.pull}`
+  if (item.kind === "device") return `device:${item.device}:${item.ask}`
   return `check:${item.tier}${item.target ? `:${item.target}` : ""}`
 }
 
@@ -56,6 +59,7 @@ export function turnWaitItemKey(item: TurnWaitItem): string {
 export function turnWaitItemWords(item: TurnWaitItem): string {
   if (item.kind === "fin") return `fin:${item.name}`
   if (item.kind === "pull") return item.until ? `${item.pull} ${item.until}` : item.pull
+  if (item.kind === "device") return `the person's answer on ${item.device}`
   return `the ${item.tier} check${item.target ? ` of ${item.target}` : ""}`
 }
 

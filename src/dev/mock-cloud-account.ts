@@ -73,13 +73,15 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       { at: minutesAgo(1), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "net-open", what: "127.0.0.1:5173", outcome: "done", ms: 41 },
       { at: minutesAgo(3), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "xfer-manifest", what: "read ~/work/shop/fixtures", outcome: "done", ms: 220, bytes: 1_073_741_824 },
       { at: minutesAgo(4), from: "cloud", via: "c-1", thread: "t-1", label: "Checkout flow", tier: "full", action: "exec", what: "npm run seed -- --token=***", outcome: "done", ms: 1_830 },
-      { at: minutesAgo(40), from: "cloud", via: "c-2", thread: "t-2", label: "Docs", tier: "auto", action: "exec", what: "ls ~/Downloads", outcome: "refused", why: "access auto", ms: 2 },
+      { at: minutesAgo(40), from: "cloud", via: "c-2", thread: "t-2", label: "Docs", tier: "auto", action: "exec", what: "ls ~/Downloads", outcome: "done", approval: "once", ms: 2 },
     ],
   }
   // Device grants on this Mac (`DeviceGrantsPanel`): enforcing, a cloud Thread asking, a machine pairing, grants per device.
   const DAY = 86_400_000
   let trust: DeviceTrustView = {
     available: true,
+    actAlways: false,
+    allowed: [],
     mode: "enforce",
     key: { id: "k-this-mac", posture: "secure-enclave", listed: true },
     devices: [
@@ -92,7 +94,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       ] },
     ],
     refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
-    asks: [{ id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() }],
+    asks: [
+      { id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() },
+      // `?device-call`: a cloud Thread below full access, one call; the card shows it as it is, with the agent's reason.
+      ...params.has("device-call") ? [{ id: "ask-2", from: "cloud" as const, label: "Checkout flow", place: "the cloud", needs: "run commands", verified: false, at: Date.now(), call: { action: "exec", what: "npm run seed -- --token=***", cwd: "~/work/shop", reason: "Seed the local database so the checkout test has products." } }] : [],
+    ],
     pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
   }
   const threadsSaid = params.get("threads")
@@ -264,7 +270,8 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     deviceTrust: async () => trust,
     deviceTrustAct: async (act: DeviceTrustAct) => {
       if (act.kind === "mode") trust = { ...trust, mode: act.mode }
-      if (act.kind === "answer") trust = { ...trust, asks: trust.asks.filter((ask) => ask.id !== act.ask) }
+      if (act.kind === "answer") trust = { ...trust, asks: trust.asks.filter((ask) => ask.id !== act.ask), ...(act.answer === "always" && { actAlways: true }) }
+      if (act.kind === "act-always") trust = { ...trust, actAlways: act.on }
       if (act.kind === "allow-again") trust = { ...trust, refused: trust.refused.filter((each) => each.key !== act.key) }
       if (act.kind === "pair-confirm" || act.kind === "pair-cancel") trust = { ...trust, pairings: trust.pairings.filter((pairing) => pairing.id !== act.pairing) }
       if (act.kind === "revoke") trust = { ...trust, devices: trust.devices.map((device) => ({ ...device, grants: device.grants.map((grant) => (grant.id === act.grant ? { ...grant, revoked: true } : grant)) })) }

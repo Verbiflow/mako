@@ -616,7 +616,7 @@ try {
     const places = await r.world.agents.limitPlaces(r.apex.conversation, notice.id)
     assert.equal(places?.waits?.length, 2, "both Fins wait on it: the count its line says")
     assert.ok(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
-    await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => /^Continued on Codex/.test(agent.child?.moved ?? "")), 12_000)
+    await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => (agent.child?.moved ?? "").startsWith("Continued on Codex")), 12_000)
     for (const agent of r.world.agents.roster(r.apex.conversation))
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
     await until("the notice put away", () => r.world.agents.roster(r.apex.conversation).every((agent) => !agent.child?.limitNotice))

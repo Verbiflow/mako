@@ -5,8 +5,13 @@ import { z } from "zod"
  * here (`control/device-access.ts`), as Settings › Devices reads them.
  */
 export const DeviceAccessSettingSchema = z.lazy(() => z.object({
-  /** Threads on the person's other devices and in the cloud may use this device (at full access). */
+  /** Threads on the person's other devices and in the cloud may use this device. */
   elsewhere: z.boolean(),
+  /**
+   * A Thread elsewhere below full access acts here without asking each call (`DeviceTrustHost.approve`): the person's
+   * Always on a call's card. Unset is off: each call that acts asks.
+   */
+  actAlways: z.boolean().optional(),
   /**
    * How a call's grant is checked (`@mako/protocol/device-trust`): `off`, not at all; `observe`, checked and written
    * down, never refused; `enforce`, refused without one. Unset: this build's default (`DEFAULT_PROTECTION`).
@@ -31,9 +36,15 @@ export const DeviceAuditEntrySchema = z.lazy(() => z.object({
   why: z.string().optional(),
   /**
    * How its grant stood (`device-trust.ts`): `granted` under one, `issued` by the person just then, `free` (it needed
-   * none), `would-refuse` (observe: it ran, and enforce would have refused it for `refusal`), `refused`, `unchecked` (off).
+   * none), `would-refuse` (observe: it ran, and enforce would have refused it for `refusal`), `refused`, `unchecked` (off),
+   * `per-call` (no grant, and the person answered the call itself: `approval`).
    */
-  trust: z.enum(["granted", "issued", "free", "would-refuse", "refused", "unchecked"]).optional(),
+  trust: z.enum(["granted", "issued", "free", "would-refuse", "refused", "unchecked", "per-call"]).optional(),
+  /**
+   * A call of a Thread below full access that acted here: the person allowed it then (`once`), its Thread earlier
+   * (`thread`), every call from elsewhere (`always`), or refused it (`denied`); `waiting` when nobody answered in time.
+   */
+  approval: z.enum(["once", "thread", "always", "denied", "waiting"]).optional(),
   refusal: z.string().optional(),
   /** The grant it ran under: its ID and whom it's for. */
   grant: z.string().optional(),
