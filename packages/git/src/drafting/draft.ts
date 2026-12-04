@@ -45,16 +45,21 @@ async function write<T>(evidence: Evidence, session: ModelSession, instructions:
   }
 }
 
+/** What a commit draft describes, read from its repository: the changes, and the evidence a model writes it from. */
+export interface CommitEvidence {
+  root: string
+  snapshot: Snapshot
+  evidence: Evidence
+}
+
 /**
- * A message for what is staged, or for every change when nothing is. The
- * draft records exactly what it describes; committing it commits that or
- * nothing.
+ * What is staged, or every change when nothing is, and the evidence of it, up to `limit` bytes. Read apart from the
+ * writing so a repository on another computer can hand it to a model here (`writeCommitMessage`).
  */
-export async function draftCommit(repository: Repository, options: DraftOptions): Promise<CommitDraft> {
+export async function readCommitEvidence(repository: Repository, limit: number, signal: AbortSignal): Promise<CommitEvidence> {
   // A Stage pressed before Generate is part of what the draft describes.
   await repository.settled()
   const status = await repository.status()
-  const session = new ModelSession(options)
   let snapshot: Snapshot
   let comparison: Comparison
   if (status.entries.some(staged)) {
@@ -69,14 +74,47 @@ export async function draftCommit(repository: Repository, options: DraftOptions)
     comparison = captured.comparison
   }
   try {
-    const evidence = await readEvidence(repository, comparison, MAX_CALLS * session.chunkBytes, options.signal)
-    const task = `Write a message for exactly the selected ${snapshot.scope} changes. Other files are outside this commit.`
-    const { message } = await write(evidence, session, `${COMMIT_RULES}\n${options.style?.trim() || COMMIT_STYLE}`, task, CommitReply, () => verifyRefs(repository, snapshot))
-    if (!message.trim()) throw new Error("The model's reply had no commit message. No draft was created.")
-    return { root: repository.root, snapshot, message: commitMessage(message).trimEnd(), files: evidence.files.length, warnings: evidence.warnings, calls: session.calls }
+    return { root: repository.root, snapshot, evidence: await readEvidence(repository, comparison, limit, signal) }
   } finally {
     await comparison.dispose()
   }
+}
+
+/** The most evidence a draft by `options`' model reads. */
+export function commitEvidenceBytes(options: DraftOptions): number {
+  return new ModelSession(options).evidenceBytes
+}
+
+/**
+ * A message for `scope`'s changes from their evidence; `check` throws when what they describe moved meanwhile.
+ * Returns the message and how many model requests it took.
+ */
+export async function writeCommitMessage(evidence: Evidence, scope: Snapshot["scope"], options: DraftOptions, check: () => Promise<void>): Promise<{ message: string; calls: number }> {
+  const session = new ModelSession(options)
+  const task = `Write a message for exactly the selected ${scope} changes. Other files are outside this commit.`
+  const { message } = await write(evidence, session, `${COMMIT_RULES}\n${options.style?.trim() || COMMIT_STYLE}`, task, CommitReply, check)
+  if (!message.trim()) throw new Error("The model's reply had no commit message. No draft was created.")
+  return { message: commitMessage(message).trimEnd(), calls: session.calls }
+}
+
+/**
+ * A message for what is staged, or for every change when nothing is. The
+ * draft records exactly what it describes; committing it commits that or
+ * nothing.
+ */
+export async function draftCommit(repository: Repository, options: DraftOptions): Promise<CommitDraft> {
+  const { root, snapshot, evidence } = await readCommitEvidence(repository, commitEvidenceBytes(options), options.signal)
+  const { message, calls } = await writeCommitMessage(evidence, snapshot.scope, options, () => verifyRefs(repository, snapshot))
+  return { root, snapshot, message, files: evidence.files.length, warnings: evidence.warnings, calls }
+}
+
+/**
+ * The draft a repository keeps once its message was written elsewhere from its evidence: refused when what it
+ * describes moved meanwhile, so committing it still commits exactly that.
+ */
+export async function keepCommitDraft(repository: Repository, read: CommitEvidence, written: { message: string; calls: number }): Promise<CommitDraft> {
+  await verifyRefs(repository, read.snapshot)
+  return { root: read.root, snapshot: read.snapshot, message: written.message, files: read.evidence.files.length, warnings: read.evidence.warnings, calls: written.calls }
 }
 
 /** A title and description for the commits `HEAD` has beyond `base`, a branch name. */

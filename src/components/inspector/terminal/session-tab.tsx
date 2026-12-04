@@ -5,6 +5,7 @@ import { prefsStore, setPref } from "@/state/prefs"
 import type { TerminalSession } from "@/lib/types"
 import { dockTab } from "./dock-tab-style"
 import { PlaceMark } from "@/components/ui/place-mark"
+import { keepsAwakeWords } from "@mako/host/contracts/terminal"
 
 export function SessionTab({
   session,
@@ -80,7 +81,7 @@ export function SessionTab({
           role="tab"
           aria-selected={active}
           tabIndex={active ? 0 : -1}
-          title={`${title} · ${session.conversation ? "on its cloud machine, " : ""}${session.cwd} · Double-click to rename`}
+          title={`${title} · ${session.conversation ? `on its cloud machine, ${session.cwd}${session.foreground ? ` · ${keepsAwakeWords(session.foreground)}` : ""}` : session.cwd} · Double-click to rename`}
           onClick={onSelect}
           onDoubleClick={(event) => {
             event.stopPropagation()
