@@ -2,6 +2,7 @@ import { z } from "zod"
 import { imageSize } from "image-size"
 import type { BrowserFocus } from "./browser-focus.js"
 import type { BrowserConnection } from "./browser-connection.js"
+import { TAP_SCREENCAST, UNTAP_SCREENCAST } from "./browser-extension-protocol.js"
 
 export type CaptureConnection = Pick<
   BrowserConnection,
@@ -32,6 +33,14 @@ export interface CaptureSize {
   width: number
   height: number
 }
+/** Where a transport that can (the Mako Browser extension's native host) sends a tab's screencast frames as well. */
+export interface ScreencastSink {
+  /** The host's frame server's socket. */
+  socket: string
+  stream: string
+  key: string
+}
+
 interface Subscriber {
   frame: (frame: BrowserFrame) => void
   ended: (reason: string) => void
@@ -56,6 +65,8 @@ export class BrowserCapture {
   private readonly sessionId: string
   private releaseFocus?: () => Promise<void>
   private ending?: Promise<void>
+  /** The sink the transport sends this tab's frames to as well, while it does. */
+  private sink?: ScreencastSink
   constructor(connection: CaptureConnection, sessionId: string, private readonly focus?: BrowserFocus, private readonly stopMs = 2_000) {
     this.connection = connection
     this.sessionId = sessionId
@@ -261,12 +272,43 @@ export class BrowserCapture {
       })
     }
   }
+  /**
+   * Has the transport send this tab's screencast frames to `sink` as they come, besides here, so a viewer can take
+   * them without this process's thread. Resolves whether it does: a transport that can't (direct CDP, an older native
+   * host passing the command to the browser) refuses, and nothing changes. One sink at a time; a new one replaces it.
+   */
+  async tap(sink: ScreencastSink): Promise<boolean> {
+    if (this.closed) return false
+    try {
+      await this.connection.send(TAP_SCREENCAST, { sessionId: this.sessionId, ...sink }, AbortSignal.timeout(2000))
+    } catch {
+      return false
+    }
+    if (this.closed) {
+      await this.untap(sink.stream)
+      return false
+    }
+    this.sink = sink
+    return true
+  }
+
+  /** Stops sending frames to the sink of `stream`, if it's the one. */
+  async untap(stream: string): Promise<void> {
+    if (this.sink && this.sink.stream !== stream) return
+    this.sink = undefined
+    await this.connection.send(UNTAP_SCREENCAST, { sessionId: this.sessionId, stream }, AbortSignal.timeout(2000)).catch(() => {})
+  }
+
   /** CDP clipped screenshots can resize the compositor. Never admit those transient frames. */
   screenshot<T>(capture: () => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
       if (this.closed) throw new Error("Browser capture attachment ended")
       this.suspended = true
       this.latest = undefined
+      // The screenshot's transient frames (another size, a clip) must not reach a sink either: it's stopped first and
+      // given back once the screencast resumes, as this side drops them while suspended.
+      const sink = this.sink
+      if (sink) await this.connection.send(UNTAP_SCREENCAST, { sessionId: this.sessionId, stream: sink.stream }, AbortSignal.timeout(2000)).catch(() => {})
       try {
         await this.stop()
         return await capture()
@@ -282,6 +324,7 @@ export class BrowserCapture {
           this.suspended = false
           if (!this.subscribers.size) await this.releaseFocusHold()
           await this.start()
+          if (sink && this.sink === sink) await this.tap(sink)
         } catch {
           this.suspended = false
           this.end("Capture could not resume after the screenshot")
@@ -303,7 +346,9 @@ export class BrowserCapture {
       ? this.connection.send("Page.stopScreencast", {}, AbortSignal.timeout(2000), this.sessionId)
           .catch(() => this.connection.send("Target.detachFromTarget", { sessionId: this.sessionId }, AbortSignal.timeout(2000)).catch(() => {}))
       : Promise.resolve()
+    const sink = this.sink
     this.ending = stop.then(() => {}).finally(() => this.releaseFocusHold()).catch(() => {})
+    if (sink) void this.untap(sink.stream)
     this.running = false
     this.latest = undefined
     this.unlisten()
