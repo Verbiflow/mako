@@ -1221,9 +1221,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
-  // A cloud machine reads the person's rules and lessons for each project from their account, never writing them.
+  // A cloud machine writes the person's instruction files under its home: those a move or a Fin carried, and the
+  // account's copy its rules read names, whichever it heard of later (`homePlacedAt`, this machine's clock).
+  let homePlacedAt = 0
+  const placeHome = async (files: readonly GlobalInstructionFile[], at: number) => {
+    if (at <= homePlacedAt) return
+    homePlacedAt = at
+    await placeGlobalInstructions(homedir(), files)
+  }
+  // A cloud machine reads the person's rules and lessons for each project from their account, never writing them, and
+  // with them the person's own instruction files when they keep them there.
   const machineRules = config.machineAgentFd === undefined ? undefined : new MachineRules({
     link: () => machineLink,
+    home: (home) => placeHome(home.files, home.at),
     projectOf: async (folder) => {
       const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
       return url ? accountProjectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
@@ -1457,9 +1467,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         file: join(environment.dataRoot, "cloud", "global-instructions.json"),
         home: homedir(),
         userPaths: () => VOCABULARIES.flatMap((vocabulary) => vocabulary.concepts.instructions.user),
+        // The account's copy, for Threads started in the cloud: kept while the person has them on and this Mac is signed in.
+        account: async () => {
+          const cloud = late.cloud
+          if (!cloud?.homeInstructions || (await cloud.cloudBlocked?.().catch(() => "signed-out" as const))) return undefined
+          return cloud.homeInstructions
+        },
+        watch: watchChild,
       })
   declareGlobalInstructionsMethods(methods, globalInstructions)
-  const carryHome = config.machineAgentFd === undefined ? undefined : async (files: readonly GlobalInstructionFile[]) => void (await placeGlobalInstructions(homedir(), files))
+  globalInstructions?.start()
+  const carryHome = config.machineAgentFd === undefined ? undefined : (files: readonly GlobalInstructionFile[]) => placeHome(files, Date.now())
   declareProjectVariablesMethods(methods, projectVariables)
   // A checkout's recipe refresh, run and read the one way: as a cloud machine opens its checkout or wakes, and from the
   // machine's controls. The account's newest version first, as a start here reads it.
@@ -1508,7 +1526,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (!shell.closing()) web()?.conversationEvent(event)
         },
         repositoryOf: (cwd) => folderRepository(git, cwd),
-        carried: async (folder, why) => void (await carriedFiles?.sync(folder, why)),
+        carried: async (folder, why) => void (await Promise.all([carriedFiles?.sync(folder, why), globalInstructions?.sync(why)])),
         // Every tab showing that conversation's folder reads its Git again, on the machine.
         changed: (conversationId) => {
           for (const tab of workspaceClients.everyTab()) tab.elsewhereChanged(conversationId)

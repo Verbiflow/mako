@@ -99,6 +99,7 @@ import {
 } from "../contracts/cloud-sign-ins.js"
 import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import { accountRulesPath, AccountRulesAnswerSchema, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
+import { accountHomePath, AccountHomeAnswerSchema, type AccountHome, type AccountHomeAnswer } from "@mako/protocol/account-home"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import { clipReason, CloudRepositorySchema, type CloudRepository, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -1173,6 +1174,16 @@ export class CloudAccounts {
   /** Writes the entries this device changed; the account keeps each that's later than its own, and answers them all. */
   async writeAccountRules(rules: AccountRules): Promise<AccountRulesAnswer> {
     return AccountRulesAnswerSchema.parse(await (await this.#call("rules.write", "PATCH", accountRulesPath(this.#accountId()), { rules })).json())
+  }
+
+  /** Keeps the person's own instruction files in the account for cloud Threads (`@mako/protocol/account-home`). */
+  async keepHomeInstructions(home: AccountHome): Promise<AccountHomeAnswer> {
+    return AccountHomeAnswerSchema.parse(await (await this.#call("home-instructions.keep", "PUT", accountHomePath(this.#accountId()), home)).json())
+  }
+
+  /** Deletes the account's copy; answers that none is kept. */
+  async dropHomeInstructions(): Promise<AccountHomeAnswer> {
+    return AccountHomeAnswerSchema.parse(await (await this.#call("home-instructions.drop", "DELETE", accountHomePath(this.#accountId()))).json())
   }
 
   async skillFile(sha256: string): Promise<Uint8Array> {

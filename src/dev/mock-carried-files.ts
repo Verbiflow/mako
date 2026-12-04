@@ -63,7 +63,8 @@ export function mockGlobalInstructions() {
   return {
     cloudGlobalInstructions: async () => view,
     cloudGlobalInstructionsDecide: async (allowed: boolean) => {
-      view = { ...view, decision: allowed ? "allowed" : "declined" }
+      // On, the account keeps the two that go; off, its copy is removed.
+      view = { ...view, decision: allowed ? "allowed" : "declined", account: { kept: allowed ? { at: Date.now(), files: view.files.length } : null } }
       return view
     },
   }
