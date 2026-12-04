@@ -288,6 +288,13 @@ export function openControl(
       // Agents' tabs open in it until someone chooses only where nobody sits at the machine (a Linux server or cloud
       // machine): on a desktop the person's own browser is theirs to pick, and the machine's is one choice among them.
       defaultBrowser: machine.kind === "absent" && onLinux() ? machineBrowser?.definition.id : undefined,
+      // A command the Mako Browser extension never answered: one line of why, so a stall in the wild can be read.
+      onStall: (stall) => hostWarn("browser", "a command got no answer", {
+        browser: stall.browser, method: stall.method, waitedMs: stall.waitedMs,
+        ...("answer" in stall
+          ? { workerRestarted: stall.answer.restarted, lastEventMsAgo: stall.answer.lastEventMsAgo, tabExists: stall.answer.tabExists }
+          : { unanswered: stall.unanswered }),
+      }),
     }
   )
   let devRendererGeneration = 0
