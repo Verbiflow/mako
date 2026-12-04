@@ -28,6 +28,12 @@ export type AwayNotesOptions = {
   join(session: string, listed: ListedContinue): void
   /** Sessions let go here: each parked turn of theirs goes on here (`CloudMoves.unpark`). */
   released(): void
+  /**
+   * The generation this Mac claimed `session` at, while it runs it here; undefined otherwise. A claim newer than the one
+   * a Session was held at (a return took it back from the cloud) is this Mac's own word since: the account continued
+   * nothing of it this Mac doesn't know of, and an answer from before that claim isn't the account taking it.
+   */
+  claimed?(session: string): number | undefined
   /** The held Sessions changed: windows hear which conversations wait (`away-held`). */
   changed?(sessions: readonly string[]): void
   now?(): number
@@ -123,7 +129,7 @@ export class AwayNotes {
   hold(sessions: OwnerAsk["sessions"]): void {
     const held = this.#held
     const known = new Set(held?.sessions.map((each) => each.session))
-    const added = sessions.filter((each) => !known.has(each.session))
+    const added = sessions.filter((each) => !known.has(each.session) && !this.#claimedSince(each.session, each.generation))
     if (!added.length) return
     this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added] }
     hostLog("away", "Sessions with a cloud checkpoint wait for the account to say whose they are", { sessions: added.length })
@@ -179,13 +185,19 @@ export class AwayNotes {
     const at = new Date((this.#options.now ?? Date.now)()).toISOString()
     let joined = 0
     for (const word of answer.sessions) {
-      if (word.answer !== "departed") continue
+      if (word.answer !== "departed" || this.#claimedSince(word.session, word.generation)) continue
       joined += 1
       this.#options.join(word.session, { op: word.op, phase: word.phase, from: deviceId, by: deviceId, cloudThread: word.cloudThread, at })
     }
     await this.#release(answer.sessions.map((word) => word.session))
     hostLog("away", "the account said whose the Sessions held as this Mac went away are", { sessions: answer.sessions.length, joined, here: answer.sessions.length - joined })
     this.#options.released()
+  }
+
+  /** Whether this Mac claimed `session` here at a generation past `generation` (`claimed`). */
+  #claimedSince(session: string, generation: number): boolean {
+    const claimed = this.#options.claimed?.(session)
+    return claimed !== undefined && claimed > generation
   }
 
   async #release(sessions: readonly string[]): Promise<void> {
