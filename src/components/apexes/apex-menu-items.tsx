@@ -3,7 +3,7 @@ import { APEX_WORD } from "@mako/host/contracts/agents"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { confirmAction } from "@/state/confirm"
-import { confirmMoveIn, demoteApex, moveIntoApex, openPromoteApex, useApex, useApexList } from "@/state/apexes"
+import { confirmMoveIn, demoteApex, moveIntoApex, openPromoteApex, useApex, useApexList, usePromoteOffered } from "@/state/apexes"
 import { useLeadsFins } from "@/state/fin-pips"
 
 /**
@@ -14,6 +14,7 @@ export function ApexMenuItems({ thread, title, conversation }: { thread: string;
   const apex = useApex(thread)
   const apexes = useApexList()
   const leads = useLeadsFins(thread)
+  const promotable = usePromoteOffered()
   const others = apexes.filter((each) => each.thread !== thread)
   const back = async () => {
     if (!apex) return
@@ -24,6 +25,8 @@ export function ApexMenuItems({ thread, title, conversation }: { thread: string;
     })
     if (ok) await demoteApex(apex.thread, apex.name)
   }
+  const moves = !apex && !leads && conversation !== undefined && others.length > 0
+  if (!apex && !(conversation && promotable) && !moves) return null
   return (
     <>
       <MenuSeparator />
@@ -31,12 +34,12 @@ export function ApexMenuItems({ thread, title, conversation }: { thread: string;
         <MenuItem data-thread-action="demote-apex" onSelect={() => void back()}>
           <Undo2Icon className="size-3.5" />Back to a Thread
         </MenuItem>
-      ) : conversation ? (
+      ) : conversation && promotable ? (
         <MenuItem data-thread-action="promote-apex" onSelect={() => openPromoteApex(conversation, title)}>
           <ApexMark />Make this an {APEX_WORD}…
         </MenuItem>
       ) : null}
-      {!apex && !leads && conversation && others.length ? (
+      {moves ? (
         <MenuSub>
           <MenuSubTrigger data-thread-action="move-into-apex">
             <CornerDownRightIcon className="size-3.5" />Move into {APEX_WORD}

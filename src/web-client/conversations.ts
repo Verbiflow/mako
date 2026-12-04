@@ -34,6 +34,7 @@ import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 import { WebCopies } from "./copies"
 import { note } from "./probe"
 import { heardWebPlan, webApexesStore, webPlanOf } from "./apexes"
+import { macOfFolder } from "./places"
 
 /** What `mako:resolve-file-references` names first: the conversation whose transcript's words are being resolved. */
 const FileReferencesSourceSchema = z.object({ liveId: z.string().optional() })
@@ -59,6 +60,17 @@ const PlanReadingSchema = z.object({ text: z.string() }).loose()
 const APEX_CALLS: ReadonlySet<string> = new Set(["mako:apex-plan-read", "mako:apex-plan-check", "mako:apex-plan-answer", "mako:apex-seen"])
 /** Where a Thread belongs, asked of the Mac that holds it, by the Thread its first argument names (`BELONGING_CALLS`). */
 const BELONGING: ReadonlySet<string> = new Set(Object.values(BELONGING_CALLS))
+/**
+ * The laptop browser's own Apex dialog and Thread menu, the desk's (`ApexDialog`, `ApexMenuItems`): Make this an Apex
+ * and its drafted description go to the conversation's owner; Move into Apex and Back to a Thread to the Mac that keeps
+ * the Apex; a new Apex to the Mac that runs Threads in its folder (`macOfFolder`).
+ */
+const APEX_BY_CONVERSATION: ReadonlySet<string> = new Set(["mako:apex-promote", "mako:apex-describe-draft"])
+const APEX_BY_THREAD: ReadonlySet<string> = new Set(["mako:apex-gather", "mako:apex-demote"])
+const ApexMadeSchema = z.object({ thread: z.string() }).loose()
+const ApexFolderSchema = z.object({ cwd: z.string() }).loose()
+/** The conversation or the Apex's Thread a call names first. */
+const NamedFirstSchema = z.string()
 
 /** A move's step as its owner's stream carries it (`thread-move-step`, `thread-return-step`): read as far as its kind. */
 /** A running js call's steps as its owner relays them (`SessionReport`'s `#relaySteps`); `steps: null` once it answered. */
@@ -158,6 +170,10 @@ export class WebConversations {
         return this.#answerFor(shown, "mako:live-turn-media", [shown, ...args])
       }
       if (APEX_CALLS.has(channel)) return this.#apexCall(channel, args)
+      if (channel === "mako:apex-create") return this.#makeApex(args)
+      if (APEX_BY_THREAD.has(channel)) return this.#apexOwnCall(channel, args)
+      const promoting = APEX_BY_CONVERSATION.has(channel) ? NamedFirstSchema.safeParse(args[0]).data : undefined
+      if (promoting && this.#row(promoting)) return this.#answerFor(promoting, channel, args)
       if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
       if (channel === "mako:project-board") return this.#board(args)
       if (channel === "mako:board-pull") return this.#boardPull(args)
@@ -330,6 +346,32 @@ export class WebConversations {
     const reading = PlanReadingSchema.safeParse(answer)
     if (channel !== "mako:apex-seen" && reading.success) heardWebPlan(thread, reading.data.text)
     return answer
+  }
+
+  /** The Mac each Apex this page made is on, by its Thread, until the account lists it there. */
+  readonly #madeOn = new Map<string, string>()
+
+  /** New Apex and Promote folder to Apex: made on the Mac that runs Threads in its folder, as the phone's form makes one. */
+  async #makeApex(args: readonly unknown[]): Promise<Json | undefined> {
+    const folder = ApexFolderSchema.safeParse(args[0]).data?.cwd
+    const { rows, quiet } = accountListStore.get()
+    const mac = folder ? macOfFolder(rows, quiet, folder) : undefined
+    if (!mac) return { refused: "unavailable", why: "None of your Macs runs a Thread in that folder." }
+    if (this.#isOff(mac)) return { refused: "unavailable", why: "The Mac that has that folder is off; make it once it's back." }
+    const made = await macCall<Json | undefined>(this.#gateway, this.#deviceId, mac, "mako:apex-create", args)
+    const thread = ApexMadeSchema.safeParse(made).data?.thread
+    if (thread) this.#madeOn.set(thread, mac)
+    return made
+  }
+
+  /** Move into Apex and Back to a Thread, asked of the Mac that keeps the Apex its first argument names. */
+  async #apexOwnCall(channel: string, args: readonly unknown[]): Promise<Json | undefined> {
+    const thread = NamedFirstSchema.safeParse(args[0]).data
+    const row = thread ? accountListStore.get().rows.find((each) => each.thread === thread && each.runsOn.kind === "device") : undefined
+    const mac = thread ? (this.#madeOn.get(thread) ?? webApexesStore.get().listed[thread]?.deviceId ?? (row?.runsOn.kind === "device" ? row.runsOn.deviceId : undefined)) : undefined
+    if (!mac) throw new Error("That isn't offered in the browser.")
+    if (this.#isOff(mac)) return { refused: "unavailable", why: "Its Mac is off; try again once it's back." }
+    return macCall<Json | undefined>(this.#gateway, this.#deviceId, mac, channel, args)
   }
 
   /**
