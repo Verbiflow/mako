@@ -1,5 +1,7 @@
 import { providerCall, failureEvidenceOf, ProviderFailureError, providerTextEvidence, HostFailureError, providerExitEvidence } from "../contracts/provider-failure.js"
 import type { WriteHolds } from "./write-holds.js"
+import type { ProjectTrust } from "./host.js"
+import { folderTrustStep } from "./folder-trust-step.js"
 import { CALL_GATE_HOLD_MS } from "./call-gate.js"
 import type { ApprovalSubmission, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "./prompt-dispatch.js"
@@ -343,6 +345,8 @@ export interface AcpEngineDependencies {
   instructionsHeld?(conversationId: string, held: boolean): void
   /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
   trustedLate?(conversationId: string): void
+  /** Where the person's trust in a project is kept beyond this host (`HarnessContext.projectTrust`). */
+  projectTrust?: ProjectTrust
 }
 
 export type AcpEngine = ReturnType<typeof createAcpEngine>
@@ -659,7 +663,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         })
         const answer = acpAnswer(vendor.ask, response)
         // Trusted on the agent's own card, its session goes on without the files it read only as it opened.
-        if (vendor.trust && source.folderTrust?.granted(answer)) dependencies.trustedLate?.(id)
+        if (vendor.trust && source.folderTrust?.granted(answer)) {
+          dependencies.trustedLate?.(id)
+          dependencies.projectTrust?.keep(live.cwd, harness)
+        }
         return answer
       },
       async unstable_createElicitation(params: CreateElicitationRequest) {
@@ -1468,24 +1475,24 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     }, nativeId)
   }
 
-  /**
-   * Before a session opens in a folder whose files the agent reads only once the person trusts it, the person is asked,
-   * and nothing starts until they answer; nobody is asked where nobody is there to answer (`unattended`).
-   */
+  /** Before a session opens, its folder's trust settled (`folderTrustStep`): granted, or asked, and nothing starts until it's answered. */
   async function askFolderTrust(live: Live, cwd: string, env: NodeJS.ProcessEnv, unattended: boolean, trace: AdmittedStartOptions["trace"]): Promise<void> {
     const trust = source.folderTrust
-    if (!trust || unattended) return
-    const standing = trust.standing(cwd, env)
-    if (standing.kind === "trusted") return
-    if (standing.kind === "inherited") {
-      await trust.grant(standing.folders, env)
-      hostLog("acp", "folder trust carried from its project", { harness: live.harness, conversation: live.id })
+    const kept = dependencies.projectTrust
+    const step = await folderTrustStep(trust, { cwd, env, harness, unattended, ...kept && { kept } })
+    if (!trust || step.kind === "none") return
+    if (step.kind === "grant") {
+      await trust.grant(step.folders, env)
+      hostLog("acp", step.from === "account" ? "folder trust carried from the account" : "folder trust carried from its project", { harness: live.harness, conversation: live.id })
       return
     }
-    const response = await trace.step("human-trust", () => engine.ask(live, { id: `${live.id}-trust-${Date.now()}`, sessionId: live.id, ...standing.ask.request }))
-    const answer = acpAnswer(standing.ask, response)
+    const response = await trace.step("human-trust", () => engine.ask(live, { id: `${live.id}-trust-${Date.now()}`, sessionId: live.id, ...step.ask.request }))
+    const answer = acpAnswer(step.ask, response)
     live.trustAnswer = answer
-    if (trust.granted(answer)) await trust.grant(standing.folders, env)
+    if (trust.granted(answer)) {
+      await trust.grant(step.folders, env)
+      kept?.keep(cwd, harness)
+    }
     hostLog("acp", "folder trust answered before the session opened", { harness: live.harness, conversation: live.id, trusted: trust.granted(answer) })
   }
 

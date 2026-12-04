@@ -6,8 +6,10 @@ import { z } from "zod"
 import { grokHome } from "@mako/sessions"
 import { GROK_VOCABULARY } from "@mako/sessions/harnesses"
 import type { JsonObject } from "../../contracts/json.js"
-import type { AcpAsk, AcpFolderTrust, AcpVendorRequest } from "../acp-source.js"
+import type { AcpFolderTrust, AcpVendorRequest } from "../acp-source.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { GROK_TRUST_TITLE, grokTrustAsk } from "./trust-words.js"
+export { GROK_TRUST_TITLE } from "./trust-words.js"
 import { publishFile } from "../../base/published-files.js"
 
 /**
@@ -46,8 +48,6 @@ import { publishFile } from "../../base/published-files.js"
  */
 export const GROK_FOLDER_TRUST_METHOD = "_x.ai/folder_trust/request"
 
-/** The card's title, which a proof finds the card by. */
-export const GROK_TRUST_TITLE = "Trust this project in Grok?"
 
 const TrustSchema = z.object({
   folders: z.record(z.string(), z.object({ trusted: z.boolean().catch(false) }).loose().catch({ trusted: false })).catch({}),
@@ -136,9 +136,6 @@ function projectOfCopy(folder: string): string | undefined {
   return parents.size === 1 ? [...parents][0] : undefined
 }
 
-function tildePath(path: string, home: string): string {
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
-}
 
 /** Grok's trust file as a grant rewrites it: every folder's entry and anything else it holds, kept as they are. */
 const TrustFileSchema = z.looseObject({ folders: z.record(z.string(), z.looseObject({})).catch({}) })
@@ -149,28 +146,6 @@ function readTrustFile(file: string): z.infer<typeof TrustFileSchema> {
     return TrustFileSchema.catch({ folders: {} }).parse(parseToml(readFileSync(file, "utf8")))
   } catch {
     return { folders: {} }
-  }
-}
-
-/** Mako's card before a Grok session opens in a folder it doesn't trust. */
-function trustAsk(project: string, home: string): AcpAsk {
-  return {
-    request: {
-      title: GROK_TRUST_TITLE,
-      detail: [
-        `Grok reads none of ${tildePath(project, home)}'s own instructions, skills, MCP servers or hooks until you trust it, and this conversation starts once you answer.`,
-        localWords("A project's settings can run commands on this Mac, so trust only one you know."),
-      ].join(" "),
-      options: [
-        { optionId: "trust", name: "Trust project", kind: "allow_always" },
-        { optionId: "reject", name: "Start without them", kind: "reject_once" },
-      ],
-    },
-    answers: [
-      { optionId: "trust", result: { outcome: "trust" } },
-      { optionId: "reject", result: { outcome: "reject" } },
-    ],
-    dismissed: { outcome: "reject" },
   }
 }
 
@@ -187,7 +162,7 @@ const GATED = [
 
 /** Grok's folder trust, asked and granted by Mako (`AcpFolderTrust`). */
 export const GROK_FOLDER_TRUST: AcpFolderTrust = {
-  standing(cwd, env) {
+  standing(cwd, env, place) {
     const home = env.HOME || homedir()
     const folder = grokHome(env, home)
     const project = grokProjectDirs(cwd, home)
@@ -198,10 +173,14 @@ export const GROK_FOLDER_TRUST: AcpFolderTrust = {
     if (!isRepositoryRoot(workspace)) {
       const original = projectOfCopy(workspace)
       if (original && trustedFolders(folder).has(original)) return { kind: "inherited", folders: [workspace] }
-      return { kind: "untrusted", folders: original ? [original, workspace] : [workspace], ask: trustAsk(original ?? workspace, home) }
+      return { kind: "untrusted", folders: original ? [original, workspace] : [workspace], ask: grokTrustAsk(original ?? workspace, home, place) }
     }
     const main = mainCheckout(workspace)
-    return { kind: "untrusted", folders: [realPath(main ?? workspace)], ask: trustAsk(main ?? workspace, home) }
+    return { kind: "untrusted", folders: [realPath(main ?? workspace)], ask: grokTrustAsk(main ?? workspace, home, place) }
+  },
+  trusts(cwd, env) {
+    const home = env.HOME || homedir()
+    return grokTrustsProjectDirs(grokProjectDirs(cwd, home), grokHome(env, home))
   },
   granted: (answer) => answer["outcome"] === "trust",
   async grant(folders, env) {

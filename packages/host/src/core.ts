@@ -1,9 +1,9 @@
 import type { PeerAgent } from "./transport/index.js"
 import { cloudFinLimits, type AccountApex, type ListedJournal } from "./conversations/index.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
-import { projectKey } from "@mako/protocol/account-rules"
+import { projectKey, trustKey } from "@mako/protocol/account-rules"
 import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
@@ -69,7 +69,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -369,6 +369,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const writeHolds = new WriteHolds()
   // The groups agents' commands lead, kept so the next host ends those an agent left when this one dies (`CommandGroups`).
   const commandGroups = fixtureDesk ? undefined : new CommandGroupLedger(environment.dataRoot)
+  // The person's trust in a project for a harness, kept in their account by repository (`ProjectTrust`): what keeps and
+  // reads it is made below, with the account's rules.
+  let projectTrustIn: Omit<ProjectTrust, "cloud"> | undefined
+  const projectTrust: ProjectTrust = {
+    cloud: config.machineAgentFd !== undefined,
+    trusted: async (folder, harness) => projectTrustIn?.trusted(folder, harness),
+    keep: (folder, harness) => projectTrustIn?.keep(folder, harness),
+  }
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
     userRoot: environment.userRoot,
@@ -380,6 +388,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     streams,
     writeHolds,
     ...commandGroups && { commandGroups },
+    ...!fixtureDesk && { projectTrust },
   })
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
@@ -1220,6 +1229,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return url ? accountProjectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
     },
   })
+  // A cloud machine takes the trust the person gave on any device, and keeps the one given on its card.
+  if (machineRules) projectTrustIn = {
+    trusted: (folder, harness) => machineRules.trusted(folder, harness),
+    keep: (folder, harness) => void machineRules.keepTrust(folder, harness).catch((error: Error) => hostWarn("apexes", "the person's trust wasn't kept in the account; this machine keeps it", { harness, error: error.message })),
+  }
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
   if (config.machineAgentFd === undefined) {
@@ -1250,6 +1264,20 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     shell.jobs.every("follow the account's skills", 10 * 60_000, async () => void (await skillAccount.follow(await tools.skills.discover(homedir()))), { firstAfterMs: 120_000 })
     // The person's rules and the lessons agents saved follow it too, each project named by its repository.
+    const rulesProject = async (folder: string) => {
+      const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
+      return url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
+    }
+    // Trust given here goes to the account at once, so a cloud Thread started next reads the project's files; the
+    // rules' look sends what the harnesses held before.
+    projectTrustIn = {
+      trusted: async () => undefined,
+      keep: (folder, harness) => void (async () => {
+        const project = await rulesProject(folder)
+        const store = late.cloud?.rules
+        if (project && store) await store.write({ [trustKey(harness, project)]: { value: true, at: Date.now(), op: randomUUID() } })
+      })().catch((error: Error) => hostWarn("apexes", "the person's trust wasn't kept in the account yet; the rules' next look sends it", { harness, error: error.message })),
+    }
     const rulesAccount = new RulesAccount({
       store: {
         read: async () => late.cloud?.rules?.read(),
@@ -1264,10 +1292,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         change: (change) => late.conversations?.apexes?.changePersonRules(change),
         folders: () => late.conversations?.apexes?.ruleFolders() ?? [],
       },
-      projectOf: async (folder) => {
-        const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
-        return url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
-      },
+      projectOf: rulesProject,
+      trusted: (folder) => providerHost.liveDrivers.list().flatMap((driver) => (driver.projectTrusted?.(folder) ? [driver.provider] : [])),
       file: join(environment.userRoot, "rules-account.json"),
     })
     shell.jobs.every("follow the account's rules", 10 * 60_000, async () => void (await rulesAccount.follow()), { firstAfterMs: 150_000 })

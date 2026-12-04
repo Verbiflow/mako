@@ -23,7 +23,7 @@ export const ACP_NATIVE_IDENTITY = {
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
   host: Pick<ProviderHost, "discovery" | "mcpSources">,
-  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups">
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
@@ -42,6 +42,7 @@ export function createAcpLiveDriver(
     ...source.commandGroups && context.commandGroups && { commandGroups: context.commandGroups },
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },
     ...source.folderTrust && { trustedLate: (conversationId: string) => void trustedLate.add(conversationId) },
+    ...source.folderTrust && context.projectTrust && { projectTrust: context.projectTrust },
   })))
   // Observers are pure until a session feeds them, so one made here only reads what it can do.
   const stopsOneBackground = source.observeBackground?.().stopOne !== undefined
@@ -51,6 +52,7 @@ export function createAcpLiveDriver(
     throw new Error(`${source.provider}: a native ACP fork starts at a turn's checkpoint and opens with session/load`)
   const resume = source.resume
   const fork = source.fork
+  const folderTrust = source.folderTrust
   const modes = acpSessionModes(source.access, source.nativeModes ? { availableModes: [...source.nativeModes] } : null)
   /** The agent as a start spawns it, and the `initialize` it's sent first. */
   const acpPrefetchLaunch = async (base: NodeJS.ProcessEnv, cwd: string): Promise<PrefetchLaunch | undefined> => {
@@ -73,6 +75,7 @@ export function createAcpLiveDriver(
     launchEnvironment: { kind: "prepared", via: "Shared ACP launch applies the admitted account environment before native process creation." },
     ...source.systemPrompt && { makoInstructions: { via: source.systemPrompt.via, holds: (conversationId: string) => held.has(conversationId) } },
     ...source.folderTrust && { projectFilesUnread: (conversationId: string) => trustedLate.has(conversationId) },
+    ...folderTrust && { projectTrusted: (folder: string) => folderTrust.trusts(folder, process.env) },
     nativeIdentity: ACP_NATIVE_IDENTITY,
     nativeExclusion: NO_NATIVE_EXCLUSION,
     nativePromptIdentity: source.nativePromptIdentity,

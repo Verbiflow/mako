@@ -5748,7 +5748,17 @@ project folder is granted unasked. Grok's own card then gets that answer. Only
 a new session is asked about: Grok keeps a session's instructions from when it
 was made, so a resumed or loaded one never reads them after a later trust, in
 its process or a new one. `npm run harness:grok-trust` proves each on the real
-build; `test-grok-folder-trust.ts` the reading. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+build; `test-grok-folder-trust.ts` the reading. The person's trust follows their account by
+repository (`trust:<harness>:<repository>` beside their rules,
+`@mako/protocol/account-rules`, `ProjectTrust`): a Mac sends it as it's given
+and with each look of the rules (`RulesAccount`, from each harness's own
+`projectTrusted`), never writing the account's into a harness here; a cloud
+machine, where nobody trusted anything, reads it with its rules before a
+session opens (`MachineRules.trusted`) and takes it unasked, or asks the same
+card, answered from any of the person's devices, and keeps a "Trust project"
+for the repository (`PUT /v1/machines/:name/rules/trust/:harness`). A decline
+isn't kept: the next cloud Thread asks again. `folderTrustStep` is the one
+decision, `test-grok-folder-trust.ts` and `test:grok-trust-ui` hold it. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
 admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
 model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
 Plan and custom agents retain their native policies. Existing inline fields survive the merge.
