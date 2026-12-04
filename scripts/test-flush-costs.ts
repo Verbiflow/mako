@@ -15,7 +15,7 @@ import { COMPACT_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { WorkingSet, workingThreads, type WorkingSnapshot } from "@mako/host/conversations/cloud-handoffs"
-import { HELD_BY_TABLE, heldBy, ThreadStore } from "@mako/host/threads/store"
+import { changesChildNatives, HELD_BY_TABLE, heldBy, rewritesEdgeRecord, ThreadStore, writesExecutions } from "@mako/host/threads/store"
 import { readFileSync } from "node:fs"
 import { SessionMemory } from "@mako/host/threads/session-memory"
 import { DatabaseSync } from "node:sqlite"
@@ -375,6 +375,40 @@ try {
       if (/\bthis\.db\b/.test(line)) direct.add(method)
     }
     assert.deepEqual([...direct].filter((name) => !opening.has(name)), [], "the store's connection is used directly only as it opens")
+  }
+
+  // A Session's execution, asked of every row the account's report makes: kept through a commit that wrote none of what
+  // it's read from (its row, its Session's merges, its move), read again after one that did.
+  {
+    const store = new ThreadStore(join(root, "executions.sqlite"))
+    const placed = store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+    const first = store.executionsOf([placed.session]).get(placed.session)
+    assert.ok(first)
+    store.renameThread({ operationId: randomUUID(), thread: placed.thread, title: "Renamed", actor: store.person() })
+    assert.equal(store.executionsOf([placed.session]).get(placed.session), first, "a rename doesn't read executions again")
+    store.close()
+    assert.equal(writesExecutions("UPDATE executions SET generation = ? WHERE session_id = ?"), true)
+    assert.equal(writesExecutions("UPDATE sessions SET merged_into = ? WHERE id = ?"), true)
+    assert.equal(writesExecutions("INSERT INTO moves (id) VALUES (?)"), true)
+    assert.equal(writesExecutions("INSERT INTO a_table_added_later (id) VALUES (?)"), true, "a table without a line reads them again")
+    assert.equal(writesExecutions("WITH moved AS (SELECT 1) UPDATE executions SET generation = ?"), true, "as does a statement that can't be read")
+    assert.equal(writesExecutions("INSERT INTO title_changes (thread_id) VALUES (?)"), false)
+    assert.equal(writesExecutions("SELECT * FROM executions"), false)
+    // The edges' child Sessions are read again for an edge made, gone or moved to another child, not its record rewritten.
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET record = ? WHERE child_thread = ?"), true)
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET record = ?, closed_at = NULL WHERE child_thread = ?"), true)
+    assert.equal(rewritesEdgeRecord("UPDATE thread_parents SET child_thread = ? WHERE child_thread = ?"), false)
+    assert.equal(rewritesEdgeRecord("INSERT INTO thread_parents (child_thread) VALUES (?)"), false)
+    assert.equal(rewritesEdgeRecord("DELETE FROM thread_parents WHERE child_thread = ?"), false)
+    assert.equal(rewritesEdgeRecord("UPDATE memberships SET thread_id = ?"), false)
+    assert.equal(changesChildNatives("UPDATE thread_parents SET record = ? WHERE child_thread = ?"), false)
+    assert.equal(changesChildNatives("UPDATE threads SET revision = revision + 1 WHERE id = ?"), false, "a Thread's row leaves them")
+    assert.equal(changesChildNatives("UPDATE sessions SET merged_into = ? WHERE id = ?"), false)
+    assert.equal(changesChildNatives("INSERT INTO native_claims (session_id) VALUES (?)"), true)
+    assert.equal(changesChildNatives("UPDATE memberships SET thread_id = ? WHERE session_id = ?"), true)
+    assert.equal(changesChildNatives("DELETE FROM sources WHERE session_id = ?"), true)
+    assert.equal(changesChildNatives("INSERT INTO thread_parents (child_thread) VALUES (?)"), true)
+    assert.equal(changesChildNatives("INSERT INTO a_table_added_later (id) VALUES (?)"), true)
   }
 
   // Whether this host holds a session, asked at every flush: read from its row once, then answered from what was

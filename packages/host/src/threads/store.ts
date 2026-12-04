@@ -139,6 +139,32 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
   thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
 }))
+/** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
+const EXECUTION_READS = new Set(["executions", "sessions", "moves"])
+/** A statement that rewrites edges' records alone: it makes no edge and removes none. */
+export function rewritesEdgeRecord(text: string): boolean {
+  // An UPDATE that sets `child_thread` moves an edge to another child: that one's Sessions are read again.
+  return TABLE_WRITE.exec(text)?.[1] === "thread_parents" && /^\s*UPDATE\b/i.test(text) && !/\bchild_thread\s*=/i.test(text.split(/\bWHERE\b/i)[0] ?? "")
+}
+/** The tables the edges' child Sessions are read from (`childNatives`), but the edges themselves. */
+const CHILD_NATIVE_READS = new Set(["native_claims", "memberships", "sources"])
+/**
+ * Whether a statement can change the edges' child Sessions: it writes a claim, a membership or a source, makes an edge,
+ * removes one or moves it to another child, or what it writes can't be told. A Thread's or a Session's row, or an
+ * edge's record rewritten, leaves them.
+ */
+export function changesChildNatives(text: string): boolean {
+  const table = TABLE_WRITE.exec(text)?.[1]
+  if (!table) return !READ_ONLY.test(text)
+  if (table === "thread_parents") return !rewritesEdgeRecord(text)
+  return CHILD_NATIVE_READS.has(table) || !HELD_BY_TABLE.has(table)
+}
+/** Whether a statement can change a Session's execution: it writes one of `EXECUTION_READS`, or what it writes can't be told. */
+export function writesExecutions(text: string): boolean {
+  const table = TABLE_WRITE.exec(text)?.[1]
+  if (table) return EXECUTION_READS.has(table) || !HELD_BY_TABLE.has(table)
+  return !READ_ONLY.test(text)
+}
 const TABLE_WRITE = /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["`]?([A-Za-z_]+)/i
 const READ_ONLY = /^\s*(?:SELECT|PRAGMA\s+\w+\s*$|PRAGMA\s+table_info)/i
 
@@ -987,6 +1013,9 @@ export class ThreadStore {
   /** The statements that write what a Thread's record and conversations are read from (`heldBy`), and whether one ran since they were last dropped. */
   private readonly threadWrites = new Set<string>()
   private threadsTouched = false
+  /** The statements that write what a Session's execution is read from (`writesExecutions`), and whether one ran since. */
+  private readonly executionWrites = new Set<string>()
+  private executionsTouched = false
   /** Moves whenever a placement this store holds is new, changed or forgotten (`placementVersion`). */
   private placementEpoch = 0
   /** The cache keys holding each Session, so a logged change forgets only those. */
@@ -1030,6 +1059,13 @@ export class ThreadStore {
    * every edge of 356 for each of their commits, 445 ms of the loop in one stretch.
    */
   private edgesEpoch = 0
+  /**
+   * Moves only with what the edges' harness Sessions are read from (`childNative`): a claim, a membership, a source, an
+   * edge made or gone. An edge's record rewritten (a Fin's run moving, at every turn) leaves it, so an edges read after
+   * one reads the records alone, not the Sessions of every child Thread again.
+   */
+  private nativeEpoch = 0
+  private nativeKept: { epoch: number; native: Set<string> } | undefined
   private asksSeen: { revision: number; stamp: string } | undefined
   private queuedSeen: { revision: number; spawns: QueuedSpawn[] } | undefined
   private childSessionsSeen: { epoch: number; children: ReadonlyMap<string, { harness: string; nativeId: string }[]> } | undefined
@@ -1104,6 +1140,7 @@ export class ThreadStore {
   /** Everything held of the edges and of each Thread: read again as it's next asked for. */
   private dropHeld(): void {
     this.edgesEpoch += 1
+    this.nativeEpoch += 1
     this.conversationsSeen.clear()
     this.threadsSeen.clear()
     this.threadsTouched = false
@@ -1258,17 +1295,24 @@ export class ThreadStore {
    * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
    * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
    */
+  /** The harness Sessions of every child Thread's, by `runKey`, as this device claimed or found them. */
+  private childNatives(any: boolean): Set<string> {
+    const nativeRows = any ? this.sql(`SELECT c.harness, c.native_id FROM native_claims c JOIN memberships m ON m.session_id = c.session_id
+        WHERE c.device_id = ? AND m.thread_id IN (SELECT child_thread FROM thread_parents)
+        UNION SELECT s.harness, s.key AS native_id FROM sources s JOIN memberships m ON m.session_id = s.session_id
+        WHERE s.device_id = ? AND m.thread_id IN (SELECT child_thread FROM thread_parents)`).all(this.deviceId, this.deviceId).map((row) => NativeRowSchema.parse(row)) : []
+    return new Set(nativeRows.map((found) => runKey(found.harness, found.native_id)))
+  }
+
   edges(): ThreadEdges {
     this.syncVersion()
     const held = this.edgesSeen
     if (held && held.epoch === this.edgesEpoch && this.depth === 0) return held.edges
     const epoch = this.edgesEpoch
     const records = this.sql("SELECT record FROM thread_parents ORDER BY created_at, child_thread").all().map((row) => RecordRowSchema.parse(row).record)
-    const nativeRows = records.length ? this.sql(`SELECT c.harness, c.native_id FROM native_claims c JOIN memberships m ON m.session_id = c.session_id
-        WHERE c.device_id = ? AND m.thread_id IN (SELECT child_thread FROM thread_parents)
-        UNION SELECT s.harness, s.key AS native_id FROM sources s JOIN memberships m ON m.session_id = s.session_id
-        WHERE s.device_id = ? AND m.thread_id IN (SELECT child_thread FROM thread_parents)`).all(this.deviceId, this.deviceId).map((row) => NativeRowSchema.parse(row)) : []
-    const native = new Set(nativeRows.map((found) => runKey(found.harness, found.native_id)))
+    const kept = this.nativeKept
+    const native = kept && kept.epoch === this.nativeEpoch && this.depth === 0 ? kept.native : this.childNatives(records.length > 0)
+    if (this.depth === 0) this.nativeKept = { epoch: this.nativeEpoch, native }
     const same = this.edgesKept && this.edgesKept.records.length === records.length && this.edgesKept.records.every((record, index) => record === records[index]) &&
       this.edgesKept.native.size === native.size && [...native].every((key) => this.edgesKept!.native.has(key))
     if (same) {
@@ -4498,10 +4542,15 @@ export class ThreadStore {
       const held = heldBy(text)
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
+      if (writesExecutions(text)) this.executionWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
-    if (this.edgeWrites.has(text)) this.edgesEpoch += 1
+    if (this.edgeWrites.has(text)) {
+      this.edgesEpoch += 1
+      if (changesChildNatives(text)) this.nativeEpoch += 1
+    }
     if (this.threadWrites.has(text)) this.threadsTouched = true
+    if (this.executionWrites.has(text)) this.executionsTouched = true
     return statement
   }
 
@@ -4540,6 +4589,7 @@ export class ThreadStore {
     if (!this.reader) this.format = readStoreFormat(this.db, "store_meta") ?? this.format
     this.executions.clear()
     this.edgesEpoch += 1
+    this.nativeEpoch += 1
     this.committed(true)
     this.consumeChanges(true)
   }
@@ -4569,7 +4619,11 @@ export class ThreadStore {
   /** Invalidate shared views after a commit or rollback; worktree inputs have their own local boundaries. */
   private committed(external = false): void {
     this.revision += 1
-    this.executionsSeen.clear()
+    // What each Session's execution is read from (`executionsOf`): it stands through a commit that wrote none of it, as
+    // the Thread records do. Dropped at every commit, the account's report read every row's execution again at each
+    // of 30 Fins' turns (2026-12-04).
+    if (external || this.executionsTouched) this.executionsSeen.clear()
+    this.executionsTouched = false
     this.titlesSeen.clear()
     // Each Thread's record and conversations stand through a commit that wrote none of what they're read from: read
     // again at every commit, 30 Fins ending their turns at once re-read every Fin's of 356 for each of their commits.
@@ -4630,6 +4684,7 @@ export class ThreadStore {
       this.forgetPlacements()
       this.executions.clear()
       this.edgesEpoch += 1
+      this.nativeEpoch += 1
       this.committed()
       // A newer Mako's guard stopped the write inside SQLite: it raised the format after this check.
       if (error instanceof Error && guardRefused(error)) {
