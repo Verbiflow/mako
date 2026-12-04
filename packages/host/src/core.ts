@@ -121,7 +121,7 @@ const CATALOGUED_FRESH_MS = 10 * 60_000
 /** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
 /** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
 const OPENED_PATH = z.tuple([z.string()]).rest(z.unknown())
-const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to its Apex", provider: "", cwd: "", status: "finishing", stoppable: false }
+const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to the Thread that started it", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
 const AUTOMATIONS_TICK_MS = 30_000
 const SavedOrderSchema = z.array(z.string()).catch([])
@@ -3137,7 +3137,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(deviceTrust && {
       agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
         const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
-        return named ? `Apex ${named}` : "an Apex on another of your devices"
+        return named ? `Apex ${named}` : "a Thread on another of your devices"
       }),
     }),
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),

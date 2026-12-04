@@ -5120,9 +5120,15 @@ unread, and one the person placed by hand stay listed; a search or a filter list
 Only an Apex the person made (a profile, `useIsMadeApex`) stands in the rail's Apexes, on every surface: the desk, the
 laptop's browser, the phone's glance and its lists. A Thread that leads Fins (`useLeadsFins`) stays a Thread, among
 the Threads or under its project, with the same fold, elbows, asks and Fins count, no avatar, no drop and no Apex
-order, and its menu and Overview offer Make this an Apex; Back to a Thread moves the row back. One the person filed in
+order, and its menu and Overview offer Make this an Apex; Back to a Thread moves the row back. The laptop's browser
+mounts the desk's own dialog (`ApexDialogSlot` in `web-client/desk.tsx`, New Apex its command there, the Apex rows in its Thread menu,
+`DeskThreadMenu`), its calls asked
+of the Mac that holds the Thread, the Apex or the folder (`WebConversations`, `macOfFolder`); what opens it is drawn
+only where a dialog is mounted (`usePromoteOffered`, `useCommandOffered`), so the phone's Overview offers none. One the person filed in
 an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
-"the Thread that started it" (or its title), never as an Apex. An Apex is a captain (Capy's pattern): its avatar is
+"the Thread that started it" (or its title), never as an Apex; a Fin's line beside its name is `finLine` on every
+pane (the Shiver card, the Overview, the rail, the phone, the digest), "Asks the Thread that started it: …" for an ask
+of its lead (`ASKS_STARTED_IT`). An Apex is a captain (Capy's pattern): its avatar is
 round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
 Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
