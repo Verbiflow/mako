@@ -6,8 +6,8 @@ import { userRootFor } from "../base/host-environment.js"
 import { utilityProviderSchema } from "./utility-models.js"
 
 /**
- * Model connections are per user, not per host profile. The keychain key that
- * `safeStorage` wraps them with is already shared by every Mako binary on the
+ * Model connections are per user, not per host profile. The data key that
+ * seals them (`data-key.ts`) is already shared by every Mako binary on the
  * machine, so keeping the ciphertext under each profile's data root only meant
  * connecting Gemini once in the installed app, again in `npm run dev`, and
  * again in every review profile. They live beside the other per-user state in

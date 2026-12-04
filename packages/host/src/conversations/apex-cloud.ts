@@ -10,10 +10,10 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
 import type { PlaceLink, TreeAccount } from "./agent-places.js"
 import type { AccountApex } from "./apex-mail.js"
 import { accountNotices, type NoticeLink } from "./notice-post.js"
-import type { DeviceCallAuth } from "@mako/protocol/device-trust"
+import type { CarriedAuth } from "@mako/protocol/device-trust"
 
 /** What signs a cloud machine's calls to the person's devices (control's `MachineRunner`), as this domain needs it. */
-export type RunnerSigner = { authorize(device: string, call: { action: string; digest: string }): Promise<DeviceCallAuth | undefined> }
+export type RunnerSigner = { authorize(device: string, call: { action: string; digest: string }): Promise<CarriedAuth | undefined> }
 
 /**
  * A cloud machine's host as an Apex's place (`@mako/protocol/apex-cloud`, link version 37): a machine has no device's
@@ -137,7 +137,8 @@ export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof
       if (!call) throw new Error(relayed)
       // Signed by this machine's runner, under the grant the device gave its Apex (`@mako/protocol/device-trust`).
       const auth = await runner?.authorize(call.device, { action: call.channel, digest: await apexFinCallDigest(call) }).catch(() => undefined)
-      if (auth) call.caller = { ...call.caller, auth }
+      // `auth` and `hybrid`: a device reads the one its build knows (`CarriedAuth`).
+      if (auth) call.caller = { ...call.caller, ...auth }
       const called = await callAccount(link, machineFinCallPath, "POST", JSON.stringify(call), fetching)
       if ("failed" in called) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${called.failed}).`)
       if (called.status === 404) throw new Error(`Mako's cloud doesn't relay an Apex's calls from the cloud to its Fins on devices yet, so this can't reach ${target.name}. Its reports still reach you here.`)
