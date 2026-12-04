@@ -91,6 +91,10 @@ const hostReady = new Promise<void>((resolve) => { attachHost = resolve })
 const earlyBoots = new Map<string, { answer: Promise<Awaited<ReturnType<typeof invokeRuntimeEncoded>>>; heard: number }>()
 let secretKeys: SecretKeyLink | undefined
 let desktopLink: DesktopLink | undefined
+/** The desk pages this app made for its host, by page id: a window paints the one its preview shows from its own capture. */
+let deskPages: ((page: string) => Electron.WebContents | undefined) | undefined
+/** The host's word on `mako:control-preview-page`: whether the preview shows that page now. */
+const PageShownSchema = z.boolean()
 let updates: DesktopUpdates | undefined
 let agentViewsIdle: ReturnType<typeof setTimeout> | undefined
 /** Hidden windows hosts asked for, for agents to drive: never a window the person keeps open. */
@@ -644,6 +648,7 @@ async function start() {
   })
   // What only this process can do for the host: Mako.app's grants, window capture, agents' windows and its own update.
   const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
+  deskPages = pages.contents
   const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
@@ -682,6 +687,7 @@ async function startAgentViews() {
   closeOnSignals()
   await serveWindows()
   const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
+  deskPages = pages.contents
   const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
@@ -757,7 +763,16 @@ async function serveWindows() {
       }
       if (!runtime.info.methods.includes(channel)) throw new Error("This action requires a newer shared host. Existing agents have not been restarted.")
       if (channel === "mako:control-preview")
-        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewHeld ? args : runtime.info.previewSizing ? args.slice(0, 4) : args.slice(0, 3)), client.link)
+        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewPages ? args : runtime.info.previewHeld ? args.slice(0, 5) : runtime.info.previewSizing ? args.slice(0, 4) : args.slice(0, 3)), client.link)
+      // A desk page this app made, captured here for the window whose preview shows it: on the host's word that it does,
+      // so its pixels never cross the host. None for a page another app made.
+      if (channel === "mako:control-preview-page") {
+        const [conversationId, page] = inputs.of("mako:control-preview-page").parse(args)
+        const contents = deskPages?.(page)
+        if (!contents || !runtime.info.previewPages) return encodeRuntimeValue(null)
+        const shown = PageShownSchema.parse(decodeRuntimeValue(await invokeRuntimeEncoded(runtime.socket, client.id, channel, [conversationId, page])))
+        return encodeRuntimeValue(shown && !contents.isDestroyed() ? contents.getMediaSourceId(event.sender) : null)
+      }
       // A tapped tab's frames, from the host's frame server beside its socket: never through the host's thread.
       if (channel === "mako:control-preview-frame") {
         const frames = runtime.info.previewFrames ? previewFramesSocket(runtime.socket) : undefined

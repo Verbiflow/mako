@@ -52,6 +52,10 @@ interface PreviewEntry {
   held: Set<string>
   /** Reads waiting for a frame newer than the one their viewer holds. */
   waiters: Set<() => void>
+  /** Reads waiting only for the activity to change or the preview to stop: their viewers take frames elsewhere. */
+  quiet: Set<() => void>
+  /** Watchers that paint the desk page (`page`) from their desktop's own capture, by the page each paints. */
+  painting: Map<string, string>
   /** The frame server's stream the tab's transport sends its frames to, which windows read instead of the host. */
   tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget }
 }
@@ -89,6 +93,8 @@ export interface PreviewVideoOptions extends BrowserVideoOptions {
   capture?: PreviewCapture
   /** The host's frame server, which windows take a tab's frames from where its transport can send them there. */
   frames?: PreviewFrameStreams
+  /** The desktop's page id of a tab of Mako's desk browser, which a desktop that made it can capture itself. */
+  deskPage?: (target: BrowserTarget) => string | undefined
 }
 /** The part of the browser a preview reads: its tab's screencast, and its transport's own sink for it. */
 export type PreviewBrowser = Pick<BrowserService, "previewStream" | "previewResized" | "previewPoster"> &
@@ -118,6 +124,7 @@ export class ControlPreviews {
   private readonly videoOptions: BrowserVideoOptions
   private readonly videoCapture: PreviewCapture | undefined
   private readonly frames: PreviewFrameStreams | undefined
+  private readonly deskPage: ((target: BrowserTarget) => string | undefined) | undefined
   constructor(
     browser: PreviewBrowser,
     thumbnail: Thumbnail,
@@ -127,10 +134,11 @@ export class ControlPreviews {
     this.browser = browser
     this.thumbnail = thumbnail
     this.changed = changed
-    const { capture, frames, ...options } = videoOptions
+    const { capture, frames, deskPage, ...options } = videoOptions
     this.videoOptions = options
     this.videoCapture = capture
     this.frames = frames
+    this.deskPage = deskPage
   }
 
   /**
@@ -163,6 +171,8 @@ export class ControlPreviews {
         snapshots: 0,
         held: new Set(),
         waiters: new Set(),
+        quiet: new Set(),
+        painting: new Map(),
       }
       this.entries.set(activity.conversationId, entry)
     }
@@ -344,7 +354,9 @@ export class ControlPreviews {
     client = "local",
     box?: PreviewBox,
     /** The watcher waits for each next frame itself (`next`) rather than for an event. */
-    held = false
+    held = false,
+    /** The desk page this watcher paints from its desktop's own capture (`page`), so it needs no frames of it. */
+    paints?: string
   ): ControlPreview | null {
     const entry = this.entries.get(conversationId)
     if (!entry) return null
@@ -353,6 +365,7 @@ export class ControlPreviews {
         entry.watchers.delete(id)
         entry.boxes.delete(id)
         entry.held.delete(id)
+        entry.painting.delete(id)
       }
     try {
       entry.authorize?.()
@@ -373,6 +386,8 @@ export class ControlPreviews {
         else entry.boxes.delete(watcher)
         if (held) entry.held.add(watcher)
         else entry.held.delete(watcher)
+        if (held && paints !== undefined) entry.painting.set(watcher, paints)
+        else entry.painting.delete(watcher)
       }
       this.capture(entry)
       this.resize(entry)
@@ -380,17 +395,46 @@ export class ControlPreviews {
       entry.watchers.delete(watcher)
       entry.boxes.delete(watcher)
       entry.held.delete(watcher)
+      entry.painting.delete(watcher)
       if (entry.watchers.size === 0) this.stop(entry)
-      else this.resize(entry)
+      else {
+        this.capture(entry)
+        this.resize(entry)
+      }
     }
     if (watching && entry.oversized)
       throw new Error("Preview paused because the captured frame exceeds its size limit")
     const frames = entry.tap && { stream: entry.tap.stream, key: entry.tap.outKey }
+    const page = entry.target && this.deskPage?.(entry.target)
+    const shown = { ...(frames && { frames }), ...(page !== undefined && { page }) }
     // Retain the last screenshot, but release live native capture after the action settles.
     return entry.preview.activity.status !== "running" &&
       Date.now() - entry.preview.activity.updatedAt >= 5_000
-      ? { ...entry.preview, window: undefined, ...(frames && { frames }) }
-      : frames ? { ...entry.preview, frames } : entry.preview
+      ? { ...entry.preview, window: undefined, ...shown }
+      : frames || page !== undefined ? { ...entry.preview, ...shown } : entry.preview
+  }
+
+  /**
+   * The desk page a conversation's preview shows now, while it may stream: what a desktop that made the page captures
+   * itself for its window (`mako:control-preview-page`). None when it shows another tab, or between turns.
+   */
+  page(conversationId: string): string | null {
+    const entry = this.entries.get(conversationId)
+    if (!entry?.target || !entry.authorize) return null
+    try {
+      entry.authorize()
+    } catch {
+      return null
+    }
+    return this.deskPage?.(entry.target) ?? null
+  }
+
+  /** Whether a live watcher needs this side's frames: one that doesn't paint the tab's desk page from its own capture. */
+  private needsFrames(entry: PreviewEntry): boolean {
+    const page = entry.target && this.deskPage?.(entry.target)
+    for (const [id, until] of entry.watchers)
+      if (until >= Date.now() && (page === undefined || entry.painting.get(id) !== page)) return true
+    return false
   }
 
   /**
@@ -402,28 +446,33 @@ export class ControlPreviews {
   async next(conversationId: string, watcher: string, after: string, waitMs = HELD_READ_MS): Promise<void> {
     const entry = this.entries.get(conversationId)
     const shown = entry?.preview.frame?.id
-    // A tapped tab's windows take frames from the frame server, so here they wait for what else changes.
-    if (!entry || !shown || !entry.watchers.has(watcher) || (!entry.tap && after !== shown && !after.startsWith(`${shown}:`))) return
+    // A tapped tab's windows take frames from the frame server, and a window painting a desk page from its own
+    // capture takes none, so theirs wait here for what else changes.
+    const page = entry?.target && this.deskPage?.(entry.target)
+    const quiet = entry !== undefined && (entry.tap !== undefined || (page !== undefined && entry.painting.get(watcher) === page))
+    if (!entry || !shown || !entry.watchers.has(watcher) || (!quiet && after !== shown && !after.startsWith(`${shown}:`))) return
     try {
       entry.authorize?.()
     } catch {
       return
     }
+    const waiting = quiet ? entry.quiet : entry.waiters
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer)
-        entry.waiters.delete(done)
+        waiting.delete(done)
         resolve()
       }
       const timer = setTimeout(done, waitMs)
       timer.unref()
-      entry.waiters.add(done)
+      waiting.add(done)
     })
   }
 
   /** Every held read of the entry answers now. */
   private wake(entry: PreviewEntry) {
     for (const done of entry.waiters) done()
+    for (const done of entry.quiet) done()
   }
 
   /** Who keeps a task's live capture running: `client`'s own viewers, other
@@ -527,8 +576,8 @@ export class ControlPreviews {
     entry.oversized = pixels.bytes.byteLength > 2 * 1024 * 1024
     if (entry.oversized) return
     entry.preview.frame = { id: randomUUID(), image: pixels, capturedAt, publishedAt: Date.now(), sequence }
-    // Windows reading a tapped tab take its frames from the frame server; theirs wait here only for its activity.
-    if (!entry.tap) this.wake(entry)
+    // Only reads waiting for frames: the rest (a tapped tab's, a painted desk page's) wait for its activity.
+    if (!entry.tap) for (const done of entry.waiters) done()
   }
 
   /** Ends the entry's frame server stream: the frame server cuts its producer off and tells its windows at once; the tap stops after. */
@@ -564,6 +613,12 @@ export class ControlPreviews {
     entry.expiry.unref()
     const target = entry.target,
       authorize = entry.authorize
+    // Every watcher paints the tab's desk page from its own capture: this side's screencast steps back, and no frame
+    // of it crosses here.
+    if (target && !this.needsFrames(entry)) {
+      if (entry.stopStream || entry.starting) this.stop(entry)
+      return
+    }
     if (
       !target ||
       !authorize ||

@@ -343,7 +343,8 @@ export function openControl(
   // Tabs and windows are encoded where their pixels are: the desktop app's tab or window capture into WebCodecs, the
   // machine browser's own, or the video helper's.
   const videoHelper = videoHelperExecutable()
-  const desktopCapture = desktopPreviewCapture(desktop, (id, tab) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined))
+  const deskPage = (id: string, tab: string) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined)
+  const desktopCapture = desktopPreviewCapture(desktop, deskPage)
   // Started at a preview's first tapped tab: windows take those frames from it, apart from this thread.
   const framesSocket = previewFramesSocket(config.socket)
   const previewFrames = framesSocket ? new PreviewFrames(framesSocket) : undefined
@@ -351,6 +352,8 @@ export function openControl(
     // 60 fps for a viewer looking closely while the machine has room, else 30 (`liveVideoFps`).
     fpsFor: liveVideoFps(),
     ...(previewFrames && { frames: previewFrames }),
+    // A desk page's windows paint it from their desktop's own capture of it.
+    deskPage: (target) => deskPage(target.browser, target.tab),
     // A screencast's JPEGs: the video helper encodes them where it's installed, else the desktop app's WebCodecs.
     encoder: videoHelper
       ? helperLiveEncoder(videoHelper)
@@ -521,13 +524,16 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:appshot-front", (request: AppshotFrontRequest) => appshots.frontWindow(request.exclude, request.front))
   methods.handle(
     "mako:control-preview",
-    async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string) => {
+    async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string, paints?: string) => {
       // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
       if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
-      const preview = previews.read(conversationId, watching, watcher, hostClient(), box, after !== undefined)
+      const preview = previews.read(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
       return watching && preview ? previews.sized(preview, box) : null
     }
   )
+  // Whether the conversation's preview shows the desk page `page` now and may stream it: the desktop that made the
+  // page captures it for its window only on this word (`client-main.ts`), and stops once a read no longer names it.
+  methods.handle("mako:control-preview-page", (conversationId: string, page: string) => previews.page(conversationId) === page)
   // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
   methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
     const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)
