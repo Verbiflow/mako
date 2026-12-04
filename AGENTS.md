@@ -3761,6 +3761,21 @@ its harness gets the server from its next start. No value is in an answer, a
 note, a proposal or a transcript (`test-mcp-tool.ts`, `test:agent-ask-ui`,
 `scripts/prove-config-proposals-live.ts`).
 
+Mako's list follows the person's account (`McpListAccount`,
+`tools/mcp-list-account.ts`, the `mcp.list` preference): each server by its name
+with when it was last edited, a removal kept as `null` for a month, at most 64
+and 16 KB. Definitions and the names of their values only: a device that lacks a
+value shows the server waiting on it. A project's server follows by its
+repository's key; one of a folder without a GitHub remote stays on its device.
+Each look compares the list here, the account's and what the two last agreed on
+(`mcp-list-account.json`): a server changed only here goes up, one changed only
+in the account comes down, and where both changed the account's stands. It runs
+on the ten-minute look and five seconds after the list changes here
+(`McpList.changed`, a demand), never on a turn's path; a look asked for while one
+runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
+harness servers to install and writes it back as it read it
+(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
+
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
 `mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),

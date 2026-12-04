@@ -95,7 +95,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpTool, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, McpTool, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -1277,6 +1277,25 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Each look reads Codex's and Grok's servers as kept, running their CLIs only when a file declaring servers changed:
     // an idle host ran both on every look, and on its first with none of them there (2026-12-04).
     shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount.follow(await tools.mcp.discoverKept(homedir()))), { firstAfterMs: 90_000 })
+    // Mako's own MCP list follows it too, by name, definitions only: a server's values stay on the device given them.
+    const listed = tools.mcpList
+    if (listed) {
+      const listAccount = new McpListAccount({
+        list: listed,
+        read: () => preferences.value("mcp.list") ?? {},
+        write: async (list) => void (await preferences.set("mcp.list", list)),
+        file: join(environment.userRoot, "mcp-list-account.json"),
+      })
+      // A look soon after the list changes here, and the ten-minute look with the rest.
+      const listChanged = shell.jobs.demand("Mako's MCP list changed here")
+      const followList = async () => {
+        listChanged.set(false)
+        await listAccount.follow()
+      }
+      listed.changed = () => listChanged.set(true)
+      shell.jobs.every("follow the account's MCP list soon", 5_000, followList, { needs: [listChanged] })
+      shell.jobs.every("follow the account's MCP list", 10 * 60_000, followList, { firstAfterMs: 100_000 })
+    }
     // The skills that carry no secret follow the account the same way, their files kept once by their SHA-256.
     const skillAccount = new SkillAccount({
       store: {

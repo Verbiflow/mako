@@ -1,9 +1,11 @@
 import { z } from "zod"
 import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
+import type { McpListServer } from "./mcp-skills-integrations.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 import { ModelOrderSchema } from "./model-order.js"
 import { ApexPlacesSchema } from "./apex-places.js"
+import { McpListServerSchema } from "./config-kinds.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.object({
@@ -16,6 +18,8 @@ const AccountMcpServerSchema = z.object({
   headerNames: z.array(z.string().max(128)).max(64),
 })
 export type AccountMcpServer = z.infer<typeof AccountMcpServerSchema>
+/** Mako's own MCP list as the account keeps it (`mcp.list`). */
+export type AccountMcpList = Record<string, { server: McpListServer | null; at: number }>
 
 /**
  * The preferences that follow the person's account (`@mako/protocol/preferences`), and the value each holds. The
@@ -81,6 +85,12 @@ export const PREFERENCE_SCHEMAS = {
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */
   "mcp.servers": z.array(AccountMcpServerSchema).max(64),
+  /**
+   * Mako's own MCP list (`tools/mcp-list-account.ts`): each server by its name, the later edit winning (`at`), a removal
+   * kept as `null`; definitions and the names of their values, never a value. Its own key, not `mcp.servers`: a build
+   * before this reads that one as harness servers to install, and writes it back as it reads it.
+   */
+  "mcp.list": z.record(z.string().min(1).max(64), z.object({ server: McpListServerSchema.nullable(), at: z.number() })).refine((map) => Object.keys(map).length <= 64),
   /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
   "models.defaults": z.record(z.string().min(1).max(64), SettingsPreferenceSchema).refine((map) => Object.keys(map).length <= 32),
 } as const
