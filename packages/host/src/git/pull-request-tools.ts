@@ -284,7 +284,7 @@ const AS_APP = z
   .describe(`Only after a refusal of the person's own GitHub token, and only when the person has chosen it: go as ${MAKO_GITHUB_APP} this once. Never on your own.`)
 
 /** How every pull request tool picks its repository, said once in each description. */
-const ONE_PER_REPOSITORY = "A project folder of several repositories has one pull request each, picked by repository;"
+const ONE_PER_REPOSITORY = "A project folder of several repositories has one pull request per repository, picked by repository;"
 
 /**
  * The pull request tools on a conversation's `mako` server, for the branch
