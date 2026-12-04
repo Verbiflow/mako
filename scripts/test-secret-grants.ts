@@ -9,7 +9,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { aesSealer, fileSecrets, secretGrantId, type SecretKey } from "@mako/host/base/secrets"
 import { GrantedSecrets, secretRef } from "@mako/host/base/secret-grants"
-import { openedSecrets } from "@mako/host/base/host-secrets"
 
 /**
  * The Mac's secret store as borrowing's vault on the device: records read in either format and written in the one
@@ -140,16 +139,4 @@ assert.equal(olderRead(join(root, "secrets", "saved-key", "rolling.json")), "rol
   assert.ok("refusal" in after && after.refusal.refused === "revoked", "a revoke from another host stands")
 }
 
-// The host's own store hands the domains a facade over the store it opens (`openedSecrets`): its lending must reach
-// through it, or every Thread's value would be read without a lease (model connections' keys, MCP servers' values).
-{
-  const granted = new GrantedSecrets(store, join(root, "borrowing-facade"))
-  const facade = openedSecrets(() => granted)
-  await facade.write("mcp-secret", "linear/linear_api_key", CANARY)
-  assert.ok(facade.lend, "the facade lends")
-  const lent = await facade.lend("mcp-secret", "linear/linear_api_key", { thread: "t-f" }, "linear's key on Mako's list", "facade-1")
-  assert.ok("lease" in lent && lent.record.value === CANARY, JSON.stringify("refusal" in lent ? lent.refusal : "lent"))
-  assert.deepEqual((await granted.broker.leases({ borrower: { thread: "t-f" } })).map((lease) => lease.id), [lent.lease.id], "under a lease the device's broker holds")
-}
-
-console.log("secret grants: the host store's facade lends under the device's grant, older records read and never rewritten, format 2 read, every write readable by an older build, the checkout broker and another host over the same folder never undo a revoke, records saved earlier granted, a launch's key lent under a lease, one launch one lease, a replaced value ends its lease, the device's grants keep to it, deleting ends its grants, no value in the broker's log or state, grants kept across hosts")
+console.log("secret grants: older records read and never rewritten, format 2 read, every write readable by an older build, the checkout broker and another host over the same folder never undo a revoke, records saved earlier granted, a launch's key lent under a lease, one launch one lease, a replaced value ends its lease, the device's grants keep to it, deleting ends its grants, no value in the broker's log or state, grants kept across hosts")

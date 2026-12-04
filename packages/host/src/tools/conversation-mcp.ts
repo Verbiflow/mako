@@ -14,7 +14,6 @@ import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
-import type { McpProxy } from "./mcp-proxy.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -28,13 +27,11 @@ export interface AgentOwner {
  */
 export type MakoTools = (server: McpServer, conversationId: () => string, conversation: string | undefined) => void
 
-/** A running agent's grant to Mako's servers, all opened with `token`; `makoUrl` when the host serves `mako`. */
+/** A running agent's grant to Mako's servers, both opened with `token`; `makoUrl` when the host serves `mako`. */
 export interface ToolGrant {
   token: string
   computerUrl: string
   makoUrl?: string
-  /** The servers on Mako's list it reaches through this endpoint (`McpProxy`), by name. */
-  servers?: Array<{ name: string; url: string }>
   /**
    * The same `mako` server built in this process, for an SDK that runs a
    * server instance beside its agent (Claude's `type: "sdk"`). Each call is
@@ -98,20 +95,12 @@ function gatePath(url: string | undefined): CallGateEvent | undefined {
   return GATE_PATHS.get(url?.split("?", 1)[0] ?? "")
 }
 
-const SERVERS_PATH = "/servers/"
-
 /** By path alone: OpenCode adds its own query (`?codemode=false`) to every server's address. */
 function routeOf(url: string | undefined): Route | undefined {
   const path = url?.split("?", 1)[0]
   if (path === "/computer") return "computer"
   if (path === "/mako") return "mako"
   return undefined
-}
-
-/** The server on Mako's list a request is for (`/servers/<name>`), by path alone. */
-function listedServerOf(url: string | undefined): string | undefined {
-  const path = url?.split("?", 1)[0]
-  return path?.startsWith(SERVERS_PATH) ? decodeURIComponent(path.slice(SERVERS_PATH.length)) : undefined
 }
 
 async function readBody(request: IncomingMessage, maxBytes: number) {
@@ -129,8 +118,7 @@ async function readBody(request: IncomingMessage, maxBytes: number) {
 
 /**
  * Mako's servers for a running agent, over MCP: `/computer` for browser and
- * computer use, `/mako` for the Thread's worktree, pull request, app and recipe, and `/servers/<name>` for each server
- * on Mako's list that names secrets (`proxy`), whose values only the host holds.
+ * computer use, and `/mako` for the Thread's worktree, pull request, app and recipe.
  * Loopback only, and handed to each agent in its launch, never written to an
  * agent app's own settings. Credentials are ephemeral and scoped to a
  * currently executing provider binding; one grant opens both. A provider can stay resident for days, including
@@ -145,14 +133,12 @@ export async function startConversationMcp(
   /** Hears a conversation's running js call's steps as they change, and `null` once it answered. */
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
-  outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close">
+  outputs?: (conversationId: string) => string | undefined
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
     scope.revoked = true
     for (const pending of scope.controlRequests.values()) pending.abort()
-    proxy?.close(token)
     scopes.delete(token)
     hostLog("agent-tools", "retired a task grant", { conversation: scope.conversationId, binding: scope.bindingId, reason })
   }
@@ -186,25 +172,12 @@ export async function startConversationMcp(
         return
       }
       const route = routeOf(request.url)
-      const listed = listedServerOf(request.url)
-      if (request.headers.origin) {
-        response.writeHead(403).end()
-        return
-      }
-      if (listed !== undefined && proxy && (request.method === "POST" || request.method === "DELETE")) {
-        const body = request.method === "POST" ? await readBody(request, 1024 * 1024) : ""
-        const { JSONRPCMessageSchema } = await heavy.mcpTypes.load("a server on Mako's list")
-        const message = request.method === "POST" ? JSONRPCMessageSchema.parse(JSON.parse(body)) : undefined
-        authorized()
-        const disconnected = new AbortController()
-        response.once("close", () => {
-          if (!response.writableFinished) disconnected.abort()
-        })
-        await proxy.handle(token, scope.conversationId, listed, request, response, body, message, disconnected.signal)
-        return
-      }
       if (!route || (route === "mako" && !serveMako) || request.method !== "POST") {
         response.writeHead(405).end()
+        return
+      }
+      if (request.headers.origin) {
+        response.writeHead(403).end()
         return
       }
       const [{ McpServer, StreamableHTTPServerTransport }, { JSONRPCMessageSchema, ListToolsRequestSchema }] =
@@ -270,9 +243,8 @@ export async function startConversationMcp(
   if (!address || Object.prototype.toString.call(address) === "[object String]")
     throw new Error("No control listener")
   const parsed = z.object({ port: z.number() }).parse(address)
-  const base = `http://127.0.0.1:${parsed.port}`
-  const computerUrl = `${base}/computer`
-  const makoUrl = serveMako ? `${base}/mako` : undefined
+  const computerUrl = `http://127.0.0.1:${parsed.port}/computer`
+  const makoUrl = serveMako ? `http://127.0.0.1:${parsed.port}/mako` : undefined
   return {
     mint(bindingId: string, conversationId: string): ToolGrant {
       // The harness this grant is for asks the servers within a second or two of its start: the MCP SDK loads now,
@@ -289,8 +261,6 @@ export async function startConversationMcp(
       scopes.set(token, scope)
       hostLog("agent-tools", "issued a task grant", { conversation: conversationId, binding: bindingId })
       const grant: ToolGrant = { token, computerUrl }
-      const served = proxy?.open(token, conversationId)
-      if (served?.length) grant.servers = served.map((name) => ({ name, url: `${base}${SERVERS_PATH}${encodeURIComponent(name)}` }))
       if (makoUrl) {
         grant.makoUrl = makoUrl
         grant.makoServer = async () => {

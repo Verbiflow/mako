@@ -174,24 +174,6 @@ export interface HostSecretStore extends DomainSecrets {
 }
 
 /**
- * The store a domain is handed, opened on its first call: every call is the opened store's own, its lending included,
- * so a Thread takes a value only under the device's grant (`GrantedSecrets.lend`) through it too.
- */
-export function openedSecrets(open: () => Secrets): Secrets {
-  return {
-    durable: () => open().durable(),
-    read: (kind, name) => open().read(kind, name),
-    write: (kind, name, value, options) => open().write(kind, name, value, options),
-    delete: (kind, name) => open().delete(kind, name),
-    list: (kind) => open().list(kind),
-    lend: (kind, name, borrower, why, correlationId) => {
-      const secrets = open()
-      return secrets.lend ? secrets.lend(kind, name, borrower, why, correlationId) : Promise.resolve({ refusal: { refused: "unavailable", reason: "error" } })
-    },
-  }
-}
-
-/**
  * This host's one store. It opens on its first read, not here: harnesses take
  * it as they are installed, before every domain has declared its older files.
  */
@@ -207,7 +189,13 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     ...(keyFile !== undefined && { keyFile }),
   }))
   return {
-    secrets: openedSecrets(() => host().secrets),
+    secrets: {
+      durable: () => host().secrets.durable(),
+      read: (kind, name) => host().secrets.read(kind, name),
+      write: (kind, name, value, options) => host().secrets.write(kind, name, value, options),
+      delete: (kind, name) => host().secrets.delete(kind, name),
+      list: (kind) => host().secrets.list(kind),
+    },
     handover: {
       wanted: () => host().handover.wanted(),
       offer: (key) => host().handover.offer(key),

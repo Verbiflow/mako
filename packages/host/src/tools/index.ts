@@ -4,7 +4,6 @@ import type { MethodTable } from "../base/methods.js"
 import { deletePlugin, listPlugins, pluginsDir, watchPlugins, writePlugin, type PluginWatch, type PluginWatchPort } from "./plugins.js"
 import { mcpRegistry, type McpRegistry } from "./mcp-registry.js"
 import type { McpListChange } from "../contracts/mcp-skills-integrations.js"
-import type { Secrets } from "../base/secrets.js"
 import { McpList, mcpListPath } from "./mcp-list.js"
 import { mcpListingsPath } from "./mcp-listing-store.js"
 import { integrationCatalog } from "./integrations.js"
@@ -43,7 +42,7 @@ export { migrateRetiredMakoMcpFile, removeRetiredMakoMcp } from "./retired-mcp.j
 export interface Tools {
   mcp: McpRegistry
   mcpSync: McpSync
-  /** Mako's own MCP servers, which every harness gets; absent without a user root and a secret store to keep them in. */
+  /** Mako's own MCP servers, which every harness gets; absent without a user root to keep them in. */
   mcpList?: McpList
   skills: SkillRegistry
   /** What a note says of the skills a Thread reaches, kept until a skill is written (`SkillSnapshots`). */
@@ -68,10 +67,9 @@ export function skillBackups(dataRoot: string): string {
  * `idle` resolves when no harness start is waiting: background work on a start's path waits for it. `userRoot` is where
  * the harnesses' MCP listings are kept between hosts (`mcpListingsPath`); without it they are kept in memory alone.
  * `repository` names the repository a folder is a checkout of, for a new worktree to borrow another's listing.
- * Mako's own MCP servers (`McpList`) are kept under `userRoot`, their values in `secrets`.
  */
-export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string, secrets?: Secrets): Tools {
-  const mcpList = userRoot === undefined || !secrets ? undefined : new McpList(mcpListPath(userRoot), secrets)
+export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string): Tools {
+  const mcpList = userRoot === undefined ? undefined : new McpList(mcpListPath(userRoot))
   const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
   const skills = skillRegistry(harnesses)
   const skillSnapshots = new SkillSnapshots(skills)
@@ -195,7 +193,6 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
   )
 }
 export { McpAccount, portableUserServers } from "./mcp-account.js"
-export { McpProxy } from "./mcp-proxy.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"

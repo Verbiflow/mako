@@ -5,9 +5,8 @@ import type { McpListServer, McpServerRecord } from "@/lib/types"
 import { mcp } from "@/state/mcp"
 
 /**
- * Mako's own MCP servers: added here once, every harness Mako starts gets them, and no harness's file is written. A
- * server's secrets are typed here and kept in Mako's secret store: no harness is handed one. Part of Settings ›
- * Integrations › MCP servers.
+ * Mako's own MCP servers: added here once, every harness Mako starts gets them, and no harness's file is written. Part
+ * of Settings › Integrations › MCP servers.
  */
 export function MakoServers({ servers, busy }: { servers: McpServerRecord[]; busy: boolean }) {
   const [adding, setAdding] = useState(false)
@@ -36,56 +35,23 @@ export function MakoServers({ servers, busy }: { servers: McpServerRecord[]; bus
 
 function MakoServerRow({ server, busy }: { server: McpServerRecord; busy: boolean }) {
   const listed = listServer(server)
-  const secrets = [...server.envNames, ...server.headerNames]
   return (
-    <div className="px-2.5 py-2">
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1">
-          <span className="block font-mono text-ui">{server.name}</span>
-          <span className="block truncate font-mono text-label text-faint">
-            {server.transport === "stdio" ? [server.command, ...(server.args ?? [])].join(" ") : server.url}
-          </span>
+    <div className="flex items-center gap-2.5 px-2.5 py-2">
+      <span className="min-w-0 flex-1">
+        <span className="block font-mono text-ui">{server.name}</span>
+        <span className="block truncate font-mono text-label text-faint">
+          {server.transport === "stdio" ? [server.command, ...(server.args ?? [])].join(" ") : server.url}
         </span>
-        {listed ? (
-          <>
-            <IconAction label={`Remove ${server.name}`} size="xs" disabled={busy} onClick={() => void mcp.changeList({ action: "remove", name: server.name })}>
-              <Trash2Icon />
-            </IconAction>
-            <Toggle label={`${listed.enabled ? "Turn off" : "Turn on"} ${server.name}`} on={listed.enabled} disabled={busy} onChange={() => void mcp.changeList({ action: "enable", name: server.name, enabled: !listed.enabled })} />
-          </>
-        ) : null}
-      </div>
-      {secrets.map((secret) => <SecretLine key={secret} server={server.name} secret={secret} saved={!server.missing?.includes(secret)} busy={busy} />)}
+      </span>
+      {listed ? (
+        <>
+          <IconAction label={`Remove ${server.name}`} size="xs" disabled={busy} onClick={() => void mcp.changeList({ action: "remove", name: server.name })}>
+            <Trash2Icon />
+          </IconAction>
+          <Toggle label={`${listed.enabled ? "Turn off" : "Turn on"} ${server.name}`} on={listed.enabled} disabled={busy} onChange={() => void mcp.changeList({ action: "enable", name: server.name, enabled: !listed.enabled })} />
+        </>
+      ) : null}
     </div>
-  )
-}
-
-/** One secret a server needs: typed once, kept by Mako, never shown again; a saved one can be replaced or forgotten. */
-function SecretLine({ server, secret, saved, busy }: { server: string; secret: string; saved: boolean; busy: boolean }) {
-  const [editing, setEditing] = useState(!saved)
-  const [value, setValue] = useState("")
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    if (value && (await mcp.changeList({ action: "secret", name: server, secret, value }))) {
-      setValue("")
-      setEditing(false)
-    }
-  }
-  return (
-    <form className="mt-1.5 flex items-center gap-2" onSubmit={(event) => void save(event)}>
-      <span className="w-40 shrink-0 truncate font-mono text-label text-muted-foreground">{secret}</span>
-      {editing ? (
-        <>
-          <Field type="password" autoComplete="off" spellCheck={false} aria-label={`${secret} for ${server}`} placeholder="Value" value={value} onChange={(event) => setValue(event.target.value)} className="min-w-0 flex-1 font-mono" />
-          <Action type="submit" tone="tonal" disabled={busy || !value}>Save</Action>
-        </>
-      ) : (
-        <>
-          <span className="flex-1 text-label text-faint">Saved</span>
-          <Action disabled={busy} onClick={() => setEditing(true)}>Replace</Action>
-        </>
-      )}
-    </form>
   )
 }
 
@@ -101,8 +67,7 @@ function AddServer({ busy, onDone }: { busy: boolean; onDone: () => void }) {
   const [name, setName] = useState("")
   const [kind, setKind] = useState<Kind>("command")
   const [target, setTarget] = useState("")
-  const [secrets, setSecrets] = useState("")
-  const server = draftServer(name.trim(), kind, target.trim(), secrets)
+  const server = draftServer(name.trim(), kind, target.trim())
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (server && (await mcp.changeList({ action: "put", server }))) onDone()
@@ -120,13 +85,6 @@ function AddServer({ busy, onDone }: { busy: boolean; onDone: () => void }) {
         onChange={(event) => setTarget(event.target.value)}
         className="font-mono"
       />
-      <Field
-        aria-label={kind === "command" ? "Environment variables it needs" : "Headers it needs"}
-        placeholder={kind === "command" ? "Secrets it reads, by name: API_KEY" : "Headers it sends, by name: Authorization"}
-        value={secrets}
-        onChange={(event) => setSecrets(event.target.value)}
-        className="font-mono"
-      />
       <div className="flex items-center justify-end gap-1.5">
         <Action tone="ghost" onClick={onDone}>Cancel</Action>
         <Action type="submit" tone="solid" disabled={busy || !server}>Add</Action>
@@ -135,13 +93,12 @@ function AddServer({ busy, onDone }: { busy: boolean; onDone: () => void }) {
   )
 }
 
-/** What the form says as a server, or undefined while it isn't one yet. Secrets are named, by commas or spaces. */
-function draftServer(name: string, kind: Kind, target: string, secretNames: string): McpListServer | undefined {
+/** What the form says as a server, or undefined while it isn't one yet. */
+function draftServer(name: string, kind: Kind, target: string): McpListServer | undefined {
   if (!name || !target) return undefined
-  const secrets = secretNames.split(/[\s,]+/).filter(Boolean)
-  if (kind === "url") return { name, enabled: true, secrets, transport: "http", url: target }
+  if (kind === "url") return { name, enabled: true, transport: "http", url: target }
   const [command, ...args] = commandWords(target)
-  return command ? { name, enabled: true, secrets, transport: "stdio", command, args } : undefined
+  return command ? { name, enabled: true, transport: "stdio", command, args } : undefined
 }
 
 /** A command line's words: split on spaces, a quoted run kept whole without its quotes. */
