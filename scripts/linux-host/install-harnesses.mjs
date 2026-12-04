@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, open, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, relative, sep } from "node:path"
 import { othersRunning, startHost, until } from "./host-process.mjs"
@@ -53,6 +53,9 @@ try {
     assert.ok(reading.install, `${provider} isn't installed and has no install plan Mako can run here${reading.error ? `: ${reading.error}` : ""}`)
     const began = performance.now()
     const after = await host.call("mako:harness-install", provider)
+    // The host's sentence names no cause it doesn't know; what the installer printed, and how it ended, is in the
+    // host's log, which goes with the scratch folder: it's printed with the failure, so an image build's log has it.
+    if (after.result?.outcome !== "installed") console.error(`${provider}'s install, as the host logged it:\n${await logged(host.log, provider)}`)
     assert.equal(after.result?.outcome, "installed", `${provider} didn't install: ${after.result?.message ?? JSON.stringify(after)}`)
     // Install plans pin the version Mako tested, so a cloud machine runs exactly it.
     if (after.versions) assert.equal(after.versions.standing, "tested", `${provider} installed ${after.installed}, not the tested ${after.versions.tested}`)
@@ -115,4 +118,11 @@ async function nativeExecutable(path) {
   } finally {
     await file.close()
   }
+}
+
+/** The host log's lines about one harness's install or update, the last 60 of them. */
+async function logged(file, provider) {
+  const lines = (await readFile(file, "utf8").catch((error) => `${file} unread: ${error.message}`)).split("\n")
+  const about = lines.filter((line) => line.includes(provider) && /install|update|harness|exit|stderr|stdout|print/i.test(line))
+  return (about.length ? about : lines).slice(-60).join("\n")
 }

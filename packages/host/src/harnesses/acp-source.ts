@@ -470,6 +470,12 @@ export interface AcpChildSpend {
 export interface AcpMcpStartupDecoder {
   /** `undefined` for a notification that says nothing about MCP startup. */
   decode(method: string, params: JsonObject): AcpNotificationDecoding | undefined
+  /**
+   * Resolves once the agent says every MCP server it was handed has settled, connected or failed, for an agent that
+   * starts them behind its session's opening and runs a prompt without those still connecting. The session's first
+   * prompt waits for it (at most `MCP_SETTLE_WAIT_MS`), so Mako's own tools are there for its first turn.
+   */
+  settled?: Promise<void>
 }
 
 /** A plan the user builds by answering a request with `approve`. */

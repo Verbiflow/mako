@@ -6,6 +6,7 @@ import type { AccessTier } from "@mako/host/contracts/access"
 import type { AgentsAnswerInput, AgentsAnswerResult } from "@mako/host/contracts/agent-tools"
 import type { AgentCaller, ChildState } from "@mako/host/contracts/agents"
 import { YOUR_LEAD } from "@mako/host/contracts/children"
+import { variablesCause } from "@mako/host/contracts/ask-causes"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS, fromAgent } from "@mako/host/conversations/agent-wakes"
@@ -206,6 +207,40 @@ try {
     await world.close()
   }
   console.log("an agent's ask for values from a Fin under an Apex on full access: the person's at once, the Apex told and refused")
+
+  // Three Fins blocked on one value (`askCause`) wake their Apex once, and the person answers each.
+  {
+    const wakes: string[] = []
+    const want = { kind: "variables" as const, names: ["STRIPE_KEY"], why: "Checkout tests", scope: "project" as const, cwd: "/tmp/shop" }
+    const fins = new Set<string>()
+    const held: Array<() => void> = []
+    const script: Script = async (turn) => {
+      if (fins.has(turn.conversation)) {
+        turn.world.live.asks.raise(turn.conversation, { id: `ask-${turn.conversation}`, at: Date.now(), want })
+        await new Promise<void>((done) => held.push(done))
+        return "Done."
+      }
+      const spoken = turn.text.replace(/^<mako-local-control>[\s\S]*?<\/mako-local-control>\n\n/, "")
+      if (spoken.startsWith(FROM_AGENTS)) wakes.push(spoken)
+      return "ok"
+    }
+    const world = new AgentsWorld({ root: join(root, "cause"), script })
+    const apex = await world.apex("claude", "full")
+    for (const name of ["a", "b", "c"]) {
+      const started = await world.agents.start(apex.caller, { brief: { objective: `Run ${name}` }, harness: "opencode", name, clientKey: name, cwd: world.root })
+      assert.ok(!("refused" in started) && started.conversation)
+      fins.add(started.conversation!)
+    }
+    const blocked = () => world.agents.roster(apex.conversation).filter((entry) => entry.child?.state?.kind === "blocked")
+    await until("all three to wait on the person", () => blocked().length === 3)
+    assert.ok(blocked().every((entry) => entry.child?.state?.kind === "blocked" && entry.child.state.ask?.provide !== undefined && variablesCause(entry.child.state.ask.provide) === "variables:/tmp/shop:STRIPE_KEY"), "each carries what its cause is read from")
+    await until("the Apex to be told", () => wakes.length >= 1)
+    await new Promise((done) => setTimeout(done, 3_000))
+    assert.equal(wakes.filter((wake) => wake.includes("STRIPE_KEY")).length, 1, `the Apex hears it once: ${wakes.join("\n---\n")}`)
+    for (const done of held) done()
+    await world.close()
+  }
+  console.log("three Fins blocked on one value: their Apex hears it once")
 
   // Below full access it's the person's, on the Apex's row, as a harness's approval is.
   {

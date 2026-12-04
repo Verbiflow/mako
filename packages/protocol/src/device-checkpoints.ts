@@ -92,6 +92,35 @@ export function deviceCheckpointPath(device: string, thread: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/threads/${encodeURIComponent(thread)}`
 }
 
+/**
+ * `GET` of every Thread the device keeps a cloud checkpoint of, its newest record each (`deviceCheckpointsPath`), as the
+ * person reads them in Settings: when it was taken and heard, its bundles' bytes counted once, what it holds and what
+ * stayed on the device.
+ */
+export function deviceCheckpointsPath(device: string): string {
+  return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/threads`
+}
+
+export const ListedDeviceCheckpointSchema = z.lazy(() => z.object({
+  thread: ThreadIdSchema,
+  at: z.number().int().nonnegative(),
+  heardAt: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  changed: z.number().int().nonnegative(),
+  unpushed: z.number().int().nonnegative(),
+  left: z.array(MoveLeftSchema).max(DEVICE_CHECKPOINT_LEFT_MAX),
+}).strip())
+export type ListedDeviceCheckpoint = z.infer<typeof ListedDeviceCheckpointSchema>
+
+export const DeviceCheckpointListSchema = z.lazy(() => z.object({ threads: z.array(ListedDeviceCheckpointSchema).max(10_000) }).strip())
+export type DeviceCheckpointList = z.infer<typeof DeviceCheckpointListSchema>
+
+/** A kept record as the list says it. */
+export function listedCheckpointOf(kept: KeptDeviceCheckpoint): ListedDeviceCheckpoint {
+  const { record } = kept
+  return { thread: record.thread, at: record.at, heardAt: kept.heardAt, bytes: checkpointBytes(record), changed: record.changed, unpushed: record.unpushed, left: record.left ?? [] }
+}
+
 /** The answer to a record's `PUT`: kept, or refused because the account doesn't hold a bundle it names. */
 export const DeviceCheckpointAnswerSchema = z.lazy(() => z.discriminatedUnion("kept", [
   z.object({ kept: z.literal(true) }).strict(),
@@ -124,6 +153,15 @@ export function namedLikeSecret(path: string): boolean {
   if (/^credentials(\..*)?\.json$/.test(name) || /^service[-_]account.*\.json$/.test(name)) return true
   return false
 }
+
+/**
+ * Folders a cloud checkpoint never carries, even where Git doesn't ignore them: installed dependencies and build output,
+ * made again on the machine by the project's setup. Matched on any folder of a path; the folder stays on the device
+ * whole, named once in `left` (why `folder`).
+ */
+export const CHECKPOINT_HEAVY_FOLDERS: ReadonlySet<string> = new Set(["node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".next", ".gradle", "Pods"])
+/** A folder holding more untracked files than this stays on the device whole, as a heavy folder does. */
+export const CHECKPOINT_UNTRACKED_FOLDER_MAX = 2_000
 
 /** A record as an offer says it. */
 export function continueCheckpointOf(kept: KeptDeviceCheckpoint): ContinueCheckpoint {

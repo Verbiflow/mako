@@ -334,8 +334,14 @@ console.log("PASS: vendor requests answer each choice the provider's way; unknow
   assert.deepEqual(said("_x.ai/mcp/servers_updated", { mcpServers: [
     { name: "okserver", source: "local", type: "stdio" }, { name: "missing", source: "local", type: "stdio" }, { name: "crashes", source: "local", type: "stdio" },
   ] }), [])
+  let settled = false
+  void startup.settled!.then(() => { settled = true })
   assert.deepEqual(said("_x.ai/mcp/init_progress", { total: 3, connected: 2, sessionId }), [])
+  await Promise.resolve()
+  assert.equal(settled, false, "servers still connecting haven't settled")
   assert.deepEqual(said("_x.ai/mcp_initialized", { sessionId, mcpToolCount: 1, elapsedMs: 36 }), [])
+  await startup.settled
+  assert.equal(settled, true, "mcp_initialized says they settled, so a first prompt held for them goes")
   assert.deepEqual(said("_x.ai/mcp/server_status", { sessionId, name: "crashes", source: "local", status: "unavailable", reason: "handshake_failed",
     detail: "MCP server 'crashes' handshake failed: connection closed: initialize response", tools: null }),
   [["MCP server failed", "crashes · could not connect", true]], "in the shared words, without Grok repeating the name")

@@ -18,6 +18,14 @@ import type { AcpMcpStartupDecoder, AcpNotificationDecoding } from "../acp-sourc
  * A server whose process could not be launched gets no status at all, so it
  * is named once the first turn's response completes: by then every status
  * has arrived (about 30 ms after `mcp_initialized`).
+ *
+ * grok 1.0.100 connects them behind `session/new`'s answer and gives a prompt
+ * under a second for them before it runs the turn without those still
+ * connecting, telling its model "Do not attempt to use tools from these
+ * servers yet": a first turn's `mako` and `mako-computer`, whose first
+ * request loads the MCP SDK in the host, missed it (measured 2026-12-04:
+ * `mcp_initialized` 439 to 848 ms after `session/new`, the turn going on at
+ * about 900 ms). `_x.ai/mcp_initialized` says they settled (`settled`).
  */
 const STARTING = new Set(["ready", "initializing", "starting", "pending", "connecting", "disabled"])
 
@@ -45,12 +53,16 @@ const REASONS = new Map([["auth_required", "sign-in required"], ["needs_auth", "
 const lowerFirst = (words: string) => words.charAt(0).toLowerCase() + words.slice(1)
 
 export function grokMcpStartup(): AcpMcpStartupDecoder {
+  let initialized = () => {}
+  const ready = new Promise<void>((resolve) => { initialized = resolve })
   let configured: string[] = []
   const reported = new Set<string>()
   const failed = new Set<string>()
   let settled = false
   return {
+    settled: ready,
     decode(method: string, params: JsonObject): AcpNotificationDecoding | undefined {
+      if (method === "_x.ai/mcp_initialized") initialized()
       if (method === "_x.ai/mcp/servers_updated") {
         configured = ServersUpdated.safeParse(params).data?.mcpServers.map((server) => server.name) ?? configured
         return { kind: method, notices: [] }

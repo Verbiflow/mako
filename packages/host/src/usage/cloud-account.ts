@@ -1935,8 +1935,13 @@ export class CloudAccounts {
     return this.#accountLink?.heard ?? false
   }
 
-  /** The account's link tried now if it isn't heard (`CloudLink.reach`); false with no link to try, signed out. */
+  /**
+   * The account's link tried now if it isn't heard (`CloudLink.reach`); false with no link to try, signed out. The
+   * runtime's link is tried now too: the account holds this Mac quiet until its runtime is back, and an owner check
+   * waiting on that would otherwise wait out the runtime's backoff (25 s and more after a while offline) and give up.
+   */
   reachAccount(): Promise<boolean> {
+    this.#runtimeLink?.wake()
     return this.#accountLink?.reach() ?? Promise.resolve(false)
   }
 
