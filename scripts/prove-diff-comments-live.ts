@@ -34,6 +34,7 @@ for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_
 
 const { PinnedBuilds, isPinnedBuild, pinnedExecutable } = await import("@mako/host/harnesses/pinned-builds")
 const { HARNESS_BUILDS } = await import("@mako/host/harnesses/harness-builds")
+const { claudeRuntime } = await import("@mako/host/harnesses/claude/runtime")
 const { startConversationMcp } = await import("@mako/host/tools/conversation-mcp")
 const { DiffComments, diffCommentTools, registerDiffCommentTools } = await import("@mako/host/git/diff-comments")
 const { Git } = await import("@mako/git")
@@ -135,7 +136,10 @@ async function prove(harness: string, sandbox: import("./harness-sandbox.ts").Sa
   const driver = drivers.get(harness)
   assert.ok(driver, `no driver for ${harness}`)
   const grant = servers.mint(id, id)
-  const watching = new HarnessProcesses(store)
+  // Claude's resolver runs the build Mako's Agent SDK package ships, of the pinned version, before any pinned copy.
+  const claude = claudeRuntime(process.env)
+  if (claude?.kind === "bundled") assert.ok(execFileSync(claude.executable, ["--version"], { encoding: "utf8" }).startsWith(`${HARNESS_BUILDS.builds.claude?.version} `), "the SDK's build is the pinned version")
+  const watching = new HarnessProcesses(store, claude?.kind === "bundled" ? [claude.executable] : [])
   watching.start()
   try {
     await driver.start(sandbox.project, admitted(harness, {
@@ -188,5 +192,5 @@ try {
   if (values.evidence) await writeFile(values.evidence, JSON.stringify(runs, null, 1))
   if (!values.keep) await rm(root, { recursive: true, force: true })
 }
-console.log(`\n| harness | pinned build | ran (from ps and lsof) | list reached the model | add kept as the harness's | resolve with reply |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.map((path) => path.replace(realpathSync(store), "<pinned>")).join(", ")} | ${run.listed ? "yes" : "no"} | ${run.added ? "yes" : "no"} | ${run.resolved ? "yes" : "no"} |`).join("\n")}`)
+console.log(`\n| harness | pinned build | ran (from ps and lsof) | list reached the model | add kept as the harness's | resolve with reply |\n|---|---|---|---|---|---|\n${runs.map((run) => `| ${run.harness} | ${run.version} | ${run.observed.map((path) => path.replace(realpathSync(store), "<pinned>").replace(/^.*\/node_modules\//, "<Mako's Agent SDK>/")).join(", ")} | ${run.listed ? "yes" : "no"} | ${run.added ? "yes" : "no"} | ${run.resolved ? "yes" : "no"} |`).join("\n")}`)
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness read, added and resolved diff comments")
