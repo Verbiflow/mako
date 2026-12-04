@@ -22,7 +22,7 @@ import { z } from "zod"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { controlLine, controlNote } from "@mako/host/base/control-launch"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
-import { MAKO_SERVER_INSTRUCTIONS, POLICY } from "@mako/host/contracts/primer"
+import { MAKO_SERVER_INSTRUCTIONS, POLICY, ROUTES_LEAD } from "@mako/host/contracts/primer"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
@@ -208,7 +208,7 @@ function analyse(bodies: readonly string[], harness?: string): string[] {
     `- never named (${absent.length}): ${absent.map(([name]) => name).join(", ") || "none"}`,
     `- descriptions cut short: ${cut.map(([name, description]) => `${name} ${reach(words, description)}/${squash(description).length}`).join(", ") || "none"}`,
     `- server instructions: ${reach(words, MAKO_SERVER_INSTRUCTIONS)}/${squash(MAKO_SERVER_INSTRUCTIONS).length} characters reached whole from the start; orchestration ${reach(words, ORCHESTRATION_INSTRUCTIONS)}/${squash(ORCHESTRATION_INSTRUCTIONS).length}`,
-    `- primer routes: ${words.includes("Prefer Mako's tool for this Thread.") ? "yes" : "no"}, policy: ${words.includes(squash(POLICY).slice(0, 80)) ? "yes" : "no"}, mako-computer js: ${/mako-computer(?:__|_|\.)js\b|js tool on (the )?mako-computer/.test(words) ? "yes" : "no"}`,
+    `- primer routes: ${words.includes(squash(ROUTES_LEAD).slice(0, 80)) ? "yes" : "no"}, policy: ${words.includes(squash(POLICY).slice(0, 80)) ? "yes" : "no"}, mako-computer js: ${/mako-computer(?:__|_|\.)js\b|js tool on (the )?mako-computer/.test(words) ? "yes" : "no"}`,
   ]
 }
 

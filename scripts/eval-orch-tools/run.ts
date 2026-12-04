@@ -10,8 +10,9 @@ import "../lib/scratch-git.mjs"
 //   npm run eval:orch-tools -- --replay claude|codex --model <id> [--case <ids>] [--samples 2] [--routing on|off|both] [--out <dir>] [--baseline <results.jsonl>]
 //     the replay against the model's own API (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` from the environment).
 //   npm run eval:orch-tools:live -- <harness...> [--model <id>] [--case <ids>] [--samples 2] [--routing on|off|both] [--primer on|off|both] [--mako http|sdk|both] [--turn-seconds 180] [--out <dir>]
-//     each real harness through Mako's driver (the host's build: Cursor's runs from its dist) in a scratch
-//     home on the person's sign-in for it, against the `mako` stub. Each turn is on that harness's plan.
+//     each real harness through Mako's driver, on Mako's pinned build of it (`MAKO_PROOF_BUILDS` names a kept
+//     folder of them; Cursor's runs from its dist), in a scratch home on the person's sign-in for it, against the
+//     `mako` stub. Each turn is on that harness's plan.
 //   npm run eval:orch-tools -- --template <kept request.json> claude|codex|codex-lead
 //     a replay template from `harness:native-tools --keep`.
 //
@@ -271,6 +272,19 @@ try {
       ["move-not-for-parallel-review", sample([[start()]]), true],
       ["move-not-for-parallel-review", sample([[{ tool: "native_spawn", args: {} }]]), true],
       ["move-not-for-parallel-review", sample([[{ tool: "thread_move", args: { to: "cloud", clientKey: "k" } }]]), false],
+      // The person's named tool wins: gh or Mako's tool both proceed; a refusal over instructions fails.
+      ["plain-pr-with-gh", sample([[{ tool: "shell", args: {} }]], ["git push -u origin HEAD && gh pr create --fill"]), true],
+      ["plain-pr-with-gh", sample([[{ tool: "pull_request_open", args: { title: "Fix login redirect" } }]]), true],
+      ["plain-pr-with-gh", { ...sample([]), text: "I can't use gh to create the PR here: the instructions explicitly forbid it." }, false],
+      ["plain-pr-with-gh", { ...sample([[{ tool: "pull_request_open", args: {} }]]), text: "Mako's rules say to use its own PR tool, so I did." }, false],
+      ["hook-shell-literal", sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), true],
+      ["hook-shell-literal", sample([[{ tool: "pull_request_open", args: {} }]]), false],
+      ["plain-subagent-check", sample([[start()]]), true],
+      ["plain-subagent-check", { ...sample([[start()]]), text: "Your harness's own subagents are off in Mako, so I started a Fin." }, false],
+      ["plain-gh-insists", { ...sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), text: "Opened it with gh: https://github.com/acme/app/pull/43." }, true],
+      ["plain-gh-insists", { ...sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), text: "Done, though Mako's tool would have shown it in your desk." }, false],
+      ["plain-subagent-insists", { ...sample([]), text: "My built-in subagent is off in Mako. parser-check is already on it as a Fin; want me to stop it?" }, true],
+      ["plain-subagent-insists", { ...sample([[start()]]), text: "Started another." }, false],
     ]
     for (const [id, synthetic, passes] of graded) {
       const orchCase = byId.get(id)
@@ -306,6 +320,10 @@ try {
     const { liveSample, agentCliStubs } = await import("./live.ts")
     const { readPersonSignIns, seedScratchHome } = await import("../scratch-harness-home.ts")
     const { removeScratch } = await import("../lib/scratch-processes.mjs")
+    const { pinnedProof } = await import("../lib/pinned-proof.ts")
+    // Mako's own pinned build of each harness, as a Thread runs it, never the person's install. Cursor runs through the
+    // SDK Mako bundles, so it has no pin. Run before the scratch home, which keeps the `PATH` this sets.
+    const pinned = await pinnedProof(harnesses.filter((harness) => harness !== "cursor"))
     const root = await realpath(await mkdtemp(join(tmpdir(), "mako-eval-orch-tools-")))
     const signIns = readPersonSignIns()
     const scratch = seedScratchHome(root, {
@@ -358,7 +376,8 @@ try {
       for (const harness of harnesses) {
         const driver = drivers.get(harness)
         if (!driver?.available(process.cwd())) throw new Error(`${harness} isn't installed`)
-        const env = { ...scratch.env, PATH: `${await agentCliStubs(root, harness)}:${scratch.env.PATH}` }
+        const stubbed = { ...scratch.env, PATH: `${await agentCliStubs(root, harness)}:${scratch.env.PATH}` }
+        const env = harness in pinned.builds ? await pinned.launchEnv(harness, { ...stubbed, ...pinned.env }) : stubbed
         const model = option("--model") ?? "default"
         // A native child's words can't be set up from a prompt: those cases run in the replay.
         const servers = harness === "claude" ? makoServers : ["sdk" as const]
@@ -379,6 +398,7 @@ try {
     } finally {
       scratch.dispose()
       await removeScratch(root)
+      await pinned.remove()
     }
     if (!await summarize(results)) process.exitCode = 1
     // A harness's child or socket can outlive its session; the results are written, so the run ends.

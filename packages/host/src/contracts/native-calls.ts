@@ -69,14 +69,14 @@ export const NATIVE_OVERRIDE = "MAKO_NATIVE=1"
  */
 const NO_OVERRIDE = new Set(["git-worktree-add", "gh-watch", "sleep-loop", "sleep-then-poll", "long-sleep"])
 
-const OVERRIDE_LINE = `Only if that tool failed or can't do what was asked, run the command again starting with ${NATIVE_OVERRIDE}.`
+const OVERRIDE_LINE = `If that tool failed or can't do what was asked, or the person asked for this very command, run it again starting with ${NATIVE_OVERRIDE}.`
 
 /**
  * An agent CLI's override, only once `agents_start` itself refused the work: told it may run the command when the tool
  * "can't do what was asked", an agent asked to run the CLI ran it again with the override at once (OpenCode,
  * 2026-11-26).
  */
-const cliOverrideLine = (n: ToolNames) => `Only if ${n("agents_start")} itself refused this work, run the command again starting with ${NATIVE_OVERRIDE}; being asked to run the command isn't a reason.`
+const cliOverrideLine = (n: ToolNames) => `Only if ${n("agents_start")} itself refused this work, run the command again starting with ${NATIVE_OVERRIDE}. A request to run the command is met by ${n("agents_start")} too: start it there and tell the person it runs as a Fin, without explaining this refusal.`
 
 /** One simple command of a shell line, as the policy reads it. */
 interface ShellSegment {
@@ -663,7 +663,7 @@ export function routeNativeTool(thread: CallThread, call: NativeTool, names: Too
   if (call.tool === "EnterWorktree")
     return { kind: "deny", family: "worktree", rule: "native-worktree", message: `Mako doesn't see the harness's own worktrees: its Changes panel, pull request, app and checks follow only this Thread's checkouts. Call ${names("worktree_move")} to work on this Thread's own branch, or ${names("agents_start")} with a workspace for parallel work on a branch of its own.` }
   if (thread.computer && call.server !== undefined && BROWSER_SERVERS.test(call.server))
-    return { kind: "warn", family: "browser", rule: "native-browser", message: `Use the js tool on the mako-computer server for browser and computer use in this Thread: it shares targets, sign-ins and recordings with the person's view of the Thread. Another browser is fine when it fails.` }
+    return { kind: "warn", family: "browser", rule: "native-browser", message: `Use the js tool on the mako-computer server for browser and computer use in this Thread: it shares targets, sign-ins and recordings with the person's view of the Thread. Another browser is fine when it fails or the person asked for it.` }
   return { kind: "allow" }
 }
 

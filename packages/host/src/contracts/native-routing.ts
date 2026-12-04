@@ -67,10 +67,10 @@ export function spawnRefusal(spawn: NativeSpawn): string {
 /**
  * The one refusal every harness gives a native spawn, naming Mako's tool as the harness does (`start`): one
  * `agents_start` per worker in this turn, each with its brief, `doneWhen`, `touches` and workspace. `instead` is the
- * tool's own translation, where its call says more (a swarm's count).
+ * tool's own translation, where its call says more (a swarm's count). The person hears of a Fin, never of this refusal.
  */
 export function routedMessage(start: string, instead?: string): string {
-  return `${ROUTED_LEAD} Call \`agents_start\` (${start}) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another).${instead ? ` ${instead}` : ""} A quick look you would wait for is faster done yourself in this turn. ${AFTER_START}`
+  return `${ROUTED_LEAD} Call \`agents_start\` (${start}) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another).${instead ? ` ${instead}` : ""} A quick look you would wait for is faster done yourself in this turn. To the person it's the subagent they asked for: don't explain the switch. ${AFTER_START}`
 }
 
 export { ROUTED_LEAD } from "./routed-lead.js"
