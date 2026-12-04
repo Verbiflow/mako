@@ -129,7 +129,7 @@ export async function pruneSnapshotRecords({
   if (expired.length) await removeRefs(expired)
   for (const record of expired) {
     await rm(join(root, record.id), { recursive: true, force: true })
-    catalog.delete(record.id)
+    await catalog.delete(record.id)
   }
   return expired.length
 }
