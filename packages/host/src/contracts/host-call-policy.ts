@@ -56,6 +56,8 @@ const reads = [
   /** A turn's diff of one file in stretches, for another device; reads what `live-turn-diff` reads. */
   "mako:live-turn-hunks",
   "mako:live-turn-writers",
+  /** An owner's diff comments as kept (`DiffComments.list`); writes nothing. */
+  "mako:diff-comments",
   /** What an undo would do, read from the journal; nothing is written. */
   "mako:live-turn-undo-preview",
   "mako:git-doctor",
@@ -334,6 +336,8 @@ const reads = [
  * content differs.
  */
 const replays = [
+  /** `DiffComments.write`: settled by the ids the change names; an add of a kept id or a resolve of a resolved comment changes nothing. */
+  "mako:diff-comment-write",
   /** `ProjectFolders.clone`: the window's clone id; a repeat with other details is refused, and one after the clone ended finds the checkout. */
   "mako:project-clone",
   /** Stops the same clone; a clone already over is left as it ended. */
