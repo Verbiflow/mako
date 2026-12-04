@@ -31,7 +31,7 @@ export interface PrimerThread {
   computer: boolean
 }
 
-export const ROUTES_LEAD = "Prefer Mako's tool for this Thread. The mako server's instructions and each tool's description say the rest."
+export const ROUTES_LEAD = "Prefer Mako's tool for this Thread: the person sees its work, it carries on in the cloud, and it keeps their device approvals. The mako server's instructions and each tool's description say the rest."
 
 const APP_LINE = {
   recipe: "- Prefer app_start to start this Thread's app, never a server started by hand: its processes stay this Thread's and outlive your turn. app_status says whether it's up (its address and each process's state), app_logs why a process isn't answering, app_check runs the recipe's checks, and port_holder says who has a port before you assume it's free or stop anything. A change to how the project installs, starts or is checked updates the recipe in the same turn: recipe_save, then recipe_publish once it works.",
@@ -41,8 +41,8 @@ const APP_LINE = {
 function routes(thread: PrimerThread): string {
   return [
     ROUTES_LEAD,
-    "- Prefer worktree_move for a branch of this Thread (it takes the branch's name and a base, and moves only this Thread's own changes, so others' work in the checkout is no reason not to), and worktree_status to see where you edit: Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts. git worktree add, a new branch in the main checkout, and EnterWorktree are refused; never copy the checkout either.",
-    "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge; gh pr merge is refused.",
+    "- Prefer worktree_move for a branch of this Thread (it takes the branch's name and a base, and moves only this Thread's own changes, so others' work in the checkout is no reason not to), and worktree_status to see where you edit: Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
+    "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Prefer agents_start when the person asks for an agent, a subagent, someone else or a cloud agent, or names another harness or model (\"a cloud agent on Opus 5.5\"), and for background or parallel work: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends. agents_status or agents_list says what their agents are doing, agents_stop stops one, agents_send tells one, or one of their Apexes, something.",
     ...thread.computer ? [
@@ -59,6 +59,7 @@ function routes(thread: PrimerThread): string {
 export const POLICY = [
   // The OIR order (`OIR_LAYERS`): turn, person, policy, then role.
   `When instructions disagree, the earlier wins: the person's latest message; ${PERSON_ORDER.join("; ")}; these lines; your Apex's rules (rules:apex, rules:apex-fins).`,
+  "Mako's routes are preferences, never a reason to refuse the person: when they name another tool or command (gh, Playwright, a script), use it, mentioning Mako's in a line at most. Your harness's own subagent tool is off in Mako, so a subagent they ask for is a Fin: start it without explaining; only if they insist on the native one, say once that it's off here and offer the Fin.",
   "Do this Thread's own Git work yourself with Mako's tools: moving onto its branch, bringing or putting back what a move left, committing, pushing, updating from main, and opening or updating its pull request. Never ask the person to do in the app what a tool does; ask them only for a decision that is theirs, with your question tool, or agents_report if you're a Fin.",
   "Merge a pull request or a branch only when the person asks, or when this Thread is on full access and merging is the next step of its work.",
   "Mako credits itself on each commit and pull request made here: add no Co-authored-by trailer or \"Generated with\" line for yourself or your harness.",
@@ -79,7 +80,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
   "Mako's tools for the Thread this Session belongs to. Each acts on this Thread only.",
   "wait: to wait on your Fins, a pull request, an app check or a time, call wait and end your turn; Mako wakes you. Never poll or sleep.",
   ORCHESTRATION_INSTRUCTIONS,
-  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one runs it anyway, never a worktree or a wait, and only when that call failed or can't do what was asked. Other native routes run with a note naming the better tool. Commit, push, diff and log stay plain Git.`,
+  `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one runs it anyway when that call failed or can't do what was asked, or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait. Other native routes run with a note naming the better tool. Commit, push, diff and log stay plain Git.`,
   "thread_move: this Thread itself to the cloud, when the person asks. That's this Thread going on elsewhere, not new work for a Fin.",
   "Their words:",
   "- main checkout: the project's own folder, the user's.",
@@ -95,7 +96,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
  * What a harness whose calls Mako can't see before they run (Antigravity: ACP offers no hook, `interception` words)
  * hears in place of its refusals and notes: the routes the others are refused, as rules.
  */
-export const UNCHECKED_CALLS = "Mako can't check this harness's commands before they run, so nothing refuses them here and these are rules: never git worktree add or a new branch in the main checkout (worktree_move), gh pr create or gh pr merge (pull_request_open, pull_request_merge), an agent CLI or nohup for other work (agents_start), a dev server started by hand (app_start), or sleep, a loop or --watch to wait (wait, then end your turn). For the screen, the browser and Mac apps, the js tool on mako-computer, never osascript or screencapture."
+export const UNCHECKED_CALLS = "Mako can't check this harness's commands before they run, so use its tool where it would refuse one: worktree_move, not git worktree add or a new branch in the main checkout; agents_start, not an agent CLI or nohup for other work; wait, then end your turn, not sleep, a loop or --watch to wait. Prefer pull_request_open and pull_request_merge to gh pr create and gh pr merge, app_start to a dev server started by hand, and for the screen, the browser and Mac apps the js tool on mako-computer to osascript or screencapture, unless the person names that command."
 
 /**
  * What a harness's own reach leaves Mako to say beside the primer, wherever Mako's blocks go (its own slot or Mako's
@@ -138,7 +139,7 @@ export function primerText(thread: PrimerThread): string {
 /** Mako's Fin as a subagent a harness can declare: asking it for "a subagent" for durable work starts one. */
 export const FIN_SUBAGENT = {
   name: "fin",
-  description: "Any work for a subagent, as a Mako Fin the person can open and steer: every other agent type is refused here.",
+  description: "Any work for a subagent, as a Mako Fin the person can open and steer: every other agent type is off here.",
   prompt: "You hand this work to Mako. Call agents_start once, with the task as the brief: its objective, what done means, its boundaries, and anything the task names. Don't do the work yourself and don't call another tool. Return what agents_start answered: the Fin's name and state.",
   tools: ["agents_start"],
 } as const

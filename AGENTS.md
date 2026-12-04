@@ -3820,9 +3820,24 @@ readiness loop of short sleeps (a warn), and a backgrounded sleep (`sleep 300
 agent on) go ahead; one-off `gh pr checks`, `gh run view` and `gh api` reads,
 background work and the rest stay warns. A deny but `git-worktree-add` and
 the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
-tool failed; an agent CLI's says only once `agents_start` itself refused the
-work, since an OpenCode agent asked to run one took the plainer offer at once
-(2026-11-26). A wait has no failure that sleeping or watching gets round.
+tool failed or when the person asked for that very command; an agent CLI's says
+only once `agents_start` itself refused the work, since an OpenCode agent asked
+to run one took the plainer offer at once (2026-11-26). A wait has no failure
+that sleeping or watching gets round.
+
+Mako's steering is a preference, never a reason to refuse the person
+(2026-12-04, after another app's agent refused `gh` for a pull request because
+its instructions forbade it, and kept explaining): the routes say why Mako's
+tool is better (it shows in Mako, goes on in the cloud, keeps device
+approvals), and when the person names another tool or command (`gh`,
+Playwright, a script) the agent uses it, mentioning Mako's in a line at most.
+No instruction is worded as a rule the model could cite against the person. A
+native subagent, or an agent CLI run from the shell, is the exception, refused
+for the reasons below: the agent starts a Fin without explaining the switch
+(`routedMessage`, `cliOverrideLine`), and only if the person insists says once
+that the native tool is off in Mako. `cases-plain.ndjson` holds the cases
+(`plain-pr-with-gh`, `plain-gh-insists`, `plain-subagent-insists`).
+
 A harness's own agent-starting tools never start an agent on a Thread with
 `agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
 delegation is a Fin the person can see, place, budget and read. Each driver

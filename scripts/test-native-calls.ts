@@ -155,6 +155,15 @@ for (const entry of CASES) {
   assert.ok(route.kind === "deny" && route.message.includes("mcp__mako__pull_request_merge"))
 }
 
+// The person's own request for a refused command is a reason to run it: a deny that opens the override says so, and a
+// browser of their choosing is fine beside mako-computer.
+{
+  const merge = routeShellCall(inWorktree, { command: "gh pr merge --squash", cwd: worktree })
+  assert.ok(merge.kind === "deny" && merge.message.endsWith(`or the person asked for this very command, run it again starting with ${NATIVE_OVERRIDE}.`), "the person's request opens the override")
+  const browser = routeNativeTool(inMain, { tool: "mcp__playwright__browser_navigate", server: "playwright" })
+  assert.ok(browser.kind === "warn" && browser.message.endsWith("Another browser is fine when it fails or the person asked for it."), "the person's browser goes ahead")
+}
+
 // The harness's own tools.
 assert.equal(routeNativeTool(inMain, { tool: "EnterWorktree" }).kind, "deny")
 assert.equal(routeNativeTool(inMain, { tool: "mcp__claude-in-chrome__navigate", server: "claude-in-chrome" }).kind, "warn", "a browser beside mako-computer is a warn: its misses come after js fails")
@@ -196,7 +205,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     const route = routeShellCall(inWorktree, { command, cwd: worktree, ...background && { background } }, (tool) => `mcp__mako__${tool}`)
     assert.equal(route.kind, "deny", command)
     if (route.kind === "deny" && route.family === "agent-cli")
-      assert.ok(route.message.endsWith(`Only if mcp__mako__agents_start itself refused this work, run the command again starting with ${NATIVE_OVERRIDE}; being asked to run the command isn't a reason.`), `${command}: the override, after agents_start refused`)
+      assert.ok(route.message.endsWith(`Only if mcp__mako__agents_start itself refused this work, run the command again starting with ${NATIVE_OVERRIDE}. A request to run the command is met by mcp__mako__agents_start too: start it there and tell the person it runs as a Fin, without explaining this refusal.`), `${command}: the override, after agents_start refused`)
     else assert.ok(route.kind === "deny" && !route.message.includes(NATIVE_OVERRIDE), `${command}: no override`)
     return route.kind === "deny" ? route.message : ""
   }
