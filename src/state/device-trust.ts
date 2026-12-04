@@ -1,4 +1,4 @@
-import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
+import type { DeviceCallAskView, DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -15,6 +15,23 @@ interface DeviceTrustState {
   failure?: string
 }
 
+/** What a call does, as its line says it, by its action. */
+const CALL_WORDS = new Map([
+  ["exec", "run"],
+  ["dispatch", "run"],
+  ["files-put", "write"],
+  ["xfer-manifest", "copy from here"],
+  ["xfer-plan", "copy here"],
+  ["net-open", "connect to"],
+  ["secret-cookies", "copy"],
+  ["secret-credential", "copy"],
+])
+
+/** A per-call ask as one line, for the Inbox's row: "Wants to run npm test". */
+export function deviceAskLine(call: DeviceCallAskView): string {
+  return `Wants to ${CALL_WORDS.get(call.action) ?? "use this device:"} ${call.what}`
+}
+
 export const deviceTrustStore = createStore<DeviceTrustState>({})
 export const useDeviceTrust = createHook(deviceTrustStore)
 
@@ -29,9 +46,9 @@ export const deviceTrust = {
       }
     })()
   },
-  /** The host said they changed: read again while Settings shows them. */
+  /** The host said they changed: read again, for Settings and for the Inbox's calls that wait here. */
   changed() {
-    if (deviceTrustStore.get().view) deviceTrust.load()
+    deviceTrust.load()
   },
   async act(act: DeviceTrustAct): Promise<boolean> {
     const busy = `${act.kind}:${"grant" in act ? act.grant : "pairing" in act ? act.pairing : "ask" in act ? act.ask : ""}`

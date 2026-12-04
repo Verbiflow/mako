@@ -201,23 +201,30 @@ and a machine reading them.
 
 ### 6. Per-call device approval for cloud Threads below full access
 
-Today `remoteRefusal` refuses every action but a look from a Thread below full access. Instead the device asks, per
-call, with the exact call:
+Built (`abilities/device-approval`). A Thread below full access that acts on another of the person's devices waits for
+the person there to allow that call, shown as it is:
 
-- `remoteRefusal` becomes a decision: a look goes ahead; anything else from a Thread below full access goes to
-  `DeviceTrustHost`'s ask, which already blocks a call for 45 s, keeps the ask ten minutes and joins calls waiting on
-  the same answer. Its key gains the call's digest, so each distinct command is its own ask.
-- The ask carries the action, the exact command and working directory, the agent's `reason` (a new required option
-  on `d.run`, `d.start`, `d.push` and `d.pull` below full access) and its timeout, and is drawn as an Inbox card on
-  that device: Allow once, Allow for this Thread (the existing 7-day Thread grant), Always (a device setting, off by
-  default), Deny.
-- Unanswered in 45 s, the call answers "waiting for the person on <device>" with the ask's id; `wait {ask}` wakes the
-  Thread when it's answered, and the same call then goes ahead.
-- The device decides, as today: an answer anywhere else is never an approval. The audit names the decision.
-- Output past 32,000 characters goes to a file in the Thread's scratch folder and the call answers its head and path
-  (part 15's helper).
+- `RemoteControlHost.run` sorts each call (`remoteKind`): a look goes ahead; a step of what the Thread already started
+  (a job's reads, a transfer's pages and pieces, a connection's bytes) goes on only with its own Thread's work; a call
+  that acts, below full access, has its grant and request checked first (`perCall`: a missing grant isn't asked
+  about), then goes to `DeviceTrustHost.approve`, which reuses the grant ask's store, Settings › Devices and the
+  device's `changed` event. Its key is the call's digest (a forward's connections: their target).
+- The card (Settings › Devices, and that device's Inbox, `DeviceInboxItem`) shows what runs or what it touches,
+  secrets masked, the folder and the agent's `reason`, which `d.run`, `d.start`, `d.pull` and `d.push` must give below
+  full access. Answers: Allow once, Allow for this Thread (as long as a Thread's grant, 7 days; an Apex's, 30), Always
+  (the device's `actAlways`, off by default, turned off in Settings), Don't allow.
+- Unanswered in 45 s, the call answers "Waiting for the person on <device> to allow it" with the ask's ID. The Thread
+  waits on `{device, ask}`: its host reads the ask's state with the `approval` look every 10 s (`RemoteControl.watchAsk`)
+  and the wait ends with the answer; allowed once, the same call then goes, once.
+- The device alone decides; the audit records each answer (`approval`) and `per-call` as the grant's standing.
+- At full access nothing asks and the caller sends no reason, so a device before this reads its calls as ever.
+- Output past what the model takes is already the computer runtime's: a js program's large output spills whole to a
+  file, never cut (`control-agent-docs.ts`), so a large `d.run` output needs nothing more here.
+- Proof: `test-device-approval.ts`, the enforce case in `test-device-grants.ts`, the wait in
+  `test-turn-waits-engine.ts`, and `npm run device:approval-live`, sealed per harness with the scripted model.
 
-This changes access on the person's devices: production needs their explicit yes.
+This changes access on the person's devices: production needs their explicit yes, given on 2026-12-03 on condition of
+the cross-harness proof.
 
 ### 7. Agent-requested environment variables
 

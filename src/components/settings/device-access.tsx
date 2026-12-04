@@ -27,7 +27,11 @@ const TRUST_WORDS = {
   unchecked: () => undefined,
   "would-refuse": (entry) => `would be refused: ${entry.refusal ?? "no grant"}`,
   refused: (entry) => `refused: ${entry.refusal ?? "no grant"}`,
+  "per-call": () => undefined,
 } satisfies Record<NonNullable<DeviceAuditEntry["trust"]>, (entry: DeviceAuditEntry) => string | undefined>
+
+/** How the person answered a call of a Thread below full access. */
+const APPROVAL_WORDS = { once: "allowed once", thread: "allowed for its Thread", always: "always allowed", denied: "not allowed", waiting: "unanswered" } satisfies Record<NonNullable<DeviceAuditEntry["approval"]>, string>
 
 const OUTCOME_WORDS = { done: undefined, refused: "refused", failed: "failed" } satisfies Record<DeviceAuditEntry["outcome"], string | undefined>
 
@@ -50,7 +54,7 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
         <ListCardRow className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-ui">Threads on your other devices and in the cloud can use {label}</p>
-            <p className="text-label text-faint">Only Threads at full access, under a grant {label} gives: commands, files, its network and its browser. Each use is listed below, with its grant.</p>
+            <p className="text-label text-faint">Commands, files, its network and its browser, under a grant {label} gives. Below full access, each call that acts asks you first. Each use is listed below.</p>
           </div>
           <Toggle label={`Threads elsewhere can use ${label}`} on={on} disabled={busy} onChange={() => void deviceAccess.set(!on)} />
         </ListCardRow>
@@ -68,7 +72,8 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
                 {TRUST_WORDS[entry.trust](entry)}
               </span>
             ) : null}
-            {OUTCOME_WORDS[entry.outcome] && entry.trust !== "refused" ? <span className="shrink-0 text-label text-faint">{OUTCOME_WORDS[entry.outcome]}</span> : null}
+            {entry.approval ? <span data-audit-approval={entry.approval} className="shrink-0 text-label text-faint">{APPROVAL_WORDS[entry.approval]}</span> : null}
+            {OUTCOME_WORDS[entry.outcome] && entry.trust !== "refused" && !entry.approval ? <span className="shrink-0 text-label text-faint">{OUTCOME_WORDS[entry.outcome]}</span> : null}
           </ListCardRow>
         ))}
       </ListCard>
