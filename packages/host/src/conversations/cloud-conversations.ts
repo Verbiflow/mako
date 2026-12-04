@@ -130,6 +130,8 @@ const EntrySchema = z.object({
   seq: z.number().int().nonnegative(),
   /** The window's own ID for a conversation that took one started ahead (`conversationId`), so a repeated start finds it. */
   startedAs: z.string().optional(),
+  /** Its machine was asked for a desktop as its Thread was made (`CloudPlacement.desktop`), asked again by a repeated start. */
+  desktop: z.literal(true).optional(),
   summary: LiveSummarySchema.optional(),
   /**
    * Listed by the account, not started or moved here: another device's, or one this Mac forgot. Known from the
@@ -1155,8 +1157,10 @@ export class CloudConversations {
     let ahead: StartedAhead | undefined
     if (!entry) {
       const named = options.cloud?.repository
+      const desktop = options.cloud?.desktop === true
       const repository = named ? CloudRepositorySchema.parse(named) : await this.#options.repositoryOf(folder)
-      const prepared = await this.#take(repository)
+      // A Thread made ahead has no desktop: one asked for makes its own.
+      const prepared = desktop ? undefined : await this.#take(repository)
       ahead = prepared && (await this.#aheadFor(prepared, harness, options))
       // Ready a moment ago, it's ready now: the window goes straight to the harness starting.
       if (ahead || (prepared?.ready && Date.now() - prepared.askedAt < READY_AFTER_ASK_MS)) step = "starting"
@@ -1170,6 +1174,7 @@ export class CloudConversations {
         createdAt: Date.now(),
         created: prepared !== undefined,
         seq: 0,
+        ...(desktop && { desktop: true as const }),
       }
       if (ahead) entry.startedAs = options.conversationId
       this.#entries.set(entry.conversationId, entry)
@@ -1182,7 +1187,7 @@ export class CloudConversations {
     if (!repository) throw new Error(localWords("That conversation runs on another device; it isn't started from this Mac."))
     if (!entry.created) {
       await this.#carried(folder, "a cloud Thread started")
-      await account.createThread(entry.threadId, repository, { harness })
+      await account.createThread(entry.threadId, repository, { harness, ...(entry.desktop && { desktop: true as const }) })
       entry.created = true
       await this.#save()
       hostLog("cloud-conversations", "made a cloud Thread", { threadId: entry.threadId, conversationId: entry.conversationId, harness, repository: repository.url })

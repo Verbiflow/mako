@@ -53,7 +53,7 @@ import { desktopGrantContext, desktopPermissions, desktopPermissionsPending, gra
 import type { MachineCapability } from "../base/machine.js"
 import { onLinux, onMac, onWindows } from "../base/platform.js"
 import type { CuaDriverStatus, MakoComputerPermissions } from "../contracts/mcp-skills-integrations.js"
-import type { AppshotFrontRequest, AppshotTarget } from "@mako/control-runtime/contracts"
+import type { AppshotFrontRequest, AppshotTarget, BrowserTarget } from "@mako/control-runtime/contracts"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -239,14 +239,18 @@ export function openControl(
     ? join(dirname(dirname(environment.appRoot)), ...(onMac() ? ["MacOS"] : []), videoHelperName())
     : join(environment.appRoot, "build", videoHelperName())
   if (existsSync(bundledVideoHelper)) process.env.MAKO_VIDEO_HELPER ??= bundledVideoHelper
-  // The machine's own browser, headless in a profile of Mako's, which never becomes the person's: Chromium on Linux,
+  // The machine's own browser, headless (headed on the agents' desktop) in a profile of Mako's, which never becomes the person's: Chromium on Linux,
   // where a server has no person's browser to connect to; on Windows the installed Chrome or Edge, whose capture
   // extension loads over its DevTools pipe, since Chrome ignores --load-extension.
   const chromium = onLinux() ? resolveExecutable("chromium") : onWindows() ? windowsMachineChromium() : undefined
+  // A desktop made for the machine's agents: an X display on a machine nobody sits at, which a cloud machine's agent
+  // starts for a Thread that asked for one. The machine's browser is headed on it, and a preview shows all of it.
+  const agentsDisplay = machine.kind === "absent" && linuxDesktop()?.session === "x11"
   const machineBrowser = chromium
     ? new MachineBrowser({
         executable: chromium,
         profile: join(environment.dataRoot, "machine-browser"),
+        headed: agentsDisplay,
         // Chromium refuses its sandbox to root, who owns the machine already.
         sandbox: process.getuid?.() !== 0,
         captureExtension: machineCaptureExtension(environment.dataRoot),
@@ -364,6 +368,12 @@ export function openControl(
         const source = videoHelper && helperWindowSource(target.windowId, linuxDesktop())
         return source ? helperCapture(videoHelper, source) : undefined
       },
+      // On the agents' own desktop, the whole display, captured by the video helper as it changes: the machine's
+      // browser and every app there. Any other browser's tab isn't drawn on it.
+      ...(agentsDisplay && videoHelper && {
+        display: (shown: BrowserTarget | AppshotTarget) =>
+          "browser" in shown && shown.browser !== MACHINE_BROWSER_ID ? undefined : helperCapture(videoHelper, { kind: "display" }),
+      }),
     },
   })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")

@@ -73,7 +73,15 @@ const HELD_READ_MS = 1_000
 export interface PreviewCapture {
   tab(target: BrowserTarget): VideoSource | undefined
   window(target: AppshotTarget): VideoSource | undefined
+  /**
+   * The whole display the tab or window is drawn on, where that display is the machine's agents' own (a cloud
+   * machine's desktop): the browser and every app an agent uses there, as one picture.
+   */
+  display?(shown: BrowserTarget | AppshotTarget): VideoSource | undefined
 }
+
+/** The key of a preview's video of the agents' whole display: one stream while the same activity goes on. */
+const DISPLAY_KEY = JSON.stringify(["display"])
 
 /** How a preview's remote viewers are sent video: the encoder for a tab's frames, and the captures beside them. */
 export interface PreviewVideoOptions extends BrowserVideoOptions {
@@ -269,6 +277,9 @@ export class ControlPreviews {
   private showVideo(entry: PreviewEntry) {
     const video = entry.video
     if (!video?.watched) return
+    const shown = entry.preview.activity.kind === "computer" ? entry.preview.window : entry.target
+    const display = shown && entry.authorize ? this.videoCapture?.display?.(shown) : undefined
+    if (display) return video.show({ key: DISPLAY_KEY, sources: { encoded: display } })
     if (entry.preview.activity.kind === "computer") {
       const window = entry.preview.window
       if (!window || !entry.authorize) return video.show(undefined)
