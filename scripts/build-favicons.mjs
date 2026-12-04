@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import sharp from "sharp"
@@ -58,6 +58,7 @@ const LIGHT = {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const iconsDirectory = join(root, "public", "icons")
+const extensionIconsDirectory = join(root, "browser-extension", "icons")
 
 const round = (value) => Math.round(value * 100) / 100
 
@@ -142,8 +143,11 @@ function icoFile(entries) {
   return Buffer.concat([header, ...directory, ...entries.map((entry) => entry.png)])
 }
 
+/** The favicon's tile: rounded ground, the fin filling it. */
+const TILE = { radius: 7, inset: 4.6 }
+
 async function writeSet({ name, treatment }) {
-  const tile = { treatment, radius: 7, inset: 4.6 }
+  const tile = { treatment, ...TILE }
   await writeFile(join(iconsDirectory, `${name}.svg`), markSvg(tile))
   const sizes = [16, 32, 48]
   const rendered = []
@@ -163,4 +167,22 @@ await writeSet({ name: "favicon-dev", treatment: LIGHT })
 await writeFile(
   join(iconsDirectory, "apple-touch-180.png"),
   await rasterize({ treatment: DARK, radius: 0, inset: 6.2 }, 180)
+)
+
+// The Mako Browser extension wears the production tile: Chrome has no themed
+// extension icons, and the dark ground keeps the fin legible on a light
+// toolbar and a dark one alike. Chrome draws the toolbar button from 16 and 32,
+// the Extensions page from 48, and the install dialog from 128, whose artwork
+// Chrome asks to be 96px with a 16px transparent margin.
+await mkdir(extensionIconsDirectory, { recursive: true })
+for (const { size, png } of production)
+  await writeFile(join(extensionIconsDirectory, `icon-${size}.png`), png)
+const installArtwork = 96
+const installMargin = (128 - installArtwork) / 2
+await writeFile(
+  join(extensionIconsDirectory, "icon-128.png"),
+  await sharp(await rasterize({ treatment: DARK, ...TILE }, installArtwork))
+    .extend({ top: installMargin, bottom: installMargin, left: installMargin, right: installMargin, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png({ compressionLevel: 9, palette: false })
+    .toBuffer()
 )
