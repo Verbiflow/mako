@@ -214,6 +214,6 @@ function answerMissing(response: ServerResponse, message: JSONRPCMessage | undef
  * The lease a grant's requests to one server take its values under: the conversation, one lease per grant and server.
  * The grant is a bearer token, so the lease log names it by a digest.
  */
-function leaseOf(grant: string, conversationId: string, server: McpListServer): { thread: string; correlationId: string } {
+function leaseOf(grant: string, conversationId: string, server: McpListServer) {
   return { thread: conversationId, correlationId: `mcp-proxy:${createHash("sha256").update(grant).digest("hex").slice(0, 16)}:${server.name}` }
 }
