@@ -99,6 +99,8 @@ function gatePath(url: string | undefined): CallGateEvent | undefined {
 }
 
 const SERVERS_PATH = "/servers/"
+/** What a client asks of a server on Mako's list to connect and see what it offers, which acts on nothing. */
+const HANDSHAKE = /^(initialize|ping|notifications\/.+|(tools|prompts|resources|resources\/templates)\/list)$/
 
 /** By path alone: OpenCode adds its own query (`?codemode=false`) to every server's address. */
 function routeOf(url: string | undefined): Route | undefined {
@@ -195,7 +197,9 @@ export async function startConversationMcp(
         const body = request.method === "POST" ? await readBody(request, 1024 * 1024) : ""
         const { JSONRPCMessageSchema } = await heavy.mcpTypes.load("a server on Mako's list")
         const message = request.method === "POST" ? JSONRPCMessageSchema.parse(JSON.parse(body)) : undefined
-        authorized()
+        // A harness connects to its servers as its session opens, before it has a turn: the handshake and the listing
+        // go on the grant alone, as the `mako` server's do; what acts (a call, a read) needs the binding's turn.
+        if (message && !(("method" in message) && HANDSHAKE.test(message.method))) authorized()
         const disconnected = new AbortController()
         response.once("close", () => {
           if (!response.writableFinished) disconnected.abort()

@@ -48,6 +48,7 @@ const toolOf = (channel: AgentToolDefinition["channel"]) => AGENT_TOOLS.find((to
 const Named = z.object({ name: z.string().optional() }).catch({})
 const Scoped = z.object({ scope: z.string().optional() }).catch({})
 const ApexAction = z.object({ action: z.string().optional() }).catch({})
+const Served = z.object({ action: z.string().optional(), name: z.string().optional(), scope: z.string().optional() }).catch({})
 const Ruled = z.object({ rule: z.boolean().optional() }).catch({})
 const Sent = z.object({ to: z.string().optional(), deliver: z.enum(["queue", "steer", "interrupt"]).optional() }).catch({})
 /** What a send answers for a working Fin on Claude, by how it was asked to go, as the host words it. */
@@ -75,6 +76,12 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
   }
   // A rule, a hook (and later a server) beyond the Thread is a proposal the person decides, as the host answers one.
   if ((tool === "memory_save" && Ruled.parse(args).rule) || tool === "hook") return { outcome: "proposed", proposal: randomUUID(), status: "pending", expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), next: PROPOSED_NEXT }
+  if (tool === "mcp") {
+    const { action = "list", name = "server", scope = "thread" } = Served.parse(args)
+    if (action === "list") return { outcome: "listed", servers: [] }
+    if (scope === "thread") return { outcome: "done", action: action === "add" ? "add" : action === "edit" ? "edit" : "remove", name, scope: "thread", next: "This Thread's harness gets it from its next start." }
+    return { outcome: "proposed", proposal: randomUUID(), status: "pending", expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), next: PROPOSED_NEXT }
+  }
   if (tool === "memory_save") return { outcome: "saved", id: randomUUID(), scope: "folder", next: AFTER_APEX.memorySaved }
   const tree = { running: started.length, started: started.length, of: { running: 8, started: 32 } }
   if (tool === "agents_start") {

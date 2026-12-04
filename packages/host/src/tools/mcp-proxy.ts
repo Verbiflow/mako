@@ -24,8 +24,13 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 /** JSON-RPC's error for a request a stdio server is asked through Mako that it can't take (sampling, elicitation, roots). */
 const NOT_THROUGH_MAKO = -32601
 
+/** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
+export type ServedList = Pick<McpList, "servers" | "served" | "values">
+
 export interface McpProxyDeps {
-  list: Pick<McpList, "servers" | "served" | "values">
+  list: ServedList
+  /** The Thread's own servers for a conversation (`mcp` tool, scope thread), which only its launches get. */
+  threadList?(conversationId: string): (ServedList & Pick<McpList, "now">) | undefined
   /** The checkout a conversation's agent works in: where its stdio servers start. */
   cwd(conversationId: string): string | undefined
   fetch?: typeof fetch
@@ -54,9 +59,20 @@ export class McpProxy {
    * wait for a slow one (Grok) would leave it unconnected for the turn.
    */
   open(grant: string, conversationId: string): string[] {
-    const served = this.#deps.list.served(this.#deps.cwd(conversationId))
-    for (const server of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server).catch(() => undefined)
-    return served.map((server) => server.name)
+    // A Thread's own servers all go through here, with values or without: none is projected into a harness's config.
+    const own = this.#deps.threadList?.(conversationId)
+    const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
+    for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
+    return [...new Set(served.map(({ server }) => server.name))]
+  }
+
+  /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
+  async #find(conversationId: string, name: string): Promise<{ server: McpListServer; list: ServedList } | undefined> {
+    for (const list of [this.#deps.threadList?.(conversationId), this.#deps.list]) {
+      const server = list && (await list.servers()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || each.secrets.length > 0))
+      if (list && server) return { server, list }
+    }
+    return undefined
   }
 
   /**
@@ -65,14 +81,15 @@ export class McpProxy {
    * status, for what didn't go.
    */
   async handle(grant: string, conversationId: string, name: string, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
-    const server = (await this.#deps.list.servers()).find((each) => each.name === name && each.enabled && each.secrets.length > 0)
-    if (!server) {
+    const found = await this.#find(conversationId, name)
+    if (!found) {
       response.writeHead(404).end()
       return
     }
+    const { server, list } = found
     try {
-      if (server.transport === "stdio") await this.#stdio(grant, conversationId, server, response, message, signal)
-      else await this.#http(grant, conversationId, server, request, response, body, message, signal)
+      if (server.transport === "stdio") await this.#stdio(grant, conversationId, server, list, response, message, signal)
+      else await this.#http(grant, conversationId, server, list, request, response, body, message, signal)
     } catch (error) {
       hostLog("tools", "a server on Mako's list didn't answer", { server: name, problem: errorMessage({ error }).slice(0, 200) })
       if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" })
@@ -88,8 +105,8 @@ export class McpProxy {
     for (const started of running.values()) void started.then((each) => each.transport.close(), () => undefined)
   }
 
-  async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
-    const values = await this.#deps.list.values(server, leaseOf(grant, conversationId, server))
+  async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    const values = await list.values(server, leaseOf(grant, conversationId, server))
     if ("missing" in values) {
       answerMissing(response, message, server.name, values.missing)
       return
@@ -116,7 +133,7 @@ export class McpProxy {
     await new Promise<void>((resolve, reject) => Readable.fromWeb(upstream.body as never).on("error", reject).pipe(response).on("finish", resolve).on("error", reject))
   }
 
-  async #stdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+  async #stdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     if (!message) {
       response.writeHead(405).end()
       return
@@ -126,7 +143,7 @@ export class McpProxy {
     if (initializing && (await this.#running.get(grant)?.get(server.name)?.catch(() => undefined))?.initialized) this.#stop(grant, server.name)
     let running: Running
     try {
-      running = await this.#start(grant, conversationId, server)
+      running = await this.#start(grant, conversationId, server, list)
     } catch (error) {
       if (error instanceof MissingValues) {
         answerMissing(response, message, server.name, error.missing)
@@ -153,13 +170,13 @@ export class McpProxy {
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
   }
 
-  #start(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>): Promise<Running> {
+  #start(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList): Promise<Running> {
     const servers = this.#running.get(grant) ?? new Map<string, Promise<Running>>()
     this.#running.set(grant, servers)
     const known = servers.get(server.name)
     if (known) return known
     const started = (async (): Promise<Running> => {
-      const values = await this.#deps.list.values(server, leaseOf(grant, conversationId, server))
+      const values = await list.values(server, leaseOf(grant, conversationId, server))
       if ("missing" in values) throw new MissingValues(values.missing)
       const { StdioClientTransport, getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
@@ -205,7 +222,7 @@ class MissingValues extends Error {
 /** A JSON-RPC error naming what the person hasn't given yet, for the request it answers. */
 function answerMissing(response: ServerResponse, message: JSONRPCMessage | undefined, server: string, missing: string[]): void {
   const id = message && "id" in message && "method" in message ? message.id : undefined
-  const text = `${server} needs ${missing.join(", ")}: the person adds ${missing.length === 1 ? "it" : "them"} in Settings › Integrations › MCP servers.`
+  const text = `${server} needs ${missing.join(", ")}: the person gives ${missing.length === 1 ? "it" : "them"} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
   if (id === undefined) response.writeHead(202).end()
   else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
 }

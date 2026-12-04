@@ -4,8 +4,9 @@ Status: design, 2026-12-03, landing part by part in the order of "Order of work"
 changes before the next starts. Built: the account rules contract (`packages/protocol/src/account-rules.ts`), skills
 made on a device reaching every harness (`SkillAccount`, `npm run harness:skills`), one proposal lifecycle
 (`ConfigProposals`) with automations, skills, MCP servers, rules and hooks as its kinds, one Inbox card for every
-kind but automations', a switch per kind, the hold on a run of removals across kinds, and the `skill` and `hook` tools
-and `memory_save`'s `rule`. Not yet: the `skills` instruction block and Claude's plugin for project and
+kind but automations', a switch per kind, the hold on a run of removals across kinds, the `skill`, `hook` and `mcp`
+tools and `memory_save`'s `rule`, a server's values asked on the variables card (`secrets:<server>`). Not yet: a
+running Claude query taking a new server (`setMcpServers`); a server joins a harness's next start. Not yet: the `skills` instruction block and Claude's plugin for project and
 Thread skills (until then those reach a harness through `skill read`), and History with Restore.
 
 The person approved three tiers on 2026-12-03. Tier 1 makes skills, MCP servers, rules and memory one store that every
@@ -113,12 +114,12 @@ the `mako` route keeps 15 s).
 PKCE) run by the host when the person presses Sign in on its card; tokens go into `Secrets` and are refreshed by the
 proxy. Provider-owned sign-ins (`mcp-sign-ins.ts`) stay as they are for servers in a harness's own files.
 
-**The `mcp` tool.** `list` (every server this Thread reaches, which need values, and which aren't signed in), and
-`propose {name, transport, command|url, args, envNames, headerNames, scope, why}`. A proposal whose definition holds a
+**The `mcp` tool.** `list` (every server this Thread reaches, and the values each waits on), and `add`, `edit`,
+`remove {name, scope, command|url, args, secrets, why}`. A proposal whose definition holds a
 value (inline env or headers, a secret-looking argument or URL: `parseMcpDefinition`'s portability rules) is refused
 with which part. Thread scope adds the server to this Thread at once; you and project are config proposals. Once the
-definition is in place, a server that needs values raises a `secrets` ask (person-only) whose card has one secure field
-per name, or Sign in. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
+definition is in place, a server that needs values raises a `variables` ask naming the server (person-only), the same
+card with one secure field per name, its values kept for that server alone, its cause `secrets:<server>`. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
 the next launch (Claude's running query gets it through `setMcpServers`).
 
 **Following the account.** Mako's list follows the account through the `mcp.servers` preference, names only, as

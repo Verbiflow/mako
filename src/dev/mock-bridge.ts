@@ -452,7 +452,12 @@ function crowdedClock(): number {
 const MOCK_NOTIFICATIONS = new URLSearchParams(globalThis.location?.search).get("notifications")
 const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied" : MOCK_NOTIFICATIONS === "granted" ? "granted" : "unsupported"
 
+/** The MCP servers' values the mock was given, by name (`provideMcpSecret`), never a value. */
+const mcpSecretsGiven: string[] = []
+
 export function installMockBridge() {
+  // The UI checks read which names were given (`test-agent-ask-ui.mjs`).
+  Object.assign(globalThis, { mockMcpSecrets: mcpSecretsGiven })
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -3874,6 +3879,8 @@ export function installMockBridge() {
     ...automationMock.bridge,
     // Deciding a proposal settles the ask that carried it, wherever it waits, as the host's `decide` does.
     configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
+    // A server's value is kept by the host alone: the mock keeps only which names were given, for its checks.
+    provideMcpSecret: async (server: string, secret: string) => void mcpSecretsGiven.push(`${server}/${secret}`),
     decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
       const decided = mockConfigProposals().decide(of, proposal, approve)
       const ask = decided && mockConfigProposals().askOf(proposal)

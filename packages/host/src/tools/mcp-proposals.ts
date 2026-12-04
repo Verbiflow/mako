@@ -41,14 +41,14 @@ export function serverText(server: McpListServer | undefined): string {
   ].join("\n")
 }
 
-function decisionNote(proposal: McpProposal): string {
+function decisionNote(proposal: McpProposal, asked: readonly string[] = []): string {
   const verb = proposal.change === "delete" ? "remove" : proposal.change === "create" ? "add" : "change"
   const what = `your proposal to ${verb} the MCP server ${proposal.name} on Mako's list (${proposal.id})`
   switch (proposal.status) {
     case "approved":
       return proposal.change === "delete"
         ? `Mako: the person approved ${what}. It's off the list.`
-        : `Mako: the person approved ${what}. It's on the list: Threads ${proposal.scope === "project" ? "in this project " : ""}get it from their next start.`
+        : `Mako: the person approved ${what}. It's on the list: Threads ${proposal.scope === "project" ? "in this project " : ""}get it from their next start.${asked.length ? ` It needs ${asked.join(", ")}: the person is asked for them on a secure card, and you hear once they're given.` : ""}`
     case "declined":
       return `Mako: the person declined ${what}. Nothing changed.`
     case "expired":
@@ -62,15 +62,26 @@ function decisionNote(proposal: McpProposal): string {
 
 export class McpProposals {
   readonly #deps: McpProposalsDeps
+  /**
+   * Once the person approved a server into place: its agent's values are asked for (`McpTool.askValues`), answering the
+   * names asked. Set by the `mcp` tool's maker, which needs these proposals first.
+   */
+  approved?: (proposal: McpProposal, server: McpListServer) => Promise<string[]>
   readonly proposals: ConfigProposals<McpProposal>
+  /** The values asked of the person as an approved server went into place, for its agent's note. */
+  readonly #asked = new Map<string, string[]>()
 
   constructor(deps: McpProposalsDeps) {
     this.#deps = deps
     this.proposals = new ConfigProposals<McpProposal>({
       name: "mcp",
       current: async (proposal) => serverFingerprint(await deps.list.server(proposal.name)),
-      apply: (proposal) => this.apply(proposal),
-      note: decisionNote,
+      apply: async (proposal) => {
+        await this.apply(proposal)
+        const asked = proposal.after ? await this.approved?.(proposal, proposal.after).catch(() => []) : []
+        if (asked?.length) this.#asked.set(proposal.id, asked)
+      },
+      note: (proposal) => decisionNote(proposal, this.#asked.get(proposal.id)),
       staleNote: STALE_NOTE,
       changed: () => deps.store.save(),
     }, deps.store, deps.proposals)

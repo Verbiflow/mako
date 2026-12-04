@@ -309,7 +309,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request, and when the user asks how it stands ("is CI green?", "why did it fail?"). Reads it: checks by state with links, reviews, unresolved comments by file and line, whether GitHub would merge it, and with logs: true the end of each failed GitHub Actions job's log. With none open, what opening one would do: its base, commits and template. number reads another pull request of this repository the same way (a Fin's); job or run, that GitHub Actions log: never gh pr view, gh run view or gh api for these. ${ONE_PER_REPOSITORY} in the project folder itself it reports every repository. Changes nothing. While checks run, don't call it again to wait: call wait on the pull request and end your turn, never gh --watch or a loop.`,
+        `Call before opening, updating or merging this branch's pull request, and when the user asks how it stands ("is CI green?", "why did it fail?"). Reads it: checks by state with links, reviews, unresolved comments by file and line, whether GitHub would merge it, and with logs: true the end of each failed GitHub Actions job's log. With none open, what opening one would do: its base, commits and template. number reads a Fin's pull request; job or run, a GitHub Actions log: never gh pr view, gh run view or gh api for these. ${ONE_PER_REPOSITORY} in the project folder itself it reports every repository. While checks run, don't call it again to wait: call wait on the pull request and end your turn, never gh --watch or a loop.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
@@ -343,7 +343,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. The branch is kept. One Thread lands into a base at a time on this device: while another lands it says who; a merge queue queues it. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
+        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. One Thread lands into a base at a time on this device: while another lands it says who; a merge queue queues it. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

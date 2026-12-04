@@ -31,7 +31,7 @@ import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
 import { agentAskCard } from "@/state/agent-asks"
 import { VARIABLES_ON_MAC } from "./variables-words"
-import { variablesDetail } from "@mako/host/contracts/variables-ask-words"
+import { serverSecretsDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { runChoice, wantLine, type AskChoice } from "@/lib/ask-card"
 import { askBringBack } from "./moves"
 import { shallowEqual } from "@/state/store"
@@ -393,7 +393,7 @@ function AgentAskCard({ ask, conversation, harness }: { ask: AgentAsk; conversat
   // Its machine can't reach the Mac: allowing it to come back is the person's Bring it back, on the sheet that picks the Mac.
   const asked = agentAskCard(conversation, ask, harness, askBringBack)
   // Values are typed where they're written, on the Mac: here, where to, and Not now.
-  const card = ask.want.kind === "variables" ? { ...asked, detail: variablesDetail(ask.want.names), note: VARIABLES_ON_MAC, choices: asked.choices.filter((choice) => choice.answer === "keep") } : asked
+  const card = ask.want.kind === "variables" ? { ...asked, detail: ask.want.server ? serverSecretsDetail(ask.want.server, ask.want.names) : variablesDetail(ask.want.names), note: VARIABLES_ON_MAC, choices: asked.choices.filter((choice) => choice.answer === "keep") } : asked
   const [chosen, setChosen] = useState<string | undefined>(undefined)
   const choose = (choice: AskChoice) => {
     if (chosen !== undefined) return

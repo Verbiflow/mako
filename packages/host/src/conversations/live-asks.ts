@@ -38,7 +38,7 @@ export class LiveAsks {
       questions: [],
       named: true,
       ...(personOnlyAsk(ask.want) && { personOnly: true as const }),
-      ...(ask.want.kind === "variables" && { provide: { names: ask.want.names, scope: ask.want.scope, cwd: ask.want.cwd, ...(ask.want.thread && { thread: ask.want.thread }) } }),
+      ...(ask.want.kind === "variables" && { provide: { names: ask.want.names, scope: ask.want.scope, cwd: ask.want.cwd, ...(ask.want.thread && { thread: ask.want.thread }), ...(ask.want.server && { server: ask.want.server }) } }),
     }
   }
 
