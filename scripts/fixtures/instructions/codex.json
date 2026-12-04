@@ -1,6 +1,10 @@
 {
  "harness": "codex",
  "version": "0.173.0",
+ "ran": [
+  "codex/0.173.0/package/vendor/aarch64-apple-darwin/bin/codex",
+  "codex/0.173.0/package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host"
+ ],
  "rows": [
   {
    "case": "thread",
