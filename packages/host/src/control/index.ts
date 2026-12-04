@@ -279,7 +279,9 @@ export function openControl(
             return { ...found, icon: await browserIcons.read(path) }
           })
         )),
-        deskBrowser.definition,
+        // Mako's own windows only where something can open them: an agent offered them on a cloud machine got a
+        // browser that refuses every page.
+        ...(agentViews.available() ? [deskBrowser.definition] : []),
       ]
     },
     {
