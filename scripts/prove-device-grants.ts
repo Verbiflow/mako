@@ -24,7 +24,8 @@ import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-hom
  *   VIEW <a|b>                        its grants, asks and pairings           → VIEW <a|b> {view}
  *   AUDIT <a|b>                       the newest calls it took                → AUDIT <a|b> [entries]
  *   REPLAYS <a|b>                     each request checked a second time      → REPLAYS <a|b> [lines]
- *   THREAD                            a second cloud Thread, from `a`         → THREAD {conversation}
+ *   THREAD [access]                   another cloud Thread, from `a`, at full access or the one named (`edits`, `ask`),
+ *                                     whose calls that act on a device each ask the person there → THREAD {conversation}
  *   TURN <conversation>               another turn, for its control session   → TURNED
  *   END                               leave the account, stop, clean up
  *
@@ -118,16 +119,19 @@ const a = makeDevice("a", `Proof Mac ${tag}`, { MAKO_DEVICE_GRANT_MS: values["gr
 const b = makeDevice("b", `Proof Box ${tag}`, { MAKO_DEVICE_TRUST_PROOF: "1" })
 const devices = { a, b }
 
-/** A cloud Thread from `a` at full access, its turn a long sleep, so its machine's control session stays granted. */
-async function cloudThread(): Promise<string> {
+/**
+ * A cloud Thread from `a` at `access` (full by default), its turn a long sleep, so its machine's control session stays
+ * granted. Below full access its command may wait for the person on `a` instead, which keeps the turn going too.
+ */
+async function cloudThread(access = "full"): Promise<string> {
   const call = a.call!
   const modes = DescriptorSchema.parse(await call("mako:harness-descriptors", [])).find((descriptor) => descriptor.provider === "opencode")?.modes ?? []
-  const full = modes.find((mode) => mode.access === "full")?.id
-  if (!full) throw new Error("OpenCode offers no full-access mode here")
+  const mode = modes.find((each) => each.access === access)?.id
+  if (!mode) throw new Error(`OpenCode offers no ${access} mode here`)
   const project = join(a.home, "projects", `proof-${randomInt(1_000_000)}`)
   await mkdir(project, { recursive: true })
   const conversation = randomUUID()
-  await call("mako:live-start", ["opencode", project, { conversationId: conversation, modeId: full, initialRequest: { id: randomUUID(), text: "Use your bash tool once, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it to finish: sleep 590", attachments: [] }, cloud: { repository: { url: values.repository } } }])
+  await call("mako:live-start", ["opencode", project, { conversationId: conversation, modeId: mode, initialRequest: { id: randomUUID(), text: "Use your bash tool once, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it to finish: sleep 590", attachments: [] }, cloud: { repository: { url: values.repository } } }])
   return conversation
 }
 
@@ -164,7 +168,7 @@ try {
             return say("AGENTED", { device: which ?? "", ...answered })
           }
           case "THREAD":
-            return say("THREAD", { conversation: await cloudThread() })
+            return say("THREAD", { conversation: await cloudThread(which) })
           case "TURN":
             await a.call!("mako:live-prompt", [which ?? conversation, randomUUID(), "Use your bash tool, with its timeout set to 600000 milliseconds, to run exactly this command and wait for it: sleep 590", []])
             return say("TURNED")
