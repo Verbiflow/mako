@@ -960,3 +960,49 @@ every load, against 53–59 ms before; publish to the window's store p95
 1.4–1.8 ms. While a consumer takes full size (a recording, a boxless read),
 the frame server passes the tab's full frames, which the window's decoder
 scales; nothing on the way rescales them.
+
+## December 3: a directly reached Chrome's frames skip the host's thread too
+
+A Chrome reached over its debugging port (and a cloud machine's own Chromium)
+has no native host of its own to send a tab's frames to the frame server, so
+each screencast frame still crossed the host's thread on its CDP WebSocket. Now
+the frame server takes such a tab's frames itself: when a preview's tab is on a
+browser reached directly at a loopback endpoint, `BrowserService.previewTap`
+hands the frame server the browser's endpoint and the tab's target id
+(`PreviewFrames.cast`), and the worker opens its own connection, attaches a flat
+session of its own, runs `Page.startScreencast` at the viewers' box, acks each
+frame itself and publishes it to the stream (`preview-frames-cast.ts`). It
+refuses an endpoint off the loopback. The host's thread still decides: it
+starts the cast, pauses it around a screenshot (the cast's screencast stops
+before the host's own does, so a clip's transient frames never reach it), sizes
+it as the viewers resize, and ends it with the stream, at once, when the turn
+pauses, the grant is revoked or the tab changes. A cast whose connection or tab
+goes is reported back, and the windows return to the host's own reads. Mako's
+desk browser, whose endpoint is the host's own, is never cast.
+
+Two screencasts on one target run side by side in Chrome 156: each session gets
+its own frames at its own size (99.5 fps each on an animating page, 1080p and
+288×162 together), and one session's acks, late by 200 ms or never sent, don't
+pace the other's. So the host keeps its own screencast while the frame server
+runs one: it still feeds recordings and remote video, it holds the tab's
+focus emulation, it gives a new window its first picture and a boxless read
+its full-size frame, and its per-frame authorisation ends the preview at the
+first frame after the turn pauses. Its frames are viewer-sized and cost the
+host little; none of them waits for a window any more.
+
+`audit-control-preview.mjs --shared-host --direct=<port>` against a scratch
+Chrome for Testing started with `--remote-debugging-port` (1080p animating
+fixture, one 288×162 viewer, 10 s), the fixture host's thread held the given
+share of the time. Before is the same build with the frame server off
+(`MAKO_PREVIEW_NO_FRAMES=1`), which is how direct CDP ran until now:
+
+| Host thread busy | Before: held reads | After: the frame server's own screencast |
+| --- | --- | --- |
+| Idle | 57.3 and 60.1 fps, gaps p95 17 and 19 ms | 58.4 and 60.0 fps, gaps p95 19 ms |
+| 60% | 43.0 and 45.6 fps, gaps p95 50 ms | 59.9 and 60.2 fps, gaps p95 19 and 20 ms |
+| 80% | 25.3 and 24.9 fps, gaps p95 53 and 51 ms | 60.0 and 60.0 fps, gaps p95 20 and 18 ms |
+
+Two runs each. After, the window read 587–667 frames from the frame server per
+run and the host 9 or 10 times. The host process, worker included, used 0.11
+and 0.12 cores idle against 0.09 before: the second screencast's frames, taken
+on the worker.

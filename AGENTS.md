@@ -4973,8 +4973,9 @@ pointer above `SKILL_HANDOVER_LIMIT`), and an unknown name is `missing` and
 goes out as typed. Every provider declares `readsUniversalRoot` on its skill
 source, `false` until a live check shows the CLI loading a skill that exists
 in `.agents/skills` alone: Codex, Cursor, OpenCode, Grok and Devin read it,
-Claude and Antigravity don't, so those two are handed a universal skill they
-hold no copy of. A user skill new to `~/.agents/skills`, from the account or made on this
+Claude and Antigravity don't (Antigravity reads a project's `.agents/skills`,
+`readsUniversalWorkspace`, not the person's), so those two are handed a
+universal skill they hold no copy of. A user skill new to `~/.agents/skills`, from the account or made on this
 device, is also copied into those two harnesses' own user folders once, only
 where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
 a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
@@ -4994,6 +4995,22 @@ a copy that drifted from the listed one (`SkillOrigin.hash`), and a dot
 opens the install, replace or remove for that one cell, previewed first.
 `scripts/test-skill-references.ts` covers the rule, the items and the round
 trip; `test-skill-ui.tsx` covers the matrix and both chips.
+
+An agent changes skills through the `skill` tool on the `mako` server
+(`tools/skill-tool.ts`, `contracts/skill-tool.ts`): `list` names what this
+Thread reaches and whether its harness loads each itself, `read` gives one's
+instructions to any harness, and `create`, `edit` and `remove` act in three
+scopes. A Thread's own skill (`skills/` in its data folder, gone with it) is
+written at once; the project's (`.agents/skills` in the Thread's checkout) and
+the person's (`~/.agents/skills`, which follows the account and is spread to
+Claude and Antigravity at once) are config proposals (`ConfigProposals`, kind
+`skill`, kept in `<dataRoot>/proposals/skill.json`), approved on their Inbox
+card, which shows SKILL.md's change line by line. With the person's "Agents
+may add skills" (`agents.addTools`, which follows the account) they apply at
+once, but an agent's third removal in ten minutes still waits for the person.
+A skill whose text looks like a key is refused; a removed one goes to Mako's
+backups (`<dataRoot>/backups/skills`, where skill sync's replaced copies go
+too, never beside a harness's folder). `scripts/test-skill-tool.ts` covers it.
 
 Context reaches an agent in one format, `src/lib/context/`. A chip in a
 draft is either typed text a catalog resolves (`@path`, `@thread:…`,
@@ -5294,7 +5311,7 @@ Thread's turn ends (`turnEnded`, read back on each tick). One run at a time, one
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
 delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
-(`workspaces/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved
+(`base/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved
 pending, carried to the person by a `proposal` ask (person-only: an Apex can't answer it; an `automation-proposal` ask
 kept before reads as one), decided from the card or Automations, its agent told by Mako's note; stale and expired ones
 apply nothing. A kind supplies only `current` (its target's fingerprint now), `apply` and its note. `runWhen` asks the person's utility model

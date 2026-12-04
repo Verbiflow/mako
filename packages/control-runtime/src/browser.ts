@@ -1,7 +1,7 @@
 export * from "./browser-service.js"
 export * from "./browser-discovery.js"
 export { InstalledBrowsers } from "./browser-installed.js"
-export type { BrowserFrame, ScreencastSink } from "./browser-capture.js"
+export type { BrowserFrame, ScreencastSink, CastSource, ScreencastTap, CaptureSize } from "./browser-capture.js"
 export {
   BrowserVideo, screencastVideo,
   type BrowserVideoViewer, type BrowserVideoSources, type BrowserVideoOptions, type ScreencastSource,

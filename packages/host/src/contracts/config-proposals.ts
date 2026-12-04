@@ -9,7 +9,7 @@ import { z } from "zod"
  */
 
 /** What a proposal changes: an automation, a skill, an MCP server, a rule layer, a hook, a recipe. */
-export const PROPOSAL_KINDS = ["automation"] as const
+export const PROPOSAL_KINDS = ["automation", "skill"] as const
 export const ProposalKindSchema = z.enum(PROPOSAL_KINDS)
 export type ProposalKind = z.infer<typeof ProposalKindSchema>
 

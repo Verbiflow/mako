@@ -4,6 +4,7 @@ import type {
   BrowserService,
   BrowserFrame,
   BrowserVideoOptions,
+  CastSource,
   VideoSource,
 } from "@mako/control-runtime/browser"
 import type {
@@ -92,8 +93,8 @@ export interface PreviewVideoOptions extends BrowserVideoOptions {
 /** The part of the browser a preview reads: its tab's screencast, and its transport's own sink for it. */
 export type PreviewBrowser = Pick<BrowserService, "previewStream" | "previewResized" | "previewPoster"> &
   Partial<Pick<BrowserService, "previewTap" | "previewUntap">>
-/** What previews need of the frame server (`PreviewFrames`). */
-export type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close">
+/** What previews need of the frame server (`PreviewFrames`); casting only where it casts browsers itself. */
+export type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close"> & Partial<Pick<PreviewFrames, "cast" | "resize">>
 
 /** A native snapshot as the viewer shows it: JPEG, at most 1440 pixels wide; none for an image too large to decode. */
 export async function previewThumbnail(image: ControlImage): Promise<ControlImage | null> {
@@ -508,6 +509,8 @@ export class ControlPreviews {
     const { owner, target } = entry
     if (!(entry.stopStream || entry.starting) || !target) return
     entry.resizeTimer = setTimeout(() => {
+      // The frame server's own screencast of the tab follows its viewers too.
+      if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry))
       void Promise.resolve(entry.starting)
         .then(() => {
           if (entry.stopStream && entry.target === target)
@@ -528,14 +531,18 @@ export class ControlPreviews {
     if (!entry.tap) this.wake(entry)
   }
 
-  private stop(entry: PreviewEntry) {
+  /** Ends the entry's frame server stream: the frame server cuts its producer off and tells its windows at once; the tap stops after. */
+  private untap(entry: PreviewEntry) {
     const tap = entry.tap
     entry.tap = undefined
-    if (tap) {
-      // The frame server cuts its producer off and tells its windows at once; the transport stops sending after.
-      this.frames?.close(tap.stream)
-      void this.browser.previewUntap?.(tap.owner, tap.target, tap.stream).catch(() => {})
-    }
+    if (!tap) return
+    this.frames?.close(tap.stream)
+    void this.browser.previewUntap?.(tap.owner, tap.target, tap.stream).catch(() => {})
+    this.wake(entry)
+  }
+
+  private stop(entry: PreviewEntry) {
+    this.untap(entry)
     this.wake(entry)
     entry.generation++
     clearTimeout(entry.expiry)
@@ -633,8 +640,9 @@ export class ControlPreviews {
   }
 
   /**
-   * Has the tab's transport send its frames to a stream of the frame server as well, so windows take them without this
-   * thread; nothing when there's no frame server or the transport can't (direct CDP, an older native host).
+   * Has the tab's frames sent to a stream of the frame server as well, so windows take them without this thread: by the
+   * extension's native host, or by the frame server's own screencast of a browser reached over its debugging port.
+   * Nothing when there's no frame server or the tab's browser can't (the desk browser, an older native host).
    */
   private async tap(entry: PreviewEntry, generation: number) {
     const { target } = entry
@@ -642,14 +650,21 @@ export class ControlPreviews {
     const tapping = this.browser.previewTap
     if (!this.frames || !target || !tapping || entry.tap) return
     const current = () => entry.generation === generation && entry.stopStream !== undefined && entry.target === target
-    const opened = await this.frames.open().catch(() => undefined)
+    const frames = this.frames
+    const opened = await frames.open().catch(() => undefined)
     if (!opened) return
+    const casting = frames.cast
+    // A tab the frame server screencasts itself (a browser reached over its debugging port): sized to the viewers, and
+    // if it's lost (the browser connection or the tab gone), the windows go back to this thread's reads.
+    const cast = casting && ((source: CastSource) => casting.call(frames, opened.stream, source, () => this.demand(entry), () => {
+      if (entry.tap?.stream === opened.stream) this.untap(entry)
+    }))
     let tapped = false
     if (current())
       tapped = await tapping.call(this.browser, owner, target, () => {
         if (!current()) throw new Error("Preview target changed")
         entry.authorize?.()
-      }, { socket: opened.socket, stream: opened.stream, key: opened.inKey }).catch(() => false)
+      }, { socket: opened.socket, stream: opened.stream, key: opened.inKey, ...(cast && { cast }) }).catch(() => false)
     if (!tapped || !current() || entry.tap) {
       this.frames.close(opened.stream)
       if (tapped) void this.browser.previewUntap?.(owner, target, opened.stream).catch(() => {})
