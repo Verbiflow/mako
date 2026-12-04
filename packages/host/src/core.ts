@@ -3534,6 +3534,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
       if (link) void preferences.sync()
+      if (link) machineRules?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),
