@@ -1113,7 +1113,7 @@ async function checkPage({ window, page, shots, base }) {
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await evaluate("window.apexScene.setRunning(false); true")
   // Found by their text, drawn or not: a line in a turn off screen is skipped, and `innerText` reads nothing there.
-  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\.com|stopped by you/.test(node.textContent))"
+  const membership = "[...document.querySelectorAll('[data-event-line]')].filter((node) => /continued on work@example\\.com|stopped by you/.test(node.textContent))"
   await until(`${membership}.length === 2`, "the Shiver's membership lines")
   // Each read as it's drawn, on screen.
   const lines = []
