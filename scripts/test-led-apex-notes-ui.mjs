@@ -77,9 +77,6 @@ async function shoot() {
     await pause(100)
     return evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
   }
-  const bordered = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${selector}, ${selector} *`)})].filter((n) => !n.matches('[data-event-line] *, [data-event-line]') && ['Top','Bottom','Left','Right'].some((side) => parseFloat(getComputedStyle(n)['border' + side + 'Width']) > 0)).length`)
-  const routed = (record) => evaluate(`window.apexScene.routed(${JSON.stringify(record)})`)
-  const prompt = (conversation, words, request) => evaluate(`window.apexScene.prompt(${JSON.stringify(conversation)}, ${JSON.stringify(words)}, ${JSON.stringify(request)})`)
 
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme

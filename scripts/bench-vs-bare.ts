@@ -1523,7 +1523,7 @@ function crossReport(all: readonly Sample[], skipped: readonly string[]): void {
   say(`  ${"harness".padEnd(10)}${"others".padEnd(8)}${"bare: model -> out of the harness".padEnd(42)}${"Mako: model -> host".padEnd(42)}${"host -> window".padEnd(42)}${"host -> reader of batches alone".padEnd(42)}`)
   for (const harness of harnesses) {
     const mine = all.filter((sample) => sample.harness === harness && sample.pass === "load")
-    for (const others of [...new Set(mine.map((sample) => sample.others))]) {
+    for (const others of new Set(mine.map((sample) => sample.others))) {
       const mako = mine.filter((sample) => sample.others === others && sample.side === "mako" && !sample.tuned)
       const bare = mine.filter((sample) => sample.others === others && sample.side === "bare")
       say(`  ${harness.padEnd(10)}${String(others).padEnd(8)}${three(lag(bare, "model", "out")).padEnd(42)}${three(lag(mako, "model", "out")).padEnd(42)}${three(lag(mako, "out", "reader")).padEnd(42)}${three(lag(mako, "out", "device")).padEnd(42)}`)

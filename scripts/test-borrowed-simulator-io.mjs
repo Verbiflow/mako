@@ -28,7 +28,8 @@ const methods = [
 function stalls(t) {
   const active = new Set()
   t.after(() => {
-    for (const dispose of [...active]) dispose()
+    // A snapshot: each dispose takes itself out of active.
+    for (const dispose of Array.from(active)) dispose()
     assert.equal(active.size, 0, "all fake I/O settled")
   })
   return {
