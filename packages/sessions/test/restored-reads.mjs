@@ -49,14 +49,17 @@ try {
   db.exec("COMMIT")
   db.close()
   // A connection plans by the schema it read: a new one each time, as a statement run after the index re-plans with it.
-  const plan = () => {
+  const planOf = (sql, ...args) => {
     const look = new DatabaseSync(join(recordsPath, "records.sqlite"), { readOnly: true })
     try {
-      return JSON.stringify(look.prepare("EXPLAIN QUERY PLAN SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1").all(1))
+      return JSON.stringify(look.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args))
     } finally {
       look.close()
     }
   }
+  const plan = () => planOf("SELECT at FROM captures WHERE session = ? ORDER BY id DESC LIMIT 1", 1)
+  // `RecordStore.captureHead`, asked of every cold Thread's Sessions each hour.
+  const headPlan = () => planOf("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?", "claude", "x")
 
   // Its harness deletes it; read back a page at a time.
   await rm(ref.path, { force: true })
@@ -92,6 +95,7 @@ try {
     await store.close()
   }
   assert.match(plan(), /captures_by_session/, `a session's newest capture is read by the index: ${plan()}`)
+  assert.match(headPlan(), /COVERING INDEX captures_by_session_bytes/, `and its bytes with it, from the index alone: ${headPlan()}`)
   const indexed = catalogOver()
   await indexed.scan()
   asked.restore = 0

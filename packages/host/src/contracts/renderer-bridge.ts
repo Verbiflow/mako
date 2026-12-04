@@ -136,7 +136,8 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Remembered, RuleLayer } from "./apexes.js"
+import type { Memory } from "./memory.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -884,6 +885,12 @@ export function createMakoBridge(transport: BridgeTransport) {
         watcher,
         ...(after !== undefined ? [box, after] : box ? [box] : [])
       ),
+    /**
+     * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
+     * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
+     */
+    controlPreviewFrame: (stream: string, key: string, after: number) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer> | "none" | "ended">("mako:control-preview-frame", stream, key, after),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),

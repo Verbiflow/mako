@@ -416,7 +416,7 @@ async function main() {
     // project's, nor an archived one's.
     // A Session being read in or let go as it's searched says so and is searched again in a moment, as the answer says.
     let project = ""
-    for (let tries = 0; tries < 20 && !/^2 hits/.test(project); tries++) {
+    for (let tries = 0; tries < 20 && !project.startsWith("2 hits"); tries++) {
       if (tries) await delay(250)
       project = await text({ action: "search", thread: "project", query: "zephyr" })
     }

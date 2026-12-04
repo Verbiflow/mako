@@ -10,11 +10,11 @@ import {
   type ApexGathered,
   gatherNeedsConfirm,
   type ApexRulesReading,
-  type Memory,
   type PersonLayers,
   type Remembered,
   type RuleLayer,
 } from "@mako/host/contracts/apexes"
+import type { Memory } from "@mako/host/contracts/memory"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"

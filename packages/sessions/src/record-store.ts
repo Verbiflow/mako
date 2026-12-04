@@ -638,6 +638,14 @@ const ContentVersionSchema = z.object({ seq: z.number(), kind: VersionKindSchema
 const WholeVersionSchema = z.object({ seq: z.number(), chunks: Blob }).optional()
 /** What a remote is known to hold of a unit (`remoteHeadOf`). */
 const RemoteUnitHeadSchema = z.object({ unit: z.number(), head: z.number() }).optional()
+/** A unit this store wrote past what a remote holds of it: `held` and `shift` as `remote_session_units` has them, -1 and 0 where it holds none. */
+const AheadUnitSchema = z.object({ id: z.number(), key: z.string(), head: z.number(), held: z.number(), shift: z.number() })
+/** Where a version was read from, as its `detail` says. */
+const VersionDetailSchema = z.object({ path: z.string() })
+/** A unit gone, as `setAside` takes one back to a remote that never held it. */
+const EMPTY_VERSION: Omit<z.infer<typeof ExportVersionSchema>, "at"> = { seq: 0, kind: "delete", size: 0, digest: null, tail: null, chunks: new Uint8Array(0), detail: null, writer: null, writer_source: null }
+/** Units a remote numbers apart from this store (`rebased`, `setAside`): what it's known to hold, in this store's numbers, and the shift. */
+const ShiftedUnitSchema = z.object({ key: z.string(), head: z.number(), shift: z.number() })
 const RemoteHeadSchema = z.object({ head: z.number() }).optional()
 const SizedVersionSchema = z.object({ kind: VersionKindSchema, size: z.number() })
 const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
@@ -1282,6 +1290,12 @@ export class RecordStore {
    * Indexes the captures by session (`lastCaptureAt`; a session's newest capture for the uploads, `captureHeads`, and
    * `captured`), once. Built in a backfill pass's own process: on 1.4 million captures it takes seconds, and the sync
    * daemon's loop serves the windows. A build that doesn't know the index writes captures through it as any.
+   *
+   * With their bytes beside them (`captures_by_session_bytes`): a session's newest capture and what all its captures
+   * stored (`captureHead`, asked of every cold Thread's Sessions each hour) are read from the index alone. Read through
+   * the table, one session of 268,000 captures took 415 ms with its pages cached, all 1,710 sessions 3.4 s, and with
+   * them out of the cache the hourly cold pass held the daemon's loop 4 to 8 s three times an hour (2026-12-03); from
+   * the index, 13 ms and 98 ms.
    */
   indexCaptures(): Promise<void> {
     this.writable()
@@ -1289,6 +1303,7 @@ export class RecordStore {
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
         this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session ON captures (session, id)")
+        this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session_bytes ON captures (session, id, stored_bytes)")
         this.db.exec("COMMIT")
       } catch (error) {
         this.rollback()
@@ -2601,25 +2616,86 @@ export class RecordStore {
       .parse(this.committedRead("SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.key = ?").get(found?.id ?? -1, key))
     if (!found?.layout || !unit || unit.head < 0) return null
     const versions = ExportVersionSchema.array().parse(this.committedRead("SELECT seq, kind, at, size, digest, tail, chunks, detail, writer, writer_source FROM versions WHERE unit = ? ORDER BY seq").all(unit.id))
-    const head = versions.at(-1)
-    if (!head || head.seq !== unit.head) return null
-    const current = currentVersions(versions.map(exportedVersion))
-    let digest = head.kind === "replace" ? head.digest : null
-    if (head.kind === "append") {
-      // The whole content's digest, as a capture's replace carries it: read once, for a rebase only.
-      const hash = createHash("sha256")
-      for (const version of current) for (const chunk of orderedChunks(version)) hash.update(await this.chunkBytes(chunk))
-      digest = hash.digest()
-    }
-    const whole: RecordVersion = {
-      ...exportedVersion({ ...head, digest, chunks: Buffer.from(current.map((version) => version.chunks).join(""), "hex") }),
-      seq: remoteHead + 1,
-      kind: head.kind === "delete" ? "delete" : "replace",
-    }
+    if (versions.at(-1)?.seq !== unit.head) return null
+    const whole = exportedVersion({ ...await this.wholeOf(versions), seq: remoteHead + 1 })
     return {
       bundle: { ...this.sessionHead(found.id, harness, nativeId, found.layout), units: [{ key: unit.key, role: unit.role, path: unit.seen_path, places: unit.places, versions: [whole] }] },
       local: unit.head,
     }
+  }
+
+  /**
+   * A unit's content as of the last of `versions` (its versions from the first, in order), as one version: a `replace`
+   * of its newest whole one and the appends after it laid end to end, with the whole content's digest as a capture's
+   * replace carries it (read once, where the last is an append), or a `delete`.
+   */
+  private async wholeOf(versions: readonly z.infer<typeof ExportVersionSchema>[]): Promise<z.infer<typeof ExportVersionSchema>> {
+    // SAFETY: every caller passes a unit's versions, of which there's at least one.
+    const last = versions.at(-1)!
+    const current = currentVersions(versions.map(exportedVersion))
+    let digest = last.kind === "replace" ? last.digest : null
+    if (last.kind === "append") {
+      const hash = createHash("sha256")
+      for (const version of current) for (const chunk of orderedChunks(version)) hash.update(await this.chunkBytes(chunk))
+      digest = hash.digest()
+    }
+    return { ...last, digest, chunks: Buffer.from(current.map((version) => version.chunks).join(""), "hex"), kind: last.kind === "delete" ? "delete" : "replace" }
+  }
+
+  /**
+   * A session `remote` took over past what this store sent it, as the Mac a Thread comes back to takes it from the
+   * cloud (`RecordSync.pull`'s `remoteOwns`): each of its files and rows this store wrote past what `remote` is known
+   * to hold (a turn's last writes before it was stopped here) goes back to that, as one version past its head, and the
+   * remote's versions go on from there (`shift`). What this store wrote is set aside, never lost: it stays the unit's
+   * history, a file's laid whole as one version, so it reads back as the local copy, and a restore finding it where
+   * the harness keeps the session takes it for a version Mako captured, which the remote's replaces. Units that
+   * describe the store (`describesStore`) and a session's lines stay as they are. Runs in the session's capture turn.
+   */
+  setAside(remote: string, harness: string, nativeId: string, describesStore?: (key: string) => boolean): Promise<{ units: number; versions: number }> {
+    this.writable()
+    const session = `${harness}\n${nativeId}`
+    const before = this.capturing.get(session)
+    const run = (before ? before.catch(() => undefined) : Promise.resolve()).then(() => this.serially(() => this.setAsideNow(remote, harness, nativeId, describesStore)))
+    this.capturing.set(session, run)
+    const settled = () => {
+      if (this.capturing.get(session) === run) this.capturing.delete(session)
+    }
+    run.then(settled, settled)
+    return run
+  }
+
+  private async setAsideNow(remote: string, harness: string, nativeId: string, describesStore: ((key: string) => boolean) | undefined): Promise<{ units: number; versions: number }> {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return { units: 0, versions: 0 }
+    const ahead = AheadUnitSchema.array().parse(this.prepared(`SELECT u.id, u.key, u.head, coalesce(r.head, -1) AS held, coalesce(r.shift, 0) AS shift FROM session_units su JOIN units u ON u.id = su.unit
+      LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
+      WHERE su.session = ? AND u.role IN ('file', 'row') AND u.head > coalesce(r.head, -1)`).all(remote, session)).filter((unit) => !describesStore?.(unit.key))
+    // Read first, written in one transaction: a file's own content past what the remote holds, laid whole where its
+    // head is an append, then the content the remote holds, or none.
+    const adding: Array<{ unit: z.infer<typeof AheadUnitSchema>; versions: z.infer<typeof ExportVersionSchema>[] }> = []
+    for (const unit of ahead) {
+      const versions = ExportVersionSchema.array().parse(this.prepared("SELECT seq, kind, at, size, digest, tail, chunks, detail, writer, writer_source FROM versions WHERE unit = ? ORDER BY seq").all(unit.id))
+      const held = versions.filter((version) => version.seq <= unit.held)
+      const back = held.length ? await this.wholeOf(held) : { ...EMPTY_VERSION, at: Date.now() }
+      adding.push({ unit, versions: versions.at(-1)?.kind === "append" ? [await this.wholeOf(versions), back] : [back] })
+    }
+    if (!adding.length) return { units: 0, versions: 0 }
+    return this.written(() => {
+      let added = 0
+      for (const { unit, versions } of adding) {
+        const row = { id: unit.id, head: unit.head }
+        for (const version of versions) {
+          const detail = version.detail ? VersionDetailSchema.parse(JSON.parse(version.detail)) : null
+          const writer = version.writer && version.writer_source ? { versions: version.writer.split(" "), source: version.writer_source } : null
+          this.addVersion(row, version.kind, version.at, version.size, version.digest && Buffer.from(version.digest), version.tail && Buffer.from(version.tail), Buffer.from(version.chunks), detail, writer)
+          added += 1
+        }
+        // The remote's next version follows the one just added: what it held, in its own numbers, stands at this store's head.
+        this.prepared(`INSERT INTO remote_session_units (remote, session, unit, head, shift) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (remote, session, unit) DO UPDATE SET head = excluded.head, shift = excluded.shift`).run(remote, session, unit.id, row.head, unit.held + unit.shift - row.head)
+      }
+      return { units: adding.length, versions: added }
+    })
   }
 
   /** `remote` took `rebasing`'s version at `remoteSeq`: it holds the unit through this store's `local`, and numbers what's past it from there. */
@@ -2713,25 +2789,43 @@ export class RecordStore {
     return run
   }
 
-  /** What this store holds of one unit, as `planRecordImport` asks it. */
-  private heldUnit(harness: string, key: string): HeldUnit | undefined {
+  /**
+   * What this store holds of one unit, as `planRecordImport` asks it. For a unit the remote numbers apart (`shifted`:
+   * `rebased`, `setAside`), in the remote's numbers: what the remote is known to hold of it is this store's own line,
+   * sent or taken, and stands as held (`arriving`, as it arrives); past that, this store's versions shifted.
+   */
+  private heldUnit(harness: string, key: string, shifted?: z.infer<typeof ShiftedUnitSchema>, arriving?: RecordUnit): HeldUnit | undefined {
     const unit = this.unitByKey(harness, key)
     if (!unit) return undefined
     const version = this.prepared("SELECT kind, chunks FROM versions WHERE unit = ? AND seq = ?")
-    return {
-      head: unit.head,
-      version: (seq) => {
-        const held = z.object({ kind: VersionKindSchema, chunks: z.instanceof(Uint8Array) }).optional().parse(version.get(unit.id, seq))
-        return held && { kind: held.kind, chunks: Buffer.from(held.chunks).toString("hex") }
-      },
+    const local = (seq: number) => {
+      const held = z.object({ kind: VersionKindSchema, chunks: z.instanceof(Uint8Array) }).optional().parse(version.get(unit.id, seq))
+      return held && { kind: held.kind, chunks: Buffer.from(held.chunks).toString("hex") }
     }
+    if (!shifted) return { head: unit.head, version: local }
+    const known = shifted.head + shifted.shift
+    return {
+      head: unit.head + shifted.shift,
+      // A unit's versions arrive in order, one after another (`RecordUnit.versions`).
+      version: (seq) => (seq <= known ? arriving?.versions[seq - (arriving.versions[0]?.seq ?? 0)] : local(seq - shifted.shift)),
+    }
+  }
+
+  /** The units of a session `remote` numbers apart from this store, by key. */
+  private shiftedUnits(remote: string, harness: string, nativeId: string): Map<string, z.infer<typeof ShiftedUnitSchema>> {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return new Map()
+    const rows = ShiftedUnitSchema.array().parse(this.prepared("SELECT u.key, r.head, r.shift FROM remote_session_units r JOIN units u ON u.id = r.unit WHERE r.remote = ? AND r.session = ? AND r.shift != 0").all(remote, session))
+    return new Map(rows.map((row) => [row.key, row]))
   }
 
   private async importNow(bundle: RecordBundle, fetch: (hashes: string[]) => AsyncIterable<{ hash: string; chunk: StoredChunk }>, from: { remote: string; through: number } | undefined, describesStore: ((unit: RecordUnit) => boolean) | undefined): Promise<ImportReport> {
     const started = Date.now()
     const report: CaptureReport = { versions: [], taken: 0, unchanged: 0, newChunks: 0, newBytes: 0, storedBytes: 0, ms: 0, waitedMs: 0, reads: 0, longestReadMs: 0, rowsRead: 0, rowsMatched: 0, writers: { record: [], observed: [] } }
     const imported: ImportReport = { versions: 0, held: 0, chunks: 0, bytes: 0, storedBytes: 0, ms: 0 }
-    const held = (key: string) => this.heldUnit(bundle.harness, key)
+    const shifted = from ? this.shiftedUnits(from.remote, bundle.harness, bundle.nativeId) : new Map<string, z.infer<typeof ShiftedUnitSchema>>()
+    const arriving = shifted.size ? new Map(bundle.units.map((unit) => [unit.key, unit])) : undefined
+    const held = (key: string) => this.heldUnit(bundle.harness, key, shifted.get(key), arriving?.get(key))
     // Refused before anything is written or fetched.
     const planned = planRecordImport(bundle, held, describesStore)
     await this.begin()
@@ -2772,7 +2866,7 @@ export class RecordStore {
         const unit = this.unit(bundle.harness, arriving.key, arriving.role, session)
         // Where its root names it: this store's own sight of the file, which its captures stamp, stays where it has one.
         if (arriving.path !== null) this.prepared("UPDATE units SET seen_path = coalesce(seen_path, ?), places = coalesce(places, ?) WHERE id = ?").run(arriving.path, arriving.places, unit.id)
-        const detail = version.detail ? z.object({ path: z.string() }).parse(JSON.parse(version.detail)) : null
+        const detail = version.detail ? VersionDetailSchema.parse(JSON.parse(version.detail)) : null
         const writer = version.writer && version.writerSource ? { versions: version.writer.split(" "), source: version.writerSource } : null
         this.addVersion(unit, version.kind, version.at, version.size, version.digest ? Buffer.from(version.digest, "hex") : null, version.tail ? Buffer.from(version.tail, "hex") : null, Buffer.from(version.chunks, "hex"), detail, writer)
         imported.versions += 1
@@ -2783,7 +2877,13 @@ export class RecordStore {
         if (name !== HELD_STAMP && this.mark(session, name) === undefined) this.setMark(session, name, fingerprint)
       if (from) {
         // A schema unit kept as this store's own numbers its versions apart from the remote's: nothing of it is noted.
-        for (const unit of bundle.units) if (!kept.includes(unit.key)) this.noteRemoteHead(from.remote, session, bundle.harness, unit.key, unit.versions.at(-1)?.seq ?? -1)
+        for (const unit of bundle.units) {
+          if (kept.includes(unit.key)) continue
+          const last = unit.versions.at(-1)?.seq ?? -1
+          const apart = shifted.get(unit.key)
+          if (!apart) this.noteRemoteHead(from.remote, session, bundle.harness, unit.key, last)
+          else if (last > apart.head + apart.shift) this.noteRemoteHead(from.remote, session, bundle.harness, unit.key, last - apart.shift, apart.shift)
+        }
         this.prepared("INSERT INTO remote_sessions (remote, session, pulled) VALUES (?, ?, ?) ON CONFLICT (remote, session) DO UPDATE SET pulled = max(pulled, excluded.pulled)").run(from.remote, session, from.through)
       }
       if (intent.id !== null) this.prepared("DELETE FROM intents WHERE id = ?").run(intent.id)

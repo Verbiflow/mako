@@ -1590,6 +1590,8 @@ const inputs = {
       z.object({ width: z.number(), height: z.number() }).optional(),
       z.string().optional(),
     ]),
+  "mako:control-preview-frame": () =>
+    z.tuple([z.string(), z.string(), z.number()]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
   "mako:control-remote": () =>
@@ -1977,6 +1979,19 @@ const inputs = {
   "mako:git-diff-all": () => z.tuple([]),
   "mako:git-discard": () => z.tuple([z.array(z.string())]),
   "mako:git-doctor": () => z.tuple([z.string()]),
+  "mako:git-draft-evidence": () =>
+    z.tuple([
+      z.object({ requestId: z.string(), cwd: z.string(), limit: z.number() }),
+    ]),
+  "mako:git-draft-keep": () =>
+    z.tuple([
+      z.object({
+        requestId: z.string(),
+        cwd: z.string(),
+        message: z.string(),
+        calls: z.number(),
+      }),
+    ]),
   "mako:git-generate-message": () =>
     z.tuple([
       z.object({
@@ -2514,6 +2529,7 @@ const inputs = {
             repository: z
               .object({ url: z.string(), branch: z.string().optional() })
               .optional(),
+            desktop: z.literal(true).optional(),
           })
           .optional(),
         parent: z
@@ -2981,6 +2997,10 @@ const inputs = {
         confirmedAt: z.number(),
         folder: z.string().optional(),
         by: z.string().optional(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
+        supersededBy: z.string().optional(),
       }),
     ]),
   "mako:memory-save": () =>
@@ -2994,6 +3014,9 @@ const inputs = {
         ]),
         topic: z.string(),
         lesson: z.string(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        replaces: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -4400,6 +4423,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions-revoke", "control"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
+  ["mako:control-preview-frame", "control"],
   ["mako:control-preview-source", "control"],
   ["mako:control-preview-viewers", "control"],
   ["mako:control-remote", "control"],
@@ -4462,6 +4486,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-diff-all", "git"],
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
+  ["mako:git-draft-evidence", "git"],
+  ["mako:git-draft-keep", "git"],
   ["mako:git-generate-message", "git"],
   ["mako:git-init", "git"],
   ["mako:git-log", "git"],

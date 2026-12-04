@@ -17,14 +17,13 @@ import { EventLoopWatch } from "./base/event-loop.js"
 import { HeldLoopProfiler } from "./base/loop-profile.js"
 import type { HostLifecycle } from "./base/host-lifecycle.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
-import { RUNTIME_PROTOCOL, type RuntimeInfo } from "./contracts/runtime.js"
+import { RUNTIME_PROTOCOL, previewFramesSocket, type RuntimeInfo } from "./contracts/runtime.js"
 import { hostChannelDomain, hostChannels, type HostChannel } from "./contracts/host-call-inputs.js"
 import { isClientCall, socketCalls } from "./contracts/client-calls.js"
 import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/host-secrets.js"
 import type { CrashReports } from "./base/crash.js"
 import { IdleShutdown, PROFILE_HOST_IDLE_MS, activeHostLeases, removeRuntimeDirectory } from "./base/host-idle.js"
 import type { TerminalClients } from "./terminals/index.js"
-import { TERMINAL_WORK } from "./contracts/terminal.js"
 import type { Core } from "./core.js"
 import type { Control } from "./control/index.js"
 import { runtimeBuild } from "./base/build-identity.js"
@@ -170,6 +169,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     open: async () => {
       const { declareTerminalMethods, openTerminals } = await import("./terminals/index.js")
       const clients = openTerminals(environment, (event, client) => web?.terminal(event, client))
+      // A cloud machine's shells are the person's work while a command runs in one, read as the machine decides to pause.
+      if (config.machineAgentFd !== undefined) clients.reads.watchForeground()
       declareTerminalMethods(methods, clients)
       return declared(clients, ["terminals"])
     },
@@ -290,10 +291,12 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         refresh: async (path, why) => (await core.load("refresh the workspace")).refreshMachine(path, why),
         prefetchStart: async (harness) => (await core.load("run a start ahead")).prefetchStart(harness),
         prefetchSignedIn: async (harness) => (await core.load("run a start's sign-in stage ahead")).prefetchSignedIn(harness),
-        // A shell the person uses through the account is work too: the machine doesn't pause under their typing.
+        // A shell running a command, or one the person uses through the account, is work too: the machine doesn't pause
+        // under a silent build or their typing.
         work: () => {
           const work = core.current()?.work() ?? []
-          return terminals.current()?.reads.active() ? [...work, TERMINAL_WORK] : work
+          const shells = terminals.current()?.reads.work()
+          return shells ? [...work, shells] : work
         },
         // The core's publisher, once it's loaded: events reach it through the core's own tap.
         sessions: {
@@ -505,6 +508,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     methods: socketCalls(hostChannels),
     previewSizing: true,
     previewHeld: true,
+    ...(previewFramesSocket(config.socket) && { previewFrames: true as const }),
   }
   if (config.fixtureDesk) runtime.fixture = true
   const web = await startWebHost(

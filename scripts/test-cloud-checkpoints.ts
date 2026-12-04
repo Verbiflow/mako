@@ -10,6 +10,7 @@ import type { DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
 import type { PowerReading } from "@mako/host/base/power"
+import { parseNetworkCost, type NetworkCost } from "@mako/host/base/network-cost"
 import { checkoutWork, CloudCheckpoints, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 
@@ -56,6 +57,7 @@ function world() {
   const clock = { now: 10_000_000 }
   const power: PowerReading = { lowPower: false, onBattery: false, percent: 100 }
   const optedOut = new Set<string>()
+  const network: NetworkCost = { up: true, expensive: false, constrained: false }
   const thread: CheckpointThread = { thread: "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", conversation: "5e1f8a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b", sessions: [{ session: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", generation: 2 }], running: [], activityAt: clock.now, project: work }
   const plan: ReadyPlan = { thread: thread.thread, folder: work, repository: { url: "https://github.com/ada/api" }, paths: [], harness: "codex" }
   const checkpoints = new CloudCheckpoints({
@@ -69,10 +71,11 @@ function world() {
     plan: async () => plan,
     optedOut: (folder) => optedOut.has(folder),
     power: async () => power,
+    network: async () => network,
     now: () => clock.now,
     afterWriteMs: 5,
   })
-  return { dir, work, sent, records, dropped, clock, power, optedOut, thread, checkpoints, done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, work, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
 test("a clean, pushed checkout keeps none; uncommitted, untracked and unpushed work does, secrets and large files left", async () => {
@@ -138,6 +141,61 @@ test("the same checkout isn't sent twice, uploads are spaced by size but for a t
   }
 })
 
+test("a turn's start reaches the account at once, as the record alone, and its end clears it", async () => {
+  const w = world()
+  try {
+    writeFileSync(join(w.work, "a.txt"), "a\n")
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 1)
+    const bundles = w.sent.length
+    // A turn that reads, thinks or runs tests: it writes nothing before this Mac dies.
+    const turn = { conversation: w.thread.conversation, request: "2c0f5d8e-3b4a-4f6c-9d7e-8f9a0b1c2d3e" }
+    w.thread.running = [turn]
+    w.checkpoints.started(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 2, "the record goes again as the turn starts, whatever the spacing")
+    assert.deepEqual(w.records[1]!.running, [turn], "saying the turn runs")
+    assert.equal(w.records[1]!.checkpoint.sha256, w.records[0]!.checkpoint.sha256, "on the same checkpoint")
+    assert.equal(w.sent.length, bundles, "with no bundle: nothing was captured")
+    w.thread.running = []
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.at(-1)!.running, undefined, "the turn's end clears it")
+  } finally {
+    w.done()
+  }
+})
+
+test("over a phone's hotspot or in Low Data Mode no bundle goes, but a turn's start still says it runs", async () => {
+  const w = world()
+  try {
+    writeFileSync(join(w.work, "a.txt"), "a\n")
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 1)
+    w.network.expensive = true
+    writeFileSync(join(w.work, "a.txt"), "a, changed on the hotspot\n")
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.flush(w.clock.now + 30_000)
+    assert.equal(w.records.length, 1, "neither a turn's end nor the flush sends a bundle over an expensive network")
+    w.thread.running = [{ conversation: w.thread.conversation, request: "2c0f5d8e-3b4a-4f6c-9d7e-8f9a0b1c2d3e" }]
+    w.checkpoints.started(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 2, "a turn's start is a record, no bigger than a message: it goes")
+    w.network.expensive = false
+    w.network.constrained = true
+    w.thread.running = []
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 2, "Low Data Mode holds it too")
+    assert.deepEqual(parseNetworkCost("network up expensive=1 constrained=0\n"), { up: true, expensive: true, constrained: false })
+    assert.equal(parseNetworkCost("network unknown"), undefined)
+  } finally {
+    w.done()
+  }
+})
+
 test("work pushed lets the record go, and so does a project opted out", async () => {
   const w = world()
   try {
@@ -171,5 +229,6 @@ test("a continue says its checkpoint's age against when the Mac went quiet, what
   assert.equal(older.left, "2 files stay on Ada's MacBook: named like a secret, over 8 MB.")
   assert.equal(continueFromWords("Ada's MacBook", { ...checkpoint, heardAt: "2026-11-01T10:05:52.000Z", running: true }, since).from, "It was working when Ada's MacBook went quiet. It goes on from its checkpoint 8 s before that, and its agent checks the last step, which may not have finished.")
   assert.equal(continueFromWords("Ada's MacBook", undefined, since).from, "As pushed to GitHub. Changes on Ada's MacBook that weren't pushed stay there.")
+  assert.equal(continueFromWords("Ada's MacBook", { ...checkpoint, heardAt: "2026-11-01T10:03:00.000Z" }, since, true).from, "It was working when Ada's MacBook went quiet, on a turn its checkpoint 3 min before that doesn't hold. It goes on from that checkpoint, and the turn doesn't go on by itself: send it again in the cloud.", "a checkpoint from before the turn the list says ran says what becomes of that turn")
   assert.deepEqual([checkpointAge(400), checkpointAge(89_000), checkpointAge(3 * 3_600_000), checkpointAge(50 * 3_600_000)], ["1 s", "89 s", "3 h", "2 days"])
 })

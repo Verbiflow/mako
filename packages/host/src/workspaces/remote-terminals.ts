@@ -49,7 +49,9 @@ const SessionSchema = z.object({
   rows: z.number(),
   sequence: z.number(),
   exitCode: z.number().optional(),
+  foreground: z.string().optional(),
 })
+const SessionsSchema = z.array(SessionSchema)
 const SnapshotSchema = z.object({ session: SessionSchema, data: z.string(), sequence: z.number() })
 /** What a machine's `mako:terminal-read` answers (`TerminalRead`). */
 const ReadSchema = z.discriminatedUnion("kind", [
@@ -80,13 +82,20 @@ export class RemoteTerminals {
   readonly #sessions = new Map<string, TerminalSession>()
   /** A window's attachment to a cloud shell, by owner and ID. */
   readonly #follows = new Map<string, Follow>()
+  /** The conversations whose machine's shells this host has listed since it started: their shells are known here. */
+  readonly #listed = new Set<string>()
 
   constructor(deps: RemoteTerminalsDeps) {
     this.#deps = deps
   }
 
-  /** The cloud shells this host knows, as a window lists them beside this Mac's. */
-  sessions(): TerminalSession[] {
+  /**
+   * The cloud shells this host knows, as a window lists them beside this Mac's; with `conversation` (the cloud Thread in
+   * front), its machine's running shells too, read once since this host started and without waking it, so a shell
+   * that ran on while this Mac's host restarted is found again rather than left running unseen.
+   */
+  async list(conversation?: string): Promise<TerminalSession[]> {
+    if (conversation && !this.#listed.has(conversation)) await this.#learn(conversation, true).catch(() => [])
     return [...this.#sessions.values()]
   }
 
@@ -97,7 +106,7 @@ export class RemoteTerminals {
   async call(channel: string, args: readonly unknown[], owner: string): Promise<RemoteAnswer | undefined> {
     if (channel === "mako:terminal-create") {
       const [{ conversation, cwd, title, cols, rows }] = CreateArgsSchema.parse(args)
-      return conversation ? answer(await this.#create(conversation, { cwd, ...(title !== undefined && { title }), cols, rows })) : undefined
+      return conversation ? answer(await this.#create(conversation, { cwd, ...(title !== undefined && { title }), cols, rows }, owner)) : undefined
     }
     const shell = ShellArgsSchema.safeParse(args)
     const remote = shell.success ? parseRemoteTerminalId(shell.data[0]) : undefined
@@ -131,8 +140,28 @@ export class RemoteTerminals {
     for (const follow of this.#follows.values()) if (follow.owner === owner) this.#stop(owner, remoteTerminalId(follow.conversation, follow.id))
   }
 
-  async #create(conversation: string, options: { cwd: string; title?: string; cols: number; rows: number }): Promise<TerminalSession> {
+  /**
+   * A new shell for `owner`'s window, unless its machine already runs one at that folder this host hadn't heard of (it
+   * restarted while it ran): that one is handed back, and any other such shell is said to the window, never left running
+   * unseen beside a new one.
+   */
+  async #create(conversation: string, options: { cwd: string; title?: string; cols: number; rows: number }, owner: string): Promise<TerminalSession> {
+    if (!this.#listed.has(conversation)) {
+      const found = await this.#learn(conversation, false)
+      const adopted = found.find((session) => session.cwd === options.cwd)
+      for (const session of found) if (session !== adopted) this.#deps.emit({ type: "status", session }, owner)
+      if (adopted) return adopted
+    }
     return this.#known(conversation, SessionSchema.parse(await this.#ask(conversation, "mako:terminal-create", [options])))
+  }
+
+  /** The machine's running shells this host hadn't heard of, now known; `passive`: without waking a sleeping machine. */
+  async #learn(conversation: string, passive: boolean): Promise<TerminalSession[]> {
+    const listed = SessionsSchema.parse(await this.#ask(conversation, "mako:terminal-list", [], passive))
+    this.#listed.add(conversation)
+    return listed
+      .filter((session) => session.status === "running" && !this.#sessions.has(remoteTerminalId(conversation, session.id)))
+      .map((session) => this.#known(conversation, session))
   }
 
   async #attach(id: string, remote: { conversation: string; id: string }, owner: string): Promise<TerminalSnapshot> {
@@ -178,7 +207,10 @@ export class RemoteTerminals {
         this.#deps.emit({ type: "snapshot", snapshot }, follow.owner)
         continue
       }
+      const was = this.#sessions.get(id)?.foreground
       const session = this.#known(follow.conversation, read.session)
+      // A command started or ended in it: its tab says what keeps the machine awake.
+      if (session.foreground !== was) this.#deps.emit({ type: "status", session }, follow.owner)
       for (const chunk of read.output) {
         if (chunk.sequence <= follow.sequence) continue
         follow.sequence = chunk.sequence

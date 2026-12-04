@@ -1,0 +1,92 @@
+{
+ "harness": "devin",
+ "source": "Devin 3000.16.11 as Mako's live driver runs it, sealed against the scripted Windsurf server (prove:background-rows-live, 2026-12-03): exec in the shell the model names (shell_id ticks) runs past its timeout in the background; get_output and kill_shell name the same shell and come back over ACP with no output; then run_subagent. The last call is a routed run_subagent refused with spawnRefusal's words, as its PreToolUse hook answers.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_bg",
+   "name": "exec",
+   "title": "Ran echo, sleep",
+   "toolKind": "execute",
+   "input": "{\n  \"command\": \"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\",\n  \"shell_id\": \"ticks\",\n  \"timeout\": 1\n}",
+   "output": "tick1\ntick2\ntick3",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1002200
+  },
+  {
+   "type": "tool",
+   "id": "call_read",
+   "name": "get_output",
+   "title": "Read shell",
+   "input": "{\n  \"shell_id\": \"ticks\",\n  \"timeout\": 2\n}",
+   "status": "completed",
+   "at": 1001000,
+   "endedAt": 1001500
+  },
+  {
+   "type": "tool",
+   "id": "call_stop",
+   "name": "kill_shell",
+   "title": "Kill shell",
+   "input": "{\n  \"shell_id\": \"ticks\"\n}",
+   "status": "completed",
+   "at": 1002000,
+   "endedAt": 1002500
+  },
+  {
+   "type": "tool",
+   "id": "call_agent",
+   "name": "run_subagent",
+   "title": "Ran explore subagent List files",
+   "input": "{\n  \"title\": \"List files\",\n  \"task\": \"List the files here.\",\n  \"profile\": \"subagent_explore\"\n}",
+   "output": "Done.",
+   "status": "completed",
+   "at": 1003000,
+   "endedAt": 1003500
+  },
+  {
+   "type": "tool",
+   "id": "call_routed",
+   "name": "run_subagent",
+   "title": "run_subagent",
+   "input": "{\"title\": \"Audit the docs\", \"task\": \"Read every doc and list what is stale.\", \"profile\": \"subagent_explore\"}",
+   "output": "Mako runs delegated work as Fins the person can see, place and budget, so your harness's own agents don't start here. Call `agents_start` (mako.agents_start) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another). A quick look you would wait for is faster done yourself in this turn.",
+   "status": "failed",
+   "at": 1004000,
+   "endedAt": 1004500
+  }
+ ],
+ "agents": [],
+ "expect": {
+  "command": {
+   "call": "call_bg",
+   "words": "for i in 1 2 3; do echo tick$i"
+  },
+  "folded": [
+   {
+    "call": "call_read",
+    "act": "read"
+   },
+   {
+    "call": "call_stop",
+    "act": "stop"
+   }
+  ],
+  "standing": "stopped",
+  "agents": [
+   {
+    "call": "call_agent",
+    "refused": false
+   },
+   {
+    "call": "call_routed",
+    "refused": true
+   }
+  ],
+  "handles": [
+   "ticks",
+   "12a0818a"
+  ]
+ }
+}

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { chmod, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
 import { LiveJournal, SnapshotSettlementReader, readSnapshotSettlement } from "@mako/host/conversations/live-journal"
@@ -112,6 +113,31 @@ try {
   await rm(join(conversations, `${residents[2]!.snapshot.session.id}.sqlite`))
   assert.equal((await reader.read()).settledIds.length, 2, "a journal that's gone settles nothing")
   console.log("PASS: settlement read again only from changed journals answers as a whole read does")
+
+  // A conversation this host holds at work is busy whatever its journal says: it isn't opened while so, its scope held.
+  let working = true
+  const first0 = residents[0]!
+  const atWork = new SnapshotSettlementReader(conversations, () => false, (id) => working && id === first0.snapshot.session.id)
+  assert.equal((await atWork.read()).settledIds.length, 2, "read once, before it was known at work, as a whole read does")
+  const workPath = join(conversations, `${first0.snapshot.session.id}.sqlite`)
+  // Unreadable, a journal opened says its evidence is unavailable; one not opened says nothing.
+  const said: string[] = []
+  const hear: ChannelListener = (line) => { said.push(JSON.stringify(line)) }
+  subscribe("mako:host-log", hear)
+  await chmod(workPath, 0o000)
+  try {
+    const held = await atWork.read()
+    assert.ok(held.blockedScopes.includes(join(root, "repo-0")), "its scope is held while it works")
+    assert.equal(held.settledIds.length, 0, "and none of its checkpoints settle")
+    assert.ok(!said.some((line) => line.includes("rewind evidence is unavailable")), `its journal isn't opened: ${said.join("; ")}`)
+  } finally {
+    await chmod(workPath, 0o600)
+    unsubscribe("mako:host-log", hear)
+  }
+  working = false
+  const rest = await atWork.read()
+  assert.deepEqual(sorted(rest), sorted(await readSnapshotSettlement(conversations)), "at rest again, it's read as a whole read does")
+  console.log("PASS: a conversation at work holds its scope without its journal being read")
 } finally {
   for (const journal of journals) journal.close()
   other.close()

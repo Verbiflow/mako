@@ -51,7 +51,8 @@ export function entryToolIdentity(block: Extract<Entry, { type: "tool" }>, harne
     if (args) identity = identifyTool({ ...source, args })
   }
   const title = (block.title ?? "").trim()
-  const named = [identity.name, identity.label, identity.server && identity.tool ? `${identity.server}: ${identity.tool}` : undefined]
+  // agy titles a call it names nothing better for "Run manage_task": its name again.
+  const named = [identity.name, identity.label, `Run ${identity.name}`, identity.server && identity.tool ? `${identity.server}: ${identity.tool}` : undefined]
   if (!identity.target && title && !named.includes(title)) identity.target = title
   identities.set(block, identity)
   return identity
@@ -427,14 +428,14 @@ export function unfixedFailures(calls: readonly ToolCall[], harness?: string): n
 const NONE_FAILED: readonly ToolCall[] = []
 
 /** The calls `unfixedFailures` counts. */
-function unfixedFailed(calls: readonly ToolCall[], harness: string | undefined): readonly ToolCall[] {
+function unfixedFailed(calls: readonly ToolCall[], harness: string | undefined, calm?: (call: ToolCall) => boolean): readonly ToolCall[] {
   if (!calls.some((call) => call.isError)) return NONE_FAILED
   const fixed = new Set<string>()
   const failed: ToolCall[] = []
   for (let index = calls.length - 1; index >= 0; index -= 1) {
     const call = calls[index]!
     if (call.isError) {
-      if (!fixed.has(callKey(call, harness))) failed.push(call)
+      if (!fixed.has(callKey(call, harness)) && !calm?.(call)) failed.push(call)
     } else if (succeeded(call, harness)) fixed.add(callKey(call, harness))
   }
   return failed
@@ -467,10 +468,11 @@ export function toolOpens(call: Pick<ToolCall, "tool" | "isError" | "attachments
 }
 
 /** `harness`, the one that made the calls, reads their exit codes and folders as their rows do. */
-export function summarizeToolWork(calls: ToolCall[], harness?: string): ToolWorkSummary {
+/** `calm`: a call whose error isn't a failure (a refused spawn, a command its turn stopped), as `BackgroundLinks` says. */
+export function summarizeToolWork(calls: ToolCall[], harness?: string, calm?: (call: ToolCall) => boolean): ToolWorkSummary {
   let edits = 0
   const counts = { command: 0, read: 0, search: 0, skill: 0, agent: 0, plan: 0, other: 0 }
-  const failures = unfixedFailed(calls, harness)
+  const failures = unfixedFailed(calls, harness, calm)
   const failed = failures.length
   const failedShells = failures.filter((call) => call.tool.kind === "shell")
   const exits = new Set(failedShells.map((call) => failedExitCode(call, harness)))
@@ -480,7 +482,8 @@ export function summarizeToolWork(calls: ToolCall[], harness?: string): ToolWork
   for (const call of calls) {
     if (call.isCutOff && call.isCanceled) stopped += 1
     else if (call.isCutOff) cutOff += 1
-    const work = toolKindWork(call.tool.kind)
+    // A refused spawn started no agent: it counts as another tool.
+    const work = call.tool.kind === "agent" && call.isError && calm?.(call) ? "other" : toolKindWork(call.tool.kind)
     if (work === "change") {
       if (!call.isError) edits += 1
     } else {

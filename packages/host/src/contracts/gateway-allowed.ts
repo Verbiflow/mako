@@ -2,7 +2,7 @@ import { conversationCalls } from "./conversation-calls.js"
 
 /**
  * What a window asks of a cloud Thread's folder that only a cloud machine answers through the gateway: a shell there, its
- * pull requests and a drafted commit message. A Mac's own windows open its shells and run its `gh`; another device of
+ * pull requests and its changes for a commit draft this Mac writes. A Mac's own windows open its shells and run its `gh`; another device of
  * the account reaching a Mac through the gateway gets neither (`HostMethods.invoke` refuses them unless the host is a
  * machine's), so allowing them here opens nothing on a person's computer.
  */
@@ -21,8 +21,8 @@ const CLOUD_MACHINE_CALL_LIST = [
   "mako:create-pull",
   "mako:merge-pull",
   "mako:rerun-checks",
-  "mako:git-generate-message",
-  "mako:git-cancel-generation",
+  "mako:git-draft-evidence",
+  "mako:git-draft-keep",
 ] as const
 
 export const CLOUD_MACHINE_CALLS: ReadonlySet<string> = new Set(CLOUD_MACHINE_CALL_LIST)
@@ -148,7 +148,7 @@ const ALLOWED: readonly string[] = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   "mako:checkout-refresh-run",
-  // The same window's shells, pull requests and commit drafts, answered by a cloud machine alone (`CLOUD_MACHINE_CALLS`).
+  // The same window's shells, pull requests and its changes for a commit draft, answered by a cloud machine alone (`CLOUD_MACHINE_CALLS`).
   ...CLOUD_MACHINE_CALL_LIST,
   // A Fin placed on another device (`agent-places`), and its Apex's operations on it, with the Apex as the caller.
   "mako:agents-capabilities",

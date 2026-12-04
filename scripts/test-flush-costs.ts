@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { Executables, resolveExecutable } from "@mako/host/base/executable"
@@ -21,7 +21,10 @@ import { SessionMemory } from "@mako/host/threads/session-memory"
 import { DatabaseSync } from "node:sqlite"
 import { atOnce } from "@mako/sessions/slices"
 import { JournalReaders } from "@mako/host/conversations/journal-readers"
-import { ColdJournal } from "@mako/host/conversations/live-journal"
+import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import { JournalRetirements } from "@mako/host/conversations/journal-retirements"
+import { WorktreeThreadState } from "@mako/host/conversations/worktree-thread-state"
+import { auditSnapshot } from "./performance-audit-fixtures"
 import { writeLongJournal } from "./lib/host-load-trees.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -567,6 +570,48 @@ try {
     assert.equal(onlyDeltas(Buffer.from(`{"method":"item/agentMessage/delta","params":{}}\n{"method":"item/completed","params":{}}\n`)), false)
     assert.equal(onlyDeltas(Buffer.from(`{"method":"item/agentMessage/delta","params":{"te`)), false, "a chunk that ends inside a line isn't known to be")
     assert.equal(onlyDeltas(Buffer.from(`{"id":3,"result":{"note":"a delta"}}\n`)), false)
+  }
+
+  // Whether a Thread's journals had settled, which each pass that retires scratch, worktrees or records asks of every
+  // Thread: read on a reader's thread and kept while the file stands, so a look opens no journal here. Read here, the
+  // hourly cold pass held the person's host 5.5 to 6.6 s. A journal unread, or written since, is unknown (not settled)
+  // until its read comes back.
+  {
+    const dataRoot = join(root, "retirements"), conversations = join(dataRoot, "conversations")
+    mkdirSync(conversations, { recursive: true })
+    const store = new ThreadStore(join(dataRoot, "threads.sqlite"))
+    const retirements = new JournalRetirements()
+    const id = randomUUID(), path = join(conversations, `${id}.sqlite`)
+    const base = auditSnapshot(0, "fixture", 0, 0)
+    let snapshot = { ...base, session: { ...base.session, id, status: "closed" as const, connection: "disconnected" as const } }
+    const journal = new LiveJournal(conversations, id)
+    try {
+      journal.commit(snapshot)
+      const { thread } = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+      const state = new WorktreeThreadState({ store, dataRoot, journal: (file) => retirements.state(file) })
+      assert.equal(state.quietSince(thread), undefined, "unknown until its reader has read it")
+      await retirements.settled()
+      const quiet = state.quietSince(thread)
+      assert.ok(quiet !== undefined, "read off the thread: settled")
+      assert.equal(retirements.state(path)?.finished, true, "and kept, the read leaving the file as it found it")
+      chmodSync(path, 0o000)
+      try {
+        assert.equal(state.quietSince(thread), quiet, "a look answers from what was read, opening nothing")
+        assert.equal(state.finished(thread), quiet)
+      } finally { chmodSync(path, 0o600) }
+      const previous = snapshot
+      snapshot = { ...snapshot, revision: snapshot.revision + 1 }
+      journal.commit({ ...snapshot, requests: [{ id: randomUUID(), text: "fixture", createdAt: 1, status: "queued", attachments: [] }] }, previous)
+      assert.equal(retirements.state(path), undefined, "written since: unknown again")
+      assert.equal(state.quietSince(thread), undefined)
+      await retirements.settled()
+      assert.equal(retirements.state(path)?.finished, false, "read again: its queued message keeps it")
+      assert.equal(state.quietSince(thread), undefined)
+    } finally {
+      await journal.close()
+      await retirements.stop()
+      store.close()
+    }
   }
   console.log("flush costs ok")
 } finally {

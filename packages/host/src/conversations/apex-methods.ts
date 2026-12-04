@@ -18,12 +18,12 @@ import {
   type ApexRefused,
   type ApexRulesReading,
   type ApexSuggestions,
-  type Memory,
   type MemorySaveInput,
   type MemorySaveResult,
   type Remembered,
   type RuleLayer,
 } from "../contracts/apexes.js"
+import type { Memory } from "../contracts/memory.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { Apexes } from "./apexes.js"
 import { ROUTED_TO_THREAD, unrouted, type ClusterProposal, type RouteAnswer, type RouteAsk, type RouteMove, type RouteMoved, type RoutedSend, type RoutingRecord } from "../contracts/routing.js"

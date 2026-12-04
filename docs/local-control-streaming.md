@@ -899,3 +899,64 @@ it. "Busy" holds the fixture host's thread 30 ms or 40 ms out of every 50 ms:
 Click to visible is unchanged: 59–62 ms before and 59–60 ms after on idle repeats (a first run after read 78 ms; its repeats didn't). Under a thread busy 80% of the
 time the gaps it leaves bound the rate whatever the protocol, so a preview
 there stays slow until frames stop passing through the host's thread.
+## December 3: 60 fps for a viewer looking closely, while the machine has room
+
+A remote viewer's video ran at 30 fps whatever it drew: `BrowserVideo`'s rate
+was fixed, and nothing asked for another. Now the rate is chosen for the
+viewers' largest box (`liveVideoFps`): 60 while one draws at least 640×400
+and at most 1280×800 device pixels (an enlarged preview, a panel) and the
+machine's one-minute load is under half its cores, kept until it passes three
+quarters; 30 for a card, above 1280×800, or on a busy machine. A change
+restarts the capture at its rate, at most once every five seconds, since each
+costs the viewers a key frame. No client changes: the box they already send
+says how closely they look.
+
+Measured on a staging cloud machine (2 vCPU Xeon at 2.6 GHz, no GPU) with
+`bench-machine-tab-video.mjs`, the tab capture extension, a page moving six
+blocks and scrolling text, 10 s per case, whole-machine CPU:
+
+| Box | 30 fps | 60 fps |
+| --- | --- | --- |
+| 576×360 | 26% of a core, 0.75 Mbit/s | (stays 30) |
+| 1280×800 | 80%, 2.2 Mbit/s, 30.5 fps | 116%, 4.4 Mbit/s, 60.3 fps |
+| 1920×1080 | 140%, 4.4 Mbit/s | 147%, 43 fps reached: saturated (stays 30) |
+| 1280×800, page busy 40 ms a frame | 24 fps | 24 fps: the page's own rate |
+
+## December 3: a tab's frames reach the window without the host's thread
+
+Held reads take one turn of the host's thread per frame, so a host busy with
+other work still slows a preview: 22.9 fps on the extension path with the
+thread held 80% of the time. Now, where the tab's transport can, its frames
+skip that thread altogether. The Mako Browser extension's native host, its own
+process, sees every `Page.screencastFrame` first; when the host taps the tab's
+session (`Mako.tapScreencast`, the native host's own command, which a browser
+reached any other way refuses as unknown), it also posts each frame's JPEG to
+the host's frame server (`preview-frames-worker.ts`, a worker thread on a
+socket beside the host's). The preview's read names that stream and its read
+key (`frames`), and the desktop reads frames there (`mako:control-preview-frame`
+in `client-main.ts`), newest first, each read held until a newer one is
+published. The host's thread keeps what decides: it opens and ends the stream,
+and a preview that stops (its turn paused, its grant revoked, its tab
+changed) ends it at once, answering every waiting read and cutting the
+producer off. A screenshot untaps the session around its capture, so its
+transient frames never reach the stream. The host still gets every frame and
+acks it, for recordings and remote viewers. Direct CDP and the desk browser
+refuse the tap and keep held reads. A Windows host, whose pipe namespace any
+account shares, has no frame server.
+
+`audit-control-preview.mjs --shared-host --extension` on Chrome for Testing
+with this checkout's extension and native host under a scratch home (1080p
+animating fixture, one 288×162 viewer, 10 s), the fixture host's thread held
+the given share of the time:
+
+| Host thread busy | Before held reads | Held reads | Frame server |
+| --- | --- | --- | --- |
+| Idle | 55.2 fps | 60.1 fps | 56.4–60.1 fps |
+| 60% | 29.3 fps | 41.4 fps | 59.4–59.8 fps |
+| 80% | 21.0 fps | 22.9 fps | 58.8–59.5 fps |
+
+Two runs of the frame server each. Frame gaps p95 17–22 ms with it under
+every load, against 53–59 ms before; publish to the window's store p95
+1.4–1.8 ms. While a consumer takes full size (a recording, a boxless read),
+the frame server passes the tab's full frames, which the window's decoder
+scales; nothing on the way rescales them.

@@ -1739,7 +1739,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The person's rules for where each Fin runs go the same way: the journal keeps what a transcript heard, so a
     // restart doesn't say them again and a compaction or rewind does.
     const routing = this.policyLines().join("\n")
-    const layered = { ...this.apexes?.standing(conversation, read), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
+    // The turn about to start: past the budget, its words choose which lessons it reads (`RuleReading.words`).
+    const words = (requests.find((request) => request.status === "dispatching") ?? requests.at(-1))?.text
+    const layered = { ...this.apexes?.standing(conversation, read, words), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
     if (!policy?.forFins && !policy?.forLeads && !policy?.forApexes && !read.size) return layered
     const fin = this.childOfConversation(conversation) !== undefined
     const thread = this.store()?.journalPlacement(conversation)?.thread

@@ -99,7 +99,7 @@ export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } 
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
-export { answeredElsewhere, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
+export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"

@@ -25,6 +25,7 @@ import {
   PromptAttachmentSchema,
   RequestRetrySchema,
 } from "../contracts/conversation-control.js"
+import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
@@ -820,9 +821,22 @@ export class LiveJournal {
   /** `keepFile`: the tidying `closing` waits to do is no longer this journal's. */
   private untidy = false
   private readonly releaseKey: string
+  /** This opening of the journal, one of its own (`writeStamp`): another opening of the same file never shares it. */
+  private readonly opening = randomUUID()
+  /** Writes this journal has begun on its file: its commits, streamed ones too, and every other write. */
+  private writesBegun = 0
   /** The journal's database file. */
   get file(): string {
     return this.path
+  }
+
+  /**
+   * What this journal has written while open, as a stamp that changes with each write it makes. Its files' times and
+   * sizes change besides, with nothing written: a checkpoint moves its log into the database file, on the worker after
+   * a commit and again as it lets go of its place there, seconds after the write it follows.
+   */
+  writeStamp(): string {
+    return `${this.opening}:${this.writesBegun}`
   }
 
   constructor(root: string, id: string) {
@@ -1125,6 +1139,7 @@ export class LiveJournal {
   }
 
   private beforeWrite(): void {
+    this.writesBegun += 1
     // A failed policy restoration must stop the next write, never leave a dead worker owning an unbounded WAL.
     if (this.checkpointPolicyDirty) this.checkpointPolicy()
   }
@@ -1397,6 +1412,7 @@ export class LiveJournal {
 
   /** `grown`: tool blocks of `next` that differ from `previous` only by these appends (`deliverLiveUpdates`). */
   commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>): void {
+    this.writesBegun += 1
     if (this.streamed(next, previous, grown)) return
     const timed = journalCommits.heard ? performance.now() : undefined
     try {
@@ -2414,13 +2430,20 @@ interface JournalSettlement {
 export class SnapshotSettlementReader {
   readonly #root: string
   readonly #elsewhere: (id: string) => boolean
+  readonly #atWork: (id: string) => boolean
   readonly #known = new Map<string, JournalSettlement>()
-  constructor(root: string, elsewhere: (id: string) => boolean = () => false) {
+  /**
+   * `atWork`: a conversation this host holds at work, whose journal says busy whatever it holds now. It isn't opened
+   * while so: its scope, read before, holds its checkpoints. Read again at every pass as its turns wrote, 30 Fins at
+   * work kept 3.8 s of a 245 s bench's thread opening their journals (2026-12-03).
+   */
+  constructor(root: string, elsewhere: (id: string) => boolean = () => false, atWork: (id: string) => boolean = () => false) {
     this.#root = root
     this.#elsewhere = elsewhere
+    this.#atWork = atWork
   }
   read(): Promise<SnapshotSettlement> {
-    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known))
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork))
   }
 }
 
@@ -2464,7 +2487,7 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
   }
 }
 
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>): Steps<SnapshotSettlement> {
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
     if (!existsSync(root)) { known.clear(); return result }
@@ -2474,12 +2497,17 @@ function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boole
       const id = name.slice(0, -7), path = join(root, name)
       let journal: JournalSettlement | undefined
       try {
-        const stamp = journalStamp(path)
-        journal = known.get(name)
-        if (journal?.stamp !== stamp) {
-          known.delete(name)
-          journal = yield* journalSettlement(path, stamp)
-          known.set(name, journal)
+        const read = known.get(name)
+        // At work: busy, as its journal would say once read, in the scope it was read in before.
+        if (read?.cwd !== undefined && !read.failed && atWork(id)) journal = { ...read, busy: true }
+        else {
+          const stamp = journalStamp(path)
+          journal = read
+          if (journal?.stamp !== stamp) {
+            known.delete(name)
+            journal = yield* journalSettlement(path, stamp)
+            known.set(name, journal)
+          }
         }
         // A deleted cwd still holds its original scope; it is not a global evidence failure.
         const scope = journal.cwd !== undefined && existsSync(journal.cwd) ? realpathSync(journal.cwd) : journal.cwd

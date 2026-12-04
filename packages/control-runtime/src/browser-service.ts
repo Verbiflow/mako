@@ -1,4 +1,4 @@
-import { BrowserCapture, type BrowserFrame, type CaptureSize } from "./browser-capture.js"
+import { BrowserCapture, type BrowserFrame, type CaptureSize, type ScreencastSink } from "./browser-capture.js"
 import { BrowserFocus } from "./browser-focus.js"
 import { BrowserRecordings } from "./browser-recording.js"
 import { BrowserPreferences } from "./browser-preference.js"
@@ -1431,6 +1431,23 @@ export class BrowserService {
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  /** Has the tab's transport send its screencast frames to `sink` too (`BrowserCapture.tap`); whether it does. */
+  async previewTap(owner: string, target: BrowserTarget, authorize: () => void, sink: ScreencastSink): Promise<boolean> {
+    authorize()
+    return this.binding(owner, target).capture.tap(sink)
+  }
+
+  /** Stops a tap `previewTap` made, if the tab is still bound. */
+  async previewUntap(owner: string, target: BrowserTarget, stream: string): Promise<void> {
+    let capture
+    try {
+      capture = this.binding(owner, target).capture
+    } catch {
+      return
+    }
+    await capture.untap(stream)
   }
 
   /** A preview's viewers now draw another size. */

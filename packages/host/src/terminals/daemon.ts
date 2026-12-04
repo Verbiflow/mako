@@ -40,6 +40,8 @@ interface LiveSession {
   history: BoundedTerminalHistory
   historyFilter: TerminalHistoryFilter
   pty: IPty | null
+  /** The shell's own names (`zsh`, `login`): a foreground process named otherwise is a program it runs. */
+  shells?: ReadonlySet<string>
   flowPaused: boolean
   pendingOutput: Array<{ sequence: number; data: string }>
   dataListener?: IDisposable
@@ -236,10 +238,32 @@ function markDirty() {
   saves.changed()
 }
 
+/** A process name as the shell's is compared with it: a login shell's leading `-` and any folder dropped. */
+function programName(name: string): string {
+  return basename(name).replace(/^-/, "")
+}
+
+/**
+ * Every session, a running one with the program in its foreground when that isn't the shell itself (`npm`, `cargo`),
+ * read from the PTY as it's listed: what keeps a cloud machine awake under a silent build.
+ */
 function listSessions() {
   return [...sessions.values()]
-    .map((session) => sessionCopy(session.summary))
+    .map((session) => {
+      const copy = sessionCopy(session.summary)
+      const foreground = session.summary.status === "running" ? foregroundOf(session) : undefined
+      return foreground ? { ...copy, foreground } : copy
+    })
     .sort((left, right) => right.createdAt - left.createdAt)
+}
+
+function foregroundOf(session: LiveSession): string | undefined {
+  try {
+    const name = session.pty?.process
+    return name && !session.shells?.has(programName(name)) ? programName(name) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 
@@ -287,6 +311,7 @@ async function createSession(
       publishStatus(session)
     }),
     pty,
+    shells: new Set([programName(shell.file), programName(terminalShell().file), "login"]),
     flowPaused: false,
     pendingOutput: [],
   }

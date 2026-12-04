@@ -1,0 +1,131 @@
+{
+ "harness": "claude",
+ "source": "Claude Code (Agent SDK) as Mako's live driver runs it, sealed against the scripted model (prove:background-rows-live, 2026-12-03): a Bash run_in_background, a foreground sleep, TaskStop of the task, and an Agent it ran in the background. The last call is a routed Agent call refused with spawnRefusal's words, as test:native-routing-live sees.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_bg",
+   "name": "Bash",
+   "title": "Bash",
+   "input": "{\"command\":\"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\",\"description\":\"Ticks\",\"run_in_background\":true}",
+   "output": "Command running in background with ID: bqp2w6jtd. Output is being written to: <tmp>/tasks/bqp2w6jtd.output. You will be notified when it completes. To check interim output, use Read on that file path.",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1000500
+  },
+  {
+   "type": "tool",
+   "id": "call_wait",
+   "name": "Bash",
+   "title": "Bash",
+   "input": "{\"command\":\"sleep 3\",\"description\":\"Wait\"}",
+   "output": "(Bash completed with no output)",
+   "status": "completed",
+   "at": 1001000,
+   "endedAt": 1001500
+  },
+  {
+   "type": "tool",
+   "id": "call_stop",
+   "name": "TaskStop",
+   "title": "TaskStop",
+   "input": "{\"task_id\":\"bqp2w6jtd\"}",
+   "output": "{\"message\":\"Successfully stopped task: bqp2w6jtd (for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished)\",\"task_id\":\"bqp2w6jtd\",\"task_type\":\"local_bash\",\"command\":\"for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished\"}",
+   "status": "completed",
+   "at": 1002000,
+   "endedAt": 1002500
+  },
+  {
+   "type": "tool",
+   "id": "call_agent",
+   "name": "Agent",
+   "title": "Agent",
+   "input": "{\"description\":\"List files\",\"prompt\":\"List the files here.\",\"subagent_type\":\"general-purpose\"}",
+   "output": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: ab7e2410e00eed222 (internal ID - do not mention to user. Use SendMessage with to: 'ab7e2410e00eed222', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: <tmp>/tasks/ab7e2410e00eed222.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+   "status": "completed",
+   "at": 1003000,
+   "endedAt": 1003500
+  },
+  {
+   "type": "tool",
+   "id": "call_routed",
+   "name": "Agent",
+   "title": "Agent",
+   "input": "{\"description\": \"Audit the docs\", \"prompt\": \"Read every doc and list what is stale.\", \"subagent_type\": \"general-purpose\"}",
+   "output": "Mako runs delegated work as Fins the person can see, place and budget, so your harness's own agents don't start here. Call `agents_start` (mcp__mako__agents_start) instead, once per worker, all in this one turn: brief.objective (the task, with all it needs), brief.doneWhen (what says it's done), touches (the files it will edit; none for one that only reads) and workspace (its own branch, for one that edits beside you or another). A quick look you would wait for is faster done yourself in this turn.",
+   "status": "failed",
+   "at": 1004000,
+   "endedAt": 1004500
+  }
+ ],
+ "agents": [
+  {
+   "nativeId": "bqp2w6jtd",
+   "title": "Ticks",
+   "toolId": "call_bg",
+   "work": "command",
+   "background": true,
+   "stoppable": false,
+   "source": "claude task_started local_bash",
+   "state": {
+    "kind": "canceled"
+   },
+   "detail": "for i in 1 2 3; do echo tick$i; sleep 1; done; sleep 30; echo finished",
+   "output": "tick1\ntick2\ntick3\n\n[killed]",
+   "bindingId": "fixture",
+   "provider": "claude",
+   "observedAt": 1000000
+  },
+  {
+   "nativeId": "ab7e2410e00eed222",
+   "title": "List files",
+   "toolId": "call_agent",
+   "role": "general-purpose",
+   "work": "agent",
+   "background": true,
+   "stoppable": false,
+   "source": "claude task_started local_agent",
+   "state": {
+    "kind": "completed",
+    "summary": "Done."
+   },
+   "detail": "List the files here.",
+   "usage": {
+    "tokens": 1240,
+    "toolUses": 0,
+    "durationMs": 55
+   },
+   "bindingId": "fixture",
+   "provider": "claude",
+   "observedAt": 1000000
+  }
+ ],
+ "expect": {
+  "command": {
+   "call": "call_bg",
+   "words": "for i in 1 2 3; do echo tick$i"
+  },
+  "folded": [
+   {
+    "call": "call_stop",
+    "act": "stop"
+   }
+  ],
+  "standing": "stopped",
+  "agents": [
+   {
+    "call": "call_agent",
+    "refused": false
+   },
+   {
+    "call": "call_routed",
+    "refused": true
+   }
+  ],
+  "handles": [
+   "bqp2w6jtd",
+   "ab7e2410e00eed222"
+  ],
+  "summary": "ran 2 commands · started an agent · used another tool"
+ }
+}
