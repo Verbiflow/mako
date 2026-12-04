@@ -2430,13 +2430,20 @@ interface JournalSettlement {
 export class SnapshotSettlementReader {
   readonly #root: string
   readonly #elsewhere: (id: string) => boolean
+  readonly #atWork: (id: string) => boolean
   readonly #known = new Map<string, JournalSettlement>()
-  constructor(root: string, elsewhere: (id: string) => boolean = () => false) {
+  /**
+   * `atWork`: a conversation this host holds at work, whose journal says busy whatever it holds now. It isn't opened
+   * while so: its scope, read before, holds its checkpoints. Read again at every pass as its turns wrote, 30 Fins at
+   * work kept 3.8 s of a 245 s bench's thread opening their journals (2026-12-03).
+   */
+  constructor(root: string, elsewhere: (id: string) => boolean = () => false, atWork: (id: string) => boolean = () => false) {
     this.#root = root
     this.#elsewhere = elsewhere
+    this.#atWork = atWork
   }
   read(): Promise<SnapshotSettlement> {
-    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known))
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork))
   }
 }
 
@@ -2480,7 +2487,7 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
   }
 }
 
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>): Steps<SnapshotSettlement> {
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
     if (!existsSync(root)) { known.clear(); return result }
@@ -2490,12 +2497,17 @@ function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boole
       const id = name.slice(0, -7), path = join(root, name)
       let journal: JournalSettlement | undefined
       try {
-        const stamp = journalStamp(path)
-        journal = known.get(name)
-        if (journal?.stamp !== stamp) {
-          known.delete(name)
-          journal = yield* journalSettlement(path, stamp)
-          known.set(name, journal)
+        const read = known.get(name)
+        // At work: busy, as its journal would say once read, in the scope it was read in before.
+        if (read?.cwd !== undefined && !read.failed && atWork(id)) journal = { ...read, busy: true }
+        else {
+          const stamp = journalStamp(path)
+          journal = read
+          if (journal?.stamp !== stamp) {
+            known.delete(name)
+            journal = yield* journalSettlement(path, stamp)
+            known.set(name, journal)
+          }
         }
         // A deleted cwd still holds its original scope; it is not a global evidence failure.
         const scope = journal.cwd !== undefined && existsSync(journal.cwd) ? realpathSync(journal.cwd) : journal.cwd

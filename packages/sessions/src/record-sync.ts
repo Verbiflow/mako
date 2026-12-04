@@ -79,6 +79,8 @@ export const SyncReportSchema = z.object({
   calls: z.record(z.string(), SyncCallsSchema).optional(),
   /** Time a pull waited for this store's turn before importing (`RecordStore.importSession`). */
   queuedMs: z.number().optional(),
+  /** Versions this store wrote past what the remote held, set aside as a pull from the remote that owns the session took over (`RecordStore.setAside`). */
+  aside: z.number().optional(),
 })
 export type SyncReport = z.infer<typeof SyncReportSchema>
 
@@ -90,7 +92,8 @@ export type SyncReport = z.infer<typeof SyncReportSchema>
 export function describeSync(report: SyncReport): string {
   const calls = Object.entries(report.calls ?? {}).map(([kind, tally]) => `${kind} ${tally.count}× ${Math.round(tally.ms)} ms${callNotes(tally)}`)
   if (report.queuedMs !== undefined) calls.push(`queued ${Math.round(report.queuedMs)} ms`)
-  return `${report.versions} versions, ${report.bytes} bytes in ${Math.round(report.ms)} ms${calls.length ? `: ${calls.join(", ")}` : ""}`
+  const aside = report.aside ? `, ${report.aside} versions of this store's own set aside` : ""
+  return `${report.versions} versions, ${report.bytes} bytes in ${Math.round(report.ms)} ms${aside}${calls.length ? `: ${calls.join(", ")}` : ""}`
 }
 
 function callNotes({ count, tries, failures, slowest }: SyncCalls): string {
@@ -232,9 +235,14 @@ export class RecordSync {
     })
   }
 
-  /** Takes what the remote has of the session past the last pull. */
-  pull(harness: string, nativeId: string): Promise<SyncReport> {
-    return this.#turn(`pull ${harness} ${nativeId}`, () => this.#pull(harness, nativeId))
+  /**
+   * Takes what the remote has of the session past the last pull. `remoteOwns`: the session went on in the remote's
+   * line past what this store sent it, as a Thread the cloud ran comes back: what this store wrote past that is set
+   * aside first (`RecordStore.setAside`), so the remote's line is taken where it would be refused as going on in two
+   * places.
+   */
+  pull(harness: string, nativeId: string, options: { remoteOwns?: boolean } = {}): Promise<SyncReport> {
+    return this.#turn(`pull ${harness} ${nativeId}`, () => this.#pull(harness, nativeId, options.remoteOwns === true))
   }
 
   /** `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it. */
@@ -580,9 +588,17 @@ export class RecordSync {
     }
   }
 
-  async #pull(harness: string, nativeId: string): Promise<SyncReport> {
+  async #pull(harness: string, nativeId: string, remoteOwns: boolean): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
+    if (remoteOwns) {
+      const describes = this.#describesStore
+      const aside = await this.#store.setAside(this.#remote.id, harness, nativeId, describes && ((key) => describes(harness, key)))
+      if (aside.versions) {
+        report.aside = aside.versions
+        this.#log?.("info", "what this store wrote past the remote's line is set aside; the remote's goes on", { harness, nativeId, units: aside.units, versions: aside.versions })
+      }
+    }
     let after = this.#store.pulledThrough(this.#remote.id, harness, nativeId)
     for (;;) {
       const pulled = await timed(report, "pull", (trace) => this.#remote.pull(harness, nativeId, after, trace))

@@ -479,7 +479,10 @@ export function sessionOrderIn(sessions: readonly string[] | undefined, session:
 }
 
 /** Whether two rows show the same but for when they last moved. */
-function sameShown(left: ReportedSession, right: ReportedSession): boolean {
+/** What `sameShown` compares by its JSON: a row's Fins and its ask. */
+type ShownJson = ReportedSession["fins"] | ReportedSession["asking"]
+
+function sameShown(left: ReportedSession, right: ReportedSession, json: (value: ShownJson) => string = (value) => JSON.stringify(value) ?? ""): boolean {
   // A row no report reworked is the one the link holds: nothing of it is compared, and its Fins aren't written out.
   if (left === right) return true
   return left.session === right.session && left.thread === right.thread && left.threadTitle === right.threadTitle && left.conversation === right.conversation &&
@@ -491,7 +494,7 @@ function sameShown(left: ReportedSession, right: ReportedSession): boolean {
     left.worktree?.branch === right.worktree?.branch && (left.lineage ?? []).join("\0") === (right.lineage ?? []).join("\0") &&
     left.promptedAt === right.promptedAt && left.openElsewhere === right.openElsewhere && left.forkOf === right.forkOf && left.order === right.order &&
     left.move?.to === right.move?.to && left.move?.step === right.move?.step &&
-    (left.asking === right.asking || JSON.stringify(left.asking) === JSON.stringify(right.asking)) && (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
+    (left.asking === right.asking || json(left.asking) === json(right.asking)) && (left.fins === right.fins || json(left.fins) === json(right.fins)) &&
     sameApex(left.apex, right.apex)
 }
 
@@ -506,8 +509,8 @@ export const ACTIVITY_REPORT_MS = 60_000
  * The row the link holds after `row` is reported over `sent`: `sent` still, when all that moved is the row's last
  * activity, less than `ACTIVITY_REPORT_MS` on. Its repository isn't shown, but a continue clones what it says.
  */
-function held(sent: ReportedSession | undefined, row: ReportedSession): ReportedSession {
-  if (!sent || !sameShown(sent, row) || sent.repository?.url !== row.repository?.url || sent.repository?.branch !== row.repository?.branch) return row
+function held(sent: ReportedSession | undefined, row: ReportedSession, same: (sent: ReportedSession, row: ReportedSession) => boolean = sameShown): ReportedSession {
+  if (!sent || !same(sent, row) || sent.repository?.url !== row.repository?.url || sent.repository?.branch !== row.repository?.branch) return row
   return Date.parse(row.activityAt) - Date.parse(sent.activityAt) < ACTIVITY_REPORT_MS ? sent : row
 }
 
@@ -520,6 +523,29 @@ function held(sent: ReportedSession | undefined, row: ReportedSession): Reported
 export class SessionReporter {
   #link: RuntimeLink | undefined
   readonly #sent = new Map<string, ReportedSession>()
+  /**
+   * Each Fins' and ask's JSON as compared, by the object (`sameShown`), and each row's comparison with what the link
+   * held: a report compares a row with what was sent three times, and what was sent stays the same object report after
+   * report, so an Apex's Fins were written out six times for each of its rows at every report.
+   */
+  readonly #json = new WeakMap<NonNullable<ShownJson>, string>()
+  readonly #compared = new WeakMap<ReportedSession, { sent: ReportedSession; same: boolean }>()
+  readonly #same = (sent: ReportedSession, row: ReportedSession): boolean => {
+    if (sent === row) return true
+    const kept = this.#compared.get(row)
+    if (kept?.sent === sent) return kept.same
+    const same = sameShown(sent, row, this.#jsonOf)
+    this.#compared.set(row, { sent, same })
+    return same
+  }
+  readonly #jsonOf = (value: ShownJson): string => {
+    if (value === undefined) return ""
+    const kept = this.#json.get(value)
+    if (kept !== undefined) return kept
+    const json = JSON.stringify(value)
+    this.#json.set(value, json)
+    return json
+  }
 
   /**
    * The reports to send now on `link`, in order; none when nothing changed. A row whose shown fields changed says when
@@ -534,14 +560,14 @@ export class SessionReporter {
     const now = new Map(rows.map((row) => [row.session, row]))
     const changed = rows.filter((row) => {
       const sent = this.#sent.get(row.session)
-      return held(sent, row) !== sent
+      return held(sent, row, this.#same) !== sent
     })
     const gone = [...this.#sent.values()].filter((row) => !now.has(row.session)).map(({ session, generation }) => ({ session, generation }))
     if (!fresh && !changed.length && !gone.length) return []
     const batches: SessionsReport[] = []
     const said = changed.map((row) => {
       const sent = this.#sent.get(row.session)
-      const at = sent && sameShown(sent, row) ? undefined : changedAt(row)
+      const at = sent && this.#same(sent, row) ? undefined : changedAt(row)
       return at ? { ...row, changedAt: at } : row
     })
     for (let start = 0; start < Math.max(said.length, 1); start += LISTED_PER_FRAME) batches.push({ listed: said.slice(start, start + LISTED_PER_FRAME), gone: [] })
@@ -552,7 +578,7 @@ export class SessionReporter {
 
   /** The reports went: they're what the link holds now. */
   sent(rows: readonly ReportedSession[]): void {
-    const next = rows.map((row) => held(this.#sent.get(row.session), row))
+    const next = rows.map((row) => held(this.#sent.get(row.session), row, this.#same))
     this.#sent.clear()
     for (const row of next) this.#sent.set(row.session, row)
   }

@@ -1986,6 +1986,7 @@ export function installMockBridge() {
     ...mockAppshots,
     controlPreview: async () => null,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
+    controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
     // after it starts (a cancel before then ends it), so the whole loop,
     // chips included, can be seen without a browser.

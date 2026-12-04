@@ -8,6 +8,7 @@ import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/hos
 import type { z } from "zod"
 import { hostCallReplay } from "../contracts/host-call-policy.js"
 import { requestRuntimePreview, requestRuntimeVideo } from "./preview.js"
+export { requestPreviewFrame, type PreviewFrameAnswer } from "./preview.js"
 
 import { readRuntimeResponse, RuntimeResponseLimitError, type RuntimeTransfer } from "./response.js"
 import { runtimeConnection } from "./pipe.js"
