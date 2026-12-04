@@ -3,17 +3,18 @@ import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { OpenCodeProvider } from "../packages/sessions/src/providers/opencode.ts"
-import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
-import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import type { PromptDeliveryEvidence } from "@mako/host/contracts/prompt-delivery"
-import { admitted } from "./fixtures/admitted-start.ts"
-import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { openCodeFreeModels } from "./opencode-free-models.ts"
-
 import { allowLiveProviderTest } from "./fixtures/live-provider-test.ts"
 
+// Refused before Mako's driver and stores load: refused after them (some 800 modules compiled), a child now and then
+// stuck as it ended, on a busy runner, and the gate waited on it (`test-live-provider-test`, 2026-12-04).
 allowLiveProviderTest()
+const { OpenCodeProvider } = await import("../packages/sessions/src/providers/opencode.ts")
+const { createOpenCodeDriver } = await import("@mako/host/harnesses/opencode/live-driver")
+const { OpenCodeServers } = await import("@mako/host/harnesses/opencode/servers")
+const { admitted } = await import("./fixtures/admitted-start.ts")
+const { NativeStores } = await import("@mako/sessions/read-only-sqlite")
+const { openCodeFreeModels } = await import("./opencode-free-models.ts")
 
 const nativeStores = new NativeStores(false)
 
