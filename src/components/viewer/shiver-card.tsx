@@ -481,7 +481,9 @@ function ShiverCardBody({
       <div
         ref={scroller}
         data-shiver-scroller
-        className="max-h-[420px] overflow-y-auto py-1"
+        // On a phone the card stands below the Apex's newest turn at the transcript's end: a quarter of the screen at most,
+        // so the turn's last words show above it when the Thread opens, and the rest of the Fins scroll inside the card.
+        className={cn("overflow-y-auto py-1", compact ? "max-h-[min(420px,25dvh)]" : "max-h-[420px]")}
       >
         <div
           className="relative"
