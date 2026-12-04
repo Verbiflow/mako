@@ -872,14 +872,16 @@ export function createMakoBridge(transport: BridgeTransport) {
       conversationId: string,
       watching: boolean,
       watcher = "panel",
-      box?: { width: number; height: number }
+      box?: { width: number; height: number },
+      /** The frame this viewer holds: the host answers once a newer one is there, or after a second. */
+      after?: string
     ) =>
       invokeTrustedHost<import("@mako/control-runtime/contracts").ControlPreview | null>(
         "mako:control-preview",
         conversationId,
         watching,
         watcher,
-        ...(box ? [box] : [])
+        ...(after !== undefined ? [box, after] : box ? [box] : [])
       ),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>

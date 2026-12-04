@@ -213,6 +213,50 @@ try {
   closing.revoked("task", "binding-a")
   assert.equal(closing.read("task", false), null, "The grant of the binding it shows ends the card")
   closing.close()
+
+  // A held read: the viewer names the frame it has and the host answers with the next, with no event per frame.
+  let heldEvents = 0
+  const held = new ControlPreviews(browser, async (image) => image, () => { heldEvents++ })
+  held.observe({ ...activity, conversationId: "held" })
+  held.browserTarget("held", target, () => {}, "task")
+  const starts = fixture.calls.filter((c) => c.method === "Page.startScreencast").length
+  held.read("held", true, "card", "local", undefined, true)
+  for (let i = 0; i < 100 && fixture.calls.filter((c) => c.method === "Page.startScreencast").length === starts; i++) await delay(5)
+  emit(png, Date.now())
+  for (let i = 0; i < 100 && !held.read("held", true, "card", "local", undefined, true)?.frame; i++) await delay(5)
+  // The stream's cached frame and the one sent above have both arrived, and the activity's burst has gone out.
+  await delay(300)
+  const first = held.read("held", true, "card", "local", undefined, true)!.frame!.id
+  const quiet = heldEvents
+  let answeredAt = 0
+  const waiting = held.next("held", "card", first).then(() => { answeredAt = performance.now() })
+  await delay(40)
+  assert.equal(answeredAt, 0, "A read holding the newest frame waits for the next")
+  const sentAt = performance.now()
+  emit(png, Date.now())
+  await waiting
+  assert.ok(answeredAt - sentAt < 50, `and answers once it comes (${Math.round(answeredAt - sentAt)} ms)`)
+  assert.notEqual(held.read("held", true, "card", "local", undefined, true)?.frame?.id, first)
+  assert.equal(heldEvents, quiet, "Only held watchers: no event per frame")
+  const second = held.read("held", true, "card", "local", undefined, true)!.frame!.id
+  const stillAt = performance.now()
+  await held.next("held", "card", second, 120)
+  assert.ok(performance.now() - stillAt >= 110, "A still page answers when the wait runs out")
+  await held.next("held", "card", `${second}:576x324`, 1)
+  const scaledAt = performance.now()
+  await held.next("held", "other-watcher", second)
+  assert.ok(performance.now() - scaledAt < 20, "A watcher not yet watching is answered at once")
+  held.read("held", true, "old-desktop")
+  emit(png, Date.now())
+  await delay(50)
+  assert.equal(heldEvents, quiet + 1, "A watcher that still reads on events gets one per frame")
+  const stopping = held.next("held", "card", held.read("held", true, "card", "local", undefined, true)!.frame!.id)
+  const stoppedAt = performance.now()
+  held.revoked("held", "task")
+  await stopping
+  assert.ok(performance.now() - stoppedAt < 20, "A preview that ends answers its held reads at once")
+  held.close()
+
   for (let index = 0; index < 65; index++)
     previews.observe({ ...activity, conversationId: `task-${index}` })
   assert.equal(previews.read("task", false), null, "Retention is bounded")
@@ -282,7 +326,7 @@ try {
   assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
   ordered.close()
   console.log(
-    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames and native snapshot thumbnails passed"
+    "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads and native snapshot thumbnails passed"
   )
 } finally {
   previews.close()

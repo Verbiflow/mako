@@ -897,7 +897,8 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     assert.equal(await cooldowns.holding("claude", "work", "claude-sonnet-4-5", at + 1), undefined, "a model's limit holds only that model")
     assert.equal((await cooldowns.holding("claude", "work", "claude-opus-4-5", at + 1))?.window, "Opus limit", "a model's limit by its model")
     for (const reader of readers) reader("codex", "personal", { status: "ok", readAt: Date.now() + 1, windows: [{ usedPercent: 10, windowMinutes: 300, resetsAt: at + 3_600_000 }] })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The listeners are told once the ended cooldown is saved: a write, which a busy runner took longer than 50 ms for.
+    for (const deadline = Date.now() + 5_000; !room.length && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.equal(await cooldowns.holding("codex", "personal", undefined, Date.now()), undefined, "a reading with room ends it")
     assert.deepEqual(room, ["codex:personal:"], "and is heard")
     assert.equal(await cooldowns.cleared("claude", "work", "claude-opus-4-5"), true, "a turn that ran on the model ends its cooldown")
