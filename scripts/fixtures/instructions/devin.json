@@ -1,6 +1,9 @@
 {
  "harness": "devin",
  "version": "3000.16.11",
+ "ran": [
+  "devin/3000.16.11/bin/devin"
+ ],
  "rows": [
   {
    "case": "thread",

@@ -265,6 +265,8 @@ export interface WorldOptions {
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
   watchDeviceAsk?: AgentsDeps["watchDeviceAsk"]
+  /** The conversation's app checks under way (`AgentsDeps.checksUnderWay`): a stub. */
+  checksUnderWay?: AgentsDeps["checksUnderWay"]
   /** How this host reaches the person's other devices (`AgentsDeps.away`): with it, a Fin can be placed on one. */
   away?: AgentsDeps["away"]
   /** On a cloud machine: where a Fin's notices go, the account (`AgentsDeps.post`); without it they go to its Apex's device. */
@@ -493,6 +495,7 @@ export class AgentsWorld {
       ...(this.options.readPull && { readPull: this.options.readPull }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
+      ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.post && { post: this.options.post }),
