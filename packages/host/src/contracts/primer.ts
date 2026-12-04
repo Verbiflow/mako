@@ -44,14 +44,15 @@ function routes(thread: PrimerThread): string {
     "- Prefer worktree_move for a branch of this Thread (it takes the branch's name and a base, and moves only this Thread's own changes, so others' work in the checkout is no reason not to), and worktree_status to see where you edit: Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts. git worktree add, a new branch in the main checkout, and EnterWorktree are refused; never copy the checkout either.",
     "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge; gh pr merge is refused.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
-    "- Prefer agents_start for background, parallel, or another harness: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends.",
+    "- Prefer agents_start when the person asks for an agent, a subagent, someone else or a cloud agent, or names another harness or model (\"a cloud agent on Opus 5.5\"), and for background or parallel work: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends. agents_status or agents_list says what their agents are doing, agents_stop stops one, agents_send tells one, or one of their Apexes, something.",
     ...thread.computer ? [
       "- Prefer the js tool on mako-computer for the browser, the screen and Mac apps, here or on the person's other devices (control.device), over osascript, screencapture, open -a or a browser library of your own: it shares targets and recordings with the person's view of this Thread.",
       "- Prefer working where this Thread runs, and the person's online device (control.device) only for what is only there: its localhost, LAN or VPN services (d.forward), its signed-in browser (drive its tabs; never ask for cookies), its files (d.pull, d.push), and commands that need its tools or sign-ins (d.run: the AWS CLI on the device rather than its keys here). Copy a sign-in (d.cookies, d.credential) only when the work must run where you are, and say so. Never ask the person to copy, upload or run what d.* does.",
     ] : [],
     "- Prefer Mako's own tools to change Mako for the person: thread renames, archives or files this Thread under an Apex, settings, automation for recurring work (never a crontab), apex for Apexes. Never tell them to click what a tool does.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
-    "- Prefer thread_history for what this Thread, in any harness, and the threads it referenced already said and did, read whole, instead of guessing.",
+    "- Prefer thread_history for what this Thread, in any harness, and the threads it referenced already said and did, read whole, instead of guessing; search it with thread project for what another of the project's Threads decided.",
+    "- Prefer memory_save when the person says to remember something or how they always want it (\"remember to always use pnpm here\" → memory_save, then go on), and skill to make or change a skill: every harness reads both, unlike your harness's own memory and skill files. Prefer environment_variables to ask them for a key or secret on a secure card, never in chat.",
   ].join("\n")
 }
 
