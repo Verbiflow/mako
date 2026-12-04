@@ -505,7 +505,7 @@ try {
   }
 } finally {
   await owner.stop()
-  while (captures.size) await Promise.allSettled([...captures])
+  while (captures.size) await Promise.allSettled(captures)
   snapshots.close()
   await gitRunner.close()
   rmSync(root, { recursive: true, force: true })

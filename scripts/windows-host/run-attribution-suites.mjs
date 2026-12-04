@@ -13,7 +13,7 @@ const failed = []
 const ENDED_HERE = process.platform === "win32" ? { "scripts/test-shared-journal-reach.ts": "three pipes and a timer stay open after its cases (a host whose owner couldn't start)" } : {}
 const logs = process.env.MAKO_SUITE_LOGS
 if (logs) mkdirSync(logs, { recursive: true })
-for (const suite of [...new Set(suites)]) {
+for (const suite of new Set(suites)) {
   const began = Date.now()
   const run = spawnSync(process.execPath, [tsx.pathname.replace(/^\/([A-Za-z]:)/, "$1"), "--test-reporter=tap", suite], { encoding: "utf8", timeout: ENDED_HERE[suite] ? 60_000 : 300_000, maxBuffer: 256 * 2 ** 20 })
   const said = `${run.stdout ?? ""}`
