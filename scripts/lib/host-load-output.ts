@@ -76,7 +76,7 @@ export async function followHostLoadOutputs(bridge: Bridge, outputs: readonly Ou
     closed = true
     for (const release of [...releases].reverse()) release()
     off()
-    await Promise.allSettled([...pending])
+    await Promise.allSettled(pending)
     throw error
   }
   const until = async (condition: () => boolean, label: string) => {
@@ -92,7 +92,7 @@ export async function followHostLoadOutputs(bridge: Bridge, outputs: readonly Ou
       for (const release of [...releases].reverse()) release()
       off()
     }
-    await Promise.allSettled([...pending])
+    await Promise.allSettled(pending)
     if (failure) throw failure.error
   }
   return {

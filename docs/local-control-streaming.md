@@ -899,3 +899,25 @@ it. "Busy" holds the fixture host's thread 30 ms or 40 ms out of every 50 ms:
 Click to visible is unchanged: 59–62 ms before and 59–60 ms after on idle repeats (a first run after read 78 ms; its repeats didn't). Under a thread busy 80% of the
 time the gaps it leaves bound the rate whatever the protocol, so a preview
 there stays slow until frames stop passing through the host's thread.
+## December 3: 60 fps for a viewer looking closely, while the machine has room
+
+A remote viewer's video ran at 30 fps whatever it drew: `BrowserVideo`'s rate
+was fixed, and nothing asked for another. Now the rate is chosen for the
+viewers' largest box (`liveVideoFps`): 60 while one draws at least 640×400
+and at most 1280×800 device pixels (an enlarged preview, a panel) and the
+machine's one-minute load is under half its cores, kept until it passes three
+quarters; 30 for a card, above 1280×800, or on a busy machine. A change
+restarts the capture at its rate, at most once every five seconds, since each
+costs the viewers a key frame. No client changes: the box they already send
+says how closely they look.
+
+Measured on a staging cloud machine (2 vCPU Xeon at 2.6 GHz, no GPU) with
+`bench-machine-tab-video.mjs`, the tab capture extension, a page moving six
+blocks and scrolling text, 10 s per case, whole-machine CPU:
+
+| Box | 30 fps | 60 fps |
+| --- | --- | --- |
+| 576×360 | 26% of a core, 0.75 Mbit/s | (stays 30) |
+| 1280×800 | 80%, 2.2 Mbit/s, 30.5 fps | 116%, 4.4 Mbit/s, 60.3 fps |
+| 1920×1080 | 140%, 4.4 Mbit/s | 147%, 43 fps reached: saturated (stays 30) |
+| 1280×800, page busy 40 ms a frame | 24 fps | 24 fps: the page's own rate |
