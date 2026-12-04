@@ -15,6 +15,7 @@ import { heavy } from "./heavy-packages.js"
 import {
   BrowserConnection,
   type BrowserProtocolEvent,
+  type BrowserStall,
 } from "./browser-connection.js"
 import {
   navigatePage,
@@ -351,6 +352,8 @@ export interface BrowserServiceOptions {
   focusPolicy?: BrowserFocusPolicy
   /** How long a browser has to acknowledge a capture's stop before its attachment is released; a test that holds that acknowledgement sets it. */
   captureStopMs?: number
+  /** Why a command to the Mako Browser extension got no answer, as it says once asked (`BrowserConnection.onStall`). */
+  onStall?: (stall: BrowserStall & { browser: string }) => void
 }
 const FOCUS_INPUT_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
   "click",
@@ -462,6 +465,7 @@ export class BrowserService {
   private refreshing: Promise<BrowserControlStatus[]> | undefined
   private readonly focusPolicy: BrowserFocusPolicy
   private readonly captureStopMs: number | undefined
+  private readonly onStall: BrowserServiceOptions["onStall"]
   /**
    * Applications attached at run time (`attach`): an Electron or Chromium
    * app Mako launched with a private debugging port. They live beside the
@@ -500,6 +504,7 @@ export class BrowserService {
     this.defaultBrowser = options.defaultBrowser
     this.focusPolicy = options.focusPolicy ?? "action"
     this.captureStopMs = options.captureStopMs
+    this.onStall = options.onStall
     this.browsers = new Map(
       (Array.isArray(definitions) ? definitions : []).map((definition) => [
         definition.id,
@@ -788,6 +793,9 @@ export class BrowserService {
       this.changed()
       const connection = await BrowserConnection.connect(endpoint, abort.signal)
       opened = connection
+      const onStall = this.onStall
+      if (onStall && entry.definition.transport === "extension")
+        connection.onStall((stall) => onStall({ ...stall, browser: entry.definition.id }))
       if (this.closing) {
         connection.close()
         fault("disconnected", "Mako browser control closed during connection.")

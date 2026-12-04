@@ -140,6 +140,16 @@ try {
   assert.equal(preferences.value?.id, "two")
   assert.match(tabInterruption([], "canceled_by_user"), /canceled by the user/)
   assert.equal(tabInterruption([], "target_closed").includes("Aside"), false)
+  // Chrome 156, recorded: an extension frame's navigation starts with an empty url, and only the navigation it asked
+  // for names the frame before Chrome detaches control. The handle still says why.
+  const extensionFrame = "chrome-extension://bcplmmjilcmppjllccdodglnkenbkhle/frame.html"
+  assert.match(tabInterruption([
+    { cursor: 1, method: "Page.frameAttached", params: { frameId: "child", parentFrameId: "top" } },
+    { cursor: 2, method: "Page.frameRequestedNavigation", params: { frameId: "child", reason: "initialFrameNavigation", url: extensionFrame, disposition: "currentTab" } },
+    { cursor: 3, method: "Page.frameStartedNavigating", params: { frameId: "child", loaderId: "loader", navigationType: "differentDocument", url: "" } },
+    { cursor: 4, method: "Page.frameStartedLoading", params: { frameId: "child" } },
+  ], "target_closed"), /An extension frame was observed in this tab/)
+  assert.match(tabInterruption([{ cursor: 1, method: "Page.frameStartedNavigating", params: { url: extensionFrame } }], "target_closed"), /An extension frame was observed/, "and as Chrome 149 names it")
   const host = await startControlService(service, () => {})
   const credentials = host.mint("preferred-api", "preferred-binding")
   const client = new ControlCliProbe({name:"preferred-browser-test",version:"1"})

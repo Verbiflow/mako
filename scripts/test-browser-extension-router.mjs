@@ -115,6 +115,32 @@ try {
   router.event({ tabId: 1 }, "Page.loadEventFired", { timestamp: 1 })
   assert.equal(messages.at(-1).client, "a")
   assert.equal(messages.at(-1).sessionId, session)
+  // A command the host got no answer for: asked once why, the router says how long ago the tab last sent anything,
+  // whether this worker started since, and whether the tab is still there, and says it once in its own log.
+  let tabThere = true
+  api.tabs.get = async (tabId) => {
+    if (!tabThere) throw new Error(`No tab with id: ${tabId}`)
+    return { id: tabId }
+  }
+  const warned = []
+  const warn = console.warn
+  console.warn = (...args) => warned.push(args)
+  try {
+    const stalled = await request("a", "Mako.stallDiagnosis", { sentAt: Date.now(), method: "Page.navigate" }, session)
+    assert.equal(stalled.kind, "response")
+    assert.equal(stalled.result.restarted, false)
+    assert.ok(stalled.result.lastEventMsAgo >= 0 && stalled.result.lastEventMsAgo < 1000, JSON.stringify(stalled.result))
+    assert.equal(stalled.result.tabExists, true)
+    tabThere = false
+    const gone = await request("a", "Mako.stallDiagnosis", { sentAt: 0, method: "Page.navigate" }, session)
+    assert.equal(gone.result.tabExists, false)
+    assert.equal(gone.result.restarted, true, "a worker started after the command was sent has lost it")
+    assert.equal(warned.length, 2)
+    assert.match(warned[0][0], /Page\.navigate got no answer/)
+    assert.equal(sent.length, 1, "the diagnosis is the extension's own; nothing is sent to the debugger")
+  } finally {
+    console.warn = warn
+  }
   await router.disconnect("a")
   assert.equal(attached.size, 0)
   assert.equal(
