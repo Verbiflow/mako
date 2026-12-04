@@ -1775,6 +1775,68 @@ const inputs = {
       z.union([z.literal("mako:agents-list"), z.literal("mako:agents-read")]),
       z.string(),
     ]),
+  "mako:diff-comment-write": () =>
+    z.tuple([
+      z.union([
+        z.object({ conversation: z.string() }),
+        z.object({ folder: z.string() }),
+      ]),
+      z.union([
+        z.object({
+          op: z.literal("add"),
+          id: z.string(),
+          anchor: z.object({
+            workspace: z.string(),
+            path: z.string(),
+            line: z.number(),
+            side: z.union([z.literal("deletions"), z.literal("additions")]),
+            code: z.string().optional(),
+            base: z.string().optional(),
+          }),
+          body: z.string(),
+        }),
+        z.object({ op: z.literal("edit"), id: z.string(), body: z.string() }),
+        z.object({ op: z.literal("remove"), ids: z.array(z.string()) }),
+        z.object({
+          op: z.literal("resolve"),
+          id: z.string(),
+          reply: z.object({ id: z.string(), body: z.string() }).optional(),
+        }),
+        z.object({ op: z.literal("reopen"), id: z.string() }),
+        z.object({
+          op: z.literal("reply"),
+          id: z.string(),
+          reply: z.object({ id: z.string(), body: z.string() }),
+        }),
+        z.object({
+          op: z.literal("adopt"),
+          comments: z.array(
+            z.intersection(
+              z.object({
+                workspace: z.string(),
+                path: z.string(),
+                line: z.number(),
+                side: z.union([z.literal("deletions"), z.literal("additions")]),
+                code: z.string().optional(),
+                base: z.string().optional(),
+              }),
+              z.object({
+                id: z.string(),
+                body: z.string(),
+                at: z.number().optional(),
+              })
+            )
+          ),
+        }),
+      ]),
+    ]),
+  "mako:diff-comments": () =>
+    z.tuple([
+      z.union([
+        z.object({ conversation: z.string() }),
+        z.object({ folder: z.string() }),
+      ]),
+    ]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-start": () =>
     z.tuple([
@@ -2836,9 +2898,9 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z.union([
-          z.literal("read"),
-          z.literal("remove"),
           z.literal("add"),
+          z.literal("remove"),
+          z.literal("read"),
         ]),
         ssh: z.string().optional(),
         name: z.string().optional(),
@@ -3471,8 +3533,8 @@ const inputs = {
           place: z.string(),
           row: z.string(),
           action: z.union([
-            z.literal("stop"),
             z.literal("add"),
+            z.literal("stop"),
             z.literal("keep"),
             z.literal("retry"),
             z.literal("send"),
@@ -4336,6 +4398,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-trust", "control"],
   ["mako:device-trust-act", "control"],
   ["mako:device-trust-proof-call", "control"],
+  ["mako:diff-comment-write", "git"],
+  ["mako:diff-comments", "git"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-start", "control"],
   ["mako:element-pick-targets", "control"],
