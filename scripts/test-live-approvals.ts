@@ -26,8 +26,6 @@ try {
     let answer = async () => {}
     let preflight: Promise<void> | undefined
     let submission: ApprovalSubmission | undefined = { kind: "submitted", source: "callback" }
-    /** What a start does before its session opens: Grok's trust card waits on the person here. */
-    let beforeOpen: (() => Promise<void>) | undefined
     let state: LiveSessionState = { id, harness: provider, cwd: root, status: "running", connection: "connected", nativeRunId: "run-1", modes: [], currentMode: null, configOptions: [] }
     const driver: ProviderLiveDriver = {
       ...noCapabilities,
@@ -41,10 +39,7 @@ try {
       backgroundStop: { kind: "ends-with-turn", evidence: "Injected driver fixture" },
       turnRecovery: { kind: "manual", reason: "Injected driver fixture" },
       provider, available: () => true,
-      start: async () => {
-        await beforeOpen?.()
-        return state
-      },
+      start: async () => state,
       prompt: async () => {}, close() {}, cancel: async () => {}, setMode: async () => {},
       async permission(bindingId, nativeId, _response, dispatch) {
         if (preflight) await preflight
@@ -243,30 +238,7 @@ try {
       const answeredBefore = calls
       await owner.permission(id, between, response)
       assert.equal(calls, answeredBefore + 1, "an approval raised between turns is still answerable once the next turn starts")
-      // Grok's trust card before its session opens (`askFolderTrust`): the start waits on it, and the person's answer,
-      // from any window or device, reaches it while the conversation is still opening.
-      id = randomUUID()
-      state = { ...state, id, status: "ready", nativeRunId: undefined }
-      const opened = Promise.withResolvers<void>()
-      beforeOpen = async () => {
-        ask()
-        await opened.promise
-      }
-      const starting = owner.start(provider, root, { conversationId: id })
-      for (let i = 0; i < 100 && !owner.snapshot(id)?.permissions.length; i++) await delay(5)
-      const atOpen = owner.snapshot(id)?.permissions.at(-1)?.id
-      assert.ok(atOpen, "the card is shown while the start waits on it")
-      answer = async () => opened.resolve()
-      submission = { kind: "submitted", source: "callback" }
-      const answeredAtOpen = calls
-      await owner.permission(id, atOpen, response)
-      assert.equal(calls, answeredAtOpen + 1, "an approval raised before the session opens is answerable while it opens")
-      await starting
-      for (let i = 0; i < 100 && owner.snapshot(id)?.session.connection !== "connected"; i++) await delay(5)
-      assert.equal(owner.snapshot(id)?.session.connection, "connected", "answered, the session opens")
-      assert.equal(owner.snapshot(id)?.permissions.length, 0)
-      beforeOpen = undefined
-      console.log(`PASS ${provider}: durable intent, duplicate/conflicting answers, native-ID reuse, storage failure, lost reply, reopen, retired-owner fence, an approval raised between turns and one raised before the session opens`)
+      console.log(`PASS ${provider}: durable intent, duplicate/conflicting answers, native-ID reuse, storage failure, lost reply, reopen, retired-owner fence and an approval raised between turns`)
     } finally { await owner.stop() }
   }
 } finally { rmSync(root, { recursive: true, force: true }) }

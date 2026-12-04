@@ -5877,8 +5877,7 @@ and with each look of the rules (`RulesAccount`, from each harness's own
 `projectTrusted`), never writing the account's into a harness here; a cloud
 machine, where nobody trusted anything, reads it with its rules before a
 session opens (`MachineRules.trusted`) and takes it unasked, or asks the same
-card, answered from any of the person's devices (an approval raised as a session
-opens is answerable while it opens, `LiveApprovals.respond`), and keeps a "Trust project"
+card, answered from any of the person's devices, and keeps a "Trust project"
 for the repository (`PUT /v1/machines/:name/rules/trust/:harness`). A decline
 isn't kept: the next cloud Thread asks again. `folderTrustStep` is the one
 decision, `test-grok-folder-trust.ts` and `test:grok-trust-ui` hold it. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
