@@ -30,8 +30,18 @@ interface CreatedTarget {
   parent?: string
 }
 
+/** When this service worker started: a worker started after a command was sent has lost what it was waiting on. */
+const WORKER_STARTED = Date.now()
+/** What the host says of a command it got no answer for (`Mako.stallDiagnosis`). */
+const StallAskSchema = z.object({ sentAt: z.number(), method: z.string().max(200) })
+
 /** One extension owns debugger attachments; each attachment belongs to one host client. */
 export class ExtensionRouter {
+  /**
+   * When each tab last sent a debugger event, by `target:<id>` and `tab:<id>`: read only when the host asks why a
+   * command got no answer (`Mako.stallDiagnosis`), so a stall in the wild says whether the tab went quiet.
+   */
+  private readonly lastEvent = new Map<string, number>()
   private readonly attached = new Map<string, AttachedTarget>()
   private readonly creating = new Map<string, CreatedTarget>()
   private readonly created = new Map<string, CreatedTarget>()
@@ -132,6 +142,8 @@ export class ExtensionRouter {
         request.timeoutMs
       )
     }
+    if (command.method === "Mako.stallDiagnosis")
+      return this.stallDiagnosis(attached, command.params)
     if (command.method === "Mako.retainTarget") {
       const name = z.string().trim().min(1).max(60).parse(command.params.name)
       const created = this.created.get(attached.target.id)
@@ -344,6 +356,9 @@ export class ExtensionRouter {
     method: string,
     params: DebuggerEventParams
   ): void {
+    const now = Date.now()
+    if (source.targetId !== undefined) this.lastEvent.set(`target:${source.targetId}`, now)
+    if (source.tabId !== undefined) this.lastEvent.set(`tab:${source.tabId}`, now)
     if (
       method === "Page.frameNavigated" ||
       method === "Runtime.executionContextsCleared"
@@ -401,7 +416,27 @@ export class ExtensionRouter {
     // the tab stays open. Ownership lasts until tabs.onRemoved, not onDetach.
   }
 
+  /**
+   * Why a command the host sent got no answer, asked once when it gives up on it: whether this worker started since it
+   * was sent, how long ago the tab last sent anything, and whether the tab is still there. Said once in the
+   * extension's log too.
+   */
+  private async stallDiagnosis(attached: AttachedTarget, params: ExtensionCommand["params"]) {
+    const asked = StallAskSchema.parse(params)
+    const tabId = attached.target.tabId
+    const last = Math.max(this.lastEvent.get(`target:${attached.target.id}`) ?? 0, tabId === undefined ? 0 : this.lastEvent.get(`tab:${tabId}`) ?? 0)
+    const tabExists = tabId === undefined ? null : await this.api.tabs.get(tabId).then(() => true, () => false)
+    const diagnosis = {
+      restarted: WORKER_STARTED > asked.sentAt,
+      lastEventMsAgo: last ? Date.now() - last : null,
+      tabExists,
+    }
+    console.warn(`Mako: ${asked.method} got no answer`, diagnosis)
+    return diagnosis
+  }
+
   removed(tabId: number): void {
+    this.lastEvent.delete(`tab:${tabId}`)
     void this.activity?.tasks.removed(tabId).catch(() => {})
     for (const targets of [this.creating, this.created]) {
       for (const [id, target] of targets) {
