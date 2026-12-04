@@ -28,6 +28,7 @@ import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
 import { AGENT_VIEWS_CLIENT, clientRoot } from "../transport/index.js"
 import { ControlPreviews, previewThumbnail } from "./previews.js"
+import { liveVideoFps } from "./live-video-fps.js"
 import { ElementPicks, declareElementPickMethods } from "./element-picks.js"
 import { DeskBrowser } from "./desk-browser.js"
 import { deskUrlPolicy } from "./desk-policy.js"
@@ -338,6 +339,8 @@ export function openControl(
   const videoHelper = videoHelperExecutable()
   const desktopCapture = desktopPreviewCapture(desktop, (id, tab) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined))
   const previews = new ControlPreviews(browser, previewThumbnail, (activity) => emit({ type: "control-activity", activity }), {
+    // 60 fps for a viewer looking closely while the machine has room, else 30 (`liveVideoFps`).
+    fpsFor: liveVideoFps(),
     // A screencast's JPEGs: the video helper encodes them where it's installed, else the desktop app's WebCodecs.
     encoder: videoHelper
       ? helperLiveEncoder(videoHelper)
