@@ -359,6 +359,11 @@ export interface FileHistory {
   since(mark: HistoryMark, roots: readonly string[], options?: HistoryOptions): Promise<HistoryRead>
   /** fseventsd started over: reads under way end, reported as failed, and the next starts a reader afresh. */
   recover?(): void
+  /**
+   * A history that hears only what it watches (`LiveHistory`, where the system keeps no journal) starts watching
+   * `roots` now, so a later mark covers them; a system's journal covers everything already.
+   */
+  follow?(roots: readonly string[]): void
 }
 
 /**

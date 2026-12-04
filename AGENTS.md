@@ -3797,9 +3797,23 @@ control service) to `RemoteControl`, which sends it to that device's host over
 the account's link (`placeLink`, `mako:control-remote`). There each calling
 device and Thread has its own control session (`RemoteControlHost`, closed
 after ten minutes unused); only a desktop's call is taken, or the account's own
-for one of its cloud Threads (`accountCall`, below), looking is served at
-any access and acting (input, commands, files written, recordings) only for a
-Thread at full access (`remoteRefusal`). `shell` is a shell command,
+for one of its cloud Threads (`accountCall`, below), and looking is served at
+any access. A Thread at full access acts (input, commands, files written,
+recordings, forwards); one below full access acts only once the person on that
+device allows the call (`remoteKind`, `DeviceTrustHost.approve`). Its card
+(Settings › Devices and that device's Inbox) shows the call as it is: what it
+runs or touches, secrets masked, its folder and the agent's `reason`, which
+`d.run`, `d.start`, `d.pull` and `d.push` must give. The person allows it once,
+for this Thread (as long as a Thread's grant lasts), always (the device's
+`actAlways`, off until chosen there, and turned off again in Settings), or not.
+A call nobody answers within 45 s answers that it waits, with the ask's ID: its
+Thread waits on `{device, ask}` (the `approval` look, polled by its wait) and
+makes the same call again once it's allowed, which an answer of once lets
+through then (by its digest; a forward's connections by their target). A
+call's steps (a job's reads, a transfer's pages and pieces, a connection's
+bytes) never ask again: each goes on only with what its own Thread opened. A
+full-access caller sends no reason, so a device before reasons reads its calls
+as ever. `shell` is a shell command,
 `files.get`/`files.put` move a file into or out of the calling Thread's data
 folder, and a finished recording's video comes back there inline (at most
 `REMOTE_FILE_BYTES`). An offline device answers at once and nothing is sent
@@ -7215,6 +7229,23 @@ read by read. A capture's Git reads go ahead of the host's other reads until its
 checkpoint holds the workspace (`RunOptions.urgent`). `bench-checkpoint-load.ts`
 measures how long turns wait at the scale of several worktrees and a project
 folder under load.
+
+Where the system keeps no journal of file changes (Linux, so every cloud
+machine, and Windows), the history is what the host's live watches heard
+(`LiveHistory`, `workspaces/live-history.ts`): a repository a checkpoint is
+taken of is watched from then on, through the watcher child, its Git-ignored
+folders and `.git` left out. Before it, every turn there read the whole
+tree; on a woken machine, a cold page cache's read of Mako's 6,738 files held
+the turn 4.7 s before its model was asked (42 ms warm). A root reads as lost,
+and its turn captures whole, unless its watch was live at the mark and
+nothing since could have dropped an event: a drop, a silence, a restart, more
+than 4,096 paths, or a delivery of `BURST_EVENTS` or more to any watch in the
+child, since parcel's inotify backend drops a kernel queue overflow (16,384
+events) unsaid and the queue is the child's. A burst on the root itself also
+watches it again with its ignored folders read afresh (an install). A read
+writes two sentinels into a scratch folder the same child watches and waits
+to hear each, so it holds everything before it. `test-live-file-history.ts`
+covers it, through inotify on Linux CI.
 
 Retained checkpoint payloads are limited to 1 GiB per profile/workspace, with a
 512 MiB per-capture limit, a 30-day/1,000-record retention target, and at most 64

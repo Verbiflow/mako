@@ -51,6 +51,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
@@ -276,6 +277,8 @@ interface LateParts {
   movers?: WorkspaceMovers
   agentServers?: ConversationMcp
   controlService?: ControlService
+  /** Calls to the person's other devices from this host's Threads, once control opened. */
+  remoteControl?: RemoteControl
   cloud?: CloudAccount
   cloudConversations?: CloudConversations
   cloudReturns?: CloudReturns
@@ -497,7 +500,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
   const watchChild = childBackend(undefined, watchReadings)
-  const watchBackend = watchedTrees.over(watchChild)
+  // Where the system keeps no journal of file changes (no FSEvents), turns' checkpoints follow on from what the live
+  // watches heard (`LiveHistory`), which hears every watch in the child for what may have dropped an event.
+  const liveHistory = onMac() ? undefined : new LiveHistory(git, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)))
+  const watchBackend = watchedTrees.over(liveHistory ? liveHistory.over(watchChild) : watchChild)
   // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
   // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
   if (config.machineAgentFd === undefined) watchChild.warm()
@@ -754,6 +760,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     watchReadings,
     watch: watchBackend,
+    ...liveHistory && { liveHistory },
     trees: watchedTrees,
     daemonRestarts: fileEvents,
   })
@@ -1603,6 +1610,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(reportedRows()?.rows ?? [], (harness) => harnessLabel(providerHost, harness))),
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
+    watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
     ...(owner.start && { start: owner.start }),
     stopping: () => shell.closing(),
     streams,
@@ -1681,7 +1689,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       },
       projectFiles: async (conversationId) => {
         const session = late.conversations?.live.session(conversationId)
-        return session && (await harnesses.host.liveDrivers.projectFiles(session.harness, session.cwd))?.block
+        return session && (await harnesses.host.liveDrivers.projectFiles(session.harness, session.cwd, conversationId))?.block
       },
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
@@ -2778,6 +2786,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       dataDir: (conversationId) => workspaces.environments?.launchedWith(conversationId)?.threadDataDir,
       quietSince: (deviceId) => cloudConversations?.deviceQuietSince(deviceId),
     })
+    if (remoteControl) late.remoteControl = remoteControl
     late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId), remoteControl && {
       devices: () => remoteControl.list().then((devices) => devices.map((device) => ({ ...device }))),
       device: (conversationId, name, command, signal) => remoteControl.call(conversationId, name, command, signal),
