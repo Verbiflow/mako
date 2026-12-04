@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import { CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
@@ -114,6 +114,16 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const machines = useCloudAccount((state) => (state.devices?.list ?? []).filter((device) => device.id !== state.devices?.current && device.link?.up && device.link.threads === "on").map((device) => `${device.id}\n${device.name}`).join("\t"))
   const carried = useCarriedFiles((state) => (worktree ? state.byFolder[worktree] : undefined))
   const carriedBusy = useCarriedFiles((state) => (worktree ? state.busy[worktree] : undefined))
+  // A cloud Thread's machine is read as its chip draws, its code with it, so the popover opens with its lines in place.
+  // Read only as it opened, they arrived under the person's pointer: the popover opens upward, and each line that came
+  // moved the way back above it (test-thread-move-ui's "Bring back anyway" missed, 2026-12-03). Opening reads it again.
+  const cloudKey = live?.elsewhere && !live.placedOn ? live.key : undefined
+  const cloudFolder = cloudKey ? live?.cwd : undefined
+  useEffect(() => {
+    if (cloudKey === undefined || cloudFolder === undefined) return
+    void cloudMachineCode.read().catch(() => undefined)
+    void import("@/state/cloud-machine-controls").then(({ readMachine, readMachineSetup }) => Promise.all([readMachine(cloudKey), readMachineSetup(cloudFolder)])).catch(() => undefined)
+  }, [cloudKey, cloudFolder])
   if (!live) return null
   const known = check?.kind === "known" ? check : undefined
   if (live.elsewhere) {

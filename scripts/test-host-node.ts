@@ -58,6 +58,11 @@ try {
   // With no Electron to start, agents read that Mako's own windows need the desktop app.
   const channel = new DesktopChannel()
   const noDesktop = new AgentViewsApp({ channel, launch: () => undefined })
+  // So the host offers no desk browser at all there (a cloud machine), rather than one that refuses every page.
+  assert.equal(noDesktop.available(), false, "nothing can make desk windows without a desktop or one to start")
+  const startable = new AgentViewsApp({ channel, launch: () => ({ executable: "/Applications/Mako.app/Contents/MacOS/Mako", args: [], env: {}, log: "/dev/null" }) })
+  assert.equal(startable.available(), true, "a host that can start the agent views app offers them")
+  startable.close()
   await assert.rejects(noDesktop.ready(), { message: NO_DESKTOP_WINDOWS })
   noDesktop.close()
   await assert.rejects(noDesktop.ready(), /closing/)
