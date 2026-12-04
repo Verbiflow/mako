@@ -11,10 +11,8 @@ export function tabInterruption(
 ): string {
   const extensionIds = new Set<string>()
   for (const event of events) {
-    // Chrome 156 starts an extension frame's navigation with an empty url: the frame it asked for is named only in
-    // Page.frameRequestedNavigation, and Chrome detaches control before any later event names it.
     const url =
-      event.method === "Page.frameStartedNavigating" || event.method === "Page.frameRequestedNavigation"
+      event.method === "Page.frameStartedNavigating"
         ? z.object({ url: z.string() }).safeParse(event.params).data?.url
         : event.method === "Page.frameNavigated"
           ? z
