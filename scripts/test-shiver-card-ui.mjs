@@ -1053,11 +1053,11 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=afternoon&last=wake&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run above the newest wake")
-  await evaluate("[...document.querySelectorAll('[data-exchange]')].at(-1).scrollIntoView({ block: 'end' }); true")
-  // Scrolled to, the newest turn is drawn once the browser lays out what content-visibility skipped: two frames on a
-  // fast machine, more on a busy runner, where it read as no text at all (CI, 2026-12-04). Read once it has drawn.
-  await until("[...document.querySelectorAll('[data-exchange]')].at(-1).innerText.trim().length > 0", "the phone's newest turn drawn")
-  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.innerText.replace(/\\s+/g, ' ') } })()`)
+  // What the newest turn holds, read from the page rather than from what's drawn: the phone opens pinned to its end,
+  // where the Shiver card stands below the newest turn and the turn sits just above the view, so content-visibility
+  // skips it and its innerText is empty. Scrolling it into view from here didn't hold: a scroll the reader didn't make
+  // leaves the transcript following its end, and its next write to the end put it back (CI, 2026-12-04).
+  const phoneNewest = await evaluate(`(() => { const last = [...document.querySelectorAll('[data-exchange]')].at(-1); return { turns: Number(${RUN}.dataset.reportRun), lastIsRun: last.hasAttribute('data-report-run'), last: last.textContent.replace(/\\s+/g, ' ') } })()`)
   assert.equal(phoneNewest.turns, 4, "the phone folds the same four")
   assert.ok(!phoneNewest.lastIsRun && phoneNewest.last.includes("Push wording's tone is yours to pick"), `and reads the Apex's last words as a turn: ${JSON.stringify(phoneNewest).slice(0, 200)}`)
   await both("afternoon-newest-stands-phone")

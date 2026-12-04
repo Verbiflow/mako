@@ -44,11 +44,30 @@ export function githubRateLimitWords(retryAt: number): string {
 /** One safe retry message for repository metadata failures, shared by host and window. */
 export const GITHUB_REPOSITORY_LOOKUP_FAILED = "GitHub could not read this repository. Check repository access or try again; this does not mean its Git remote is missing."
 
+/** What a cloud machine without GitHub access says: what's missing, then what fixes it. */
+export type CloudGitHubWords = { title: string; detail: string }
+
+/**
+ * Why a cloud machine can't reach GitHub, and the two things on the desk that fix it: Give access (Mako's GitHub App on
+ * the repository) or Use your GitHub sign-in (Settings › Git, "Open pull requests as me"). The account has neither.
+ */
+export function cloudGitHubWords(repo: string | undefined): CloudGitHubWords {
+  const where = repo ?? "this repository"
+  return {
+    title: `This cloud machine can't reach ${where} on GitHub yet`,
+    detail: `Give Mako's GitHub App access to ${where}, or use your GitHub sign-in for cloud pull requests.`,
+  }
+}
+
 /** Why a pull request can't be opened from here, or null once GitHub is set up. */
 export function pullSetupReason(status: GitHubStatus): string | null {
   if (status.limited) return githubRateLimitWords(status.limited.until)
   if (status.repoLookup) return GITHUB_REPOSITORY_LOOKUP_FAILED
   if (!status.installed) return "Install the GitHub CLI to open a pull request."
+  if (!status.authenticated && status.cloud) {
+    const { title, detail } = cloudGitHubWords(status.repo)
+    return `${title}. ${detail}`
+  }
   if (!status.authenticated) return "Sign in to GitHub with gh auth login to open a pull request."
   if (!status.repo) return "Add a GitHub remote to open a pull request."
   return null

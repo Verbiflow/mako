@@ -96,6 +96,8 @@ unsandboxed.close()
 const headed = new MachineBrowser({ executable, profile: join(root, "headed"), headed: true })
 await headed.definition.endpoint()
 const headedFlags = (await launches()).at(-1)!.args
+assert.equal(headed.definition.foreground, true, "its tabs open in front on the agents' display")
+assert.equal(machine.definition.foreground, undefined, "a headless one's open behind, as asked")
 assert.ok(!headedFlags.includes("--headless"), `a headed launch isn't headless: ${headedFlags.join(" ")}`)
 for (const flag of ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--enable-unsafe-swiftshader", "--start-maximized", "--window-position=0,0"])
   assert.ok(headedFlags.includes(flag), `the headed launch has ${flag}: ${headedFlags.join(" ")}`)

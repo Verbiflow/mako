@@ -2495,8 +2495,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     stopThread: (conversation) => live.cancel(conversation),
     runGate: async (project, command, timeoutMs) => {
       try {
-        // Windows: the person's terminal shell (pwsh, Windows PowerShell or cmd.exe), its command run as written.
-        const shell = onWindows() ? terminalShell() : { file: process.env.SHELL || "/bin/zsh", args: [] }
+        // The person's terminal shell (their login shell; on Windows pwsh, Windows PowerShell or cmd.exe), its command run as written.
+        const shell = terminalShell()
         const cmd = onWindows() && /cmd\.exe$/i.test(shell.file)
         const words = !onWindows() ? ["-lc", command] : cmd ? ["/d", "/s", "/c", `"${command}"`] : ["-NoLogo", "-NoProfile", "-Command", command]
         const { stdout, stderr } = await hostCommand(shell.file, words, { cwd: project, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsVerbatimArguments: cmd })

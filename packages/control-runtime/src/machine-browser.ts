@@ -74,6 +74,7 @@ export class MachineBrowser {
       kind: "chromium",
       transport: "direct",
       requiresApproval: false,
+      ...(options.headed && { foreground: true as const }),
       endpoint: () => this.#endpoint(),
     }
   }

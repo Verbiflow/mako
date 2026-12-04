@@ -114,6 +114,11 @@ export interface GitHubStatus {
   limited?: { until: number }
   /** Repository metadata is temporarily unavailable; the known login still works for unrelated integrations. */
   repoLookup?: { state: "failed"; until: number }
+  /**
+   * Read on a cloud machine, which reaches GitHub with the account's access (Mako's GitHub App, or the person's own
+   * sign-in for cloud pull requests), never a `gh` login of its own: what's missing is fixed from the desk.
+   */
+  cloud?: true
 }
 
 export interface CheckSummary {
