@@ -32,6 +32,8 @@ interface CreatedTarget {
 
 /** When this service worker started: a worker started after a command was sent has lost what it was waiting on. */
 const WORKER_STARTED = Date.now()
+/** What the host says of a command it got no answer for (`Mako.stallDiagnosis`). */
+const StallAskSchema = z.object({ sentAt: z.number(), method: z.string().max(200) })
 
 /** One extension owns debugger attachments; each attachment belongs to one host client. */
 export class ExtensionRouter {
@@ -420,7 +422,7 @@ export class ExtensionRouter {
    * extension's log too.
    */
   private async stallDiagnosis(attached: AttachedTarget, params: ExtensionCommand["params"]) {
-    const asked = z.object({ sentAt: z.number(), method: z.string().max(200) }).parse(params)
+    const asked = StallAskSchema.parse(params)
     const tabId = attached.target.tabId
     const last = Math.max(this.lastEvent.get(`target:${attached.target.id}`) ?? 0, tabId === undefined ? 0 : this.lastEvent.get(`tab:${tabId}`) ?? 0)
     const tabExists = tabId === undefined ? null : await this.api.tabs.get(tabId).then(() => true, () => false)
