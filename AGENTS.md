@@ -6307,7 +6307,13 @@ constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
 that record. Whatever stopped this Mac last, a crash included, the Sessions of
 every Thread it kept a checkpoint of wait for the account's word as the host
 starts (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
-continuation of a crashed turn never runs here once the cloud took it.
+continuation of a crashed turn never runs here once the cloud took it. A
+live Mac back from a network drop with a turn still running for a Session the
+account continued stops that turn as it joins (`live.handOff`, then
+`leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the
+checkpoint stays in the worktree for the way back to weigh. A branch a checkpoint
+makes on a machine tracks the remote's (`trackPushed`), so its unpushed commits
+read as commits ahead, not only files.
 `test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
 crash.
 
