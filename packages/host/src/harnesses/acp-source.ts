@@ -569,7 +569,9 @@ export interface AcpFolderTrust {
    * `untrusted`: Mako asks `ask` before the session opens, and grants
    * `folders` on an answer `granted` reads as trust.
    */
-  standing(cwd: string, env: NodeJS.ProcessEnv): { kind: "trusted" } | { kind: "inherited"; folders: readonly string[] } | { kind: "untrusted"; folders: readonly string[]; ask: AcpAsk }
+  standing(cwd: string, env: NodeJS.ProcessEnv, place?: "cloud"): { kind: "trusted" } | { kind: "inherited"; folders: readonly string[] } | { kind: "untrusted"; folders: readonly string[]; ask: AcpAsk }
+  /** Whether the person has trusted the folder's project in the agent itself, whatever it holds (not `standing`'s "nothing to skip"). */
+  trusts(cwd: string, env: NodeJS.ProcessEnv): boolean
   /** Whether an answer, to Mako's ask or the agent's request, trusts the folder. */
   granted(answer: JsonObject): boolean
   /** Records the trust where the agent reads it, as the agent itself writes it. */

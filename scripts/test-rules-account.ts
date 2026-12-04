@@ -26,7 +26,7 @@ try {
     },
   }
   const PROJECT = "github.com/acme/app"
-  const device = (name: string, remotes: Record<string, string | undefined>) => {
+  const device = (name: string, remotes: Record<string, string | undefined>, trusted: Record<string, string[]> = {}) => {
     const file: PersonRules = { folders: {}, memories: [] }
     let during: (() => void) | undefined
     const follow = new RulesAccount({
@@ -37,6 +37,7 @@ try {
         folders: () => Object.keys(remotes),
       },
       projectOf: async (folder) => remotes[folder],
+      trusted: (folder) => trusted[folder] ?? [],
       file: join(root, name, "rules-account.json"),
       now: () => clock,
     })
@@ -136,6 +137,21 @@ try {
   assert.ok(!second.file.memories.some((raw) => MemorySchema.parse(raw).id === "m-old"), "the other Mac no longer reads it")
   assert.equal(first.file.memories.map((raw) => MemorySchema.parse(raw)).find((memory) => memory.id === "m-old")?.supersededBy, "m-quoted", "this Mac keeps it, replaced")
   console.log("ok  provenance stays on its Mac, a confirmation elsewhere keeps it, and a replaced lesson leaves the account")
+
+  // A harness's trust in a project goes up for its repository, once; another Mac takes nothing of it into its own
+  // harness, and a Mac whose harness doesn't trust it never takes it back.
+  await second.follow.follow()
+  const trusting = device("trusting", { "/Users/a/code/app/web": `${PROJECT}/web` }, { "/Users/a/code/app/web": ["grok"] })
+  clock = 5_000
+  await trusting.follow.follow()
+  assert.equal(account.rules[`trust:grok:${PROJECT}`]?.value, true, "kept for the repository, from a folder inside it")
+  const revision = account.revision
+  await trusting.follow.follow()
+  assert.equal(account.revision, revision, "sent once: the next look finds it agreed")
+  assert.equal(await second.follow.follow(), 0, "another Mac's harness isn't trusted from the account")
+  assert.equal(account.rules[`trust:grok:${PROJECT}`]?.value, true, "and a Mac whose harness doesn't trust it doesn't take it back")
+  assert.deepEqual(rulesForProject(account.rules, PROJECT).trusted, ["grok"])
+  console.log("ok  a harness's trust in a project goes up for its repository once, and nothing takes it back")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
