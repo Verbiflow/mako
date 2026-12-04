@@ -21,7 +21,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os"
 import path, { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { FileLockBusyError, withFileLock, withFileLockSync } from "@mako/host/base/file-lock"
+import { FileLockBusyError, FileLocks, withFileLock, withFileLockSync } from "@mako/host/base/file-lock"
 import { publishFile, publishFileSync, publisherFile } from "@mako/host/base/published-files"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { ranOut } from "./lib/ran-out.ts"
@@ -137,6 +137,33 @@ try {
     await holder
     publishFileSync(file, "two")
     assert.equal(readFileSync(file, "utf8"), "two")
+  }
+
+  // The same lock taken on a thread of its own (`FileLocks`): it keeps out a synchronous writer here and `withFileLock`,
+  // waits out either as a holder, and lets go when its work ends, however it ends.
+  {
+    const locks = new FileLocks()
+    const file = join(root, "threaded", "leases.json")
+    const lock = `${file}.mako-place-lock`
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let holding: () => void = () => undefined
+    const locked = new Promise<void>((resolve) => { holding = resolve })
+    const holder = locks.with(lock, async () => { holding(); await held })
+    await locked
+    assert.throws(() => publishFileSync(file, "two", { waitMs: 100 }), FileLockBusyError, "a lock taken on its thread keeps a synchronous writer out")
+    await assert.rejects(withFileLock(lock, async () => undefined, { waitMs: 100 }), FileLockBusyError, "and another connection here")
+    release()
+    await holder
+    publishFileSync(file, "after")
+    const other = withFileLock(lock, () => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+    const began = Date.now()
+    await locks.with(lock, async () => undefined)
+    assert.ok(Date.now() - began >= 100, "it waits out another holder")
+    await other
+    await assert.rejects(locks.with(lock, async () => { throw new Error("work failed") }), /work failed/)
+    assert.doesNotThrow(() => withFileLockSync(lock, () => undefined, { waitMs: 0 }), "and lets go when its work throws")
+    await locks.stop()
   }
 
   {
