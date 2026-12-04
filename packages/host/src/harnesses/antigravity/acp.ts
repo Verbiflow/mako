@@ -100,6 +100,7 @@ export const antigravityAcp: ProviderAcpSource = {
     projectInstructions: { reads: ANTIGRAVITY_VOCABULARY.concepts.instructions, via: "block" },
     personSetup: "kept",
     serverInstructions: { kind: "unread", reason: "agy lists each MCP server's tools in its system prompt and writes the server's instructions to `<appDataDir>/mcp/<server>/instructions.md`, which its model reads only if it chooses: none of them were in the model's request on 1.5.19 and 1.5.22 (`npm run harness:layer -- antigravity`, 2026-12-02)" },
+    toolBudget: { bytes: 56_000, reason: "agy 1.5.22 offers its model its MCP servers' tools smallest first, up to about 56 KB of name, description and schema across every server, and drops the rest of a server it was handed over ACP without naming them: agents_start, agents_send, apex, pull_request_open and pull_request_status never reached its model (`npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-04)" },
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
   accountContinuation: { kind: "resumes",

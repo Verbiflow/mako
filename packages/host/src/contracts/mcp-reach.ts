@@ -18,6 +18,18 @@ export function withoutInstructions(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}${INSTRUCTIONS_PARAM}=0`
 }
 
+/** The query parameter of the `mako` server's URL that, as `0`, lists its tools without their fields' descriptions (`withoutFieldWords`). */
+export const FIELD_WORDS_PARAM = "fields"
+
+/**
+ * `url` asking for the `mako` server's tools without their fields' descriptions, for a harness that keeps only as much
+ * of its servers' tool listings as fits a budget (`LayerCapabilities.toolBudget`): each tool's own description stays,
+ * and every field keeps its name, type and values.
+ */
+export function withoutFieldWords(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${FIELD_WORDS_PARAM}=0`
+}
+
 /**
  * The `mako` tools an agent must never have to look up to use: starting a Fin, reporting, sending the person's message
  * on, and waiting to be woken. Claude Code defers MCP tools behind its tool search; an agent that hadn't loaded these

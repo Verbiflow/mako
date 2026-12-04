@@ -10,7 +10,7 @@ import { COMPUTER_MANIFEST } from "./computer-manifest.js"
 import { configuredListenPort } from "../base/listen-port.js"
 import { heavy } from "../base/heavy-packages.js"
 import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
-import { INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
+import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
@@ -144,8 +144,8 @@ export async function startConversationMcp(
   }
   const serveMako = makoTools.length > 0
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
-  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined) => {
-    compactToolLists(mako)
+  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string) => {
+    compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
     retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
     for (const register of makoTools) register(mako, conversationId, conversation)
   }
@@ -217,7 +217,7 @@ export async function startConversationMcp(
             }
           })
         : new McpServer({ name: "mako", version: "1.0.0" }, makoServerOptions(request.url))
-      if (route === "mako") registerMako(mcp, authorized, scope.conversationId)
+      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url)
       response.once("close", () => {
         if (controlRequestId !== undefined) scope.controlRequests.delete(controlRequestId)
         if (!response.writableFinished) disconnected.abort()
