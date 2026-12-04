@@ -2,9 +2,11 @@
 // Builds the mako-device-key helper for macOS packaging.
 //
 // The helper (native/device-key-macos/main.swift) holds this Mac's device signing key in the Secure Enclave and signs
-// with it (`DeviceKeys` in packages/host/src/control/device-key.ts): grants, the key list, a runner's certificate. It
-// ships beside the executable in Contents/MacOS, where the host looks for it; a checkout's hosts share this build, which
-// `build:electron` makes.
+// with it (`DeviceKeys` in packages/host/src/control/device-key.ts): grants, the key list, a runner's certificate. The
+// key is hybrid: its P-256 half in the enclave on every Mac that has one, its ML-DSA-65 half there from macOS 26, built
+// only by a compiler whose SDK has it (Swift 6.2, Xcode 26); an older one builds the P-256 half alone, and the host
+// keeps the ML-DSA half as a software key. It ships beside the executable in Contents/MacOS, where the host looks for
+// it; a checkout's hosts share this build, which `build:electron` makes.
 //
 // Output: build/mako-device-key (arm64, matching the app target).
 // Skipped on other platforms, when swiftc is missing and when it won't compile, unless --require: without the helper the
