@@ -4,8 +4,36 @@ import { WorkspaceSnapshotSchema } from "../contracts/workspace-snapshots.js"
 import { SnapshotRecordSchema, type SnapshotRecord } from "./snapshot-retention.js"
 
 const RowSchema = z.object({ value: z.string() })
-const VersionSchema = z.object({ data_version: z.number() })
-const ChangesSchema = z.object({ changes: z.number() })
+const GenerationSchema = z.object({ n: z.number() })
+
+/**
+ * The catalog's generation: a count every write to `snapshots` or `groups` moves, by whatever connection, process or
+ * build makes it (SQLite runs the triggers for every writer). The copy says which generation it holds; a writer of
+ * this host says which generation its write began on and ended at, so the copy knows its own writes from anyone
+ * else's.
+ */
+export function catalogGeneration(db: DatabaseSync): void {
+  db.exec("CREATE TABLE IF NOT EXISTS catalog_generation (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL); INSERT OR IGNORE INTO catalog_generation VALUES (1, 0)")
+  for (const table of ["snapshots", "groups"]) {
+    // A catalog without one of its tables (a test's) has nothing there to count.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue
+    for (const event of ["INSERT", "UPDATE", "DELETE"])
+      db.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_${event.toLowerCase()}_generation AFTER ${event} ON ${table} BEGIN UPDATE catalog_generation SET n = n + 1 WHERE id = 1; END`)
+  }
+}
+export const GENERATION_READ = "SELECT n FROM catalog_generation WHERE id = 1"
+export const readGeneration = (db: DatabaseSync) => GenerationSchema.parse(db.prepare(GENERATION_READ).get()).n
+
+/** A write the catalog hands its writer: its statements, run in one transaction. */
+export interface CatalogWrite { statements: { sql: string; values: SQLInputValue[] }[] }
+
+/**
+ * Where the catalog's writes are committed, off the host's thread (`SnapshotCatalogWriter`): each in order, in one
+ * transaction, as durable as the store's connection makes them, answered with the generations it began on and ended at.
+ */
+export interface CatalogWriter {
+  write(write: CatalogWrite): Promise<{ before: number; after: number }>
+}
 
 /** A checkpoint of a workspace of several repositories: one of each, by its folder in the workspace. */
 export const SnapshotGroupSchema = WorkspaceSnapshotSchema.extend({
@@ -22,15 +50,24 @@ const newestFirst = (left: SnapshotRecord, right: SnapshotRecord) =>
  *
  * The rewind budget read and parsed every record (19,000 on one Mac, 10 MB of JSON) several times a pass and a pass
  * ran at every capture while the store was over budget: a quarter of the host's thread on 2026-11-30. Every write of
- * this host goes through here and updates the copy in place. A write by another connection (another host on the same
- * store, a test) moves SQLite's `data_version`, and any other write on this one moves `total_changes()`; either drops
- * the copy, which the next read parses again.
+ * this host goes through here and updates the copy in place. A write by anyone else moves the catalog's generation
+ * (`catalogGeneration`) past the one the copy holds, which drops the copy; the next read parses it again.
+ *
+ * With a `writer`, writes are committed off the host's thread (on 2026-12-03 a capture's write held it 50 to 90 ms with
+ * `synchronous=FULL`): the copy takes each at once, so what the host reads next has it, and the write's promise settles
+ * once it's on the disk, so a caller orders what it does to the checkpoint's folder after it. Without one, each is
+ * committed here.
  */
 export class SnapshotCatalog {
   readonly #db: DatabaseSync
-  readonly #version: StatementSync
-  readonly #changes: StatementSync
-  #seen = ""
+  readonly #generation: StatementSync
+  readonly #writer: CatalogWriter | undefined
+  /** The generation the copy holds, its own writes in flight aside. */
+  #seen = -1
+  /** This host's writes handed to the writer and not yet answered. */
+  #inflight = 0
+  /** The copy may lack what's on disk once the writes in flight settle: dropped then. */
+  #stale = false
   #records: Map<string, SnapshotRecord> | undefined
   #list: SnapshotRecord[] | undefined
   #scopes: Map<string, SnapshotRecord[]> | undefined
@@ -40,14 +77,15 @@ export class SnapshotCatalog {
   /** Records a field of their own holds (`retiring`, `retainUntil`), until the first `retainUntil` to pass. */
   #holds: { ids: string[]; until: number } | undefined
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, writer?: CatalogWriter) {
     this.#db = db
-    this.#version = db.prepare("PRAGMA data_version")
-    this.#changes = db.prepare("SELECT total_changes() AS changes")
+    this.#writer = writer
+    catalogGeneration(db)
+    this.#generation = db.prepare(GENERATION_READ)
   }
 
-  #stamp(): string {
-    return `${VersionSchema.parse(this.#version.get()).data_version}:${ChangesSchema.parse(this.#changes.get()).changes}`
+  #stamp(): number {
+    return GenerationSchema.parse(this.#generation.get()).n
   }
 
   #drop(): void {
@@ -82,6 +120,8 @@ export class SnapshotCatalog {
   }
 
   #fresh(): void {
+    // Writes of this host's in flight: the copy has them already, and their answers say whether anyone else wrote.
+    if (this.#inflight) return
     const stamp = this.#stamp()
     if (stamp === this.#seen) return
     this.#drop()
@@ -91,6 +131,8 @@ export class SnapshotCatalog {
   #map(): Map<string, SnapshotRecord> {
     this.#fresh()
     if (!this.#records) {
+      // Read while this host's writes are in flight, it may lack them: read again once they've settled.
+      if (this.#inflight) this.#stale = true
       const records = new Map<string, SnapshotRecord>()
       for (const row of this.#db.prepare("SELECT value FROM snapshots").iterate()) {
         const record = SnapshotRecordSchema.parse(JSON.parse(RowSchema.parse(row).value))
@@ -136,6 +178,7 @@ export class SnapshotCatalog {
   #groupMap(): Map<string, SnapshotGroup> {
     this.#fresh()
     if (!this.#groups) {
+      if (this.#inflight) this.#stale = true
       const groups = new Map<string, SnapshotGroup>()
       for (const row of this.#db.prepare("SELECT value FROM groups").iterate()) {
         const group = SnapshotGroupSchema.parse(JSON.parse(RowSchema.parse(row).value))
@@ -199,35 +242,57 @@ export class SnapshotCatalog {
   }
 
   /**
-   * Runs one write of this connection and applies it to the copy with `apply`. When something else changed the
-   * catalog since it was last read, the copy is dropped instead and read again when next asked.
+   * One write, applied to the copy with `apply` at once. Committed here, or handed to the writer and settled once it's
+   * on the disk; when anyone else changed the catalog meanwhile, the copy is dropped and read again when next asked.
    */
-  #write(sql: string, values: SQLInputValue[], apply: () => void): void {
+  #write(sql: string, values: SQLInputValue[], apply: () => void): Promise<void> {
     this.#fresh()
-    const before = this.#seen.split(":")[0]
-    this.#db.prepare(sql).run(...values)
+    const writer = this.#writer
+    if (!writer) {
+      const before = this.#seen
+      const changed = Number(this.#db.prepare(sql).run(...values).changes)
+      apply()
+      const after = this.#stamp()
+      // The generation moved by more than this write's rows: another's came between the copy's look and this write.
+      if (after - before > changed) this.#drop()
+      this.#seen = after
+      return Promise.resolve()
+    }
+    // Read in first, so the write goes into the copy as it stands, and what's read before it settles has it.
+    this.#map()
+    this.#groupMap()
     apply()
-    const stamp = this.#stamp()
-    if (stamp.split(":")[0] !== before) this.#drop()
-    this.#seen = stamp
+    this.#inflight += 1
+    return writer.write({ statements: [{ sql, values }] }).then(({ before, after }) => {
+      if (before !== this.#seen) this.#stale = true
+      this.#seen = after
+    }, (error: Error) => {
+      this.#stale = true
+      throw error
+    }).finally(() => {
+      this.#inflight -= 1
+      if (this.#inflight || !this.#stale) return
+      this.#stale = false
+      this.#drop()
+    })
   }
 
   /** The copy holds what a read would: the record as written, parsed, so nothing a caller changes after reaches it. */
-  insert(record: SnapshotRecord): void {
+  insert(record: SnapshotRecord): Promise<void> {
     const value = JSON.stringify(record)
-    this.#write("INSERT INTO snapshots VALUES (?, ?)", [record.id, value], () => this.#set(value))
+    return this.#write("INSERT INTO snapshots VALUES (?, ?)", [record.id, value], () => this.#set(value))
   }
 
   /** Writes the record anew; one no longer in the catalog stays gone. */
-  update(record: SnapshotRecord): void {
+  update(record: SnapshotRecord): Promise<void> {
     const value = JSON.stringify(record)
-    this.#write("UPDATE snapshots SET value=? WHERE id=?", [value, record.id], () => {
+    return this.#write("UPDATE snapshots SET value=? WHERE id=?", [value, record.id], () => {
       if (this.#records?.has(record.id)) this.#set(value)
     })
   }
 
-  delete(id: string): void {
-    this.#write("DELETE FROM snapshots WHERE id=?", [id], () => {
+  delete(id: string): Promise<void> {
+    return this.#write("DELETE FROM snapshots WHERE id=?", [id], () => {
       const previous = this.#records?.get(id)
       if (!previous) return
       this.#records!.delete(id)
@@ -243,23 +308,23 @@ export class SnapshotCatalog {
     this.#changed(previous, record)
   }
 
-  saveGroup(group: SnapshotGroup): void {
+  saveGroup(group: SnapshotGroup): Promise<void> {
     const value = JSON.stringify(group)
-    this.#write("INSERT OR REPLACE INTO groups VALUES (?, ?)", [group.id, value], () => {
+    return this.#write("INSERT OR REPLACE INTO groups VALUES (?, ?)", [group.id, value], () => {
       if (!this.#groups) return
       this.#groups.set(group.id, SnapshotGroupSchema.parse(JSON.parse(value)))
       this.#edges = undefined
     })
   }
 
-  deleteGroup(id: string): void {
-    this.#write("DELETE FROM groups WHERE id=?", [id], () => {
+  deleteGroup(id: string): Promise<void> {
+    return this.#write("DELETE FROM groups WHERE id=?", [id], () => {
       if (this.#groups?.delete(id)) this.#edges = undefined
     })
   }
 
   /** A write to a table the copy doesn't hold (`restores`): it leaves the copy as it is. */
-  other(sql: string, ...values: SQLInputValue[]): void {
-    this.#write(sql, values, () => {})
+  other(sql: string, ...values: SQLInputValue[]): Promise<void> {
+    return this.#write(sql, values, () => {})
   }
 }
