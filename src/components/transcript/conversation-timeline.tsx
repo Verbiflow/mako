@@ -1319,7 +1319,7 @@ export function ConversationTimeline({
     else if (index < hidden)
       setTail((current) => ({ ...current, limit: exchanges.length - index }))
     restoringReader.current = snapshot
-  }, [windowed, seek, exchanges, hidden, owned, reflow])
+  }, [windowed, seek, exchanges, hidden, owned, reflow, rows])
   const virtualRows = rows.getVirtualItems()
   const mountedKeys = windowed
     ? virtualRows.map((row) => row.key).join("\0")
@@ -1974,7 +1974,7 @@ export function ConversationTimeline({
     })
     structure.observe(node, { childList: true, characterData: true, subtree: true })
     return () => { structure.disconnect(); grown.disconnect(); cancelAnimationFrame(shrinkFrame); node.style.overflowY = ""; node.style.scrollbarGutter = "" }
-  }, [identity, isEmpty, owned, holdReader, keepSendRoom])
+  }, [identity, isEmpty, owned, holdReader, keepSendRoom, reflow])
 
   // A turn arrived at the end, opened by a message the person just sent (the one the panel names, or one still in
   // this window's outbox, which no request says yet), under a reader following the end: it goes near the top.

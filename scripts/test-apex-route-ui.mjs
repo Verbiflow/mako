@@ -42,7 +42,7 @@ if (process.versions.electron) {
 }
 
 async function shoot() {
-  const { app, BrowserWindow, nativeTheme } = await import("electron")
+  const { app, BrowserWindow } = await import("electron")
   const out = process.env.MAKO_ROUTE_SHOTS
   const base = process.env.MAKO_ROUTE_URL
   app.setPath("userData", join(out, "electron", "profile"))

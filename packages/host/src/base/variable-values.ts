@@ -79,7 +79,7 @@ export class VariableValues {
 
   /** The values a Thread's processes get, as the account last gave them to this host. */
   of(thread: string | undefined): Record<string, string> {
-    return thread ? { ...(this.#byThread.get(thread) ?? {}) } : {}
+    return thread ? { ...this.#byThread.get(thread) } : {}
   }
 
   /** Every value this host holds now: what its Threads were given, and what its machine's agent placed. */

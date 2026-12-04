@@ -153,7 +153,7 @@ function causes(events, restyles, restyle) {
   const from = previous ? previous.ts + previous.dur : 0
   const counts = new Map()
   for (const event of events) {
-    if (event.ts < from || event.ts > restyle.ts || !/InvalidationTracking$/.test(event.name) || event.name.startsWith("Layout")) continue
+    if (event.ts < from || event.ts > restyle.ts || !event.name.endsWith('InvalidationTracking') || event.name.startsWith("Layout")) continue
     const data = event.args?.data ?? {}
     const selectors = (data.selectors ?? []).map((selector) => selector.selector).join(", ")
     const key = [event.name.replace("InvalidationTracking", ""), data.reason, data.nodeName, data.changedClass, data.changedAttribute, data.changedPseudo, data.changedId, selectors].filter(Boolean).join(" | ")

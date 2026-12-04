@@ -1646,7 +1646,8 @@ export class SessionCatalog {
       if (this.observing) return
       this.observing = true
       void (async () => {
-        for (const [file, observation] of [...this.observations]) {
+        // A snapshot: observations come and go across each await below.
+        for (const [file, observation] of Array.from(this.observations)) {
           const now = await stat(file).then(stampOf, () => MISSING)
           if (this.stopped || this.observations.get(file) !== observation || now === observation.seen) continue
           observation.seen = now
