@@ -18,6 +18,7 @@ import { capitalized } from "@mako/host/contracts/children"
 import { localWords } from "@mako/protocol/computer-words"
 import { Action, FIELD, Field } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
+import { GlobalInstructionsRow } from "./global-instructions-row"
 import { copyAge } from "@/lib/format"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { cn } from "@/lib/utils"
@@ -123,6 +124,7 @@ export function MemorySection() {
       ) : (
         shown.map((group) => <MemoryGroup key={group.key} group={group} />)
       )}
+      <GlobalInstructionsRow />
     </div>
   )
 }
