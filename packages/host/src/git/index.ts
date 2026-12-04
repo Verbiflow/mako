@@ -28,6 +28,7 @@ export { discoverRepositories, projectRepositories } from "./repository-discover
 export { checkoutStatuses, type CheckoutStatuses } from "./checkout-status.js"
 export { editPull, forgetGitHubReads, githubApi, openPullsFrom, githubStatus, listBranchPulls, listPullHeads, readPull, PullReadError, RequiredChecks, type GitHubRunner, type PullTarget } from "./github.js"
 export { machinePullRequestsAs, pullRequestTools, registerPullRequestTools, type PullRequestTools, type ReachableRepository, type RepositoryPlace } from "./pull-request-tools.js"
+export { DiffComments, DiffCommentMissing, declareDiffCommentMethods, diffCommentTools, registerDiffCommentTools, type DiffCommentTools } from "./diff-comments.js"
 export { AccountLandLeases, LandLeases, type LandAccount, type LandBook } from "./land-lease.js"
 
 export { UtilityRunWhen } from "./automation-run-when.js"
