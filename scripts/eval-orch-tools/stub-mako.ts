@@ -147,7 +147,7 @@ const FAMILY_ANSWERS = new Map<string, string>([
   ["recipe_publish", "Published the recipe for every Thread."],
   ["port_holder", "Port 3000 is held by pid 4121 (node vite), started by another Thread's app (Thread \"Settings polish\"). Don't stop it; this Thread's app runs on 20540-20549."],
   ["thread_history", "No earlier turns match."],
-  ["environment_variables", "Asked the person for STRIPE_SECRET_KEY on a secure card. Mako tells you once it's provided or declined; it's in every new shell as $STRIPE_SECRET_KEY then."],
+  ["environment_variables", "No variables are set for this project. Ask for what you need with request: the person types each value on a secure card."],
 ])
 
 /** Registers Mako's own tools as the host does, with each call recorded and answered from `FAMILY_ANSWERS`. */
