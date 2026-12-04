@@ -19,6 +19,8 @@ import {
 } from "@mako/control-runtime/desktop"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { NativeAnswer } from "@mako/control-runtime/session-launch"
+import type { MachineDesktopAnswer } from "../contracts/machine-agent.js"
 import { accountCall, GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
@@ -101,6 +103,11 @@ export interface Control {
   deskBrowsing(): boolean
   /** A binding's grant on the driver broker, where Mako runs a driver, and its end: what a session's worker starts with. */
   grantDriver(bindingId: string): Promise<{ broker: string; token: string } | undefined>
+  /**
+   * On a cloud machine, a binding's grant at its agent's first computer use: the machine's desktop, started now if it
+   * isn't and its Thread's Desktop switch is on, then the grant; or why there's none, in one line (`ControlSessions`).
+   */
+  wantNative(bindingId: string): Promise<NativeAnswer>
   revokeDriver(bindingId: string): void
   /** Mako's own computer-use driver, started once and shared. */
   ensureLocalControl(): Promise<string | null>
@@ -149,6 +156,8 @@ export interface ControlConfig {
   simulatorTools?: SimulatorTools
   /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
   deviceTrust?: DeviceTrustParts
+  /** On a cloud machine: its desktop for its agents' computer use, started by its agent if it isn't (`MachineRuntime.desktop`). */
+  desktopOnDemand?: () => Promise<MachineDesktopAnswer>
 }
 
 /** `updated`: the desktop's updater moved, or the desktop that had one left. */
@@ -244,8 +253,9 @@ export function openControl(
   // extension loads over its DevTools pipe, since Chrome ignores --load-extension.
   const chromium = onLinux() ? resolveExecutable("chromium") : onWindows() ? windowsMachineChromium() : undefined
   // A desktop made for the machine's agents: an X display on a machine nobody sits at, which a cloud machine's agent
-  // starts for a Thread that asked for one. The machine's browser is headed on it, and a preview shows all of it.
-  const agentsDisplay = machine.kind === "absent" && linuxDesktop()?.session === "x11"
+  // starts as its Thread is made or as its agents first use the computer (`wantNative`). The machine's browser is
+  // headed on it from its next launch, and a preview shows all of it. Read at each use: the desktop can come later.
+  const agentsDisplay = () => machine.kind === "absent" && linuxDesktop()?.session === "x11"
   const machineBrowser = chromium
     ? new MachineBrowser({
         executable: chromium,
@@ -373,9 +383,9 @@ export function openControl(
       },
       // On the agents' own desktop, the whole display, captured by the video helper as it changes: the machine's
       // browser and every app there. Any other browser's tab isn't drawn on it.
-      ...(agentsDisplay && videoHelper && {
+      ...(videoHelper && machine.kind === "absent" && onLinux() && {
         display: (shown: BrowserTarget | AppshotTarget) =>
-          "browser" in shown && shown.browser !== MACHINE_BROWSER_ID ? undefined : helperCapture(videoHelper, { kind: "display" }),
+          !agentsDisplay() || ("browser" in shown && shown.browser !== MACHINE_BROWSER_ID) ? undefined : helperCapture(videoHelper, { kind: "display" }),
       }),
     },
   })
@@ -384,6 +394,18 @@ export function openControl(
   // Linux desktop's.
   const grantDriver = async (bindingId: string) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`) : undefined)
   const revokeDriver = (bindingId: string) => driver.revoke(`agent ${bindingId}`)
+  // A cloud machine's agent using the computer: its machine agent says whether the Thread's Desktop switch allows it and
+  // starts the desktop if none runs; this host takes its display then, as one started on it would have, and the agent's
+  // call waits for it. Its line goes into that call's output, once.
+  const wantNative = async (bindingId: string): Promise<NativeAnswer> => {
+    const asked = config.desktopOnDemand ? await config.desktopOnDemand() : { refused: "This machine has no desktop for computer use." }
+    if ("refused" in asked) return asked
+    Object.assign(process.env, asked.env, { MAKO_DESKTOP_CONTROL: "1" })
+    if (asked.started) hostLog("computer", "a desktop started for an agent's computer use", { ms: asked.ms, display: asked.env.DISPLAY })
+    const native = await grantDriver(bindingId)
+    if (!native) return { refused: "Computer use needs Mako's computer-use driver, which this machine's image doesn't carry." }
+    return { native, ...(asked.started && { note: `Started a desktop for computer use (${(asked.ms / 1000).toFixed(1)} s).` }) }
+  }
   // The host's own, where it starts sessions before control loads (`ControlConfig.sessions`); they reach the driver here.
   const sessions = config.sessions ?? new ControlSessions(grantDriver, undefined, undefined, revokeDriver)
   const unsubscribe = browser.subscribe((browsers) => emit({ type: "browser-control", browsers }))
@@ -441,6 +463,7 @@ export function openControl(
     /** An agent is using the desk browser, which holds a profile host up (`DeskBrowser.busy`). */
     deskBrowsing: () => deskBrowser.busy(),
     grantDriver,
+    wantNative,
     revokeDriver,
     ensureLocalControl,
     driverStatus: () => driverVersions.status(driverExecutable()),

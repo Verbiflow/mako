@@ -7,6 +7,7 @@ import {
   ControlWorkers,
   startDesktopControlSession,
   type ControlLaunch,
+  type NativeAnswer,
 } from "@mako/control-runtime/session-launch"
 import { trackProviderChild } from "../base/provider-children.js"
 import type { ControlCredentials } from "./service.js"
@@ -28,6 +29,7 @@ export class ControlSessions {
   private readonly launches = new Map<string, ControlLaunch>()
   private readonly native: (bindingId: string) => Promise<NativeDriver | undefined>
   private readonly release: (bindingId: string) => void
+  private readonly wantNative: ((bindingId: string) => Promise<NativeAnswer>) | undefined
   private readonly launchSession: typeof startDesktopControlSession
   private readonly workers: ControlWorkers
   constructor(
@@ -38,9 +40,15 @@ export class ControlSessions {
       onSpawn: (child) => trackProviderChild(child, { kind: "local-control", owner: "worker" }),
     }),
     /** The binding ended: its grant is withdrawn. */
-    release: (bindingId: string) => void = () => {}
+    release: (bindingId: string) => void = () => {},
+    /**
+     * On a cloud machine: a binding with no grant as its worker started asks at its first computer use, and the host
+     * starts the machine's desktop for it (`Control.wantNative`). Elsewhere a binding without a driver has none.
+     */
+    wantNative?: (bindingId: string) => Promise<NativeAnswer>
   ) {
     this.native = native
+    this.wantNative = wantNative
     this.release = release
     this.launchSession = launchSession
     this.workers = workers
@@ -58,9 +66,15 @@ export class ControlSessions {
     if (this.workers.stale) throw new ControlFault("incompatible-session", STALE, "not-dispatched")
     if (this.sessions.has(bindingId) || this.finishing.has(bindingId))
       throw new Error("Local Control binding is already running")
+    const want = this.wantNative
     const pending = this.launchSession(
       { taskId: bindingId, ...(!(browser instanceof Function) && { browser }), journal },
-      { workers: this.workers, native: () => this.native(bindingId), ...(browser instanceof Function && { browser }) }
+      {
+        workers: this.workers,
+        native: () => this.native(bindingId),
+        ...(browser instanceof Function && { browser }),
+        ...(want && { wantNative: () => want(bindingId) }),
+      }
     )
     this.sessions.set(bindingId, pending)
     try {

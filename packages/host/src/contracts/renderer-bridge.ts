@@ -2,6 +2,7 @@ import type { DeviceAccessView } from "./device-access.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { ThreadDesktop } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -680,6 +681,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudMachineTime: () => invokeTrustedHost<CloudMachineTimeView | null>("mako:cloud-machine-time"),
     cloudThreadMachine: (conversationId: string) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-thread-machine", conversationId),
     cloudKeepAwake: (conversationId: string, until: number | null) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-keep-awake", conversationId, until),
+    /* A cloud Thread's Desktop switch: read (`on` undefined) or set; null from a cloud without it. */
+    cloudDesktop: (conversationId: string, on?: boolean) => invokeTrustedHost<ThreadDesktop | null>("mako:cloud-desktop", conversationId, on),
     checkoutRefresh: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh", folder),
     checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
     checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),

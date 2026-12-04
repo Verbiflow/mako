@@ -545,6 +545,8 @@ const replays = [
   "mako:keep-awake-set",
   /** Keeping a cloud Thread's machine awake until the same time, asked twice, keeps it until then. */
   "mako:cloud-keep-awake",
+  /** A cloud Thread's Desktop switch set the same way twice is set once. */
+  "mako:cloud-desktop",
   /** `LiveAutoContinue.continueNow`: the request id is the continuation's; a repeat finds it and changes nothing. */
   "mako:live-continue-turn",
   /** `ThreadStore.renameThread` and `clearThreadTitle`: the operation id is receipted. */

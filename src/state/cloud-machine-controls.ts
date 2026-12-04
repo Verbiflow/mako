@@ -75,3 +75,10 @@ export async function readMachineSetupLog(folder: string): Promise<void> {
   const held = cloudMachinesStore.get().setups[folder]
   if (held?.kind === "read") setupSaid(folder, { ...held, log: log || "The run left no output." })
 }
+
+/** A cloud Thread's Desktop switch, read (`on` undefined) or set: null where the cloud keeps none, or it couldn't be read. */
+export async function threadDesktop(conversationId: string, on?: boolean): Promise<boolean | null> {
+  if (!hasBridge()) return null
+  const said = await getMako().cloudDesktop(conversationId, on).catch(() => null)
+  return said ? said.on : null
+}
