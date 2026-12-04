@@ -112,7 +112,7 @@ function threadWords(args: Fields): Said {
   }
   if (args.action === "status") return { verb: verb("Mark", "Marking", "Marked"), what: `this Thread ${text(args.status) === "none" ? "with no status" : text(args.status) ?? "with a status"}` }
   if (args.action === "unread") return { verb: verb("Mark", "Marking", "Marked"), what: "this Thread unread" }
-  if (args.action === "unfile") return { verb: verb("Take out", "Taking out", "Took out"), what: "this Thread from its Apex" }
+  if (args.action === "unfile") return { verb: verb("Take out", "Taking out", "Took out"), what: "this Thread from the Thread it was filed under" }
   const title = firstWords(text(args.title))
   return { verb: verb("Rename", "Renaming", "Renamed"), what: title ? `this Thread to ${title}` : "this Thread" }
 }

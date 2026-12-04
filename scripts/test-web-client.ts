@@ -16,7 +16,7 @@ import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places } from "../src/web-client/places"
+import { CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places } from "../src/web-client/places"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -305,6 +305,18 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
   // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   const projects = macProjects(rows, STUDIO, worktrees as Parameters<typeof macProjects>[2])
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
+})
+
+test("the browser's New Apex is made on the Mac that runs Threads in its folder, one that's awake first", () => {
+  const LAPTOP = uuid(901)
+  const rows = [
+    row(50, { runsOn: { kind: "device", deviceId: STUDIO }, folder: "/Users/ana/api", activityAt: at(1) }),
+    row(51, { runsOn: { kind: "device", deviceId: LAPTOP }, folder: "/Users/ana/.mako/worktrees/w2/api", project: { folder: "/Users/ana/api" }, activityAt: at(6) }),
+    row(52, { folder: "/Users/ana/api", activityAt: at(9) }),
+  ]
+  assert.equal(macOfFolder(rows, new Map(), "/Users/ana/api"), LAPTOP, "the Mac worked in last, by its project's folder")
+  assert.equal(macOfFolder(rows, new Map([[LAPTOP, at(0)]]), "/Users/ana/api"), STUDIO, "one that's awake before one that's off")
+  assert.equal(macOfFolder(rows, new Map(), "/Users/ana/web"), undefined, "a folder no Mac runs a Thread in, nor a cloud Thread's, has none")
 })
 
 test("harnesses are offered as the desk orders them: the account's most recent first, then the person's order", () => {

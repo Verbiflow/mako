@@ -1,4 +1,4 @@
-import { askWords, childGroup, childLine, childStateOf, childWord, openAsk, orderedChildren } from "@mako/host/contracts/children"
+import { childGroup, childStateOf, childWord, finLine, openAsk, orderedChildren } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { memo } from "react"
@@ -83,7 +83,7 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   // A Fin on another device says which, in its tip, as its row there would.
   const where = agent.child?.place ? placeDevice(agent.child.place) : undefined
   const ask = openAsk(state)
-  const line = ask ? askWords(ask) : childLine(state)
+  const line = finLine(state)
   // Beside the title there's room for a few words: the question itself, without the "Done · needs you" the fin already shows.
   const beside = ask ? ask.question : line
   const asked = needs && Boolean(beside)

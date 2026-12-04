@@ -7,7 +7,7 @@ import { diagnostics } from "@/state/diagnostics"
 import { copyAge, formatBytes, formatRelative, formatTime } from "@/lib/format"
 import type { CrashReport } from "@mako/host/contracts/crash-report"
 import type { ProviderResidencySnapshot } from "@mako/host/contracts/provider-residency"
-import { APEX_WORD, FIN_WORD, finsWord, type AgentsDiagnostics } from "@mako/host/contracts/agents"
+import { FIN_WORD, finsWord, type AgentsDiagnostics } from "@mako/host/contracts/agents"
 import type { NativeRoutingReading } from "@mako/host/contracts/native-routing"
 import { harnessLabel } from "@/lib/harness-label"
 import type { SessionReaderEvent, SessionReaderHistory } from "@mako/host/contracts/session-reader"
@@ -376,7 +376,7 @@ function BackgroundWorkReadout({ work }: { work: NonNullable<ProviderResidencySn
   )
 }
 
-/** The Fins Apexes started here, the trees nearest their budgets, and where the person's messages went. */
+/** The Fins Threads started here, the trees nearest their budgets, and where the person's messages went. */
 function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
   const fullest = [...agents.trees].sort((a, b) => b.running - a.running || b.started - a.started).slice(0, 5)
   return (
@@ -388,16 +388,16 @@ function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
         {agents.notices} reports not yet delivered
       </p>
       <p className="mt-1 text-label leading-relaxed text-faint">
-        Each {APEX_WORD} and its {FIN_WORD}s run at most {agents.budget.running} at once and start at most {agents.budget.started} in any {Math.round((agents.budget.windowMs ?? 600_000) / 60_000)} minutes{agents.budget.hourly ? <>, {agents.budget.hourly} in any hour</> : null}.{" "}
+        Each Thread and its {FIN_WORD}s run at most {agents.budget.running} at once and start at most {agents.budget.started} in any {Math.round((agents.budget.windowMs ?? 600_000) / 60_000)} minutes{agents.budget.hourly ? <>, {agents.budget.hourly} in any hour</> : null}.{" "}
         {fullest.map((tree) => `${tree.running} running, ${tree.started} started`).join(" · ")}
       </p>
       <p className="mt-1 text-label leading-relaxed text-faint">
-        {APEX_WORD}es passed on {messagesWord(agents.routes.forwarded)} from the person and sent {messagesWord(agents.routes.sent)} of their own ·
+        Threads that started {FIN_WORD}s passed on {messagesWord(agents.routes.forwarded)} from the person and sent {messagesWord(agents.routes.sent)} of their own ·
         the person wrote {messagesWord(agents.routes.direct)} straight to a {FIN_WORD} and moved {messagesWord(agents.routes.redirected)} to another
       </p>
       <p className="mt-1 text-label leading-relaxed text-faint">
-        {APEX_WORD}es answered {asksWord(agents.answers.apex)} of their {FIN_WORD}s and left {asksWord(agents.answers.passed)} to the person ·
-        {" "}{agents.answers.refused === 1 ? "1 approval was" : `${agents.answers.refused} approvals were`} refused to an {APEX_WORD} below full access
+        Threads answered {asksWord(agents.answers.apex)} of their {FIN_WORD}s and left {asksWord(agents.answers.passed)} to the person ·
+        {" "}{agents.answers.refused === 1 ? "1 approval was" : `${agents.answers.refused} approvals were`} refused to a Thread below full access
       </p>
     </div>
   )

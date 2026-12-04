@@ -31,6 +31,9 @@ import { IconAction, Keys } from "@/components/ui/kit"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { MenuItem } from "@/components/ui/menu"
 import { ConfirmHost } from "@/components/ui/confirm-host"
+import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
+import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
+import { openNewApex } from "@/state/apexes"
 import { WaitAtSlot } from "@/components/composer/wait-at-slot"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { commands, formatChord, keysFor, matchesChord, registerCommands } from "@/extend/commands"
@@ -142,7 +145,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           const row = latest.current.list.rows.find((each) => each.folder === cwd)
           latest.current.newThread(row ? { place: row.runsOn.kind === "cloud" ? CLOUD_PLACE : row.runsOn.deviceId, project: cwd } : undefined)
         },
-        threadMenu: (thread) => <DeskThreadMenu thread={thread} />,
+        threadMenu: (thread, conversation) => <DeskThreadMenu thread={thread} conversation={conversation} />,
         agents: toggleAgents,
         fin: (thread, agent) => {
           // A Fin placed on another device is a Thread of its own there (decision D6): its own page opens, by the row
@@ -222,6 +225,8 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
       </div>
       <CommandPalette threads={paletteRows} settings={loadWebSettings} />
       <ConfirmHost />
+      {/* New Apex, Make this an Apex and Promote folder to Apex: the desk's own dialog, its calls asked of the Mac. */}
+      <ApexDialogSlot />
       <WaitAtSlot />
     </div>
     </TooltipProvider>
@@ -343,6 +348,8 @@ function useDeskKeys({ threads, selected, open, newThread, settings }: { threads
       { id: "view.files", title: "Browse files", section: "View", keywords: "files tree folder find file search code source explorer", when: () => Boolean(filesOpenStore.get().open ?? activeLiveAcp(acpStore.get())), run: toggleFiles },
       { id: "view.settings", title: "Settings", section: "View", keys: "mod+,", keywords: "preferences notifications theme sign out", run: () => latest.current.settings() },
       { id: "session.new", title: "New thread", section: "Session", keys: NEW_THREAD_KEYS, keywords: "start create", run: () => latest.current.newThread() },
+      // The desk's own New Apex form (`ApexDialog`, mounted below), made on the Mac that runs Threads in its folder.
+      { id: "apex.new", title: "New Apex", section: "Agent", hint: "A Thread that owns an area of work: its Fins, its plan and its rules", keywords: "lead orchestrate team owner area", run: () => openNewApex() },
       { id: "session.focus-composer", title: "Focus the composer", section: "Session", keys: "mod+l", run: () => document.querySelector<HTMLTextAreaElement>("main textarea:not([readonly]):not([disabled])")?.focus() },
       { id: "session.stop", title: "Stop the current turn", section: "Session", keys: "mod+escape", when: () => activeLiveAcp(acpStore.get())?.session.status === "running", run: () => void acp.cancel() },
       { id: "thread.next", title: "Next thread", section: "Session", keys: "alt+arrowdown", run: step(1) },
@@ -398,9 +405,10 @@ function DeskIdentity({ settings, onSettings }: { settings: boolean; onSettings:
 /**
  * A Thread's menu in the rail, from its `…` or a right-click: what the browser can do with it, in the desktop's menu
  * rows. Its link, and archiving it as the list does: gone from the rail at once with Undo, then asked of the computer it
- * runs on (or its cloud machine ended).
+ * runs on (or its cloud machine ended); and the desktop's Apex rows (Make this an Apex…, Move into Apex, Back to a
+ * Thread), whose dialog this desk mounts and whose calls go to that computer.
  */
-function DeskThreadMenu({ thread: id }: { thread: string | undefined }) {
+function DeskThreadMenu({ thread: id, conversation }: { thread: string | undefined; conversation: string | undefined }) {
   const client = useWebClient()
   const thread = useAccountList((state) => (id ? threadById(foldThreads(state), (each) => each.id === id) : undefined))
   if (!thread) return null
@@ -424,6 +432,7 @@ function DeskThreadMenu({ thread: id }: { thread: string | undefined }) {
           <ArchiveIcon className="size-3.5" />Archive thread
         </MenuItem>
       ) : null}
+      {reachable ? <ApexMenuItems thread={thread.id} title={thread.title} {...((conversation ?? thread.sessions[0]?.row.conversation) && { conversation: conversation ?? thread.sessions[0]!.row.conversation })} /> : null}
     </>
   )
 }

@@ -18,6 +18,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  *   transcript's column, the composer and the strip's end stay on screen.
  * - The strip's tabs are the desktop's; a tab opens its Session, a rail row its Thread, each at its address.
  * - A Session another device starts shows in the rail as it's listed.
+ * - New Apex and Make this an Apex… open the desk's own Apex dialog, which makes the Apex on the Mac.
  * - ⌘B hides the rail and brings it back.
  * - An Apex whose Mac is off opens Agents on its Overview from the account's list, as last known; back, it's live.
  *
@@ -99,6 +100,9 @@ async function checkDesk() {
   const desk = async (theme, query = "thread=busy") => {
     await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?${query}&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the rail's rows")
+    // By project, the rail's view these checks read (Apexes & Threads is its default since 2026-11-30).
+    await evaluate("import('/src/state/prefs.ts').then(({ setPref }) => { setPref('railGrouping', 'project'); return true })")
+    await until("document.querySelectorAll('[data-folder-toggle]').length > 0", "the rail by project")
     await evaluate("document.fonts.ready.then(() => true)")
   }
 
@@ -112,7 +116,7 @@ async function checkDesk() {
     assert.ok(heads.some((head) => head.name.endsWith("site") && /Rebasing pricing-table/i.test(head.tip)), `the site project mid-rebase: ${JSON.stringify(heads)}`)
     const busy = "[...document.querySelectorAll('[data-thread-row]')].find(node => node.textContent.includes('Thread Environments'))"
     assert.equal(await evaluate(`${busy}.getAttribute('aria-label').includes('background task')`), true, "the busy Thread waits on its background work, before it's opened")
-    assert.equal(await evaluate("[...document.querySelectorAll('[data-thread-row]')].find(node => node.textContent.includes('Ship the billing webhooks')).querySelectorAll('.live-mark').length"), 1, "a row wears one mark, its current agent's, whatever it ran in before")
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-thread-row]')].find(node => node.textContent.includes('Ship the billing webhooks')).querySelectorAll('.live-mark').length") <= 1, true, "a row wears one mark at most, its current agent's, whatever it ran in before (the calm rail draws none at rest)")
     const held = "[...document.querySelectorAll('[data-thread-row]')].find(node => node.textContent.includes('Wire the payments retry queue'))"
     assert.equal(await evaluate(`Boolean(${held}.querySelector('[data-live-mark="open"][aria-label^="Open in Devin"]'))`), true, "a session Devin's own app holds wears the Mac's hollow ring")
     await capture("list-1280-dark.png")
@@ -121,7 +125,7 @@ async function checkDesk() {
     // (`test-phone-rail-ui`): here at the desk's 28 px, with Search, which a touch list has no palette for, and Pull
     // requests, which the browser asks of the computers that run its projects.
     const top = await evaluate("[...document.querySelectorAll('[data-rail-top] [data-rail-top-row]')].map((node) => [node.dataset.railTopRow, node.classList.contains('group/top'), Math.round(node.getBoundingClientRect().height)])")
-    assert.deepEqual(top.map(([row]) => row), ["session.new", "view.command-palette", "inbox", "pulls"], `the browser's rail top: ${JSON.stringify(top)}`)
+    assert.deepEqual(top.map(([row]) => row), ["session.new", "apex.new", "view.command-palette", "inbox", "pulls"], `the browser's rail top: ${JSON.stringify(top)}`)
     assert.ok(top.every(([, desk, height]) => desk && height === 28), `the desk's RailRow at its own size: ${JSON.stringify(top)}`)
 
     await desk("dark")
@@ -137,8 +141,8 @@ async function checkDesk() {
     // Its Sessions are its tip's (the calm rail draws no count on the row).
     assert.equal(await evaluate("[...document.querySelectorAll('[data-thread-row]')].filter((row) => /(^|\\n)4 sessions/.test(row.dataset.tip ?? '') || /4 sessions/.test(row.getAttribute('aria-label') ?? '')).length"), 1, "the busy Thread is one row for its four Sessions")
     assert.equal(await evaluate("Boolean(document.querySelector('[data-thread-row][data-active]'))"), true, "the open Thread's row is lit")
-    assert.equal(await evaluate("document.querySelector('[data-rail-threads-heading]')?.textContent"), "Projects", "the rail's Projects, with no view switch")
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-rail-top-row]')].map(node => node.dataset.railTopRow)"), ["session.new", "view.command-palette", "inbox", "pulls"], "a browser's rail tops with New thread, Search, the Inbox and Pull requests")
+    assert.equal(await evaluate("document.querySelector('[data-rail-threads-heading]')?.textContent"), "By project", "the rail by project, its view the desktop's")
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-rail-top-row]')].map(node => node.dataset.railTopRow)"), ["session.new", "apex.new", "view.command-palette", "inbox", "pulls"], "a browser's rail tops with New thread, New Apex, Search, the Inbox and Pull requests")
     console.log(`Rail: ${folders.length} projects, the desktop's rows`)
 
     // 2. Nothing runs off the window: the page, the transcript's column, the background work, the composer's send.
@@ -168,6 +172,38 @@ async function checkDesk() {
     await until("[...document.querySelectorAll('[data-thread-row]')].some(node => node.textContent.includes('Rotate the signing keys'))", "the listed Session's row")
     console.log("Listing: a new Session's row")
 
+    // 4b. The desk's own Apex dialog, mounted in the browser as on the desktop, so nothing that opens it is a dead end:
+    //     New Apex from the rail's top, offering the account's projects, and Make this an Apex… from a Thread's menu,
+    //     its name the Thread's, each made on the Mac and the form closed.
+    await click('[data-rail-top-row="apex.new"]')
+    await until("document.querySelector('[data-apex-dialog]')?.dataset.apexDialog === 'new'", "New Apex's form")
+    await until("Boolean(document.activeElement?.matches('[data-apex-dialog=new] [data-apex-field=name]'))", "its name, ready to type")
+    const apexFolder = await evaluate("document.querySelector('[data-apex-dialog=new] [data-apex-field=folder]').innerText.trim()")
+    assert.ok(apexFolder && apexFolder !== "Choose a folder", `New Apex offers the account's projects: ${apexFolder}`)
+    await page.debugger.sendCommand("Input.insertText", { text: "Billing" })
+    await capture("new-apex-1280-dark.png")
+    await click("[data-apex-dialog=new] [data-apex-submit]")
+    await until("!document.querySelector('[data-apex-dialog]')", "New Apex made, its form closed")
+    assert.ok((await evaluate("window.mako.apexes()")).some((apex) => apex.name === "Billing"), "the new Apex is made on the Mac")
+    const plainRow = await evaluate("[...document.querySelectorAll('[data-thread-row]')].find(node => node.textContent.includes('Trace the flaky webhook')).getAttribute('data-conversation-id')")
+    // Its menu, as a right-click opens it: the pointer over its title, then the right button.
+    const plainAt = await centre(`[data-conversation-id="${plainRow}"] [data-row-title]`)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: plainAt.x, y: plainAt.y })
+    // The row draws its hover controls first; the menu opens on the row as it stands then.
+    await wait(300)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: plainAt.x, y: plainAt.y, button: "right", buttons: 2, clickCount: 1 })
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: plainAt.x, y: plainAt.y, button: "right", clickCount: 1 })
+    await until("Boolean(document.querySelector('[data-thread-action=promote-apex]'))", "Make this an Apex… in the Thread's menu")
+    await click("[data-thread-action=promote-apex]")
+    await until("document.querySelector('[data-apex-dialog]')?.dataset.apexDialog === 'promote'", "Make this an Apex's form")
+    const promotedName = await evaluate("document.querySelector('[data-apex-dialog=promote] [data-apex-field=name]').value")
+    assert.match(promotedName, /Trace the flaky webhook/, `the form is named for the Thread: ${promotedName}`)
+    await capture("make-apex-1280-dark.png")
+    await click("[data-apex-dialog=promote] [data-apex-submit]")
+    await until("!document.querySelector('[data-apex-dialog]')", "the Thread made an Apex, its form closed")
+    assert.ok((await evaluate("window.mako.apexes()")).some((apex) => apex.name === promotedName), "made an Apex on the Mac")
+    console.log("Apex dialog: New Apex and Make this an Apex open the desk's form in the browser and make the Apex on the Mac")
+
     // 5. ⌘B: the rail goes, the title strip's segment with it, and comes back.
     await chord("b", "KeyB", 4)
     await until("!document.querySelector('nav[aria-label=\"Threads\"]')", "the rail hidden")
@@ -180,7 +216,7 @@ async function checkDesk() {
     await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?settings&theme=dark`)
     await until("document.querySelectorAll('[data-settings-section]').length > 0", "the browser's Settings")
     const nav = await evaluate("[...document.querySelectorAll('[data-settings-section]')].map((node) => node.dataset.settingsSection)")
-    assert.deepEqual(nav, ["agents", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "account", "diagnostics"], `the browser's Settings sections: ${JSON.stringify(nav)}`)
+    assert.deepEqual(nav, ["agents", "models", "usage", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "cloud-access", "account", "diagnostics"], `the browser's Settings sections: ${JSON.stringify(nav)}`)
     assert.equal(await evaluate("Boolean(document.querySelector('input[aria-label=\\'Search settings\\']'))"), true, "with the desktop's search")
     await until("document.querySelectorAll('[data-agent-row]').length > 0", "Agents, read from the Mac")
     await evaluate("document.querySelector('[data-settings-section=\\'transcript\\']').click(), true")
@@ -205,6 +241,7 @@ async function checkDesk() {
     assert.equal(await evaluate("document.querySelectorAll('[data-plan-edit], [data-apex-header] input, [data-overview-section=\"rules\"]').length"), 0, "its name, plan text and rules are its Mac's to change")
     // Nothing on screen acts on the Mac while it's off: no answer, approval, Stop all or Stop, and the composer says its
     // message waits for it, as it does for any conversation read from a quiet Mac's copy.
+    await until("[...document.querySelectorAll('textarea')].some((node) => node.getClientRects().length > 0 && node.getAttribute('placeholder'))", "the Apex's composer")
     const offControls = await evaluate(`(() => {
       const visible = (node) => node.getClientRects().length > 0
       const answers = [...document.querySelectorAll("[data-fin-answer], [data-plan-answer], [data-phone-answer], [data-phone-plan-done], [data-plan-item=open], [data-plan-item=done]")].filter(visible).length

@@ -398,7 +398,7 @@ export function mockBelonging(): Pick<MakoBridge, "apexBelongs" | "apexElsewhere
       return { filed: true, apex, name: APEX_TITLE, thread, fin: "sheets-follow-up" }
     },
     unfileFromApex: async (thread) => {
-      if (!filed) return { refused: "not-filed", why: "Only a Thread you filed under an Apex goes back." }
+      if (!filed) return { refused: "not-filed", why: "Only a Thread you filed under another goes back." }
       filed = false
       return { unfiled: true, thread }
     },

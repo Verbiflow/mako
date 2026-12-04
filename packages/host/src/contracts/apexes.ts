@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
 import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
-import { askWords, childGroup, childLine, childStateOf, openAsk } from "./children.js"
+import { askWords, childGroup, childStateOf, finLine, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
 import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
@@ -676,13 +676,13 @@ export function apexDigest(fins: readonly NativeAgent[], plan: string | undefine
     }
     if (group === "failed" || group === "done") {
       if (seenAt !== undefined && at <= seenAt) continue
-      const line = childLine(state) ?? (group === "failed" ? "Failed" : "Done")
+      const line = finLine(state) ?? (group === "failed" ? "Failed" : "Done")
       digest.new.push({ key: `${group}:${fin.thread}:${at}`, fin, line, kind: group, at })
       continue
     }
     if (group === "working" || group === "queued" || (group === "idle" && state.kind === "idle" && state.waitingOn?.length)) {
       const kind = group === "working" ? "working" : group === "queued" ? "queued" : "waiting"
-      digest.progress.push({ key: `${kind}:${fin.thread}`, fin, line: childLine(state) ?? "At work", kind, at })
+      digest.progress.push({ key: `${kind}:${fin.thread}`, fin, line: finLine(state) ?? "At work", kind, at })
     }
   }
   if (plan) {
