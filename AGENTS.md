@@ -6364,7 +6364,8 @@ ran says that turn doesn't go on by itself. Nothing goes over an expensive or
 constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
 that record. Whatever stopped this Mac last, a crash included, the Sessions of
 every Thread it kept a checkpoint of wait for the account's word as the host
-starts (`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
+starts, and whenever its owner check gives up without hearing the account
+(`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
 continuation of a crashed turn never runs here once the cloud took it. A
 live Mac back from a network drop with a turn still running for a Session the
 account continued stops that turn as it joins (`live.handOff`, then
