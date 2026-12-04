@@ -46,8 +46,9 @@ export class LiveApprovals {
 
   /**
    * Whether an approval is still pending on the connection that raised it,
-   * in the same turn. One raised between turns, as Grok asks to trust a
-   * folder when its session opens, stays answerable once the next turn starts.
+   * in the same turn. One raised before a turn, as Grok asks to trust a
+   * folder before its session opens, is answerable while it opens and once
+   * the next turn starts.
    */
   private pendingHere(resident: Resident, origin: ApprovalOrigin): boolean {
     const current = this.origin(resident, origin.nativeRequestId, origin.observationId, origin.native)
@@ -177,7 +178,9 @@ export class LiveApprovals {
     }
     const request = resident.snapshot.permissions.find(item => item.id === requestId)
     const driver = resident.driver
-    if (!request?.origin || !driver || resident.closing || resident.opening || resident.transferring || resident.storageFault ||
+    // An approval raised as the session opens (Grok's folder trust, asked before its session exists) is answered while
+    // it's still opening: the start waits on that answer. `pendingHere` holds it to the connection that raised it.
+    if (!request?.origin || !driver || resident.closing || resident.transferring || resident.storageFault ||
       !this.pendingHere(resident, request.origin))
       throw new Error("That approval is no longer pending on this connection")
     if (response.kind === "choice") {
