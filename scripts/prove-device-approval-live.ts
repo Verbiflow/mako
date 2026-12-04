@@ -11,19 +11,18 @@ import "./lib/scratch-git.mjs"
 //
 //   npx tsgo -b packages/host && npm run device:approval-live -- [harness ...] [--evidence <file>]
 //
-// It runs Mako's pinned builds, never an install of the person's: each is downloaded as Settings installs it
-// (`PinnedBuilds`, held to the manifest's sha256) into a scratch home's `.mako/harness-builds`, named by
-// `MAKO_HARNESS_BUILDS` (`MAKO_APPROVAL_BUILDS` keeps that home between runs), with `PATH` holding only Node and the
-// system's folders and no `*_EXECUTABLE` override; every harness must resolve inside that folder (`isPinnedBuild`),
-// Claude to the SDK's own bundled build, as a host runs it. Cursor's model sits behind Cursor's service, so Cursor is
-// proven at its boundary: an MCP client calls the servers its adapter hands Cursor's agent, as that agent does
-// (`cursorBoundary`).
+// The evidence of its last run on Mako's pinned builds is scripts/fixtures/device-approval/evidence.json.
+//
+// It runs Mako's pinned builds, never an install of the person's (`pinnedProof`: each downloaded and sha256-checked
+// into a scratch home's `.mako/harness-builds`, `MAKO_PROOF_BUILDS` keeping one between runs; `PATH` only a link to
+// Node and the system's folders), each launch made as admission makes it (`launchEnv`), and what ran is read from
+// `ps` while each harness runs (`watch`, `assertRanPinned`): its evidence names the executable. Cursor's model sits
+// behind Cursor's service, so Cursor is proven at its boundary: an MCP client calls the servers its adapter hands
+// Cursor's agent, as that agent does (`cursorBoundary`).
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { controlClient } from "@mako/control/control"
@@ -34,19 +33,11 @@ import { DeviceTrustHost } from "@mako/host/control/device-trust"
 import { RemoteCallerSchema, RemoteControl, RemoteControlHost, type AccountDevice, type RemoteSessions } from "@mako/host/control/remote-control"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
-import { agyExecutable } from "@mako/host/harnesses/antigravity/executable"
-import { claudeRuntime } from "@mako/host/harnesses/claude/runtime"
-import { CLAUDE_VERSIONS } from "@mako/host/harnesses/claude/versions"
-import { codexExecutableCandidates } from "@mako/host/harnesses/codex/executable"
-import { devinExecutable } from "@mako/host/harnesses/devin/executable"
-import { grokExecutable } from "@mako/host/harnesses/grok/executable"
-import { HARNESS_BUILDS } from "@mako/host/harnesses/harness-builds"
-import { openCodeExecutable } from "@mako/host/harnesses/opencode/installation"
-import { HARNESS_BUILDS_VARIABLE, isPinnedBuild, PinnedBuilds } from "@mako/host/harnesses/pinned-builds"
 import { startConversationMcp, type ToolGrant } from "@mako/host/tools/conversation-mcp"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { pinnedProof } from "./lib/pinned-proof.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
@@ -84,8 +75,10 @@ type Step = { id: string; cmd: string; plan: Plan; expect: RegExp; asks: boolean
 
 interface Run {
   harness: string
-  /** The build that ran: Mako's pinned copy (or Claude's bundled one), its version and what it says of itself. */
+  /** The build Mako pins for it, by version. */
   build: string
+  /** What its processes ran from, as `ps` saw them under this proof: Mako's copy in the folder, or the run fails. */
+  ran: string[]
   results: Record<string, boolean>
   /** What each card showed, by step: the command, folder and reason as the person saw them. */
   cards: string[]
@@ -103,7 +96,7 @@ const WaitInputSchema = z.object({ on: z.array(z.object({ device: z.string(), as
 const BoundaryCallSchema = z.tuple([z.enum(["mako", "mako-computer"]), z.string()])
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
-  const run: Run = { harness, build: builds.get(harness) ?? "", results: {}, cards: [], woke: false, failures: [] }
+  const run: Run = { harness, build: builds.get(harness) ?? "", ran: [], results: {}, cards: [], woke: false, failures: [] }
   const marker = randomUUID().slice(0, 8)
   const folder = join(sandbox.root, "studio")
   const access = new DeviceAccess(folder)
@@ -245,8 +238,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     await servers.close?.()
     return finish()
   }
-  // Mako's copies, named as a host names them; the sandbox keeps no MAKO_ variable of this shell's, so it's set again.
-  const env: NodeJS.ProcessEnv = { ...sandbox.env, [HARNESS_BUILDS_VARIABLE]: store }
+  // Mako's copy, launched as admission launches it; the sandbox keeps no MAKO_ variable of this shell's, so it's set again.
+  const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
   let close: () => Promise<void>
   if (harness === "antigravity") {
     const model = await scriptedModel({ reply })
@@ -318,41 +311,10 @@ async function cursorBoundary(grant: ToolGrant, reply: (body: string) => Promise
   }
 }
 
-// Mako's pinned builds only: PATH holds Node and the system's folders, no executable is named by hand, and every
-// harness resolves into the scratch home's store.
-const store = join(process.env.MAKO_APPROVAL_BUILDS ?? join(tmpdir(), "mako-approval-builds"), "home", ".mako", "harness-builds")
-await mkdir(store, { recursive: true })
-process.env.PATH = `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`
-for (const name of Object.keys(process.env)) if (name.endsWith("_EXECUTABLE") || name === "OPENCODE_BIN_PATH" || name === "DEVIN_CLI_PATH") delete process.env[name]
-const pinnedEnv = { ...process.env, [HARNESS_BUILDS_VARIABLE]: store }
-/** Where each harness's own resolver finds its executable, as its driver launches it. */
-const RESOLVERS = new Map([
-  ["codex", (env: NodeJS.ProcessEnv) => codexExecutableCandidates(env)[0]],
-  ["grok", (env: NodeJS.ProcessEnv) => grokExecutable(env)],
-  ["opencode", (env: NodeJS.ProcessEnv) => openCodeExecutable(env)],
-  ["antigravity", (env: NodeJS.ProcessEnv) => agyExecutable(env)],
-  ["devin", (env: NodeJS.ProcessEnv) => devinExecutable(env)],
-])
+// Mako's pinned builds only, each harness's resolver finding its copy in the scratch home's folder (`pinnedProof`).
+const pinned = await pinnedProof(harnesses.filter((harness) => harness !== "cursor"))
 /** Each harness's build as the table names it. */
-const builds = new Map<string, string>()
-const placing = new PinnedBuilds({ root: store, progress: () => {} })
-for (const harness of harnesses) {
-  if (harness === "cursor") {
-    builds.set(harness, "none: its agent's MCP client at the boundary")
-    continue
-  }
-  if (harness === "claude") {
-    const runtime = claudeRuntime(pinnedEnv)
-    assert.equal(runtime?.kind, "bundled", `Claude runs the SDK's bundled build, not ${runtime?.executable}`)
-    builds.set(harness, `SDK-bundled ${CLAUDE_VERSIONS.bundled?.version}`)
-    continue
-  }
-  const placed = await placing.install(harness)
-  const resolved = RESOLVERS.get(harness)?.(pinnedEnv)
-  assert.ok(resolved && isPinnedBuild(resolved, pinnedEnv) && resolved === placed.executable, `${harness} resolves to Mako's copy, not ${resolved}`)
-  const says = execFileSync(placed.executable, ["--version"], { encoding: "utf8", env: pinnedEnv, timeout: 30_000 }).trim().split("\n").at(-1)
-  builds.set(harness, `pinned ${HARNESS_BUILDS.builds[harness]?.version} (says "${says}")`)
-}
+const builds = new Map(harnesses.map((harness) => [harness, harness === "cursor" ? "none: its agent's MCP client at the boundary" : `pinned ${pinned.builds[harness]!.version}`]))
 
 const drivers = sealedDrivers()
 const runs: Run[] = []
@@ -365,12 +327,26 @@ try {
       console.log(`SKIP ${harness}: not installed here`)
       continue
     }
-    const run = await sandboxed("mako-approval", harness, (sandbox) => prove(harness, driver, sandbox))
-    runs.push(run)
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} [${run.build}]: ${Object.entries(run.results).map(([step, ok]) => `${step} ${ok ? "ok" : "NO"}`).join(", ")}; woke ${run.woke}; ${run.cards.length} cards${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    const watch = harness === "cursor" ? undefined : pinned.watch()
+    try {
+      const run = await sandboxed("mako-approval", harness, (sandbox) => prove(harness, driver, sandbox))
+      if (watch) {
+        try {
+          run.ran = pinned.assertRanPinned(harness, await watch.stop())
+        } catch (error) {
+          run.failures.push(error instanceof Error ? error.message : String(error))
+        }
+      }
+      runs.push(run)
+    } finally {
+      await watch?.stop()
+    }
+    const run = runs.at(-1)!
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} [${run.build}${run.ran.length ? `, ran ${run.ran.join(", ")}` : ""}]: ${Object.entries(run.results).map(([step, ok]) => `${step} ${ok ? "ok" : "NO"}`).join(", ")}; woke ${run.woke}; ${run.cards.length} cards${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   for (const driver of drivers.values()) await driver.stop?.()
+  await pinned.remove()
 }
 if (evidence) await writeFile(evidence, JSON.stringify(runs, null, 1))
 assert.deepEqual(runs.filter((run) => run.failures.length).map((run) => run.harness), [], "every harness carried each of the person's answers")
