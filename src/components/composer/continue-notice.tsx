@@ -67,7 +67,7 @@ function listedNotice(key: string, device: string, choice: ListedContinueChoice)
       icon: <CloudIcon className="text-muted-foreground" />,
       title: "Continue in the cloud",
       description: `Pick up where ${device} left off, on a cloud machine.`,
-      actions: [{ label: "Continue", primary: true, onClick: () => void confirmContinue(key, device) }],
+      actions: [{ label: "Continue", primary: true, onClick: () => void confirmContinue(key, device, choice.working) }],
       data: { "data-continue": "offer" },
     }
   if (!continueRefusalShown(choice.refusal)) return null
@@ -105,7 +105,7 @@ function failedNotice(key: string, device: string, reason: string, choice: Liste
     title: continueTitle("failed"),
     description: reason,
     detail: <p>{reason}</p>,
-    ...(choice.refusal === undefined && { actions: [{ label: "Continue in the cloud", primary: true, onClick: () => void confirmContinue(key, device) }] }),
+    ...(choice.refusal === undefined && { actions: [{ label: "Continue in the cloud", primary: true, onClick: () => void confirmContinue(key, device, choice.working) }] }),
     ...(dismiss && { onDismiss: dismiss }),
     data: { "data-continue": "failed" },
   }
@@ -115,7 +115,7 @@ function failedNotice(key: string, device: string, reason: string, choice: Liste
  * What the continue takes, in the account's words, before the press: its branch and that unpushed changes stay on the
  * device, its sessions as the device last sent them, the messages that go with it. Then the press, if the person says so.
  */
-export async function confirmContinue(key: string, device: string): Promise<void> {
+export async function confirmContinue(key: string, device: string, working = false): Promise<void> {
   let asked
   try {
     asked = await askContinueOffer(key)
@@ -129,7 +129,7 @@ export async function confirmContinue(key: string, device: string): Promise<void
     return
   }
   const behind = offer.sessions.some((each) => each.freshness.behind)
-  const from = continueFromWords(device, offer.checkpoint, offer.since)
+  const from = continueFromWords(device, offer.checkpoint, offer.since, working)
   const confirmed = await confirmAction({
     title: "Continue in the cloud?",
     body: continueWords.carried(device),

@@ -28,6 +28,10 @@ import { removeScratch } from "./lib/scratch-processes.mjs"
  * reads a history), the host asks the sync status every 250 ms with its 3 s timeout, and a client of its own pings the
  * daemon every 20 ms: a ping's round trip is how long the daemon's loop kept it waiting.
  *
+ * `--agy <conversation.db>` plays an Antigravity conversation instead, from a copy of a real one (read once): agy's
+ * database in the scratch home holds its steps up to the last `--steps`, and each step adds a step's rows (`steps` and
+ * the tables kept by step: its generation's metadata among them) and moves its summary, as agy writes them.
+ *
  * `--writer-holds-ms` plays a backfill pass's process meanwhile, taking the record store's write lock that long at a
  * time, as its captures do between commits.
  *
@@ -41,6 +45,7 @@ const { values } = parseArgs({
     daemon: { type: "string" },
     store: { type: "string" },
     sdk: { type: "string" },
+    agy: { type: "string" },
     turns: { type: "string", default: "2" },
     "turn-steps": { type: "string", default: "80" },
     rows: { type: "string" },
@@ -215,6 +220,63 @@ function scratchSdkAgent(home: string, source: ReturnType<typeof sdkAgentOf>, up
   } }
 }
 
+const AgyTablesSchema = z.object({ name: z.string(), sql: z.string() }).array()
+const IndexRowsSchema = IndexRowSchema.array()
+
+/** The rows of a real agy conversation, read once: each table's schema, and its rows by step where a table keeps them so. */
+function agyOf(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const tables = AgyTablesSchema.parse(db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL").all())
+    const rows = new Map(tables.map(({ name }) => [name, IndexRowsSchema.parse(db.prepare(`SELECT * FROM \`${name}\``).all())]))
+    const steps = Math.max(0, ...(rows.get("steps") ?? []).map((row) => Number(row["idx"]) + 1))
+    return { nativeId: randomUUID(), tables, rows, steps }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * The agy conversation in the scratch home, holding its steps below `upTo`, with its summary row (`conversation_summaries`,
+ * which lists it); `write` adds the next step's rows, as agy does at the end of a step.
+ */
+function scratchAgy(home: string, source: ReturnType<typeof agyOf>, upTo: number) {
+  const folder = join(home, ".gemini", "antigravity-cli")
+  mkdirSync(join(folder, "conversations"), { recursive: true })
+  const path = join(folder, "conversations", `${source.nativeId}.db`)
+  const db = new DatabaseSync(path)
+  db.exec("PRAGMA journal_mode = WAL")
+  for (const { sql } of source.tables) db.exec(sql)
+  const summaries = new DatabaseSync(join(folder, "conversation_summaries.db"))
+  summaries.exec("PRAGMA journal_mode = WAL; CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT '', preview text NOT NULL DEFAULT '', step_count integer NOT NULL DEFAULT 0, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL, last_user_input_time datetime NOT NULL)")
+  const insert = (table: string, row: IndexRow) => {
+    const columns = Object.keys(row)
+    db.prepare(`INSERT OR REPLACE INTO \`${table}\` (${columns.map((column) => `\`${column}\``).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((column) => row[column] ?? null))
+  }
+  const summarize = (steps: number) => {
+    const now = new Date().toISOString()
+    summaries.prepare("INSERT INTO conversation_summaries VALUES (?, 'A long agy conversation', '', ?, ?, ?, ?) ON CONFLICT (conversation_id) DO UPDATE SET step_count = excluded.step_count, last_modified_time = excluded.last_modified_time")
+      .run(source.nativeId, steps, now, JSON.stringify([`file://${home}`]), now)
+  }
+  /** Each table's rows of step `step`; a table not kept by step is written whole with the first. */
+  const stepRows = (step: number) => {
+    db.exec("BEGIN")
+    for (const [table, rows] of source.rows)
+      for (const row of rows) if (row["idx"] === undefined ? step === 0 : Number(row["idx"]) === step) insert(table, row)
+    db.exec("COMMIT")
+  }
+  let next = 0
+  /** Writes the next step; false once there are none. */
+  const write = () => {
+    if (next >= source.steps) return false
+    stepRows(next++)
+    summarize(next)
+    return true
+  }
+  while (next < upTo && write());
+  return { path, agentId: source.nativeId, write, close: () => { db.close(); summaries.close() } }
+}
+
 /** Every `everyMs`, `ask` timed; a request that failed or timed out is counted apart. */
 function probe<Answer>(everyMs: number, ask: () => Promise<Answer>) {
   const ms: number[] = []
@@ -261,14 +323,16 @@ let failed = false
 try {
   await stand.start()
   const sdk = values.sdk ? sdkAgentOf(resolve(values.sdk)) : undefined
-  const read = sdk ?? (values.store ? rowsOf(resolve(values.store)) : largeCursorChat({ turns: Number(values.turns), steps: Number(values["turn-steps"]) }))
+  const agy = values.agy ? agyOf(resolve(values.agy)) : undefined
+  const read = sdk ?? (values.store ? rowsOf(resolve(values.store)) : agy ? { rows: [], agentId: agy.nativeId } : largeCursorChat({ turns: Number(values.turns), steps: Number(values["turn-steps"]) }))
   const source = values.rows ? { ...read, rows: read.rows.slice(0, Number(values.rows)) } : read
   // The turn that goes on while the bench watches: the last `--steps` roots and what each step wrote before its root.
   const roots = source.rows.flatMap((row, at) => (row.root ? [at] : []))
   const liveFrom = (roots[Math.max(0, roots.length - steps - 1)] ?? 0) + 1
-  const chat = sdk ? scratchSdkAgent(home, { ...sdk, rows: source.rows }, liveFrom, steps) : scratchChat(home, source.rows, source.agentId, liveFrom)
+  const harness = agy ? "antigravity" : "cursor"
+  const chat = agy ? scratchAgy(home, agy, Math.max(1, agy.steps - steps)) : sdk ? scratchSdkAgent(home, { ...sdk, rows: source.rows }, liveFrom, steps) : scratchChat(home, source.rows, source.agentId, liveFrom)
   const env: NodeJS.ProcessEnv = { ...process.env, ...ON_DEMAND_CATALOG_ENV, HOME: home }
-  for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_DATA_ROOT", "CURSOR_CONFIG_DIR"]) delete env[name]
+  for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_DATA_ROOT", "CURSOR_CONFIG_DIR", "GEMINI_HOME", "GEMINI_API_KEY", "MAKO_AGY_DATA_DIRECTORY"]) delete env[name]
   mkdirSync(join(home, ".mako"), { recursive: true })
   const profile = values["cpu-prof"] ? ["--cpu-prof", `--cpu-prof-dir=${resolve(values["cpu-prof"])}`] : []
   daemon = spawn(process.execPath, [...ON_DEMAND_CATALOG_NODE_ARGS, ...profile, daemonScript], { env, stdio: "ignore" })
@@ -300,7 +364,7 @@ try {
     await delay(500)
   }
   const nativeId = chat.agentId
-  await host.scopeSync({ sessions: [{ harness: "cursor", nativeId, path: chat.path, thread: "t-1", busy: true, tier: "now" }], paused: false })
+  await host.scopeSync({ sessions: [{ harness, nativeId, path: chat.path, thread: "t-1", busy: true, tier: "now" }], paused: false })
   const caughtUp = performance.now()
   const whole = async () => (await host.syncStatus().then((status) => status.tiers.now.whole >= 1 && !status.originals?.sending.length && !status.copies?.sending.length, () => false))
   for (let waited = 0; !(await whole()) && waited < 1_800; waited++) await delay(100)
@@ -368,7 +432,7 @@ try {
   const report = {
     daemon: daemonScript,
     ...writerHolds && { writer: { holdsMs: writerHolds } },
-    chat: { rows: source.rows.length, mib: +(source.rows.reduce((total, row) => total + row.data.length, 0) / 1048576).toFixed(1), steps, everyMs, turnMs: lastMs, ...values.store && { store: "a copy of a real chat" }, ...sdk && { store: "a copy of a real Cursor SDK agent", events: sdk.events.length } },
+    chat: { harness, ...agy && { agySteps: agy.steps }, rows: source.rows.length, mib: +(source.rows.reduce((total, row) => total + row.data.length, 0) / 1048576).toFixed(1), steps, everyMs, turnMs: lastMs, ...values.store && { store: "a copy of a real chat" }, ...sdk && { store: "a copy of a real Cursor SDK agent", events: sdk.events.length } },
     firstUpload,
     pings: await pings.stop(),
     status: await status.stop(),

@@ -114,6 +114,22 @@ export class AwayNotes {
     return (this.#options.now ?? Date.now)()
   }
 
+  /**
+   * Sessions the account may have continued however this Mac went away, a crash or a lost battery included: those of
+   * Threads it keeps a cloud checkpoint of (`CloudCheckpoints.keptSessions`), which the account continues from while this
+   * Mac is quiet to it. Held beside any a note named, from now, until the account says whose they are, as those are.
+   * Called as the host starts, before anything of them runs.
+   */
+  hold(sessions: OwnerAsk["sessions"]): void {
+    const held = this.#held
+    const known = new Set(held?.sessions.map((each) => each.session))
+    const added = sessions.filter((each) => !known.has(each.session))
+    if (!added.length) return
+    this.#held = { version: 1, note: held?.note ?? "", at: held?.at ?? this.#now(), sessions: [...(held?.sessions ?? []), ...added] }
+    hostLog("away", "Sessions with a cloud checkpoint wait for the account to say whose they are", { sessions: added.length })
+    void this.#save().catch((error: Error) => hostWarn("away", "the Sessions held for their cloud checkpoints weren't written; they're held in memory", { error: error.message }))
+  }
+
   /** The account took a going-away's note: these Sessions wait for its word from now. */
   async noted(note: string, sessions: OwnerAsk["sessions"]): Promise<void> {
     this.#held = sessions.length ? { version: 1, note, at: (this.#options.now ?? Date.now)(), sessions: [...sessions] } : undefined

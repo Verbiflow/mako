@@ -1282,6 +1282,12 @@ export class RecordStore {
    * Indexes the captures by session (`lastCaptureAt`; a session's newest capture for the uploads, `captureHeads`, and
    * `captured`), once. Built in a backfill pass's own process: on 1.4 million captures it takes seconds, and the sync
    * daemon's loop serves the windows. A build that doesn't know the index writes captures through it as any.
+   *
+   * With their bytes beside them (`captures_by_session_bytes`): a session's newest capture and what all its captures
+   * stored (`captureHead`, asked of every cold Thread's Sessions each hour) are read from the index alone. Read through
+   * the table, one session of 268,000 captures took 415 ms with its pages cached, all 1,710 sessions 3.4 s, and with
+   * them out of the cache the hourly cold pass held the daemon's loop 4 to 8 s three times an hour (2026-12-03); from
+   * the index, 13 ms and 98 ms.
    */
   indexCaptures(): Promise<void> {
     this.writable()
@@ -1289,6 +1295,7 @@ export class RecordStore {
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
         this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session ON captures (session, id)")
+        this.db.exec("CREATE INDEX IF NOT EXISTS captures_by_session_bytes ON captures (session, id, stored_bytes)")
         this.db.exec("COMMIT")
       } catch (error) {
         this.rollback()

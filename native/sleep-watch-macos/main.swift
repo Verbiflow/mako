@@ -29,7 +29,15 @@
 //   out  `failed <code>`              macOS refused the assertion
 //
 // An assertion lives no longer than the process that made it, so closing standard input releases it too.
+//
+// Started with `--network`, it says once how this Mac reaches the network, as macOS's own path says it
+// (`NWPathMonitor`, which nothing else Mako runs can read), then exits:
+//
+//   out  `network <up|down> expensive=<0|1> constrained=<0|1>`   expensive: a phone's hotspot, a cellular link;
+//                                                                constrained: Low Data Mode
+//   out  `network unknown`            macOS said nothing within two seconds
 import Foundation
+import Network
 import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
@@ -128,6 +136,22 @@ func keepAwake() -> Never {
   exit(0)
 }
 
+/** Says the network path once, then exits (`--network`). */
+func networkOnce() -> Never {
+  let monitor = NWPathMonitor()
+  monitor.pathUpdateHandler = { path in
+    print("network \(path.status == .satisfied ? "up" : "down") expensive=\(path.isExpensive ? 1 : 0) constrained=\(path.isConstrained ? 1 : 0)")
+    exit(0)
+  }
+  monitor.start(queue: DispatchQueue.main)
+  DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+    print("network unknown")
+    exit(0)
+  }
+  dispatchMain()
+}
+
+if arguments.contains("--network") { networkOnce() }
 if arguments.contains("--keep-awake") { keepAwake() }
 let hold: TimeInterval = {
   if let at = arguments.firstIndex(of: "--hold"), at + 1 < arguments.count, let seconds = Double(arguments[at + 1]) {
