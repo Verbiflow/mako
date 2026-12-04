@@ -82,6 +82,19 @@ export type KeptDeviceCheckpoint = z.infer<typeof KeptDeviceCheckpointSchema>
 export const CheckpointPolicySchema = z.lazy(() => z.object({ default: z.boolean() }).strict())
 export type CheckpointPolicy = z.infer<typeof CheckpointPolicySchema>
 
+/**
+ * The safeguards a device's checkpoints keep, which it names as it asks the policy (`?safeguards=`): 1 is a secret's
+ * text read per blob, dependency folders and folders of many untracked files skipped, and a Thread whose unpushed
+ * commits add a secret keeping none. The account answers its default on only to a device that names at least this, so
+ * a desktop from before them keeps checkpoints only where its person turned them on.
+ */
+export const CHECKPOINT_SAFEGUARDS = 1
+
+/** The policy's path as a device with `safeguards` asks it. */
+export function checkpointPolicyPath(safeguards: number = CHECKPOINT_SAFEGUARDS): string {
+  return `/v1/checkpoints/policy?safeguards=${safeguards}`
+}
+
 /** `PUT`, `HEAD` and `GET` of one bundle a device keeps as a cloud checkpoint, on its own token. */
 export function deviceCheckpointBundlePath(device: string, sha256: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/cloud-checkpoints/bundles/${sha256}`
