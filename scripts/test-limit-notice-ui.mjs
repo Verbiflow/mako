@@ -573,7 +573,7 @@ async function check() {
     assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-in-use]'))"), "the account in use is marked")
     assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-health=signed-out]'))"), "a signed-out account says so, with Sign in again")
     const table = await rows("[data-accounts-table] [data-account-row]")
-    assert.ok(table.some((row) => /^work@example\.com · Team Sign in again/.test(row)), `each account as the person knows it, a signed-out one with its one action: ${JSON.stringify(table)}`)
+    assert.ok(table.some((row) => row.startsWith('work@example.com · Team Sign in again')), `each account as the person knows it, a signed-out one with its one action: ${JSON.stringify(table)}`)
     assert.ok(table.some((row) => /^team@example\.com · Enterprise \d+% left · resets /.test(row)), `every row with its room and its reset: ${JSON.stringify(table)}`)
     assert.ok(!table.some((row) => /account-(work|team)/.test(row)), "no random account id shows")
     await screenOf("accounts-picker-table")
