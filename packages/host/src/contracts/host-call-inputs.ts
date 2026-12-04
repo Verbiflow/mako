@@ -1590,8 +1590,6 @@ const inputs = {
       z.object({ width: z.number(), height: z.number() }).optional(),
       z.string().optional(),
     ]),
-  "mako:control-preview-frame": () =>
-    z.tuple([z.string(), z.string(), z.number()]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
   "mako:control-remote": () =>
@@ -4391,7 +4389,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions-revoke", "control"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
-  ["mako:control-preview-frame", "control"],
   ["mako:control-preview-source", "control"],
   ["mako:control-preview-viewers", "control"],
   ["mako:control-remote", "control"],

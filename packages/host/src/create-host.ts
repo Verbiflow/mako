@@ -17,7 +17,7 @@ import { EventLoopWatch } from "./base/event-loop.js"
 import { HeldLoopProfiler } from "./base/loop-profile.js"
 import type { HostLifecycle } from "./base/host-lifecycle.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
-import { RUNTIME_PROTOCOL, previewFramesSocket, type RuntimeInfo } from "./contracts/runtime.js"
+import { RUNTIME_PROTOCOL, type RuntimeInfo } from "./contracts/runtime.js"
 import { hostChannelDomain, hostChannels, type HostChannel } from "./contracts/host-call-inputs.js"
 import { isClientCall, socketCalls } from "./contracts/client-calls.js"
 import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/host-secrets.js"
@@ -508,7 +508,6 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     methods: socketCalls(hostChannels),
     previewSizing: true,
     previewHeld: true,
-    ...(previewFramesSocket(config.socket) && { previewFrames: true as const }),
   }
   if (config.fixtureDesk) runtime.fixture = true
   const web = await startWebHost(

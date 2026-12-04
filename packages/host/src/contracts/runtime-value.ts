@@ -110,7 +110,7 @@ export function decodeRuntimeEvent<Event extends HostEvent | TerminalEvent>(payl
  * unread, except a preview's and its video's, whose pixels cross as bytes.
  */
 export function answerCrossesEncoded(channel: string): boolean {
-  return channel !== "mako:control-preview" && channel !== "mako:control-video" && channel !== "mako:control-preview-frame"
+  return channel !== "mako:control-preview" && channel !== "mako:control-video"
 }
 
 const EMPTY_SUCCESS = '{"ok":true}'

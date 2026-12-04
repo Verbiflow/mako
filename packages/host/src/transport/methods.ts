@@ -117,7 +117,7 @@ export class HostMethods implements MethodTable {
   async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string): Promise<EncodedValue> {
     if (isClientCall(channel)) throw new Error(CLIENT_CALL_ON_SOCKET)
     this.refuseOutsideFixture(channel)
-    if (channel === "mako:control-preview" || channel === "mako:control-video" || channel === "mako:control-preview-frame") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
+    if (channel === "mako:control-preview" || channel === "mako:control-video") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
     if (!isHostChannel(channel)) throw new Error("Unknown Mako host method")
     // The gateway refuses these by name first (`fromHostOperation`); this is the table's own word, whatever the door.
     if (client.startsWith(GATEWAY_CLIENT) && !gatewayAllows(channel, client))

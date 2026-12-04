@@ -29,8 +29,6 @@ import { AgentViewsApp } from "./agent-views.js"
 import { AGENT_VIEWS_CLIENT, clientRoot } from "../transport/index.js"
 import { ControlPreviews, previewThumbnail } from "./previews.js"
 import { liveVideoFps } from "./live-video-fps.js"
-import { PreviewFrames } from "./preview-frames.js"
-import { previewFramesSocket } from "../contracts/runtime.js"
 import { ElementPicks, declareElementPickMethods } from "./element-picks.js"
 import { DeskBrowser } from "./desk-browser.js"
 import { deskUrlPolicy } from "./desk-policy.js"
@@ -340,13 +338,9 @@ export function openControl(
   // machine browser's own, or the video helper's.
   const videoHelper = videoHelperExecutable()
   const desktopCapture = desktopPreviewCapture(desktop, (id, tab) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined))
-  // Started at a preview's first tapped tab: windows take those frames from it, apart from this thread.
-  const framesSocket = previewFramesSocket(config.socket)
-  const previewFrames = framesSocket ? new PreviewFrames(framesSocket) : undefined
   const previews = new ControlPreviews(browser, previewThumbnail, (activity) => emit({ type: "control-activity", activity }), {
     // 60 fps for a viewer looking closely while the machine has room, else 30 (`liveVideoFps`).
     fpsFor: liveVideoFps(),
-    ...(previewFrames && { frames: previewFrames }),
     // A screencast's JPEGs: the video helper encodes them where it's installed, else the desktop app's WebCodecs.
     encoder: videoHelper
       ? helperLiveEncoder(videoHelper)
@@ -464,7 +458,6 @@ export function openControl(
       removeDeskBrowserRegistration?.()
       removeDeskBrowserRegistration = undefined
       deskBrowser.close()
-      void previewFrames?.stop()
       machineVideo?.close()
       machineBrowser?.close()
       unsubscribe?.()
@@ -518,11 +511,6 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
       return watching && preview ? previews.sized(preview, box) : null
     }
   )
-  // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
-  methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
-    const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)
-    throw new Error(named ? localWords("A preview's frames are read from the host's frame server by Mako's desktop app on this Mac") : "Not a read of a preview's frames")
-  })
   methods.handle("mako:control-preview-viewers", (conversationId: string) => previews.viewers(conversationId, hostClient()))
   methods.handle("mako:browser-control-status", () => browser.refresh())
   methods.handle("mako:browser-control-prefer", (preferred: string | null) => browser.prefer(preferred))

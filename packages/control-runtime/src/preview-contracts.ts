@@ -5,6 +5,5 @@
  */
 export * from "./contracts/control-preview.js"
 export * from "./contracts/control-preview-media.js"
-export * from "./contracts/control-preview-frames.js"
 export * from "./contracts/control-video.js"
 export * from "./contracts/appshots.js"
