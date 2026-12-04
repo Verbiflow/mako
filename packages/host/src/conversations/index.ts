@@ -1032,7 +1032,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
     try {
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
-      if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("Its Apex stopped it before it started.")
+      if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
       await live.start(
         harness,
         startCwd,

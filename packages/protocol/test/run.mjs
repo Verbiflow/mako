@@ -2630,8 +2630,8 @@ describe("a Session continued in the cloud while its device is off", () => {
     assert.equal(continueRefusalText("open-fins", "Ana's MacBook", { kind: "open-fins", open: 1 }), "It leads a Fin that hasn't ended, and its reports reach it only on Ana's MacBook. It can continue in the cloud once that Fin finishes or is stopped.")
     assert.equal(continueRefusalText("open-fins", "Ana's MacBook", { kind: "open-fins", open: 3 }), "It leads 3 Fins that haven't ended, and their reports reach it only on Ana's MacBook. It can continue in the cloud once they finish or are stopped.")
     assert.equal(continueRefusalText("open-fins", "Ana's MacBook"), "It leads Fins that haven't ended, and their reports reach it only on Ana's MacBook. It can continue in the cloud once they finish or are stopped.", "said without the count by a caller that has only the reason")
-    assert.equal(continueRefusalText("fin", "Ana's MacBook", { kind: "fin", apex: "Ship the importer" }), 'It\'s one of "Ship the importer"\'s Fins, and its reports reach its Apex from Ana\'s MacBook, so it continues only there.')
-    assert.equal(continueRefusalText("fin", "Ana's MacBook"), "It's a Fin of another Thread, and its reports reach its Apex from Ana's MacBook, so it continues only there.")
+    assert.equal(continueRefusalText("fin", "Ana's MacBook", { kind: "fin", apex: "Ship the importer" }), 'It\'s one of "Ship the importer"\'s Fins, and its reports reach the Thread that started it from Ana\'s MacBook, so it continues only there.')
+    assert.equal(continueRefusalText("fin", "Ana's MacBook"), "It's a Fin of another Thread, and its reports reach the Thread that started it from Ana's MacBook, so it continues only there.")
     // On the wire only in the account's offer: this build reads both reasons there.
     assert.equal(ContinueOfferSchema.parse({ offer: false, why: "open-fins", detail: "x" }).why, "open-fins")
     assert.equal(ContinueOfferSchema.parse({ offer: false, why: "fin", detail: "x" }).why, "fin")

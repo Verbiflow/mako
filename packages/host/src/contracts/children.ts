@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
-import { LEAD_ROLE, LEAD_WORD, APEX_WORD, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState } from "./agents.js"
+import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState } from "./agents.js"
 import type { Block } from "./conversation-session.js"
 import { CHILDREN_BINDING, isProviderWork, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
@@ -480,6 +480,19 @@ export function askWords(ask: Pick<OpenAsk, "question" | "done">): string {
 }
 
 /**
+ * A Fin's line beside its name, the one wording every pane reads it in (the Shiver card, the Overview, the rail, the
+ * phone and the digest): what it asks the person (`askWords`); what it asks the Thread that started it, saying so
+ * ("Asks the Thread that started it: Should an expired token be dropped?"), never as an Apex's, since that Thread may
+ * be none; else its state's line (`childLine`, `now` for one that ticks).
+ */
+export function finLine(state: ChildState, now?: number): string | undefined {
+  const ask = openAsk(state)
+  if (ask?.on === "lead") return `${ASKS_STARTED_IT}: ${ask.question}`
+  if (ask) return askWords(ask)
+  return childLine(state, now)
+}
+
+/**
  * What a Fin's ask of the person makes its Apex's row, banner and mark say: the Fin's name before its line. A limit's
  * notice asks nothing and is no Fin's: it needs the person, and its line already says what ran out.
  */
@@ -838,7 +851,7 @@ export function childWord(state: ChildState): string {
     case "working":
       return state.quiet ? "Quiet" : "Working"
     case "blocked":
-      return state.on === "lead" ? `Asks ${STARTED_IT}` : state.on === "approval" ? "Needs approval" : "Needs your answer"
+      return state.on === "lead" ? ASKS_STARTED_IT : state.on === "approval" ? "Needs approval" : "Needs your answer"
     case "idle":
       return state.waitingOn?.length ? "Waiting" : "Idle"
     case "ended":

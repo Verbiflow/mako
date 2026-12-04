@@ -67,10 +67,11 @@ async function check() {
   const evaluate = (code) => page.executeJavaScript(code)
   const frames = () => evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
-  const capture = async (name) => {
+  /** The rail, or the whole window (`whole`). */
+  const capture = async (name, whole = false) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(root, name), (await page.capturePage({ x: 0, y: 0, width: 300, height: 900 })).toPNG())
+    await writeFile(join(root, name), (await page.capturePage(whole ? undefined : { x: 0, y: 0, width: 300, height: 900 })).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)
@@ -300,7 +301,12 @@ async function check() {
   await chooseInMenu("Promote folder to Apex…")
   await until(`document.querySelector('[data-apex-dialog=promote-folder] [data-apex-field=name]')?.value === 'Polish'`, "the form, named for the folder")
   assert.match(await evaluate(`document.querySelector('[data-apex-dialog=promote-folder]').innerText`), /Promote folder to Apex[\s\S]*Its Thread becomes this Apex.s Fin, with its history\./, "it says the folder's Threads become its Fins")
-  await capture("promote-folder-light.png")
+  // The form itself, the whole window, in both themes.
+  for (const light of [false, true]) {
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({ theme: '${light ? "light" : "dark"}' }); return true })`)
+    await settled()
+    await capture(`promote-folder-${light ? "light" : "dark"}.png`, true)
+  }
   await press("Escape", "Escape", 27)
   await until(`!document.querySelector('[data-apex-dialog]')`, "the form closed, nothing made")
   console.log("PASS: Promote folder to Apex, offered for a folder of Threads")

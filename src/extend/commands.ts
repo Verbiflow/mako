@@ -50,6 +50,11 @@ export function useCommands(): DeskCommand[] {
   return useRegistry(commands).list()
 }
 
+/** Whether this window has a command: what runs it (a row, a button) is drawn only where it does something. */
+export function useCommandOffered(id: string): boolean {
+  return useRegistry(commands).list().some((command) => command.id === id)
+}
+
 /* ------------------------------------------------------------------ */
 /* keyboard                                                            */
 /* ------------------------------------------------------------------ */

@@ -1,7 +1,7 @@
 import { memo, useEffect, type ReactNode } from "react"
 import { CheckIcon, GitPullRequestIcon, InboxIcon, PackageIcon, SearchIcon, SquarePenIcon, WorkflowIcon } from "lucide-react"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger, MenuItem, MenuLabel } from "@/components/ui/menu"
-import { formatChord, keysFor, runCommand, useCommands } from "@/extend/commands"
+import { formatChord, keysFor, runCommand, useCommandOffered, useCommands } from "@/extend/commands"
 import { openInbox } from "@/components/inbox/open-inbox"
 import { RailRow } from "@/components/rail/rail-row"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -36,6 +36,8 @@ import { useWindowRoutes } from "@/state/window-routes"
  */
 export const RailTop = memo(function RailTop() {
   const routed = useWindowRoutes((state) => state.routes !== null)
+  // New Apex wherever its form is: the desk's, and the laptop browser's, which mounts the same dialog.
+  const apexNew = useCommandOffered("apex.new")
   const nav = usePrefs((prefs) => prefs.railNav)
   // A window whose Threads live on another computer shows only what it can reach: Search, the Inbox and Pull requests,
   // which it asks of the computers that run its projects.
@@ -45,7 +47,7 @@ export const RailTop = memo(function RailTop() {
       <ContextMenuTrigger asChild>
         <nav aria-label="Go to" data-rail-top className="flex shrink-0 flex-col gap-px px-2 pt-1 pb-1">
           <CommandRow command="session.new" icon={<SquarePenIcon />} label="New thread" />
-          {routed ? null : <CommandRow command="apex.new" icon={<ApexMark />} label="New Apex" />}
+          {apexNew ? <CommandRow command="apex.new" icon={<ApexMark />} label="New Apex" /> : null}
           {shows("search") ? <CommandRow command="view.command-palette" icon={<SearchIcon />} label="Search" /> : null}
           {shows("inbox") ? <InboxRow /> : null}
           {shows("pulls") ? <PullsRow /> : null}

@@ -59,6 +59,12 @@ const ALLOWED: readonly string[] = [
   // An Apex's Between Apexes list and a New Apex, from the phone's and the browser's Overview and New Apex form.
   "mako:apex-between",
   "mako:apex-create",
+  // The laptop browser's own Apex dialog and Thread menu, the desk's (`ApexDialog`): Make this an Apex with its drafted
+  // description, Promote folder to Apex and Move into Apex (gather), and Back to a Thread, asked of the Mac that holds it.
+  "mako:apex-promote",
+  "mako:apex-describe-draft",
+  "mako:apex-gather",
+  "mako:apex-demote",
   "mako:apex-plan-check",
   "mako:apex-plan-answer",
   "mako:apex-seen",

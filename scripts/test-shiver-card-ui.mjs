@@ -382,13 +382,13 @@ async function checkPage({ window, page, shots, base }) {
   )
   await saveShiverInteraction({ page, shots })
 
-  // Working: the current step, time run; the Fin asking its own Apex says so with a turned-back arrow.
+  // Working: the current step, time run; the Fin asking the Thread that started it says so with a turned-back arrow.
   const working = rows12.filter((row) => row.group === "working")
   console.log("WORKING", JSON.stringify(working.map((row) => row.text)))
   assert.equal(
     working.length,
     5,
-    "composer-chips, dictation, outbox, hunks and token-refresh (asking its Apex) work"
+    "composer-chips, dictation, outbox, hunks and token-refresh (asking the Thread that started it) work"
   )
   // Each was spawned days ago: a row's time is how long its turn has run, never the Fin's age.
   const onTurn = working.find((row) => row.text.includes("Composer chips on iPad"))
@@ -401,7 +401,7 @@ async function checkPage({ window, page, shots, base }) {
   const asking = working.find((row) => row.text.includes("Push token refresh"))
   assert.ok(
     asking?.html.includes("lucide-corner-up-left"),
-    "the Fin asking its Apex draws the turned-back arrow"
+    "the Fin asking the Thread that started it draws the turned-back arrow"
   )
 
   // Done: swipe, deep-links and pull-refresh. `childState()` (packages/host/src/contracts/agents.ts, not this
@@ -517,6 +517,32 @@ async function checkPage({ window, page, shots, base }) {
     "no need left: the first row is now a working one"
   )
   assert.equal((await evaluate("window.apexScene.responds()")).length, 2)
+
+  // A Thread that leads Fins and was never made an Apex (`&apexes=none`): its Fin asking it reads "Asks the Thread that
+  // started it" in the card and in the Overview beside it, in the one wording (`finLine`), and no Fin's line calls it
+  // an Apex.
+  await navigate(window, `${base}?mock&app=apex&apexes=none`)
+  await until(
+    "[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))",
+    "the leading Thread's row"
+  )
+  await evaluate(
+    "[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true"
+  )
+  await until("Boolean(document.querySelector('[data-composer]'))", "the leading Thread's composer")
+  await evaluate("window.apexScene.setRunning(false); true")
+  await until("Boolean(document.querySelector('[data-shiver]'))", "the leading Thread's Shiver card")
+  const ledRows = await collectRows()
+  const asksLead = ledRows.find((row) => row.text.includes("Push token refresh"))
+  assert.match(asksLead?.text ?? "", /Push token refresh Asks the Thread that started it: Should an expired token/, `the card's row says who it asks: ${asksLead?.text}`)
+  for (const row of ledRows) assert.doesNotMatch(row.text, /\bApex/, `no Fin of a leading Thread says Apex in the card: ${row.text}`)
+  if (!(await evaluate("Boolean(document.querySelector('[data-apex-fins]'))"))) await click("[data-agents-toggle]")
+  await until("Boolean(document.querySelector('[data-apex-fins] [data-child-row]'))", "the leading Thread's Overview rows")
+  const ledOverview = await evaluate("[...document.querySelectorAll('[data-apex-fins] [data-child-row]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())")
+  const asksLeadThere = ledOverview.find((text) => text.includes("Push token refresh"))
+  assert.match(asksLeadThere ?? "", /Asks the Thread that started it: Should an expired token/, `the Overview's row says it the same: ${asksLeadThere}`)
+  for (const text of ledOverview) assert.doesNotMatch(text, /\bApex/, `no Fin of a leading Thread says Apex in the Overview: ${text}`)
+  console.log("leading Thread: its Fin asking it reads \"Asks the Thread that started it\" in the card and the Overview, never Apex")
 
   // Forty Fins and the re-render bench below: a fresh load first, so the Agents panel opened above (its own
   // subscription to the same roster) isn't still mounted beside the card, which would count its renders too.
@@ -1094,7 +1120,7 @@ async function checkPage({ window, page, shots, base }) {
   await evaluate("document.querySelector('[data-shiver] [data-stop-all]').click(); true")
   await until("Boolean(document.querySelector('[data-stop-all-confirm]'))", "the phone's Stop all question")
   const question = await evaluate("document.querySelector('[data-stop-all-confirm]').innerText.replace(/\\s+/g, ' ').trim()")
-  assert.match(question, /^Stop \d+ Fins\? The Apex keeps running\. Cancel Stop$/, `the question names how many: ${question}`)
+  assert.match(question, /^Stop \d+ Fins\? This Thread keeps running\. Cancel Stop$/, `the question names how many: ${question}`)
   assert.equal(await evaluate("document.querySelector('[data-shiver] [data-stop-all]').title"), stopTitle, "a tap alone stops nothing")
   await both("stop-all-confirm-phone")
   await evaluate("[...document.querySelectorAll('[data-stop-all-confirm] button')].find((button) => button.innerText.trim() === 'Cancel').click(); true")

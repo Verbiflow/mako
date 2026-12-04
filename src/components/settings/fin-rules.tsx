@@ -242,7 +242,7 @@ function StartOnChosen() {
  * it, and only the chosen one sits on a fill, so what the pointer is on never reads as what is chosen.
  * The menu opens with focus on what's chosen, and fits the window as every menu does (`MenuContent`).
  */
-export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUsed = "The Apex's model there, or the one you last used", onChoose }: {
+export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUsed = "The model of the Thread that starts it there, or the one you last used", onChoose }: {
   target: FinTarget | undefined
   profiles: Readonly<Record<string, HarnessProfile>>
   signedIn: readonly string[]
@@ -289,7 +289,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
           {target && summary ? (
             <ModelSummary choice={summary} label={words?.model ?? target.settings?.model ?? ""} />
           ) : (
-            <span className="truncate">{target ? `${harnessLabel(target.harness)} · as you use it` : "The Apex's own harness"}</span>
+            <span className="truncate">{target ? `${harnessLabel(target.harness)} · as you use it` : "The harness of the Thread that starts it"}</span>
           )}
           <ChevronDownIcon className="size-3 shrink-0 text-faint/70" />
         </button>
@@ -327,7 +327,7 @@ export function TargetPicker({ target, profiles, signedIn, apexOwn = false, asUs
         </div>
         {apexOwn ? (
           <MenuItem role="menuitemradio" aria-checked={!target} onSelect={() => onChoose(undefined)}>
-            <span className="flex-1 truncate">The Apex's own harness</span>
+            <span className="flex-1 truncate">The harness of the Thread that starts it</span>
             {target ? null : <CheckIcon className="size-3.5 shrink-0" />}
           </MenuItem>
         ) : null}

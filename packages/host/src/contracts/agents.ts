@@ -27,6 +27,9 @@ export const SHIVER_WORD = "Shiver"
 /** A Fin's lead as the person reads it, an Apex or not. */
 export const STARTED_IT = "the Thread that started it"
 
+/** A Fin asking its lead, as every pane says it: its row, its mark and its tab alike (`finLine`). */
+export const ASKS_STARTED_IT = `Asks ${STARTED_IT}`
+
 /** "1 Fin", "3 Fins". */
 export function finsWord(count: number): string {
   return `${count} ${FIN_WORD}${count === 1 ? "" : "s"}`

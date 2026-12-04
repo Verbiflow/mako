@@ -282,8 +282,8 @@ export type TreeNoticeAnswer = z.infer<typeof TreeNoticeAnswerSchema>
 export function treeNoticeRefusalText(reason: TreeNoticeRefusal): string {
   switch (reason) {
     case "conflict": return "Another report was already sent under this notice's ID."
-    case "gone": return "Its Apex was archived, or the Fin's place is over, so nothing is left to hear this report."
-    case "full": return `This Fin holds its share of what its Apex's Session keeps (${TREE_NOTICES_HELD} reports or ${TREE_NOTICES_HELD_BYTES / 1024 / 1024} MiB shared equally among the Fins holding some, and always one) until its owner takes some of this Fin's. This one goes once it has.`
+    case "gone": return "The Thread that started it was archived, or the Fin's place is over, so nothing is left to hear this report."
+    case "full": return `This Fin holds its share of what the Session of the Thread that started it keeps (${TREE_NOTICES_HELD} reports or ${TREE_NOTICES_HELD_BYTES / 1024 / 1024} MiB shared equally among the Fins holding some, and always one) until its owner takes some of this Fin's. This one goes once it has.`
     case "rate": return `This Fin posted ${TREE_NOTICE_ADMITS_PER_MINUTE} times within a minute. This one goes in a moment.`
     case "invalid": return `${NOTICE_ID_RULE}.`
     case "too-large": return `A report crosses in at most ${TREE_NOTICE_BYTES / 1024 / 1024} MiB.`

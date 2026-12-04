@@ -131,3 +131,16 @@ export function orderedHarnesses(catalog: Catalog, rows: readonly ListedSession[
   return [...catalog.harnesses].sort((left, right) => rank(left.harness) - rank(right.harness))
 }
 
+/**
+ * The Mac a new Apex in `folder` is made on: one of the person's devices that runs a Thread there, one that's awake
+ * before one that's quiet, then the one worked in last. Undefined when none does.
+ */
+export function macOfFolder(rows: readonly ListedSession[], quiet: ReadonlyMap<string, unknown>, folder: string): string | undefined {
+  let best: { mac: string; awake: boolean; at: string } | undefined
+  for (const row of rows) {
+    if (row.runsOn.kind !== "device" || (row.folder !== folder && row.project?.folder !== folder)) continue
+    const here = { mac: row.runsOn.deviceId, awake: !quiet.has(row.runsOn.deviceId), at: row.activityAt }
+    if (!best || (here.awake && !best.awake) || (here.awake === best.awake && here.at > best.at)) best = here
+  }
+  return best?.mac
+}
