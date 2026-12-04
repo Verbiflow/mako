@@ -61,7 +61,8 @@ else if (a === "pr" && b === "view") {
 await chmod(join(bin, "gh"), 0o755)
 const { HarnessProcesses, pinnedProofPath } = await import("./lib/pinned-processes.ts")
 Object.assign(process.env, { MAKO_HARNESS_BUILDS: store, PATH: await pinnedProofPath(root, [bin]) })
-for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_PATH", "DEVIN_CLI_PATH"]) delete process.env[name]
+// Mako's executable search reads NVM_BIN, where nvm keeps the person's global codex and grok.
+for (const name of ["CODEX_EXECUTABLE", "CLAUDE_CODE_EXECUTABLE", "OPENCODE_BIN_PATH", "DEVIN_CLI_PATH", "NVM_BIN", "NVM_DIR", "NVM_INC"]) delete process.env[name]
 
 const { PinnedBuilds, isPinnedBuild, pinnedExecutable } = await import("@mako/host/harnesses/pinned-builds")
 const { HARNESS_BUILDS } = await import("@mako/host/harnesses/harness-builds")
