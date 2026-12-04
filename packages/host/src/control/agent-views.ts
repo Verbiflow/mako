@@ -57,6 +57,14 @@ export class AgentViewsApp {
     return this.starting
   }
 
+  /**
+   * Whether desk windows can be made at all: a desktop answers for them now, or this host can start its own. A machine
+   * with neither (a cloud machine, a host under plain Node with no desktop attached) has nothing to make them in.
+   */
+  available(): boolean {
+    return this.channel.answers("desk-page-create") || this.launch() !== undefined
+  }
+
   close(): void {
     this.closed = true
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGTERM")
