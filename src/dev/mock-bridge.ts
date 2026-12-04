@@ -76,7 +76,7 @@ import type { LiveHistoryAddress, LiveHistoryRead } from "@mako/host/contracts/l
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import { playSetupTurn } from "./mock-setup-turn"
 import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
-import { mockCarriedFiles } from "./mock-carried-files"
+import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
 import { mockSetup } from "./mock-setup"
@@ -2305,6 +2305,7 @@ export function installMockBridge() {
     ...mockCloudAccount(emit),
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
+    ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
     ...mockSetup(),
@@ -3845,10 +3846,6 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    startHarness: async (harness: string) => ({
-      run: { path: `fresh:${harness}:1`, harness, status: "running" as const },
-      cwd: "/Users/you/mako",
-    }),
     harnessTuning: async (harness: string) =>
       profiles().find((profile) => profile.id === harness) ?? {
         id: harness,

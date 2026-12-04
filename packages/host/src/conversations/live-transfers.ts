@@ -23,7 +23,7 @@ import { SessionHeldError } from "../threads/index.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
-import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, neverRan, noteCarriedFolders, noteStartedWith } from "./live-runtime.js"
+import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
@@ -159,8 +159,7 @@ export class LiveTransfers {
       )
     if (resident.snapshot.requests.some((request) => request.id === command.id))
       throw new Error("That request ID already exists")
-    const driver = this.host.dependencies.driver(command.provider)
-    if (!driver?.available(this.host.dependencies.appPath))
+    if (!startableDriver(this.host.dependencies, command.provider))
       throw new Error(
         `${command.provider} has no available interactive transport`
       )

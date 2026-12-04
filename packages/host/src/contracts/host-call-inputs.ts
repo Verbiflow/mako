@@ -787,6 +787,9 @@ const inputs = {
             apexFins: z.string().optional(),
           })
           .optional(),
+        home: z
+          .array(z.object({ path: z.string(), text: z.string() }))
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1531,6 +1534,8 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
+  "mako:cloud-global-instructions": () => z.tuple([]),
+  "mako:cloud-global-instructions-decide": () => z.tuple([z.boolean()]),
   "mako:cloud-keep-awake": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-machine-time": () => z.tuple([]),
@@ -1743,6 +1748,8 @@ const inputs = {
             z.literal("apex"),
             z.literal("thread"),
             z.literal("deny"),
+            z.literal("always"),
+            z.literal("once"),
           ]),
         }),
         z.object({ kind: z.literal("revoke"), grant: z.string() }),
@@ -1757,6 +1764,8 @@ const inputs = {
         z.object({ kind: z.literal("pair-cancel"), pairing: z.string() }),
         z.object({ kind: z.literal("remove-key"), device: z.string() }),
         z.object({ kind: z.literal("allow-again"), key: z.string() }),
+        z.object({ kind: z.literal("act-always"), on: z.boolean() }),
+        z.object({ kind: z.literal("ask-again"), key: z.string() }),
         z.object({ kind: z.literal("refresh") }),
       ]),
     ]),
@@ -1978,19 +1987,6 @@ const inputs = {
   "mako:harness-order": () => z.tuple([z.array(z.string())]),
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
-  "mako:harness-start": () =>
-    z.tuple([
-      z.string(),
-      z.string(),
-      z
-        .object({
-          model: z.string().optional(),
-          options: z
-            .record(z.string(), z.union([z.boolean(), z.string()]))
-            .optional(),
-        })
-        .optional(),
-    ]),
   "mako:harness-tuning": () =>
     z.tuple([z.string(), z.string().optional(), z.boolean().optional()]),
   "mako:harness-update": () => z.tuple([z.string()]),
@@ -4001,6 +3997,7 @@ const inputs = {
                 check: z.union([z.literal("full"), z.literal("quick")]),
                 target: z.string().optional(),
               }),
+              z.object({ device: z.string(), ask: z.string() }),
             ])
           )
           .optional(),
@@ -4287,6 +4284,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files-keep", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
+  ["mako:cloud-global-instructions", "workspaces"],
+  ["mako:cloud-global-instructions-decide", "workspaces"],
   ["mako:cloud-keep-awake", "conversations"],
   ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],
@@ -4412,7 +4411,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-order", "git"],
   ["mako:harness-order-saved", "git"],
   ["mako:harness-profiles", "harnesses"],
-  ["mako:harness-start", "conversations"],
   ["mako:harness-tuning", "harnesses"],
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],

@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
-import {
-  ApplicationDialog,
-  ApplicationNotice,
-} from "@/components/settings/application-dialog"
+import { ApplicationDialog } from "@/components/settings/application-dialog"
+import { ApplicationNotice } from "@/components/settings/application-notice"
 import { CommandPalette } from "@/components/palette/command-palette"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useDeskCommands } from "@/desk/use-desk-commands"

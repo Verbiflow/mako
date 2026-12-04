@@ -3,6 +3,7 @@ import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
@@ -19,7 +20,7 @@ import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { executionRefusal, HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type RuntimeId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
-import { captureCarry, captureMoveCheckpoint, readOutside, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
+import { captureCarry, captureMoveCheckpoint, readOutside, readProjectFiles, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
 import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
@@ -111,9 +112,9 @@ function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefi
 }
 
 /** A carry's inputs by hash: its manifest's parts, its file history and tree, and each outside file's bytes. */
-function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown; notes?: unknown }): string {
+function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown; notes?: unknown; project?: unknown; home?: unknown }): string {
   const hash = createHash("sha256")
-  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null, notes: input.notes ?? null }))
+  hash.update(JSON.stringify({ folder: input.folder, repositories: input.repositories, outside: input.outside.map((each) => each.entry), left: input.left, history: input.history ?? null, tree: input.tree ?? null, notes: input.notes ?? null, project: input.project ?? null, home: input.home ?? null }))
   for (const each of input.outside) hash.update("\0").update(each.bytes)
   return hash.digest("hex")
 }
@@ -349,6 +350,8 @@ export type CloudMovesOptions = {
   history?(thread: ThreadId): ThreadFileHistory | undefined
   /** The Thread's notes files and the profile of the Apex it is (`Apexes.carriedNotes`), which its carry takes. */
   notes?(thread: ThreadId): CarriedNotes | undefined
+  /** The person's own instruction files, once they said they go to cloud machines (`CloudGlobalInstructions.carried`). */
+  globalInstructions?(): Promise<readonly GlobalInstructionFile[] | undefined>
   /**
    * Whether a conversation of the Thread is archived here: no tab shows it, so it starts nowhere and stays as it is, such
    * as the one a fork onto the Thread's own branch left behind in the main checkout.
@@ -1311,12 +1314,15 @@ export class CloudMoves {
       const history = this.#options.history?.(plan.thread)
       const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
       const notes = this.#options.notes?.(plan.thread)
+      // A project folder of several repositories: the instruction files it keeps beside them, which no checkpoint holds.
+      const project = plan.project ? await readProjectFiles(plan.project, repositories.map((each) => each.path)) : undefined
+      const home = await this.#options.globalInstructions?.()
       // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
-      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes })
+      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes, project, home })
       if (plan.carry && plan.carryKey === key) {
         progress?.done()
       } else {
-        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes } }, scratch)
+        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes }, ...project && { project }, ...home && { home } }, scratch)
         if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
         progress?.done()
         plan.carry = { ref: carry.ref, manifest: carry.carry }

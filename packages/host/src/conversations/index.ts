@@ -1,5 +1,6 @@
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
+import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -233,6 +234,12 @@ export interface ConversationsDeps {
   workspaces: Workspaces
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`, built after the conversations). */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
+  /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
+  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */
+  checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
+  /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
+  deviceWork?(conversation: string): readonly { key: string; words: string }[]
   telemetry: HostTelemetry
   /** This host's start on its data root, which its epoch carries (`takeHostStart`). */
   start?: import("../base/host-start.js").HostStart
@@ -284,6 +291,10 @@ export interface ConversationsDeps {
   finDefaults?: Pick<FinDefaultsStore, "reading">
   /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
   accountRules?(folder: string): ProjectRules | undefined
+  /** The person's own instruction files for cloud machines, once they said so (`AgentsDeps.globalInstructions`). */
+  globalInstructions?(): Promise<readonly GlobalInstructionFile[] | undefined>
+  /** On a cloud machine: writes a placed Fin's instruction files under its home (`AgentsDeps.carryHome`). */
+  carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
@@ -505,6 +516,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
+    startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
     historyPaged: (id) => history.paged(id),
@@ -615,6 +627,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
       price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
+      ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
+      ...(deps.carryHome && { carryHome: deps.carryHome }),
       accounts: (harness, on, all) => harnesses.accounts.standing(harness, on, all),
       limitWindow: (harness, account, model, until) => harnesses.accounts.limitWindow(harness, account, model, until),
       connections: async (harness) => {
@@ -647,6 +661,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       readPull: (target) => readPull(target, undefined, requiredChecks),
       watchCheck: (conversation, tier, onEnd) => deps.watchCheck?.(conversation, tier, onEnd) ?? Promise.resolve(false),
+      watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+      checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
+      deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
@@ -809,7 +826,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ref: async (path) => catalog.list().find((ref) => ref.path === path) ?? (await catalog.readRef(path)) ?? undefined,
     live: (provider) => {
       const driver = host.liveDrivers.get(provider)
-      return driver ? { available: driver.available(environment.appRoot), canResume: resumes(driver) } : null
+      // A start that fetches Mako's copy first still goes live: a copy not in place yet never routes a reply headless.
+      return driver ? { available: host.liveDrivers.startable(provider, environment.appRoot), canResume: resumes(driver) } : null
     },
     nativeInstalled: (provider) => host.nativeRunners.get(provider)?.available() ?? false,
     running: (path) => runs.state(path)?.status === "running",
@@ -910,6 +928,11 @@ export interface ConversationMethodsDeps {
   accessMode?(harness: string): string | undefined
   /** The person started or sent on `harness` with `settings`: what their Fins there run on until they choose otherwise. */
   used?(harness: string, settings: SessionSettings | undefined): void
+  /**
+   * Mako's copy of `harness` in place for a start (`RuntimeUpdates.ready`): its models are read from it and it's what
+   * launches, so a start waits for it, downloading it when nothing else is. Throws why it couldn't be put in place.
+   */
+  ownCopyReady?(harness: string): Promise<void>
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`). */
   arrival?: MoveArrivalDeps
   /** On a cloud machine: what a Thread going back to its device needs (`mako:move-depart`). */
@@ -1015,7 +1038,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     }
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
-    const tuning = live.snapshot(options.conversationId) ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
+    const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+    if (!opened) await deps.ownCopyReady?.(harness)
+    trace("copy")
+    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
     trace("profile")
     // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
     if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
@@ -1298,12 +1325,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
-  })
-  /** A new conversation on another harness, from the main composer. */
-  methods.handle("mako:harness-start", async (harness: string, prompt: string, options?: SessionSettings) => {
-    const cwd = await deps.workspace()
-    const tuning = await profiles.resolveNativeLaunch(harness, cwd, options)
-    return { run: await runs.startFresh(harness, cwd, prompt, tuning), cwd }
   })
   methods.handle("mako:thread-run", (path: string) => runs.state(path))
   methods.handle("mako:thread-abort-run", async (path: string) => {

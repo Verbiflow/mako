@@ -81,6 +81,11 @@ export interface InstructionReach {
 
 export const NO_REACH: InstructionReach = { fallbackNames: [], paths: [] }
 
+/** The capability of a session that read none of the project's files, so every one of them is handed over. */
+export function readingNone(capability: ProjectInstructionsCapability): ProjectInstructionsCapability {
+  return { via: "block", reads: { ...capability.reads, files: [], rules: [] } }
+}
+
 /** The most text handed over whole, together; a file past it is named for the agent to read. */
 export const QUOTE_LIMIT = 24 * 1024
 /** The files below the working directory named at most. */

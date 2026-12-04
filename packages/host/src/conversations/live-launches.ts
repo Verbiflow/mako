@@ -13,7 +13,7 @@ import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
 import { snapshotFacts } from "./live-moves.js"
-import { activeBinding, conversationControl, launchAccount, launchCalls, launched, launchFinStop, launchRouting, noteStartedWith, residentOf, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, conversationControl, launchAccount, launchCalls, launched, launchFinStop, launchRouting, noteStartedWith, residentOf, revokeTools, startableDriver, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
@@ -96,8 +96,8 @@ export class LiveLaunches {
     purpose?: StartPurpose
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
-    const driver = dependencies.driver(provider)
-    if (!driver?.available(dependencies.appPath))
+    const driver = startableDriver(dependencies, provider)
+    if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
     const cwd = this.folder(provider, asked, options)
     // The tier a reopened session last ran under travels into the launch: a

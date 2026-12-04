@@ -104,12 +104,6 @@ export function preparedSettings(options: NativeRunOptions): SessionSettings {
 export class NativeRuns {
   private readonly runs = new Map<string, Run>()
   private readonly preparing = new Map<string, Preparation>()
-  /**
-   * Fresh runs are keyed by a synthetic path — there is no session file until
-   * the CLI creates one — and the session itself arrives in the catalog through
-   * the watcher, like any other session anything starts on this machine.
-   */
-  private freshCounter = 0
   private closing = false
   private stopping: Promise<void> | undefined
   private readonly host: Pick<ProviderHost, "nativeRunners" | "accounts" | "accountCapabilities">
@@ -174,13 +168,6 @@ export class NativeRuns {
     if (!runner) throw new Error(`Sessions from ${ref.harness} cannot be resumed here`)
     const options = { ...tuning, nativePath: ref.path }
     return this.launch(ref.path, ref.harness, ref.cwd, runner, options, (prepared, env) => runner.resume(ref.nativeId, prompt, prepared, env), tuning?.captureOutput ?? false, ref)
-  }
-
-  /** Start a fresh headless session on another harness, opened with a handoff. */
-  async startFresh(harness: string, cwd: string | undefined, prompt: string, options: FreshOptions = {}): Promise<ThreadRunState> {
-    const runner = this.host.nativeRunners.get(harness)
-    if (!runner) throw new Error(`A new ${harness} session cannot be started from here`)
-    return this.launch(`fresh:${harness}:${++this.freshCounter}`, harness, cwd, runner, options, (prepared, env) => runner.fresh(prompt, prepared, env), options.captureOutput ?? false)
   }
 
   lifecycleWork(): LifecycleWork[] {

@@ -490,14 +490,21 @@ async function check() {
     await evaluate("[...document.querySelectorAll('[data-composer-notices] [data-notice-place=front] button')].find(button => button.innerText.trim().endsWith(' more'))?.click(); true")
     await shotOf("accounts-thread-out", "[data-limit-line]")
     // In the narrowest composer the desk draws (a 640-wide window with its panes closed leaves it about 440 wide), the
-    // time and the click stay whole; the account's words give way.
+    // time and the click stay whole; the account's words give way. Measured with the longest time the line says, a
+    // reset past today at a two-digit hour ("Out until Fri 12:59 PM PST"), whatever day and hour the test runs at: a
+    // reset three hours off reads that long only late in the evening, and the time was cut then (2026-12-03, 21:16 UTC).
+    const LONGEST_RESET = `import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); const reset = new Date(Date.now() + 2 * 24 * 60 * 60_000); reset.setHours(12, 59, 0, 0); const at = reset.getTime(); const held = current.requests.find((request) => request.id === 'held-at-limit'); acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: current.requests.map((request) => request === held ? { ...request, retry: { ...request.retry, at, until: at } } : request) } } }); return held.retry })`
+    const usual = await evaluate(LONGEST_RESET)
+    await until("/^Out until \\w{3},? 12:59 PM/.test(document.querySelector('[data-limit-line] p')?.previousElementSibling?.innerText ?? '')", "accounts: the line says the longest time")
     await evaluate("(() => { const stack = document.querySelector('[data-limit-line]').closest('[data-composer-notices]'); stack.dataset.narrowed = stack.style.width || ' '; stack.style.width = '440px'; return true })()")
     await settle()
-    const narrow = await evaluate("(() => { const line = document.querySelector('[data-limit-line]'); const words = line.querySelector('p'); const time = words.firstElementChild; const button = [...line.querySelectorAll('button')].find((each) => each.innerText.startsWith('Continue on')); const r = button.getBoundingClientRect(); return { time: time.innerText, timeWhole: time.getBoundingClientRect().right <= words.getBoundingClientRect().right + 1, click: r.width > 0 && r.right <= line.getBoundingClientRect().right + 1 } })()")
+    const narrow = await evaluate("(() => { const line = document.querySelector('[data-limit-line]'); const time = line.querySelector('p').previousElementSibling; const button = [...line.querySelectorAll('button')].find((each) => each.innerText.startsWith('Continue on')); const r = button.getBoundingClientRect(); const t = time.getBoundingClientRect(); return { time: time.innerText, timeWhole: time.scrollWidth <= time.clientWidth + 1 && t.right <= r.left + 1, click: r.width > 0 && r.right <= line.getBoundingClientRect().right + 1 } })()")
     assert.ok(narrow.time.startsWith("Out until") && narrow.timeWhole, `the time is never the part cut off: ${JSON.stringify(narrow)}`)
     assert.ok(narrow.click, `the click stays in the line: ${JSON.stringify(narrow)}`)
     await shotOf("accounts-thread-out-narrow", "[data-limit-line]")
     await evaluate("(() => { const stack = document.querySelector('[data-composer-notices][data-narrowed]'); stack.style.width = stack.dataset.narrowed.trim(); delete stack.dataset.narrowed; return true })()")
+    // The reset the rest of the test reads, as it was.
+    await evaluate(`import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: current.requests.map((request) => request.id === 'held-at-limit' ? { ...request, retry: ${JSON.stringify(usual)} } : request) } } }); return true })`)
     await settle()
     await evaluate("(() => { const trigger = document.querySelector('[data-limit-line] [data-notice-menu=Wait]'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true })()")
     await until("Boolean(document.querySelector('[data-notice-choice]'))", "accounts: the Wait choices")
@@ -566,7 +573,7 @@ async function check() {
     assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-in-use]'))"), "the account in use is marked")
     assert.ok(await evaluate("Boolean(document.querySelector('[data-accounts-table] [data-account-health=signed-out]'))"), "a signed-out account says so, with Sign in again")
     const table = await rows("[data-accounts-table] [data-account-row]")
-    assert.ok(table.some((row) => /^work@example\.com · Team Sign in again/.test(row)), `each account as the person knows it, a signed-out one with its one action: ${JSON.stringify(table)}`)
+    assert.ok(table.some((row) => row.startsWith('work@example.com · Team Sign in again')), `each account as the person knows it, a signed-out one with its one action: ${JSON.stringify(table)}`)
     assert.ok(table.some((row) => /^team@example\.com · Enterprise \d+% left · resets /.test(row)), `every row with its room and its reset: ${JSON.stringify(table)}`)
     assert.ok(!table.some((row) => /account-(work|team)/.test(row)), "no random account id shows")
     await screenOf("accounts-picker-table")

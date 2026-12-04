@@ -288,6 +288,13 @@ export function openControl(
       // Agents' tabs open in it until someone chooses only where nobody sits at the machine (a Linux server or cloud
       // machine): on a desktop the person's own browser is theirs to pick, and the machine's is one choice among them.
       defaultBrowser: machine.kind === "absent" && onLinux() ? machineBrowser?.definition.id : undefined,
+      // A command the Mako Browser extension never answered: one line of why, so a stall in the wild can be read.
+      onStall: (stall) => hostWarn("browser", "a command got no answer", {
+        browser: stall.browser, method: stall.method, waitedMs: stall.waitedMs,
+        ...("answer" in stall
+          ? { workerRestarted: stall.answer.restarted, lastEventMsAgo: stall.answer.lastEventMsAgo, tabExists: stall.answer.tabExists }
+          : { unanswered: stall.unanswered }),
+      }),
     }
   )
   let devRendererGeneration = 0
@@ -463,7 +470,8 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-permissions", () => control.computerPermissions())
   // Another of the person's devices: a desktop's call through the account, or the account's own for one of its cloud
   // Threads (`accountCall`, `@mako/protocol/device-control`), never a phone's, a browser's or a machine's directly;
-  // refused while the person's switch here is off, and acting only for a Thread at full access (`remoteRefusal`).
+  // refused while the person's switch here is off; a Thread below full access acts only once the person here allows
+  // the call (`RemoteControlHost.run`, `DeviceTrustHost.approve`).
   methods.handle("mako:control-remote", (caller: RemoteCaller, command: JsonObject) => {
     const client = hostClient()
     const cloud = accountCall(client)

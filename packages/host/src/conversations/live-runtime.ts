@@ -308,6 +308,13 @@ export interface ConversationChildren {
   admits?(conversation: string, request: Pick<LiveRequest, "id" | "actor">): boolean
 }
 
+/** `provider`'s driver, where a new session of it can start here (`Dependencies.startable`). */
+export function startableDriver(dependencies: Pick<Dependencies, "driver" | "startable" | "appPath">, provider: string): AdmittedLiveDriver | undefined {
+  const driver = dependencies.driver(provider)
+  if (!driver) return undefined
+  return (dependencies.startable ? dependencies.startable(provider) : driver.available(dependencies.appPath)) ? driver : undefined
+}
+
 /** What a launch on `harness` reads its account from, each time: the binding's pin (`LiveConversations.pinnedAccount`), else the selected account. */
 export function launchAccount(resident: Resident, harness: string): () => string | undefined {
   return () => {
@@ -415,6 +422,11 @@ export interface Dependencies {
   /** Git, for an undo's writer and its backup. */
   git?: Git
   driver(provider: string): AdmittedLiveDriver | undefined
+  /**
+   * Whether a new session of `provider` can start here (`LiveDrivers.startable`): its driver runs now, or its start
+   * fetches Mako's copy first. Without it, a driver that runs now.
+   */
+  startable?(provider: string): boolean
   /**
    * The catalog's listing and reader of native sessions: a handoff carries
    * the child agents they started, and reads again an imported history that
