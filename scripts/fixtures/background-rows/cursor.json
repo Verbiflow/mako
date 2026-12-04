@@ -1,0 +1,51 @@
+{
+ "harness": "cursor",
+ "source": "Cursor has no stand-in for its model, so this is written from what its SDK 1.5.3 and its stores record, not run: its SDK's shell can't leave a command running (no background argument), so a command is its own row; AwaitShell, which only Cursor's CLI and desktop stores record, reads a terminal by a number no call here names, so it keeps a row of its own, named by no handle; task is its agent. Routed Threads switch task off at launch (`disallowedTools`), so no refused spawn reaches a Cursor transcript.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_1",
+   "name": "shell",
+   "input": "{\"command\": \"npm test -- --watch=false\", \"workingDirectory\": \"/fixture/project\"}",
+   "output": "PASS src/app.test.ts\n\nexit 0",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1004000
+  },
+  {
+   "type": "tool",
+   "id": "call_2",
+   "name": "AwaitShell",
+   "input": "{\"shell_id\": \"88213\"}",
+   "output": "ready on http://127.0.0.1:5173",
+   "status": "completed",
+   "at": 1005000,
+   "endedAt": 1006000
+  },
+  {
+   "type": "tool",
+   "id": "call_3",
+   "name": "task",
+   "input": "{\"description\": \"Find callers\", \"prompt\": \"Find every caller of loadConfig.\", \"subagentType\": \"explore\"}",
+   "output": "Found 3 callers: app.ts, cli.ts, server.ts.",
+   "status": "completed",
+   "at": 1007000,
+   "endedAt": 1012000
+  }
+ ],
+ "agents": [],
+ "expect": {
+  "alone": [
+   "call_2"
+  ],
+  "agents": [
+   {
+    "call": "call_3",
+    "refused": false
+   }
+  ],
+  "handles": [
+   "88213"
+  ]
+ }
+}

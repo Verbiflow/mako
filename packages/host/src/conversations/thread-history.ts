@@ -703,7 +703,11 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         total += 1
         if (total > skip && lines.length < SEARCH_HITS) lines.push(`${name} (${thread}) ${hit()}`)
       })
-      for (const part of read.parts) if (part.turnOffset) older.push(`${name} session ${part.session}, turns 1–${part.turnOffset}`)
+      for (const part of read.parts) {
+        if (part.turnOffset) older.push(`${name} session ${part.session}, turns 1–${part.turnOffset}`)
+        // A Session read nothing of says why: busy for now, or one search can't read here.
+        if (part.missing && !part.entries.length) unread.push(`${name} session ${part.session} (${part.missing})`)
+      }
       // Many histories: what else this host has to do goes between them.
       await new Promise((next) => setImmediate(next))
     }

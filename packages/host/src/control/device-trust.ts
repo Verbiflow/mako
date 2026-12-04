@@ -11,7 +11,7 @@ import {
   type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RetiredKey, type RunnerCert, type TrustPostAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
 import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
-import type { DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
+import type { DeviceAskAnswer, DeviceCallAskView, DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { HostLogFields } from "../base/host-log.js"
 import type { DeviceKey, DeviceKeys } from "./device-key.js"
@@ -27,6 +27,12 @@ import type { DeviceKey, DeviceKeys } from "./device-key.js"
  *   wrong, asks the person once, natively: allow it for this Thread (7 days), for its Apex and its Fins (30 days), or
  *   not. A Thread the person said no to isn't asked about again for a day; calls that arrive while one is asked wait on
  *   that one answer.
+ *
+ * Apart from grants, a Thread below full access asks before each call that acts here (`approve`): its card shows the
+ * exact call and the agent's reason, and the person allows that one call, this Thread (as long as a Thread's grant
+ * lasts), every call from elsewhere from now on (the device's `actAlways`, off until they choose it), or none. A call
+ * nobody answered in time is said to wait, and its ask stays answerable: allowed once, the same call goes ahead when its
+ * Thread makes it again.
  *
  * It also keeps this device on the person's key list: the first device starts the list, a new one pairs with a code
  * shown here and typed on a trusted device; and it signs this device's grants, revocations and runners' certificates.
@@ -51,6 +57,8 @@ const RUNNER_RENEW_MS = 10 * 60_000
 /** The refusals the person's answer settles: everything else about the call checked out. */
 const ANSWERABLE_LIST: readonly DeviceTrustRefusal[] = ["grant-missing", "capability-missing", "grant-expired", "grant-revoked"]
 const ANSWERABLE: ReadonlySet<DeviceTrustRefusal> = new Set(ANSWERABLE_LIST)
+/** A call allowed once after it stopped waiting goes ahead when its Thread makes it again within this long. */
+const ONCE_KEPT_MS = ASK_KEPT_MS
 /** A rotation to a hybrid key the account refused is asked again after this long. */
 const UPGRADE_AGAIN_MS = 3_600_000
 /** The refusals this device's own record of a grant it gave settles: no grant that serves, or one its old key signed. */
@@ -81,9 +89,14 @@ export type DeviceTrustDeps = {
   /** The person's protection mode here, and its change. */
   mode(): Promise<ProtectionMode>
   setMode(mode: ProtectionMode): Promise<void>
+  /** Whether a Thread elsewhere below full access acts here without asking each call (the person's Always), and its change. */
+  actsAlways(): Promise<boolean>
+  setActAlways(on: boolean): Promise<void>
   prompt?: TrustPrompt
   /** A development host's shorter grant life, for a proof that watches one expire (`MAKO_DEVICE_GRANT_MS`). */
   grantMs?: number
+  /** A test's or a proof's shorter wait for the person's answer, to watch a call stop waiting. */
+  askWaitMs?: number
   /** A proof's host checks each call's request a second time, as a cloud replaying it would, and writes down how it went. */
   replayProof?: boolean
   /** Settings › Devices should read the view again. */
@@ -104,11 +117,33 @@ export type TrustCheck = {
   needs: DeviceCapability | undefined
   /** The call's digest (`callDigest`), worked out only when the mode checks it: a large call's takes a moment. */
   digest: () => Promise<string>
+  /**
+   * The person answers this very call (`approve`, a Thread below full access acting): a grant it lacks isn't asked
+   * about, since their answer to the call is that answer. Everything else about the call is checked as ever, first.
+   */
+  perCall?: boolean
 }
+
+/** One call of a Thread below full access that acts here, as its card shows it (`approve`). */
+export type ApprovalCall = {
+  via: string
+  thread: string
+  label: string
+  apex?: string
+  needs: DeviceCapability
+  call: DeviceCallAskView
+  /** What makes a later call the same one, so an allowed once covers it: its digest (`callDigest`), or a connection's target. */
+  same: string
+  /** Allowed once, it's allowed again until that answer's time ends, not only the next time: a forward's connections. */
+  lasting?: boolean
+}
+
+/** How the person answered a call (`approve`): allowed, and by what; or not, and why, with the ask still open when it waits. */
+export type ApprovalOutcome = { run: true; by: "once" | "thread" | "always" } | { run: false; why: string; waiting?: { ask: string; device: string } }
 
 /** How a check went: run (granted, issued just now, unchecked, or would have been refused) or refused, and why. */
 export type TrustOutcome =
-  | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free"; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
+  | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free" | "per-call"; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
   | { run: false; refusal: DeviceTrustRefusal; why: string; grant?: Grant }
 
 const StateSchema = z.object({
@@ -118,6 +153,8 @@ const StateSchema = z.object({
   revoked: z.array(z.string()).default([]),
   /** Threads and Apexes refused here until `until`: the person said no (`denied`), or revoked their grant (`revoked`). */
   denied: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default(""), why: z.enum(["denied", "revoked"]).default("denied") })).default([]),
+  /** Threads and Apexes below full access whose calls act here without asking each, until `until`: the person's "this Thread". */
+  allowed: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default("") })).default([]),
 })
 type State = z.infer<typeof StateSchema>
 
@@ -155,7 +192,7 @@ export class FileNonceBook implements NonceBook {
   }
 }
 
-type Pending = { view: DeviceGrantAskView; scope: { thread: string; apex?: string; via: string; label: string }; needs: DeviceCapability; answered: Promise<"thread" | "apex" | "deny" | undefined>; answer: (answer: "thread" | "apex" | "deny" | undefined) => void; until: number }
+type Pending = { view: DeviceGrantAskView; scope: { thread: string; apex?: string; via: string; label: string }; needs: DeviceCapability; call?: { same: string; lasting: boolean }; answered: Promise<DeviceAskAnswer | undefined>; answer: (answer: DeviceAskAnswer | undefined) => void; until: number }
 type Joining = { id: string; nonce: string; key: KeyRecord; revealed: boolean; code?: string; by?: string; expires: number }
 /** A pairing this device answered, and the key it answered with: the code covers that key, whatever this device holds by the time it's typed. */
 type Answering = { id: string; nonce: string; tries: number; key: { spki: string; mldsa?: string } }
@@ -179,6 +216,10 @@ export class DeviceTrustHost {
   #refreshing: Promise<void> | undefined
   #again = false
   readonly #pending = new Map<string, Pending>()
+  /** Per-call asks answered after their call stopped waiting, by ask: what `asked` says of them while they're kept. */
+  readonly #settled = new Map<string, { answer: DeviceAskAnswer; until: number }>()
+  /** Calls allowed once after they stopped waiting, by digest: the same call goes ahead once when it comes again. */
+  readonly #once = new Map<string, number>()
   #joining: Joining | undefined
   readonly #answering = new Map<string, Answering>()
   #runner: { signer: TrustSigner; cert: RunnerCert } | undefined
@@ -439,6 +480,8 @@ export class DeviceTrustHost {
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
+    // A call they allowed as it is (`approve`) is answered already, and isn't asked about again.
+    if (ANSWERABLE.has(verdict.refusal) && call.perCall) return { run: true, trust: "per-call", refusal: verdict.refusal, why: verdict.why }
     if (KEPT_SERVES.has(verdict.refusal) && call.needs) {
       const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
       // A grant this device gave that its caller doesn't carry yet (the account hasn't taken it, the caller reads its
@@ -453,8 +496,9 @@ export class DeviceTrustHost {
       if (held?.why === "revoked") return { run: false, refusal: "grant-revoked", why: `The person revoked ${call.label}'s grant on ${facts.name}. It's asked about again only once they allow it again there, in Settings › Devices.` }
       if (held) return { run: false, refusal: "denied", why: `The person said no to ${call.label} on ${facts.name}. They can allow it again there, in Settings › Devices.` }
       const answer = await this.#ask(scope, call, facts)
-      if (answer === "deny") return { run: false, refusal: "denied", why: `The person didn't allow ${call.label} to use this device.` }
       if (answer === undefined) return { run: false, refusal: verdict.refusal, why: `${verdict.why} The person was asked on ${facts.name} and hasn't answered yet: try again once they have.` }
+      // A grant's ask takes only a grant or no (`#answer`).
+      if (answer !== "thread" && answer !== "apex") return { run: false, refusal: "denied", why: `The person didn't allow ${call.label} to use this device.` }
       const grant = await this.#issue(facts, key, scope, answer, call.needs, verdict.grant)
       return { run: true, trust: "issued", grant }
     }
@@ -494,36 +538,91 @@ export class DeviceTrustHost {
   }
 
   /** Asks the person once for this Thread: natively when a desktop can, and in Settings › Devices either way. */
-  async #ask(scope: Pending["scope"], call: TrustCheck, facts: TrustFacts): Promise<"thread" | "apex" | "deny" | undefined> {
-    const key = `${scope.via}:${scope.thread}`
+  async #ask(scope: Pending["scope"], call: TrustCheck, facts: TrustFacts): Promise<DeviceAskAnswer | undefined> {
+    const { pending, made } = await this.#pendingAsk(`${scope.via}:${scope.thread}`, scope, call.needs ?? "computer")
+    if (made) {
+      const { view } = pending
+      const prompt = this.#deps.prompt?.({ device: facts.name, label: call.label, from: view.from, place: view.place, needs: view.needs, ...(scope.apex && { apex: scope.apex }), verified: view.verified })
+      void prompt?.then((said) => {
+        if (said === "thread" || said === "apex" || said === "deny") void this.#answer(view.id, said)
+      }, () => undefined)
+    }
+    return this.#within(pending.answered)
+  }
+
+  /** An answer as a call waits on it, inside its own minute; the ask stays answerable from Settings and the Inbox after it. */
+  #within(answered: Promise<DeviceAskAnswer | undefined>): Promise<DeviceAskAnswer | undefined> {
+    const wait = this.#deps.askWaitMs ?? ASK_WAIT_MS
+    return Promise.race([answered, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), wait).unref())])
+  }
+
+  /**
+   * The ask `key` names, or a new one for `scope`: a call waits on the one already asked, while it's kept. Settings and
+   * the Inbox show it either way; a new one is logged.
+   */
+  async #pendingAsk(key: string, scope: Pending["scope"], needs: DeviceCapability, call?: { view: DeviceCallAskView; same: string; lasting: boolean }): Promise<{ pending: Pending; made: boolean }> {
     const held = this.#pending.get(key)
-    // The call waits inside its own minute; the ask stays answerable from Settings after it.
-    const within = (answered: Promise<"thread" | "apex" | "deny" | undefined>) => Promise.race([answered, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ASK_WAIT_MS).unref())])
-    if (held && held.until > this.#now()) return within(held.answered)
-    const place = call.via.startsWith("cloud:") ? "the cloud" : await this.#nameOf(call.via.slice(call.via.indexOf(":") + 1))
+    if (held && held.until > this.#now()) return { pending: held, made: false }
+    const place = scope.via.startsWith("cloud:") ? "the cloud" : await this.#nameOf(scope.via.slice(scope.via.indexOf(":") + 1))
     let answer!: Pending["answer"]
-    const answered = new Promise<"thread" | "apex" | "deny" | undefined>((resolve) => {
+    const answered = new Promise<DeviceAskAnswer | undefined>((resolve) => {
       answer = resolve
     })
     const view: DeviceGrantAskView = {
       id: randomUUID(),
-      label: call.label,
-      from: call.via.startsWith("cloud:") ? "cloud" : "device",
+      label: scope.label,
+      from: scope.via.startsWith("cloud:") ? "cloud" : "device",
       place,
-      needs: CAPABILITY_WORDS[call.needs ?? "computer"],
+      needs: CAPABILITY_WORDS[needs],
       ...(scope.apex && { apex: scope.apex }),
-      verified: call.via.startsWith("desktop:"),
+      verified: scope.via.startsWith("desktop:"),
       at: this.#now(),
+      ...(call && { call: call.view }),
     }
-    const pending: Pending = { view, scope, needs: call.needs ?? "computer", answered, answer, until: this.#now() + ASK_KEPT_MS }
+    const pending: Pending = { view, scope, needs, ...(call && { call: { same: call.same, lasting: call.lasting } }), answered, answer, until: this.#now() + ASK_KEPT_MS }
     this.#pending.set(key, pending)
     this.#deps.changed?.()
-    this.#log("asking the person about a Thread elsewhere", { from: view.from, thread: scope.thread, apex: scope.apex })
-    const prompt = this.#deps.prompt?.({ device: facts.name, label: call.label, from: view.from, place, needs: view.needs, ...(scope.apex && { apex: scope.apex }), verified: view.verified })
-    void prompt?.then((said) => {
-      if (said === "thread" || said === "apex" || said === "deny") void this.#answer(view.id, said)
-    }, () => undefined)
-    return within(answered)
+    this.#log(call ? "asking the person about a call from elsewhere" : "asking the person about a Thread elsewhere", { from: view.from, thread: scope.thread, apex: scope.apex, ...(call && { action: call.view.action }) })
+    return { pending, made: true }
+  }
+
+  /**
+   * One call of a Thread below full access that acts here: allowed by the person's Always, by their "this Thread" while
+   * it lasts, by their allowing this very call after it stopped waiting, or asked of them now with the call as it is.
+   * A call nobody answered within its wait answers `waiting` with the ask, which stays answerable (`asked`).
+   */
+  async approve(call: ApprovalCall): Promise<ApprovalOutcome> {
+    await this.open()
+    if (await this.#deps.actsAlways()) return { run: true, by: "always" }
+    const scope = { thread: call.thread, ...(call.apex && { apex: call.apex }), via: call.via, label: call.label }
+    if (this.#allowedFor(scope)) return { run: true, by: "thread" }
+    const now = this.#now()
+    const same = `${call.via}:${call.thread}:${call.same}`
+    const once = this.#once.get(same)
+    if (once !== undefined) {
+      if (!call.lasting || once <= now) this.#once.delete(same)
+      if (once > now) return { run: true, by: "once" }
+    }
+    const { pending } = await this.#pendingAsk(same, scope, call.needs, { view: call.call, same, lasting: call.lasting === true })
+    const answer = await this.#within(pending.answered)
+    // Answered while this call waited: it's the one that goes, and a call allowed once isn't allowed again.
+    if (answer === "once" && !call.lasting) this.#once.delete(same)
+    if (answer === undefined) return { run: false, waiting: { ask: pending.view.id, device: (await this.#deps.account.facts())?.name ?? "the device" }, why: "The person hasn't answered yet." }
+    if (answer === "deny") return { run: false, why: "The person didn't allow it." }
+    return { run: true, by: answer === "once" ? "once" : answer === "always" ? "always" : "thread" }
+  }
+
+  /** A per-call ask as its Thread's wait reads it: still waiting, answered, or gone (expired, or never here). */
+  asked(id: string): "waiting" | "allowed" | "denied" | "gone" {
+    for (const pending of this.#pending.values()) if (pending.view.id === id) return pending.until > this.#now() ? "waiting" : "gone"
+    const settled = this.#settled.get(id)
+    if (!settled || settled.until <= this.#now()) return "gone"
+    return settled.answer === "deny" ? "denied" : "allowed"
+  }
+
+  #allowedFor(scope: { thread: string; apex?: string }): boolean {
+    const now = this.#now()
+    return this.#state.allowed.some((each) => each.until > now && (each.key === `thread:${scope.thread}` || (scope.apex !== undefined && each.key === `apex:${scope.apex}`)))
   }
 
   async #nameOf(device: string): Promise<string> {
@@ -531,11 +630,16 @@ export class DeviceTrustHost {
     return named?.name ?? "another of your devices"
   }
 
-  /** The person's answer to an ask, from the native prompt or Settings: a grant made, or a no kept for a day. */
-  async #answer(id: string, answer: "thread" | "apex" | "deny"): Promise<string | undefined> {
+  /**
+   * The person's answer to an ask, from the native prompt, Settings or the Inbox: for a Thread's first use, a grant made
+   * or a no kept for a day; for one call, that call, its Thread, every call from now on, or not this one.
+   */
+  async #answer(id: string, answer: DeviceAskAnswer): Promise<string | undefined> {
     const entry = [...this.#pending.entries()].find(([, each]) => each.view.id === id)
     if (!entry) return "That ask isn't waiting any more."
     const [key, pending] = entry
+    if (pending.view.call) return this.#answerCall(key, pending, answer)
+    if (answer === "once" || answer === "always") return "This ask is for a Thread's use of this device: allow it for the Thread, or don't."
     this.#pending.delete(key)
     const facts = await this.#deps.account.facts()
     if (answer === "deny") {
@@ -548,6 +652,30 @@ export class DeviceTrustHost {
       this.#deps.changed?.()
       return grant ? undefined : "The grant wasn't made."
     }
+    pending.answer(answer)
+    this.#deps.changed?.()
+    return undefined
+  }
+
+  /** The person's answer to one call: kept for the call if it stopped waiting, and for its Thread's wait (`asked`). */
+  async #answerCall(key: string, pending: Pending, answer: DeviceAskAnswer): Promise<string | undefined> {
+    if (answer === "apex" && !pending.scope.apex) return "That Thread has no Apex here."
+    this.#pending.delete(key)
+    const now = this.#now()
+    if (answer === "always") await this.#deps.setActAlways(true)
+    else if (answer === "thread" || answer === "apex") {
+      const scope = answer === "apex" ? `apex:${pending.scope.apex}` : `thread:${pending.scope.thread}`
+      const until = now + Math.min(this.#deps.grantMs ?? Infinity, answer === "apex" ? STANDING_GRANT_MOST_MS : THREAD_GRANT_MOST_MS)
+      this.#state.allowed = [...this.#state.allowed.filter((each) => each.key !== scope && each.until > now), { key: scope, until, label: pending.scope.label }]
+      await this.#save()
+    } else if (answer === "once" && pending.call) {
+      // For the call itself when it comes again (it stopped waiting, or a forward opens its next connection).
+      for (const [each, until] of this.#once) if (until <= now) this.#once.delete(each)
+      this.#once.set(pending.call.same, now + ONCE_KEPT_MS)
+    }
+    for (const [each, settled] of this.#settled) if (settled.until <= now) this.#settled.delete(each)
+    this.#settled.set(pending.view.id, { answer, until: now + ASK_KEPT_MS })
+    this.#log("the person answered a call from elsewhere", { answer, thread: pending.scope.thread, ...(pending.view.call && { action: pending.view.call.action }) })
     pending.answer(answer)
     this.#deps.changed?.()
     return undefined
@@ -725,13 +853,21 @@ export class DeviceTrustHost {
     await this.open()
     const mode = await this.#deps.mode()
     const facts = await this.#deps.account.facts()
-    const empty: DeviceTrustView = { available: false, mode, devices: [], asks: [], refused: [], pairings: [] }
+    const actAlways = await this.#deps.actsAlways()
+    const now = this.#now()
+    for (const [each, pending] of this.#pending) if (pending.until < now) this.#pending.delete(each)
+    // A call's ask and what's allowed below full access stand without a sign-in: they're this device's own.
+    const calls = {
+      actAlways,
+      asks: [...this.#pending.values()].map((pending) => pending.view),
+      allowed: this.#state.allowed.filter((each) => each.until > now).map((each) => ({ key: each.key, label: each.label, until: each.until })),
+    }
+    const empty: DeviceTrustView = { available: false, mode, devices: [], refused: [], pairings: [], ...calls }
     if (!facts) return empty
     if (!this.#trust) await this.refresh().catch(() => undefined)
     const trust = this.#trust
     if (!trust) return empty
     const key = await this.#key(facts)
-    const now = this.#now()
     const revoked = new Set([...trust.revokes.map((revoke) => revoke.grant), ...this.#state.revoked])
     const named = new Map((await this.#deps.account.devices().catch(() => [])).map((device) => [device.id, device.name]))
     const listed = [...this.#live.values()]
@@ -759,14 +895,13 @@ export class DeviceTrustHost {
       for (const pairing of trust.pairings)
         if (pairing.key.device !== facts.device && pairing.expires > now && (!pairing.answer || this.#answering.has(pairing.id)))
           pairings.push({ id: pairing.id, role: "trusted", name: pairing.key.name, answered: this.#answering.has(pairing.id), ready: !!pairing.reveal, tries: this.#answering.get(pairing.id)?.tries ?? 0, expires: pairing.expires })
-    for (const [each, pending] of this.#pending) if (pending.until < now) this.#pending.delete(each)
     return {
       available: true,
       mode,
       key: { id: key.id, posture: key.posture, ...(key.mldsa && { quantum: key.mldsa.posture }), listed: this.#live.has(key.id) },
       ...(this.#listProblem && { listProblem: this.#listProblem }),
       devices,
-      asks: [...this.#pending.values()].map((pending) => pending.view),
+      ...calls,
       refused: this.#state.denied.filter((each) => each.until > now).map((each) => ({ key: each.key, label: each.label, why: each.why, until: each.until })),
       pairings,
     }
@@ -783,7 +918,7 @@ export class DeviceTrustHost {
     const error = await this.#act(act).catch((failure: Error) => failure.message).finally(() => {
       if (pairing) this.#pairingActs -= 1
     })
-    if (act.kind !== "answer" && act.kind !== "mode") await this.refresh().catch(() => undefined)
+    if (act.kind !== "answer" && act.kind !== "mode" && act.kind !== "act-always" && act.kind !== "ask-again") await this.refresh().catch(() => undefined)
     return { view: await this.view(), ...(error && { error }) }
   }
 
@@ -797,6 +932,16 @@ export class DeviceTrustHost {
     if (act.kind === "refresh") return undefined
     if (act.kind === "allow-again") {
       this.#state.denied = this.#state.denied.filter((each) => each.key !== act.key)
+      await this.#save()
+      return undefined
+    }
+    if (act.kind === "act-always") {
+      await this.#deps.setActAlways(act.on)
+      this.#log("calls from elsewhere below full access", { always: act.on })
+      return undefined
+    }
+    if (act.kind === "ask-again") {
+      this.#state.allowed = this.#state.allowed.filter((each) => each.key !== act.key)
       await this.#save()
       return undefined
     }

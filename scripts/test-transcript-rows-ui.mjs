@@ -337,7 +337,7 @@ async function check() {
     const readback = await evaluate(`(() => {
       const frame = document.querySelector('iframe').contentWindow
       const node = frame.document.createElement('div')
-      node.style.cssText = 'position:fixed;left:0;top:0;width:20px;height:20px;overflow:auto'
+      node.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:200px;overflow:auto'
       const child = frame.document.createElement('div')
       child.style.height = '1000px'
       node.append(child); frame.document.body.append(node)

@@ -15,6 +15,7 @@ import type { UnopenedConversation } from "./unopened-conversations.js"
 import type { AgentAskAnswer } from "./agent-asks.js"
 import type { GitRemoteInput, GitRemoteResult, ExternalEditor, FileContents, FileReadPurpose, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitHubStatus, GitStatus, GitPushInput, PullRequest, SearchOptions, SearchResults, StagedFile, WorkspaceFile } from "./git-workspace-search.js"
 import type { TurnFileHunks, TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "./turn-review.js"
+import type { DiffComment, DiffCommentOwner, DiffCommentWrite } from "./diff-comments.js"
 import type { AuthoringApplied, AuthoringCatalog, AuthoringChange, AuthoringPlan, AuthoringTarget, AuthoringView } from "./native-authoring.js"
 import type {
   ThreadTarget,
@@ -104,6 +105,7 @@ import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
 import type { GitHubCliInstall, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
+import type { GlobalInstructionsView } from "./cloud-global-instructions.js"
 import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "./project-variables.js"
 import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
@@ -133,7 +135,8 @@ import type { ProviderResidencySnapshot } from "./provider-residency.js"
 import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
-import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Memory, Remembered, RuleLayer } from "./apexes.js"
+import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Remembered, RuleLayer } from "./apexes.js"
+import type { Memory } from "./memory.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
@@ -519,6 +522,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<TurnFileHunks>("mako:live-turn-hunks", id, requestId, path, options),
     liveTurnWriters: (id: string, requestId: string, path: string) =>
       invokeTrustedHost<TurnFileWriters | null>("mako:live-turn-writers", id, requestId, path),
+    /** An owner's diff comments, on the host running its conversation (`DiffComments`). */
+    diffComments: (owner: DiffCommentOwner) => invokeTrustedHost<DiffComment[]>("mako:diff-comments", owner),
+    diffCommentWrite: (owner: DiffCommentOwner, change: DiffCommentWrite) =>
+      invokeTrustedHost<DiffComment[]>("mako:diff-comment-write", owner, change),
     liveTurnUndoPreview: (id: string, scope: TurnUndoScope) =>
       invokeTrustedHost<TurnUndoPreview>("mako:live-turn-undo-preview", id, scope),
     liveTurnUndo: (id: string, scope: TurnUndoScope, token: string) =>
@@ -752,6 +759,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudCarriedFiles: (folder: string) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files", folder),
     cloudCarriedFilesDecide: (folder: string, allowed: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-decide", folder, allowed),
     cloudCarriedFilesKeep: (folder: string, path: string, keep: boolean) => invokeTrustedHost<CarriedFilesView>("mako:cloud-carried-files-keep", folder, path, keep),
+    /* The person's own instruction files on cloud machines: which go, which stay and why, and their word, once. */
+    cloudGlobalInstructions: () => invokeTrustedHost<GlobalInstructionsView>("mako:cloud-global-instructions"),
+    cloudGlobalInstructionsDecide: (allowed: boolean) => invokeTrustedHost<GlobalInstructionsView>("mako:cloud-global-instructions-decide", allowed),
     projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
@@ -863,15 +873,23 @@ export function createMakoBridge(transport: BridgeTransport) {
       conversationId: string,
       watching: boolean,
       watcher = "panel",
-      box?: { width: number; height: number }
+      box?: { width: number; height: number },
+      /** The frame this viewer holds: the host answers once a newer one is there, or after a second. */
+      after?: string
     ) =>
       invokeTrustedHost<import("@mako/control-runtime/contracts").ControlPreview | null>(
         "mako:control-preview",
         conversationId,
         watching,
         watcher,
-        ...(box ? [box] : [])
+        ...(after !== undefined ? [box, after] : box ? [box] : [])
       ),
+    /**
+     * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
+     * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
+     */
+    controlPreviewFrame: (stream: string, key: string, after: number) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer> | "none" | "ended">("mako:control-preview-frame", stream, key, after),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),

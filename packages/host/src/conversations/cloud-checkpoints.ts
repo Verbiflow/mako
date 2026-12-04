@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -6,6 +7,7 @@ import {
   DEVICE_CHECKPOINT_FILE_MAX_BYTES,
   DEVICE_CHECKPOINT_LEFT_MAX,
   DEVICE_CHECKPOINT_MAX_BYTES,
+  DeviceCheckpointSchema,
   namedLikeSecret,
   type CheckpointTurn,
   type DeviceCheckpoint,
@@ -16,6 +18,7 @@ import type { ReportedSession } from "@mako/protocol/thread-listing"
 import type { MoveCheckpoint, MoveLeft } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import type { NetworkCost } from "../base/network-cost.js"
 import type { PowerReading } from "../base/power.js"
 import { captureMoveCheckpoint, captureThreadCheckpoint, type CapturedBefore, type ThreadCheckpointInput } from "../workspaces/index.js"
 import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
@@ -32,7 +35,8 @@ import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
  * What it costs this Mac: one upload at a time, the newest change first, a Thread's queued capture replaced by its
  * newer one. A Thread's next upload waits `SPACING_MS` and at least as long as its last would take at
  * `SPACING_BYTES_PER_S`, and this Mac sends `HOURLY_BYTES` an hour at most; past either, only a turn's end and the
- * flush send. Nothing goes in Low Power Mode or on battery under `LOW_BATTERY_PERCENT` but the flush. An unchanged
+ * flush send. Nothing goes in Low Power Mode or on battery under `LOW_BATTERY_PERCENT` but the flush, and nothing at all
+ * over an expensive or constrained network (a phone's hotspot, Low Data Mode) but a turn's start record. An unchanged
  * checkout costs one capture that finds its trees unchanged, and nothing is sent.
  *
  * What never leaves: anything Git ignores, files named like secrets (`namedLikeSecret`) and untracked files over
@@ -54,8 +58,11 @@ const SWEEP_DAYS_MS = 7 * 24 * 60 * 60_000
 const SWEEP_THREADS = 50
 const LOW_BATTERY_PERCENT = 20
 
-/** What started a capture: a write, its turn's end, a sweep for changes made outside a turn, or this Mac going off. */
-export type CheckpointCause = "write" | "end" | "sweep" | "flush"
+/**
+ * What started a capture: a write, its turn's start (its record sent again saying the turn runs, nothing captured), its
+ * turn's end, a sweep for changes made outside a turn, or this Mac going off.
+ */
+export type CheckpointCause = "write" | "start" | "end" | "sweep" | "flush"
 
 /** One of this Mac's Threads that may keep a cloud checkpoint, as its rows say it. */
 export type CheckpointThread = {
@@ -104,6 +111,8 @@ export type CloudCheckpointsOptions = {
   /** Whether the person keeps this folder's project out of the cloud. */
   optedOut?(folder: string): boolean | Promise<boolean>
   power?(): Promise<PowerReading>
+  /** How this Mac reaches the network (`readNetworkCost`): nothing of a Thread's work goes over an expensive or constrained one. */
+  network?(): Promise<NetworkCost | undefined>
   now?(): number
   /** `CHECKPOINT_AFTER_WRITE_MS`, shorter in a test. */
   afterWriteMs?: number
@@ -127,7 +136,7 @@ export class CloudCheckpoints {
   #kept: Record<string, Kept> | undefined
   #saving: Promise<void> = Promise.resolve()
   /** Threads waiting their turn, by Thread: the strongest cause asked, and when it was asked (the newest go first). */
-  readonly #queue = new Map<string, { cause: CheckpointCause; at: number }>()
+  readonly #queue = new Map<string, { cause: CheckpointCause; at: number; urgent: boolean }>()
   readonly #due = new Map<string, ReturnType<typeof setTimeout>>()
   #running: Promise<void> | undefined
   /** What went up in the last hour: when, and how much. */
@@ -155,6 +164,17 @@ export class CloudCheckpoints {
     }, this.#options.afterWriteMs ?? CHECKPOINT_AFTER_WRITE_MS)
     timer.unref?.()
     this.#due.set(thread, timer)
+  }
+
+  /**
+   * A conversation's turn started: its Thread's record goes again now, whatever its spacing, saying the turn runs, so a
+   * continue of it while this Mac is off goes on with that turn (`DeviceCheckpoint.running`) even if it writes nothing
+   * before this Mac dies. Its checkout was captured at the last turn's end, so nothing is captured: the record alone, a
+   * few hundred bytes. A Thread this Mac kept none of yet is captured as a write would.
+   */
+  started(conversation: string): void {
+    const thread = this.#options.threadOf(conversation)
+    if (thread) this.#ask(thread, "start")
   }
 
   /** A conversation's turn ended: its Thread's capture goes now, whatever its spacing. */
@@ -205,7 +225,8 @@ export class CloudCheckpoints {
 
   #ask(thread: string, cause: CheckpointCause): void {
     const held = this.#queue.get(thread)
-    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now() })
+    // A start, an end and the flush go whatever the spacing, and a capture asked beside one goes with it.
+    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now(), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
     this.#running ??= this.#drain().finally(() => {
       this.#running = undefined
     })
@@ -221,14 +242,14 @@ export class CloudCheckpoints {
       const [thread, asked] = [...this.#queue.entries()].reduce((newest, each) => (each[1].at > newest[1].at ? each : newest))
       this.#queue.delete(thread)
       try {
-        await this.#take(thread, asked.cause)
+        await this.#take(thread, asked.cause, asked.urgent)
       } catch (error) {
         this.#sayOnce(thread, errorMessage({ error }))
       }
     }
   }
 
-  async #take(thread: string, cause: CheckpointCause): Promise<void> {
+  async #take(thread: string, cause: CheckpointCause, urgent: boolean): Promise<void> {
     const account = this.#options.account()
     if (!account || !(await this.#options.enabled())) return
     const found = this.#options.threads().find((each) => each.thread === thread)
@@ -236,7 +257,7 @@ export class CloudCheckpoints {
     const kept = await this.#load()
     const last = kept[thread]
     const now = this.#now()
-    const urgent = cause === "end" || cause === "flush"
+    if (cause === "start" && last) return this.#turnRuns(account, thread, found, last)
     if (!urgent && last && now < last.sentAt + spacing(last.bytes)) {
       // Too soon after its last: asked again once its spacing has passed.
       this.#later(thread, last.sentAt + spacing(last.bytes) - now)
@@ -247,6 +268,13 @@ export class CloudCheckpoints {
       if (power && (power.lowPower || (power.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT))) return
     }
     if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return
+    // A phone's hotspot or Low Data Mode: no bundle goes, the flush's neither. A turn's start still says it runs: it's a
+    // record, no bigger than a message.
+    const network = await this.#options.network?.()
+    if (network?.expensive || network?.constrained) {
+      this.#sayOnce(thread, network.expensive ? "the network is expensive (a hotspot or a cellular link)" : "the network is in Low Data Mode")
+      return
+    }
     let plan: ReadyPlan
     try {
       plan = await this.#options.plan(found.conversation)
@@ -308,6 +336,25 @@ export class CloudCheckpoints {
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
+  }
+
+  /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
+  async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
+    const record: DeviceCheckpoint = { ...DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 }), at: this.#now(), sessions: found.sessions }
+    if (found.running.length) record.running = found.running
+    else delete record.running
+    const same = JSON.stringify({ ...record, at: undefined })
+    if (same === last.record) return
+    const answer = await account.keepCloudCheckpoint(record)
+    if (!answer.kept) {
+      // The account let its bundle go: the next write or the turn's end captures it whole again.
+      this.#captured.delete(thread)
+      throw new Error(`the account lacks ${answer.missing.length} of its bundles`)
+    }
+    const kept = await this.#load()
+    kept[thread] = { ...last, record: same, sentAt: this.#now() }
+    await this.#save()
+    hostLog("checkpoints", "a Thread's turn started: its cloud checkpoint says so", { thread, running: found.running.length })
   }
 
   /** A worktree's checkout whole, its secrets and large untracked files left here; none when the remote has it all. */
@@ -409,7 +456,9 @@ export function spacing(bytes: number): number {
   return Math.max(SPACING_MS, Math.ceil((bytes / SPACING_BYTES_PER_S) * 1000))
 }
 
-const ORDER = { sweep: 0, write: 1, end: 2, flush: 3 } as const satisfies Record<CheckpointCause, number>
+const URGENT: ReadonlySet<CheckpointCause> = new Set(["start", "end", "flush"])
+// A start's record is the least: a capture asked beside it sends the turns running too.
+const ORDER = { sweep: 0, start: 1, write: 2, end: 3, flush: 4 } as const satisfies Record<CheckpointCause, number>
 function stronger(held: CheckpointCause | undefined, asked: CheckpointCause): CheckpointCause {
   return held && ORDER[held] > ORDER[asked] ? held : asked
 }
@@ -468,4 +517,24 @@ export function checkpointThreads(rows: readonly ReportedSession[], activeReques
     activityAt: Math.max(...sessions.map((row) => Date.parse(row.activityAt) || 0)),
     project: sessions[0]!.project?.folder ?? sessions[0]!.folder!,
   }))
+}
+
+/**
+ * The Sessions of every Thread this Mac last kept a cloud checkpoint of, read from its file as the host starts: the
+ * account may have continued any of them while this Mac was off, whatever stopped it, so none runs here until the
+ * account says whose it is (`AwayNotes.hold`).
+ */
+const KeptSessionsSchema = z.object({ sessions: z.array(z.object({ session: z.string(), generation: z.number().int().nonnegative() })) })
+
+export function keptSessions(file: string): Array<{ session: string; generation: number }> {
+  try {
+    const read = FileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")))
+    if (!read.success) return []
+    return Object.values(read.data.threads).flatMap((kept) => {
+      const record = KeptSessionsSchema.safeParse(JSON.parse(kept.record))
+      return record.success ? record.data.sessions : []
+    })
+  } catch {
+    return []
+  }
 }

@@ -69,7 +69,7 @@ import { declareProjectMethods, ProjectFolders } from "./project-folders.js"
 import { makeChatProject, type ChatProjectRequest } from "./chat-projects.js"
 import { declareThreadAppMethods } from "./app-methods.js"
 import { declareProjectSettingsMethods, ProjectSettingsStore, type ProjectSettingsDeps } from "./project-settings.js"
-import { forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerPullRequestTools, type LandBook } from "../git/index.js"
+import { DiffComments, diffCommentTools, forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerDiffCommentTools, registerPullRequestTools, type LandBook } from "../git/index.js"
 import type { MakoTools } from "../tools/index.js"
 import type { WorkspaceConversations } from "./conversations.js"
 import type { AgentHost } from "./agent-host.js"
@@ -88,17 +88,18 @@ export { WorkspaceClients } from "./clients.js"
 export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, verifyMoveCheckpoint, type CapturedBefore, type CheckpointTrees } from "./move-checkpoint.js"
 export { CheckoutLeave, cloudHasAll, type LeaveLedger, type LeaveOutcome, type LeftRepository } from "./leave-checkout.js"
 export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, type ThreadCheckpoint, type ThreadCheckpointInput } from "./thread-checkpoint.js"
-export { captureCarry, cloneRepository, openCarry, placeOutside, planOutsideReturn, readOutside, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned } from "./move-carry.js"
+export { captureCarry, cloneRepository, openCarry, placeOutside, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
+export { CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions } from "./cloud-global-instructions.js"
 export { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
 export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
-export { answeredElsewhere, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
+export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
@@ -527,8 +528,10 @@ export interface WorkspaceMovers {
   /** The apps' marks, looked at once for every window and pushed when they change. */
   sampler: ThreadAppSampler | undefined
   outputHints: AppOutputHints | undefined
-  /** The `mako` server's tools: the Thread's worktree, its app and recipe, and its pull request. */
+  /** The `mako` server's tools: the Thread's worktree, its app and recipe, its pull request and its diff's comments. */
   agentTools: MakoTools[]
+  /** The comments on each conversation's and folder's diff, which windows read and write (`declareDiffCommentMethods`). */
+  diffComments: DiffComments
 }
 
 export interface WorkspaceMoversDeps {
@@ -690,7 +693,8 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     deps.jobs.every("sample thread apps", SAMPLER_TICK_MS, tick, { needs: [appsWatched] })
     deps.jobs.every("trace and measure running thread apps", SAMPLER_UNWATCHED_MS, tick, { needs: [appsRunning] })
   }
-  return { worktreeMoves, moves, leaves, appTools, sampler, outputHints, agentTools: agentTools(deps, moves, leaves, appTools) }
+  const diffComments = new DiffComments({ root: join(deps.dataRoot, "diff-comments"), emit })
+  return { worktreeMoves, moves, leaves, appTools, sampler, outputHints, diffComments, agentTools: agentTools(deps, moves, leaves, appTools, diffComments) }
 }
 
 /** Where the apps' sampler is kept once made, for the tools made before it. */
@@ -706,7 +710,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -715,13 +719,14 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     changed()
   }
   const workspace = workspaceTools({ git, cwd, worktrees, moves, leaves, changed, adjusted, pullsOf: listBranchPulls, recipesRoot: workspaces.recipes })
+  const place = async (id: string) => {
+    const folder = cwd(id)
+    if (!folder) throw new Error("Mako isn't running this conversation.")
+    return repositoryPlace(git, worktrees, id, folder)
+  }
   const pulls = pullRequestTools({
     git,
-    async place(id) {
-      const folder = cwd(id)
-      if (!folder) throw new Error("Mako isn't running this conversation.")
-      return repositoryPlace(git, worktrees, id, folder)
-    },
+    place,
     changed,
     person,
     pullRequestsAs,
@@ -735,10 +740,12 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
       return (thread && store?.apex(thread)?.name) || live.session(id)?.title || undefined
     },
   })
+  const commented = diffCommentTools({ comments, git, cwd, harness: (id) => live.session(id)?.harness, place })
   return [
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
+    (server, conversationId) => registerDiffCommentTools(server, commented, conversationId),
     ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, thread: (id) => store?.journalPlacement(id)?.thread, variables: variables.projects, asks: variables.asks }, conversationId)] satisfies MakoTools[] : []),
   ]
 }

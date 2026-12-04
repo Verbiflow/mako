@@ -57,7 +57,8 @@ async function truth(store: JournalStore, threads: readonly string[]) {
     for (const file of root.files.values()) {
       // Each line's writer as the journal has it, beside the hunks the readers make of them.
       const writers = file.map.map((run) => [run.ins, run.del, run.over].map((seq) => (seq > 0 ? (view.author(seq) ?? "missing") : seq)))
-      for (const run of file.map) for (const seq of [run.ins, run.del, run.over]) if (seq > 0) {
+      for (const run of file.map) for (const seq of [run.ins, run.del, run.over]) {
+        if (seq <= 0) continue
         if (view.author(seq)) lines++
         else unnamed++
       }

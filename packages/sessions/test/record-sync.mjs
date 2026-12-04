@@ -228,6 +228,20 @@ try {
   await up.push("synthetic", "s1")
   await assert.rejects(down.push("synthetic", "s1"), (error) => error instanceof RecordSyncConflictError && /went on in two places/.test(error.message))
   await assert.rejects(down.pull("synthetic", "s1"), (error) => error instanceof RecordSyncConflictError && error.harness === "synthetic")
+  // Unless the remote owns the session past what the laptop sent it, as a Thread the cloud ran comes back: the laptop's
+  // own line is set aside, its file laid whole as one version, and the remote's is taken and restored over it.
+  const laptopLine = await readFile(join(laptop, "sessions", "s1.jsonl"), "utf8")
+  const owned = await down.pull("synthetic", "s1", { remoteOwns: true })
+  assert.equal(owned.aside, 2, "the laptop's content whole, then the remote's as it held it")
+  assert.equal((await laptopStore.restore({ harness: "synthetic", nativeId: "s1", home: laptop })).written, true)
+  assert.equal(await readFile(join(laptop, "sessions", "s1.jsonl"), "utf8"), await readFile(transcript, "utf8"), "the remote's, byte for byte")
+  const [unit] = laptopStore.units("synthetic", "s1")
+  const kept = laptopStore.versions("synthetic", unit.key).filter((version) => version.kind === "replace" && version.size === Buffer.byteLength(laptopLine))
+  assert.equal(kept.length, 1, "the laptop's line reads back whole")
+  let keptLine = ""
+  for await (const bytes of laptopStore.content("synthetic", unit.key, kept[0].seq)) keptLine += bytes
+  assert.equal(keptLine, laptopLine)
+  assert.equal((await down.pull("synthetic", "s1", { remoteOwns: true })).versions, 0, "in step after")
 
   // Captures pushed as they land: one push at a time, a capture meanwhile pushed after; a failure tried again later.
   {

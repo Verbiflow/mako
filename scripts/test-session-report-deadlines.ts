@@ -194,6 +194,27 @@ try {
   assert.deepEqual([wrote, apex.stats().calls], [3, before + 1], "a Fin that did change is still reported, within the coalescing wait")
   apex.publisher.close()
 
+  // A conversation opened, and a project's checkout read again: their rows alone are made, never the whole list.
+  const rows = Array.from({ length: 3 }, (_, i) => ({ ...row(i), project: { folder: i === 2 ? "/work/b" : "/work/a" } }))
+  const scoped = fixture(0)
+  scoped.setRows(rows.slice(0, 2))
+  scoped.publisher.linked(scoped.current); tick(0)
+  tick(2_000)
+  const whole = scoped.stats().reads
+  scoped.setRows(rows)
+  scoped.publisher.conversationMoved("c-2"); tick(0); tick(1_000)
+  assert.equal(scoped.stats().reads, whole, "a new conversation's row is made alone")
+  assert.ok(scoped.sent.some((report) => report.listed.some((each) => each.conversation === "c-2")), "and goes on the list")
+  const partial = scoped.stats().partial
+  scoped.setRows(rows.map((each) => each.project.folder === "/work/a" ? { ...each, state: "working" } : each))
+  scoped.publisher.projectsMoved(["/work/a"]); tick(1_000)
+  assert.equal(scoped.stats().reads, whole, "a project's checkout read again makes its rows alone")
+  assert.equal(scoped.stats().partial, partial + 1)
+  assert.ok(scoped.sent.at(-1)?.listed.every((each) => each.state === "working" && each.project?.folder === "/work/a"), "and says them")
+  scoped.publisher.projectsMoved(["/work/none"]); tick(1_000)
+  assert.equal(scoped.stats().partial, partial + 1, "a project no row is beside makes nothing")
+  scoped.publisher.close()
+
   console.log(JSON.stringify({ candidate, proof: "actual publisher with controlled clock and in-memory link, not measured host CPU/latency" }))
   console.log("session report deadlines: initial/unready, idle reconcile, paced/urgent/streaming changes, refusal/throw recovery, disconnect/reconnect, close, cost pacing and unchanged Fins pass")
 } finally {

@@ -86,6 +86,22 @@ export interface HarnessContext {
   readonly writeHolds?: WriteHolds
   /** Where the groups a provider's commands lead are kept for the next host (`CommandGroupLedger`); a host without one keeps none. */
   readonly commandGroups?: CommandGroupLedger
+  /** Where the person's trust in a project's own files is kept beyond this host (`ProjectTrust`); a host without one keeps it in the harness alone. */
+  readonly projectTrust?: ProjectTrust
+}
+
+/**
+ * The person's trust in a project's own files for a harness that reads them only in a folder they trust (Grok's folder
+ * trust), as the account keeps it by repository (`trust:<harness>:<repository>`, `@mako/protocol/account-rules`): a
+ * Mac keeps the trust its person gives, and a cloud machine, where nobody trusted anything, reads it before asking.
+ */
+export interface ProjectTrust {
+  /** On a cloud machine: the person's card is answered from whichever of their devices they're on. */
+  readonly cloud: boolean
+  /** Whether the person trusted the folder's repository for `harness` on any device; undefined when the account can't say. */
+  trusted(folder: string, harness: string): Promise<boolean | undefined>
+  /** The person trusted the folder for `harness` here: kept for its repository, so their cloud Threads there read its files too. */
+  keep(folder: string, harness: string): void
 }
 
 /** Where a launch keeps the native approvals it observed. */

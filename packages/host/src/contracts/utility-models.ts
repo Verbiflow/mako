@@ -71,6 +71,33 @@ export interface CommitGenerationInput {
   model?: string
 }
 
+/**
+ * A cloud folder's changes asked of its machine for a commit draft this Mac writes with its own model
+ * (`mako:git-draft-evidence`): at most `limit` bytes of evidence, kept there under `requestId` until the message comes.
+ */
+export interface CommitEvidenceRequest {
+  requestId: string
+  cwd: string
+  limit: number
+}
+
+/** What a machine answers: the changes' evidence, each patch base64, in `files` order. */
+export interface CommitEvidenceAnswer {
+  scope: "staged" | "working-tree"
+  files: { path: string; change: string; bytes: number; withheld?: string }[]
+  patches: string[]
+  inputBytes: number
+  warnings: string[]
+}
+
+/** The message written for a machine's evidence (`mako:git-draft-keep`): kept there, so Commit commits what it describes. */
+export interface CommitDraftKept {
+  requestId: string
+  cwd: string
+  message: string
+  calls: number
+}
+
 export interface CommitGenerationResult {
   message: string
   model: string

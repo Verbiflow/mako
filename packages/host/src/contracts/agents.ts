@@ -27,6 +27,9 @@ export const SHIVER_WORD = "Shiver"
 /** A Fin's lead as the person reads it, an Apex or not. */
 export const STARTED_IT = "the Thread that started it"
 
+/** A Fin asking its lead, as every pane says it: its row, its mark and its tab alike (`finLine`). */
+export const ASKS_STARTED_IT = `Asks ${STARTED_IT}`
+
 /** "1 Fin", "3 Fins". */
 export function finsWord(count: number): string {
   return `${count} ${FIN_WORD}${count === 1 ? "" : "s"}`
@@ -1357,6 +1360,11 @@ export interface AgentsPlaceInput {
    * reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
    */
   rules?: { forFins?: string; apexFins?: string }
+  /**
+   * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
+   * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.
+   */
+  home?: Array<{ path: string; text: string }>
 }
 
 export interface AgentsPlaced {

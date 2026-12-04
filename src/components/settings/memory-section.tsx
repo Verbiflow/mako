@@ -2,22 +2,21 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from "react"
 import { toast } from "sonner"
 import {
   learnedItems,
-  MEMORY_LESSON_CHARS,
-  MEMORY_TOPIC_CHARS,
   RULE_LAYER_CHARS,
   rulesAboveLearned,
   withLearned,
   withRulesAbove,
   type KeptNotes,
-  type Memory,
   type Remembered,
 } from "@mako/host/contracts/apexes"
+import { MEMORY_LESSON_CHARS, MEMORY_TOPIC_CHARS, type Memory } from "@mako/host/contracts/memory"
 import { APEX_WORD, FIN_WORD } from "@mako/host/contracts/agents"
 import { ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { capitalized } from "@mako/host/contracts/children"
 import { localWords } from "@mako/protocol/computer-words"
 import { Action, FIELD, Field } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
+import { GlobalInstructionsRow } from "./global-instructions-row"
 import { copyAge } from "@/lib/format"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { cn } from "@/lib/utils"
@@ -40,6 +39,8 @@ interface Entry {
   text: string
   /** Where it came from, in a few words. */
   source: string
+  /** The person's own words it came from, when it keeps them. */
+  quote?: string
   at?: number
   /** What `at` is of: "saved", "changed", "confirmed". */
   atWord?: string
@@ -91,9 +92,9 @@ export function MemorySection() {
   const groups = useMemo(() => (kept ? rememberedGroups(kept, finReading?.policy ?? {}, finReading?.roleRulesAt ?? {}) : []), [kept, finReading])
   const term = query.trim().toLowerCase()
   const shown = term
-    ? groups.map((group) => ({ ...group, entries: group.entries.filter((entry) => [entry.title, entry.text, entry.source, group.label].some((words) => words.toLowerCase().includes(term))) })).filter((group) => group.entries.length)
+    ? groups.map((group) => ({ ...group, entries: group.entries.filter((entry) => [entry.title, entry.text, entry.source, entry.quote ?? "", group.label].some((words) => words.toLowerCase().includes(term))) })).filter((group) => group.entries.length)
     : groups
-  const lessons = kept ? kept.memories.length + kept.notes.reduce((sum, notes) => sum + learnedItems(notes.rules ?? "").length, 0) : 0
+  const lessons = kept ? kept.memories.filter((memory) => !memory.supersededBy).length + kept.notes.reduce((sum, notes) => sum + learnedItems(notes.rules ?? "").length, 0) : 0
   return (
     <div data-memory-section className="flex flex-col gap-8">
       <div className="flex items-end justify-between gap-6">
@@ -123,6 +124,7 @@ export function MemorySection() {
       ) : (
         shown.map((group) => <MemoryGroup key={group.key} group={group} />)
       )}
+      <GlobalInstructionsRow />
     </div>
   )
 }
@@ -168,7 +170,10 @@ function MemoryRow({ entry }: { entry: Entry }) {
       {editing ? (
         <MemoryEditor entry={entry} done={() => setEditing(false)} />
       ) : entry.text ? (
-        <p className="mt-0.5 line-clamp-3 text-label leading-relaxed whitespace-pre-wrap text-muted-foreground">{entry.text}</p>
+        <>
+          <p className="mt-0.5 line-clamp-3 text-label leading-relaxed whitespace-pre-wrap text-muted-foreground">{entry.text}</p>
+          {entry.quote ? <p data-memory-quote className="mt-1 line-clamp-2 text-label leading-relaxed text-faint italic">“{entry.quote}”</p> : null}
+        </>
       ) : (
         <p className="mt-0.5 text-label text-faint">{entry.edit.kind === "text" ? entry.edit.placeholder : ""}</p>
       )}
@@ -225,20 +230,27 @@ function MemoryEditor({ entry, done }: { entry: Entry; done: () => void }) {
   )
 }
 
-/** A lesson's words of where it came from: the Thread whose agent saved it, as its row names it now. */
-function lessonSource(memory: Memory, titles: Readonly<Record<string, string>>, scope: string): string {
+/**
+ * A lesson's words of where it came from: who said it (the person, in their quoted words, or the agent from the work),
+ * the Thread whose agent saved it as its row names it now, and the older one it replaced.
+ */
+function lessonSource(memory: Memory, titles: Readonly<Record<string, string>>, scope: string, replaced: Memory | undefined): string {
   const by = memory.by ? titles[memory.by] : undefined
-  return `${by ? `Saved by the agent in “${by}”` : "Saved by an agent"} · ${scope}`
+  const saved = by ? `saved by the agent in “${by}”` : "saved by an agent"
+  const said = memory.saidBy === "person" ? `You said it, ${saved}` : capitalized(saved)
+  return [memory.kind === "decision" ? "Decision" : undefined, said, scope, replaced ? `replaces “${replaced.topic}”` : undefined].filter(Boolean).join(" · ")
 }
 
-function lessonEntry(memory: Memory, titles: Readonly<Record<string, string>>, scope: string): Entry {
+function lessonEntry(memory: Memory, kept: Pick<Remembered, "memories" | "titles">, scope: string): Entry {
+  const replaced = kept.memories.find((older) => older.supersededBy === memory.id)
   return {
     key: `memory:${memory.id}`,
     title: memory.topic,
     text: memory.lesson,
-    source: lessonSource(memory, titles, scope),
+    source: lessonSource(memory, kept.titles, scope, replaced),
+    ...(memory.quote && { quote: memory.quote }),
     at: memory.confirmedAt,
-    atWord: memory.confirmedAt > memory.savedAt ? "confirmed" : "saved",
+    atWord: memory.kind === "decision" ? (memory.confirmedAt > memory.savedAt ? "confirmed" : "decided") : memory.confirmedAt > memory.savedAt ? "confirmed" : "saved",
     edit: { kind: "lesson", topic: memory.topic, save: (topic, lesson) => putMemory({ ...memory, topic, lesson, confirmedAt: Date.now() }) },
     forget: async () => {
       await forgetMemory(memory.id)
@@ -334,6 +346,8 @@ function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, st
   const account = ROLE_RULES.flatMap((key) => role(key, capitalized(ROLE_READERS[key]), `also in Settings › ${FIN_WORD}s`))
   if (account.length) groups.push({ key: "account", label: "Your account", readers: "Every Thread and Fin, on every device", entries: account })
 
+  // What agents read: a lesson another replaced is said only under the one that replaced it.
+  const read = kept.memories.filter((memory) => !memory.supersededBy)
   const you = kept.layers.find((layer) => layer.layer === "you")
   groups.push({
     key: "you",
@@ -341,13 +355,13 @@ function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, st
     readers: localWords("Every Thread you start on this Mac"),
     entries: [
       layerEntry("layer:you", "Your rules", you?.text ?? "", you?.at, "Written by you", "How you like work done, everywhere: tone, reviews, what never to do", (text) => saveRule("you", text, {})),
-      ...kept.memories.filter((memory) => memory.scope === "you").sort(newest).map((memory) => lessonEntry(memory, kept.titles, "for you everywhere")),
+      ...read.filter((memory) => memory.scope === "you").sort(newest).map((memory) => lessonEntry(memory, kept, "for you everywhere")),
     ],
   })
 
   const folders = new Set<string>()
   for (const layer of kept.layers) if (layer.folder) folders.add(layer.folder)
-  for (const memory of kept.memories) if (memory.folder && memory.scope !== "you") folders.add(memory.folder)
+  for (const memory of read) if (memory.folder && memory.scope !== "you") folders.add(memory.folder)
   for (const folder of [...folders].sort((left, right) => folderName(left).localeCompare(folderName(right)))) {
     const name = folderName(folder)
     const own = kept.layers.find((layer) => layer.layer === "you-folder" && layer.folder === folder)
@@ -355,8 +369,8 @@ function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, st
     const entries: Entry[] = []
     if (own) entries.push(layerEntry(`layer:you-folder:${folder}`, `Your rules in ${name}`, own.text, own.at, "Written by you · Threads you start here", "How you like work done in this folder", (text) => saveRule("you-folder", text, { folder })))
     if (shared) entries.push(layerEntry(`layer:folder:${folder}`, `Rules for ${name}`, shared.text, shared.at, "Written by you · every Thread here, whoever starts it", "What every Thread here follows: commands, checks, conventions", (text) => saveRule("folder", text, { folder })))
-    for (const memory of kept.memories.filter((each) => each.folder === folder && each.scope !== "you").sort(newest)) {
-      entries.push(lessonEntry(memory, kept.titles, memory.scope === "you-folder" ? `for you in ${name}` : `for every Thread in ${name}`))
+    for (const memory of read.filter((each) => each.folder === folder && each.scope !== "you").sort(newest)) {
+      entries.push(lessonEntry(memory, kept, memory.scope === "you-folder" ? `for you in ${name}` : `for every Thread in ${name}`))
     }
     groups.push({ key: `folder:${folder}`, label: name, readers: folder, entries })
   }

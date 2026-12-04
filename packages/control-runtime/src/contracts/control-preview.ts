@@ -51,5 +51,10 @@ export const ControlPreviewSchema = z.object({
   paused: z.boolean().optional(),
   /** The picture comes as live video (`mako:control-video`) rather than as `frame`: a cloud machine's tab. */
   video: z.literal(true).optional(),
+  /**
+   * The tab's frames also come, newest first, from the host's frame server (`mako:control-preview-frame`), which
+   * neither the host's thread nor its events carry: the stream and the key that reads it.
+   */
+  frames: z.object({ stream: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) }).optional(),
 })
 export type ControlPreview = z.infer<typeof ControlPreviewSchema>

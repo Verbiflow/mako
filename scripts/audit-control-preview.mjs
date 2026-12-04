@@ -161,9 +161,11 @@ async function audit() {
     await import("@mako/host/control/previews")
   const { BrowserCommandSchema } =
     await import("@mako/control-runtime/contracts")
-  const { invokeRuntime, invokeRuntimePreview, runtimeInfo, subscribeRuntime } =
+  const { invokeRuntime, invokeRuntimePreview, requestPreviewFrame, runtimeInfo, subscribeRuntime } =
     await import("@mako/host/transport/connection")
+  const { previewFramesSocket } = await import("@mako/host/contracts/runtime")
   let sizing
+  let held
   const installedSession = process.env.MAKO_PREVIEW_INSTALLED_SESSION
   const installed = installedSession
     ? await (await import("./lib/installed-control-audit.mjs")).installedControlAudit(installedSession)
@@ -253,6 +255,7 @@ async function audit() {
     focusSamples
   let previews
   const loadProcesses = []
+  let framesRead = 0
   let notifications = 0,
     reads = 0,
     bytes = 0
@@ -354,9 +357,16 @@ async function audit() {
             }))
           }
         )
+    // As the desktop reads a tapped tab's frames (`client-main.ts`): from the frame server beside the host's socket.
+    ipcMain.handle("mako:control-preview-frame", async (_event, stream, key, after) => {
+      const frames = shared && !installed ? previewFramesSocket(socket) : undefined
+      if (!frames) return "ended"
+      framesRead++
+      return requestPreviewFrame(frames, stream, key, after).catch(() => "ended")
+    })
     ipcMain.handle(
       "mako:control-preview",
-      async (_event, id, watching, watcher, box) => {
+      async (_event, id, watching, watcher, box, after) => {
         const countTransfer = (transfer) => {
           wireBytes += transfer.wireBytes
           decodedBytes += transfer.decodedBytes
@@ -368,7 +378,12 @@ async function audit() {
           ? runtimeInfo(socket).then((info) => info?.previewSizing === true)
           : Promise.resolve(true)
         const sized = box && process.env.MAKO_PREVIEW_FULL_FRAMES !== "1" && (await sizing)
-        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(sized ? [box] : [])]
+        // A viewer names the frame it holds only to a host that waits for the next one (`previewHeld`).
+        held ??= installed
+          ? runtimeInfo(socket).then((info) => info?.previewHeld === true)
+          : Promise.resolve(process.env.MAKO_PREVIEW_UNHELD !== "1")
+        const waits = after !== undefined && shared && (await held)
+        const args = [installed ? process.env.MAKO_PREVIEW_CONVERSATION : id, watching, watcher, ...(waits ? [sized ? box : undefined, after] : sized ? [box] : [])]
         let value
         if (!shared) {
           value = previews.read(id, watching, watcher, "local", sized ? box : undefined)
@@ -586,6 +601,7 @@ async function audit() {
     reads = 0
     bytes = 0
     notifications = 0
+    framesRead = 0
     wireBytes = 0
     decodedBytes = 0
     const hostCpuBefore = shared && !installed
@@ -727,6 +743,7 @@ async function audit() {
       : 0
     const transfer = {
       reads,
+      framesRead,
       bytes,
       notifications,
       wireBytes,
@@ -877,6 +894,13 @@ async function audit() {
         assert.ok(
           Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1500,
           "Scaling preserves the viewport aspect ratio"
+        )
+      } else if (image.frameId.includes("#")) {
+        // From the frame server, as the tab sent it: the boxless read above made it full size, and the window's
+        // decoder scales it, since nothing on the way rescales.
+        assert.ok(
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
+          "A frame from the frame server keeps the viewport aspect ratio"
         )
       } else if (mainStages.reads.some((read) => read.box)) {
         // The page renders its screencast at the viewers' size, one 8/7 step

@@ -1,4 +1,4 @@
-import { decodeControlVideoBatch, type ControlVideoBatch } from "@mako/control-runtime/preview-contracts"
+import { decodeControlVideoBatch, decodeFramePacket, type ControlVideoBatch } from "@mako/control-runtime/preview-contracts"
 import { getMako } from "@/lib/bridge"
 import {
   controlPreviewDemand,
@@ -31,6 +31,8 @@ export function zoomControlPreview(conversationId: string | null) {
 }
 
 const watches = new Map<string, { users: number; stop: () => void }>()
+/** A read that took this long with no newer frame was held by the host, which reads are then left to pace. */
+const HELD_ANSWERED_MS = 500
 
 export function watchControlPreview(conversationId: string): () => void {
   let watch = watches.get(conversationId)
@@ -59,32 +61,101 @@ function startWatchingControlPreview(conversationId: string): () => void {
   let refreshRequested = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let sent: Size | undefined
+  /** The streamed frame this viewer holds: the next read asks the host to answer once a newer one is there. */
+  let held: string | undefined
+  /** The last read brought a newer streamed frame, or waited for one: read again at once. */
+  let streaming = false
+  /** The host's frame server stream this viewer takes the tab's frames from, while the host says there is one. */
+  let following: { stream: string; stopped: boolean } | undefined
+  /** A stream that ended or couldn't be read: not followed again, so a host read that still names it reads frames itself. */
+  let left: string | undefined
+
+  /** Takes the tab's frames from the frame server, newest first, until it ends or the host names another. */
+  const follow = (frames: { stream: string; key: string }) => {
+    if (following?.stream === frames.stream || left === frames.stream) return
+    if (following) following.stopped = true
+    const loop = { stream: frames.stream, stopped: false }
+    following = loop
+    void (async () => {
+      let after = -1
+      while (!loop.stopped && !closed && !document.hidden) {
+        let answer
+        try {
+          answer = await getMako().controlPreviewFrame(frames.stream, frames.key, after)
+        } catch {
+          break
+        }
+        if (loop.stopped || closed) return
+        if (answer === "ended") break
+        if (answer === "none") continue
+        const packet = decodeFramePacket(answer)
+        after = packet.index
+        const frame = {
+          id: `${frames.stream}#${packet.index}`,
+          image: { mimeType: "image/jpeg" as const, bytes: packet.jpeg },
+          capturedAt: packet.capturedAt,
+          publishedAt: packet.publishedAt,
+          sequence: packet.sequence,
+        }
+        controlPreviewStore.set((state) => {
+          const current = state.previews[conversationId]
+          return current ? { previews: { ...state.previews, [conversationId]: { ...current, frame } } } : {}
+        })
+      }
+      // The stream ended (the turn paused, the tab changed) or can't be read: the host's own read says what's shown now.
+      if (following === loop) {
+        following = undefined
+        if (!loop.stopped) left = frames.stream
+        if (!loop.stopped && !closed) void poll()
+      }
+    })()
+  }
+  const unfollow = () => {
+    if (following) following.stopped = true
+    following = undefined
+  }
 
   const poll = async () => {
     timer = undefined
     if (closed || document.hidden) return
     if (pending) { refreshRequested = true; return }
     pending = true
+    streaming = false
     try {
       sent = controlPreviewDemand()
+      const asked = held
+      const began = performance.now()
       const preview = await getMako().controlPreview(
         conversationId,
         true,
         watcher,
-        sent
+        sent,
+        asked
       )
+      const frame = preview?.frame
+      held = frame && frame.sequence !== undefined && !preview.paused ? frame.id : undefined
+      if (!closed && preview?.frames && !preview.paused) follow(preview.frames)
+      else unfollow()
+      const stream = following?.stream
+      const followed = stream === undefined ? undefined : controlPreviewStore.get().previews[conversationId]?.frame
+      // While frames come from the frame server, the host's read is for the rest: its frame is older than the one shown.
+      const shown = preview && followed?.id.startsWith(`${stream}#`) ? { ...preview, frame: followed } : preview
+      // A host that holds reads answers a still preview after its wait; one that doesn't answers at once, and is
+      // read again on its events and the timer below instead of in a loop.
+      streaming = held !== undefined && (held !== asked || performance.now() - began >= HELD_ANSWERED_MS)
       if (!closed) {
         const previous = controlPreviewStore.get().previews[conversationId]
         if (
-          previous?.frame?.id !== preview?.frame?.id ||
-          previous?.activity.updatedAt !== preview?.activity.updatedAt ||
-          previous?.paused !== preview?.paused ||
-          previous?.window?.windowId !== preview?.window?.windowId ||
-          previous?.window?.pid !== preview?.window?.pid ||
+          previous?.frame?.id !== shown?.frame?.id ||
+          previous?.activity.updatedAt !== shown?.activity.updatedAt ||
+          previous?.paused !== shown?.paused ||
+          previous?.frames?.stream !== shown?.frames?.stream ||
+          previous?.window?.windowId !== shown?.window?.windowId ||
+          previous?.window?.pid !== shown?.window?.pid ||
           controlPreviewStore.get().errors[conversationId]
         )
           controlPreviewStore.set((state) => ({
-            previews: { ...state.previews, [conversationId]: preview },
+            previews: { ...state.previews, [conversationId]: shown },
             errors: { ...state.errors, [conversationId]: null },
           }))
       }
@@ -102,7 +173,7 @@ function startWatchingControlPreview(conversationId: string): () => void {
     } finally {
       pending = false
       if (closed || document.hidden) release()
-      else if (refreshRequested) { refreshRequested = false; void poll() }
+      else if (refreshRequested || streaming) { refreshRequested = false; void poll() }
       else {
         // A paused or ended preview changes only when the agent acts, which arrives as an activity.
         const state = controlPreviewStore.get()
@@ -146,6 +217,7 @@ function startWatchingControlPreview(conversationId: string): () => void {
   return () => {
     if (closed) return
     closed = true
+    unfollow()
     if (timer) clearTimeout(timer)
     document.removeEventListener("visibilitychange", visibility)
     unsubscribe()

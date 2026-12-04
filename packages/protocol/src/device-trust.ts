@@ -856,7 +856,8 @@ export const CAPABILITY_WORDS = {
  * A program's `dispatch` of a command runs one; any other dispatch drives the screen, as the session's actions do.
  */
 export function capabilityOf(action: string, command?: { operation?: { kind?: unknown } }): DeviceCapability | undefined {
-  if (action === "status" || action === "help" || action === "capabilities") return undefined
+  // `approval` reads where the person's answer to one of the caller's own calls stands: it reveals nothing of the device.
+  if (action === "status" || action === "help" || action === "capabilities" || action === "approval") return undefined
   if (action === "exec" || action.startsWith("exec-")) return "run"
   if (action === "dispatch") return command?.operation?.kind === "command" ? "run" : "computer"
   if (action === "files" || action.startsWith("xfer-")) return "files"

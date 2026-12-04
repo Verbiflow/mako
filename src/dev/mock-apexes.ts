@@ -1,6 +1,7 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ApexSuggestions, BetweenRow } from "@mako/host/contracts/apexes"
-import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type Memory, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
+import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
+import type { Memory } from "@mako/host/contracts/memory"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
 import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, benchApex, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
@@ -155,7 +156,9 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       { id: "m1", scope: "folder", folder: APEX_CWD, topic: "phone cases", lesson: "Run npm run test:phone before a PR that touches the web client.", savedAt: now - 2 * 86_400_000, confirmedAt: now - 3_600_000 },
       { id: "m2", scope: "you", topic: "reports", lesson: "Lead with the decision, then the options.", savedAt: now - 5 * 86_400_000, confirmedAt: now - 86_400_000 },
       ...(MEMORY ? [
-        { id: "m3", scope: "you", topic: "commit messages", lesson: "Write the why in the body; keep the subject under 60 characters.", savedAt: now - 9 * 86_400_000, confirmedAt: now - 9 * 86_400_000, by: MEMORY_SAVER },
+        { id: "m3", scope: "you", topic: "commit messages", lesson: "Write the why in the body; keep the subject under 60 characters.", savedAt: now - 9 * 86_400_000, confirmedAt: now - 9 * 86_400_000, by: MEMORY_SAVER, quote: "say why in the body, the subject is just what changed", saidBy: "person" },
+        { id: "m6", scope: "you", topic: "pull request titles", lesson: "Name the outcome, not the files.", savedAt: now - 12 * 86_400_000, confirmedAt: now - 12 * 86_400_000, by: MEMORY_SAVER, saidBy: "agent", supersededBy: "m7" },
+        { id: "m7", scope: "you", topic: "pull requests", lesson: "One change per pull request; its title names the outcome.", savedAt: now - 4 * 86_400_000, confirmedAt: now - 4 * 86_400_000, by: MEMORY_SAVER, kind: "decision", saidBy: "agent" },
         { id: "m4", scope: "you-folder", folder: APEX_CWD, topic: "screenshots", lesson: "Take them from a scratch profile with fixture data, light and dark.", savedAt: now - 3 * 86_400_000, confirmedAt: now - 5 * 3_600_000, by: MEMORY_SAVER },
         { id: "m5", scope: "folder", folder: MEMORY_FOLDER, topic: "test database", lesson: "Start it with npm run db:up; the tests don't start it themselves.", savedAt: now - 6 * 86_400_000, confirmedAt: now - 2 * 86_400_000, by: MEMORY_SAVER },
       ] satisfies Memory[] : []),
@@ -395,7 +398,7 @@ export function mockBelonging(): Pick<MakoBridge, "apexBelongs" | "apexElsewhere
       return { filed: true, apex, name: APEX_TITLE, thread, fin: "sheets-follow-up" }
     },
     unfileFromApex: async (thread) => {
-      if (!filed) return { refused: "not-filed", why: "Only a Thread you filed under an Apex goes back." }
+      if (!filed) return { refused: "not-filed", why: "Only a Thread you filed under another goes back." }
       filed = false
       return { unfiled: true, thread }
     },

@@ -56,6 +56,8 @@ const reads = [
   /** A turn's diff of one file in stretches, for another device; reads what `live-turn-diff` reads. */
   "mako:live-turn-hunks",
   "mako:live-turn-writers",
+  /** An owner's diff comments as kept (`DiffComments.list`); writes nothing. */
+  "mako:diff-comments",
   /** What an undo would do, read from the journal; nothing is written. */
   "mako:live-turn-undo-preview",
   "mako:git-doctor",
@@ -252,6 +254,8 @@ const reads = [
   "mako:cloud-sign-ins",
   /** A project's carried files and where each stands in the cloud, read, never sent. */
   "mako:cloud-carried-files",
+  /** The person's own instruction files and their word on sending them to cloud machines, read, never sent. */
+  "mako:cloud-global-instructions",
   "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
@@ -331,6 +335,8 @@ const reads = [
  * content differs.
  */
 const replays = [
+  /** `DiffComments.write`: settled by the ids the change names; an add of a kept id or a resolve of a resolved comment changes nothing. */
+  "mako:diff-comment-write",
   /** `ProjectFolders.clone`: the window's clone id; a repeat with other details is refused, and one after the clone ended finds the checkout. */
   "mako:project-clone",
   /** Stops the same clone; a clone already over is left as it ended. */
@@ -500,6 +506,8 @@ const replays = [
   "mako:cloud-carried-files-decide",
   /** Keeping a file on this Mac, or copying it again, a second time is the same end state. */
   "mako:cloud-carried-files-keep",
+  /** The same word on the person's instruction files twice is one. */
+  "mako:cloud-global-instructions-decide",
   /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
   "mako:project-variables-write",
   "mako:project-variables-remove",

@@ -76,7 +76,7 @@ import type { LiveHistoryAddress, LiveHistoryRead } from "@mako/host/contracts/l
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import { playSetupTurn } from "./mock-setup-turn"
 import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
-import { mockCarriedFiles } from "./mock-carried-files"
+import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
 import { mockSetup } from "./mock-setup"
@@ -109,6 +109,7 @@ import {
   mockMcpListChange,
   sessions,
 } from "./mock-fixtures"
+import { mockDiffComments } from "./mock-diff-comments"
 import {
   createCapabilities,
   initialTerminalSessions,
@@ -1799,6 +1800,7 @@ export function installMockBridge() {
     liveTurnDiff: async (_id: string, _requestId: string, path: string) => ({ path, binary: false, oldFile: { name: path, contents: "const turn = 1\n" }, newFile: { name: path, contents: "const turn = 2\n" } }),
     liveTurnHunks: async (_id: string, _requestId: string, path: string) => ({ kind: "text" as const, path, hunks: [{ oldStart: 1, newStart: 1, kinds: "-+", lines: ["const turn = 1", "const turn = 2"] }], oldLines: 1, newLines: 1, limited: false, body: "journal" as const }),
     liveTurnWriters: async () => null,
+    ...mockDiffComments,
     liveTurnUndoPreview: async (_id: string, scope: TurnUndoScope) => ({ scope, checkout: GIT.root ?? "", undo: [], kept: [], left: [], token: "mock" }),
     liveTurnUndo: async () => ({ files: 0, backup: "", left: [] }),
     gitDefaultBranch: async () => "main",
@@ -1984,6 +1986,7 @@ export function installMockBridge() {
     ...mockAppshots,
     controlPreview: async () => null,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
+    controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
     // after it starts (a cancel before then ends it), so the whole loop,
     // chips included, can be seen without a browser.
@@ -2305,6 +2308,7 @@ export function installMockBridge() {
     ...mockCloudAccount(emit),
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
+    ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
     ...mockSetup(),
@@ -4222,7 +4226,10 @@ export function installMockBridge() {
       const refused = cloudOpenRefusal(path)
       if (refused) throw new Error(refused)
     },
-    revealPath: async () => {},
+    revealPath: async (path: string) => {
+      const refused = cloudOpenRefusal(path)
+      if (refused) throw new Error(refused)
+    },
     copy: async () => {},
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
     notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),

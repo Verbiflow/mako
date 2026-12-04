@@ -41,6 +41,7 @@
     "./handoff-project": "./dist/handoff-project.js",
     "./handoff": "./dist/handoff.js",
     "./device-checkpoints": "./dist/device-checkpoints.js",
+    "./account-home": "./dist/account-home.js",
     "./source-project": "./dist/source-project.js",
     "./attribution": "./dist/attribution.js",
     "./ids": "./dist/ids.js",

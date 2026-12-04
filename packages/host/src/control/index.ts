@@ -28,6 +28,9 @@ import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
 import { AGENT_VIEWS_CLIENT, clientRoot } from "../transport/index.js"
 import { ControlPreviews, previewThumbnail } from "./previews.js"
+import { liveVideoFps } from "./live-video-fps.js"
+import { PreviewFrames } from "./preview-frames.js"
+import { previewFramesSocket } from "../contracts/runtime.js"
 import { ElementPicks, declareElementPickMethods } from "./element-picks.js"
 import { DeskBrowser } from "./desk-browser.js"
 import { deskUrlPolicy } from "./desk-policy.js"
@@ -50,7 +53,7 @@ import { desktopGrantContext, desktopPermissions, desktopPermissionsPending, gra
 import type { MachineCapability } from "../base/machine.js"
 import { onLinux, onMac, onWindows } from "../base/platform.js"
 import type { CuaDriverStatus, MakoComputerPermissions } from "../contracts/mcp-skills-integrations.js"
-import type { AppshotFrontRequest, AppshotTarget } from "@mako/control-runtime/contracts"
+import type { AppshotFrontRequest, AppshotTarget, BrowserTarget } from "@mako/control-runtime/contracts"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -236,14 +239,18 @@ export function openControl(
     ? join(dirname(dirname(environment.appRoot)), ...(onMac() ? ["MacOS"] : []), videoHelperName())
     : join(environment.appRoot, "build", videoHelperName())
   if (existsSync(bundledVideoHelper)) process.env.MAKO_VIDEO_HELPER ??= bundledVideoHelper
-  // The machine's own browser, headless in a profile of Mako's, which never becomes the person's: Chromium on Linux,
+  // The machine's own browser, headless (headed on the agents' desktop) in a profile of Mako's, which never becomes the person's: Chromium on Linux,
   // where a server has no person's browser to connect to; on Windows the installed Chrome or Edge, whose capture
   // extension loads over its DevTools pipe, since Chrome ignores --load-extension.
   const chromium = onLinux() ? resolveExecutable("chromium") : onWindows() ? windowsMachineChromium() : undefined
+  // A desktop made for the machine's agents: an X display on a machine nobody sits at, which a cloud machine's agent
+  // starts for a Thread that asked for one. The machine's browser is headed on it, and a preview shows all of it.
+  const agentsDisplay = machine.kind === "absent" && linuxDesktop()?.session === "x11"
   const machineBrowser = chromium
     ? new MachineBrowser({
         executable: chromium,
         profile: join(environment.dataRoot, "machine-browser"),
+        headed: agentsDisplay,
         // Chromium refuses its sandbox to root, who owns the machine already.
         sandbox: process.getuid?.() !== 0,
         captureExtension: machineCaptureExtension(environment.dataRoot),
@@ -279,7 +286,9 @@ export function openControl(
             return { ...found, icon: await browserIcons.read(path) }
           })
         )),
-        deskBrowser.definition,
+        // Mako's own windows only where something can open them: an agent offered them on a cloud machine got a
+        // browser that refuses every page.
+        ...(agentViews.available() ? [deskBrowser.definition] : []),
       ]
     },
     {
@@ -288,6 +297,13 @@ export function openControl(
       // Agents' tabs open in it until someone chooses only where nobody sits at the machine (a Linux server or cloud
       // machine): on a desktop the person's own browser is theirs to pick, and the machine's is one choice among them.
       defaultBrowser: machine.kind === "absent" && onLinux() ? machineBrowser?.definition.id : undefined,
+      // A command the Mako Browser extension never answered: one line of why, so a stall in the wild can be read.
+      onStall: (stall) => hostWarn("browser", "a command got no answer", {
+        browser: stall.browser, method: stall.method, waitedMs: stall.waitedMs,
+        ...("answer" in stall
+          ? { workerRestarted: stall.answer.restarted, lastEventMsAgo: stall.answer.lastEventMsAgo, tabExists: stall.answer.tabExists }
+          : { unanswered: stall.unanswered }),
+      }),
     }
   )
   let devRendererGeneration = 0
@@ -328,7 +344,13 @@ export function openControl(
   // machine browser's own, or the video helper's.
   const videoHelper = videoHelperExecutable()
   const desktopCapture = desktopPreviewCapture(desktop, (id, tab) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined))
+  // Started at a preview's first tapped tab: windows take those frames from it, apart from this thread.
+  const framesSocket = previewFramesSocket(config.socket)
+  const previewFrames = framesSocket ? new PreviewFrames(framesSocket) : undefined
   const previews = new ControlPreviews(browser, previewThumbnail, (activity) => emit({ type: "control-activity", activity }), {
+    // 60 fps for a viewer looking closely while the machine has room, else 30 (`liveVideoFps`).
+    fpsFor: liveVideoFps(),
+    ...(previewFrames && { frames: previewFrames }),
     // A screencast's JPEGs: the video helper encodes them where it's installed, else the desktop app's WebCodecs.
     encoder: videoHelper
       ? helperLiveEncoder(videoHelper)
@@ -346,6 +368,12 @@ export function openControl(
         const source = videoHelper && helperWindowSource(target.windowId, linuxDesktop())
         return source ? helperCapture(videoHelper, source) : undefined
       },
+      // On the agents' own desktop, the whole display, captured by the video helper as it changes: the machine's
+      // browser and every app there. Any other browser's tab isn't drawn on it.
+      ...(agentsDisplay && videoHelper && {
+        display: (shown: BrowserTarget | AppshotTarget) =>
+          "browser" in shown && shown.browser !== MACHINE_BROWSER_ID ? undefined : helperCapture(videoHelper, { kind: "display" }),
+      }),
     },
   })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
@@ -446,6 +474,7 @@ export function openControl(
       removeDeskBrowserRegistration?.()
       removeDeskBrowserRegistration = undefined
       deskBrowser.close()
+      void previewFrames?.stop()
       machineVideo?.close()
       machineBrowser?.close()
       unsubscribe?.()
@@ -463,7 +492,8 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-permissions", () => control.computerPermissions())
   // Another of the person's devices: a desktop's call through the account, or the account's own for one of its cloud
   // Threads (`accountCall`, `@mako/protocol/device-control`), never a phone's, a browser's or a machine's directly;
-  // refused while the person's switch here is off, and acting only for a Thread at full access (`remoteRefusal`).
+  // refused while the person's switch here is off; a Thread below full access acts only once the person here allows
+  // the call (`RemoteControlHost.run`, `DeviceTrustHost.approve`).
   methods.handle("mako:control-remote", (caller: RemoteCaller, command: JsonObject) => {
     const client = hostClient()
     const cloud = accountCall(client)
@@ -491,11 +521,18 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:appshot-front", (request: AppshotFrontRequest) => appshots.frontWindow(request.exclude, request.front))
   methods.handle(
     "mako:control-preview",
-    (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }) => {
-      const preview = previews.read(conversationId, watching, watcher, hostClient(), box)
+    async (conversationId: string, watching: boolean, watcher: string, box?: { width: number; height: number }, after?: string) => {
+      // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
+      if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
+      const preview = previews.read(conversationId, watching, watcher, hostClient(), box, after !== undefined)
       return watching && preview ? previews.sized(preview, box) : null
     }
   )
+  // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
+  methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
+    const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)
+    throw new Error(named ? localWords("A preview's frames are read from the host's frame server by Mako's desktop app on this Mac") : "Not a read of a preview's frames")
+  })
   methods.handle("mako:control-preview-viewers", (conversationId: string) => previews.viewers(conversationId, hostClient()))
   methods.handle("mako:browser-control-status", () => browser.refresh())
   methods.handle("mako:browser-control-prefer", (preferred: string | null) => browser.prefer(preferred))

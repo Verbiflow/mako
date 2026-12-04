@@ -15,10 +15,12 @@ import type { ThreadStore } from "./store.js"
 export function followOtherHosts<Formats>(
   store: ThreadStore,
   emit: (event: HostEvent) => void,
-  { jobs, subscribed, everyMs = 1000, formats }: {
+  { jobs, subscribed, everyMs = 1000, formatsEveryMs = FORMATS_EVERY_MS, formats }: {
     jobs: HostJobs
     subscribed: JobDemand
     everyMs?: number
+    /** How often the formats are read at most (`FORMATS_EVERY_MS`); 0 reads them at every look. */
+    formatsEveryMs?: number
     /**
      * The shared stores' formats as this host holds them (`read`, compared by
      * `key`), and what to do when another host raised one, so this one now
@@ -33,6 +35,7 @@ export function followOtherHosts<Formats>(
   let purposes = JSON.stringify(store.purposes())
   let format = formats && formats.key(formats.read())
   let failing = false
+  let formatsAt = performance.now()
   return jobs.every("follow other hosts' Thread changes", everyMs, () => {
     try {
       // A purpose is written after its Thread's placement, so it is read on
@@ -45,7 +48,8 @@ export function followOtherHosts<Formats>(
       }
       const changed = store.takeExternalChanges()
       // Reading the changes rereads the store's format after another host's commit.
-      if (formats) {
+      if (formats && performance.now() - formatsAt >= formatsEveryMs) {
+        formatsAt = performance.now()
         const reading = formats.read()
         const standing = formats.key(reading)
         if (standing !== format) {
@@ -69,6 +73,15 @@ export function followOtherHosts<Formats>(
     }
   }, { needs: [subscribed] })
 }
+
+/**
+ * The shared stores' formats are read this often at most. Reading them opens each store another process writes (the
+ * record store, the unread index, kept outputs, the archive) to query its format: 2.5 ms of the host's thread a second
+ * with their pages cached, and on a day of full swap the look held it 100 ms to 0.9 s, each open waiting up to its
+ * busy timeout behind the sync daemon's writes (2026-12-03). A store's format is raised only by a newer Mako, which
+ * the windows hear of within this long.
+ */
+const FORMATS_EVERY_MS = 30_000
 
 function byId(groups: readonly ThreadGroup[]): Map<string, ThreadGroup> {
   return new Map(groups.map((group) => [group.id, group]))

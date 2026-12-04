@@ -30,7 +30,7 @@ type Row = [ReclaimStore, string, string, string | undefined, number, number, Re
 
 /** What a Mac full of Fins' leftovers held on 2026-11-19, by store and class, under made-up Thread names. */
 const ROWS: Row[] = [
-  ["app-data", "thread-data/50b78ec0", "phone-open-2", "makomono", 59.1, 30, "approve", "The Fin finished; an Apex above it is still open."],
+  ["app-data", "thread-data/50b78ec0", "phone-open-2", "makomono", 59.1, 30, "approve", "The Fin finished; a Thread above it is still open."],
   ["app-data", "thread-data/folder-f6c41fc142b185e0/pool", "pool, in makomono", "makomono", 12.4, 360, "approve", "A folder's app data, shared by every Thread working there."],
   ["thread-data", "thread-data/owned/eef68aff/data", "frontier-mobile-app", "frontier", 11.9, 50, "approve", "Not archived."],
   ["app-data", "thread-data/c8dd67e9", "queue-rules", "makomono", 7.7, 40, "now", "The Fin finished and has been quiet for 3 days."],

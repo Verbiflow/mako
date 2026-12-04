@@ -48,7 +48,8 @@ export function WorktreeReview() {
   const behind = review.behind?.commits ?? 0
   if (review.commits === 0 && review.files.length === 0 && behind === 0 && land.kind !== "landed" && land.kind !== "pull") return null
 
-  const since = review.into ?? "its start"
+  // Its Thread's target, where it named one, is what its diff and Update are read against.
+  const since = review.target ?? review.into ?? "its start"
   const into = review.into ?? "main"
 
   const counted = review.files.filter((file) => file.insertions !== null)
@@ -61,7 +62,7 @@ export function WorktreeReview() {
   const openReview = () => {
     void viewer.openDiff(`${worktree.branch} since ${since}`, async () => {
       const { diffs, truncated } = await readWorktreeReviewDiffs(worktree.path)
-      return { diffs, base: review.into ?? review.base, root: worktree.path, note: truncated ? `${plural(truncated, "more file")} changed since ${since}; open them from the Changes list.` : undefined }
+      return { diffs, base: review.target ?? review.into ?? review.base, root: worktree.path, note: truncated ? `${plural(truncated, "more file")} changed since ${since}; open them from the Changes list.` : undefined }
     })
   }
   const update = async () => {

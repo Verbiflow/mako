@@ -26,6 +26,7 @@ import { ChangeList } from "@/components/inspector/change-list"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
+import { useCommentOwner } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
@@ -283,6 +284,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
 
   const allComments = useReview((state) => state.comments)
   const draft = useReview((state) => state.draft)
+  const owner = useCommentOwner(workspace)
   // Lines picked in the open diff, until they are added or let go.
   const [picked, setPicked] = useState<{ path: string; range: SelectedLineRange } | null>(null)
   const pickedRange = picked && picked.path === path ? picked.range : null
@@ -542,6 +544,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                       if (!hovered || !path) return
                       setPicked(null)
                       review.start({
+                        owner,
                         workspace,
                         path,
                         line: hovered.lineNumber,

@@ -11,7 +11,7 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
-import type { TrustCheck, TrustOutcome } from "./device-trust.js"
+import type { ApprovalCall, ApprovalOutcome, TrustCheck, TrustOutcome } from "./device-trust.js"
 import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
@@ -46,17 +46,52 @@ export const REMOTE_CONTROL_MS = 60_000
  * `list()` always reads it fresh; a device the kept list doesn't name, or says is offline, is read fresh too.
  */
 const DEVICES_FRESH_MS = 30_000
+/** How often a Thread's wait on the person's answer to one of its calls reads where it stands on that device. */
+const ASK_POLL_MS = 10_000
+/** A wait on an ask stops reading past this: the device keeps an ask answerable ten minutes. */
+const ASK_WATCH_MS = 11 * 60_000
+const ApprovalStateSchema = z.object({ state: z.enum(["waiting", "allowed", "denied", "gone"]) })
+/** How a Thread's wait hears the person's answer to its call. */
+function answeredWords(device: string, state: "allowed" | "denied" | "gone"): string {
+  if (state === "allowed") return `the person on ${device} allowed it: make the same call again`
+  if (state === "denied") return `the person on ${device} didn't allow it, so it didn't run`
+  return `the ask on ${device} ended without an answer: make the call again to ask once more`
+}
 /** A calling Thread's session on this device closes after this long unused. */
 const REMOTE_IDLE_MS = 10 * 60_000
 
-/** Control actions that only look: served whatever the caller's access. The rest act, and need full access. */
-const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "events", "capture", "appshot"])
+/** Control actions that only look: served whatever the caller's access. The rest act. */
+const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "events", "capture", "appshot", "approval"])
 
-/** What a calling Thread may do here: look always; act (input, commands, files written, recordings) only at full access. */
-export function remoteRefusal(caller: RemoteCaller, action: string, device: string): string | undefined {
-  if (LOOKS.has(action) || caller.tier === "full") return undefined
+/**
+ * The steps of what a call already started here: a command's reads, input and stop, a transfer's pages, pieces and
+ * commit, a connection's bytes. Each acts only on what its own Thread's call opened (its job, its plan, its tunnel),
+ * which that call's access let through, so none asks again.
+ */
+const STEPS = new Set(["exec-read", "exec-write", "exec-stop", "xfer-page", "xfer-get", "xfer-entries", "xfer-put", "xfer-commit", "net-read", "net-write", "net-close"])
+
+/** What a call of `action` does here: look, take a step of what its Thread started, or act anew. */
+export function remoteKind(action: string, command: JsonObject): "look" | "step" | "act" {
+  if (action === "files") return command.op === "get" ? "look" : "act"
+  return LOOKS.has(action) ? "look" : STEPS.has(action) ? "step" : "act"
+}
+
+/** Why a call that acts goes no further without the person, from a Thread below full access on a device that can't ask. */
+export function remoteRefusal(caller: RemoteCaller, device: string): string {
   return `${device} lets a Thread on another device look at it, and act only with full access: ${caller.label} runs at ${caller.tier}. Ask the person to give it full access, or start a Fin there (place: device:${device}).`
 }
+
+/** The agent's reason on a call that acts, as its card shows it. */
+const ReasonSchema = z.string().trim().min(3).max(500)
+/** The calls that say why below full access (`d.run`, `d.start`, `d.pull`, `d.push`); others' cards show none given. */
+const SAYS_WHY = new Set(["exec", "xfer-manifest", "xfer-plan"])
+
+/** A command without the reason it carried for its card: what runs, as a device before reasons reads it. */
+function withoutReason(command: JsonObject): JsonObject {
+  return "reason" in command ? Object.fromEntries(Object.entries(command).filter(([key]) => key !== "reason")) : command
+}
+/** An ask's ID, as a Thread's wait reads it (`approval`). */
+const ApprovalLookSchema = z.object({ action: z.literal("approval"), ask: z.string().min(1).max(200) }).strict()
 
 /** A file carried between devices whole: its name, its size and its bytes as base64. */
 export type InlineFile = {
@@ -104,8 +139,15 @@ export interface RemoteHostParts {
   store?: TransferStore
   /** The person's switch for Threads elsewhere, and the audit of what they did here (`DeviceAccess`). */
   access?: DeviceAccess
-  /** Each call's grant, checked under the person's protection mode (`DeviceTrustHost`). */
-  trust?: { check(call: TrustCheck): Promise<TrustOutcome> }
+  /**
+   * Each call's grant, checked under the person's protection mode, and each call of a Thread below full access that
+   * acts, asked of the person (`DeviceTrustHost`); without it such a call is refused.
+   */
+  trust?: {
+    check(call: TrustCheck): Promise<TrustOutcome>
+    approve(call: ApprovalCall): Promise<ApprovalOutcome>
+    asked(id: string): "waiting" | "allowed" | "denied" | "gone"
+  }
 }
 
 const XferManifestSchema = z.object({ action: z.literal("xfer-manifest"), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional() }).strict()
@@ -117,7 +159,7 @@ const XferPutSchema = z.object({ action: z.literal("xfer-put"), pieces: z.array(
 const XferCommitSchema = z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict()
 
 /** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
-const HOST_ACTIONS = new Set(["files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
+const HOST_ACTIONS = new Set(["approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
 
 /**
  * The actions whose every call is written down. The rest are the steps of one the audit already has (a command's
@@ -139,6 +181,17 @@ const AskedSchema = z.object({
   gh: z.string().optional().catch(undefined),
   operation: z.looseObject({ kind: z.string(), language: z.string().optional(), source: z.string().optional() }).optional().catch(undefined),
 })
+
+/** The folder a command runs in, as its card shows it: a command's own `cwd`, or a shell's. */
+const CwdSchema = z.object({ cwd: z.string().max(4096).optional().catch(undefined), operation: z.looseObject({ cwd: z.string().max(4096).optional().catch(undefined) }).optional().catch(undefined) })
+function cwdOf(command: JsonObject): { cwd?: string } {
+  const read = CwdSchema.safeParse(command).data
+  const cwd = read?.cwd ?? read?.operation?.cwd
+  return cwd ? { cwd } : {}
+}
+
+/** The transfer a step names: a read's manifest or a write's plan, by its ID. */
+const StepIdSchema = z.object({ id: z.string().min(1).max(64) })
 
 /** What an audit line says a call asked: a command line with its secrets masked, a path, a place on the network. */
 function asked(command: JsonObject): string | undefined {
@@ -171,6 +224,8 @@ export class RemoteControlHost {
   readonly #idle = new Map<string, NodeJS.Timeout>()
   /** What a transfer into this device wrote, by its plan: for the audit line of its commit. */
   readonly #planned = new Map<string, string>()
+  /** Which calling Thread opened each transfer (a read's manifest, a write's plan): only its own steps go on with it. */
+  readonly #owners = new Map<string, string>()
 
   constructor(sessions: RemoteSessions, device: () => string, parts: RemoteHostParts = {}) {
     this.#sessions = sessions
@@ -188,6 +243,7 @@ export class RemoteControlHost {
     const began = performance.now()
     const from: DeviceAuditEntry["from"] = via.startsWith("cloud:") ? "cloud" : "device"
     let trusted: TrustOutcome | undefined
+    let approval: DeviceAuditEntry["approval"]
     const audit = (outcome: DeviceAuditEntry["outcome"], extra: { why?: string; bytes?: number; what?: string } = {}) => {
       // A call that ran though enforce would have refused it is written down whatever it was.
       if (UNAUDITED.has(action) && outcome === "done" && !(trusted?.run && trusted.trust === "would-refuse")) return
@@ -208,6 +264,7 @@ export class RemoteControlHost {
         ms: Math.round(performance.now() - began),
         ...(extra.bytes !== undefined && { bytes: extra.bytes }),
         ...(trust && { trust }),
+        ...(approval && { approval }),
         ...(trusted?.refusal && { refusal: trusted.refusal }),
         ...(grant && { grant: grant.id, scope: `${grant.scope.kind === "apex" ? "Apex" : "Thread"} ${grant.scope.label}`.slice(0, 200) }),
       })
@@ -218,10 +275,25 @@ export class RemoteControlHost {
       audit("refused", { why: "switched off" })
       throw new Error(why)
     }
-    const refused = remoteRefusal(caller, action === "files" ? (command.op === "get" ? "observe" : "files") : action, this.#device())
-    if (refused) {
+    const binding = `remote:${via}:${caller.thread}`
+    const kind = remoteKind(action, command)
+    if (kind === "step" && !this.#ownStep(binding, action, command)) {
+      audit("refused", { why: "not its own" })
+      throw new Error(`That ${action.replace(/-.*/, "")} isn't one ${caller.label} started here.`)
+    }
+    const needs = capabilityOf(action, command)
+    let digest: Promise<string> | undefined
+    const digestOf = () => (digest ??= remoteCallDigest(caller, command))
+    // Below full access, the person allows each call that acts here, as it is: once its grant and request checked out.
+    const perCall = kind === "act" && caller.tier !== "full"
+    const reason = ReasonSchema.safeParse(command.reason).data
+    if (perCall && !this.#parts.trust) {
       audit("refused", { why: `access ${caller.tier}` })
-      throw new Error(refused)
+      throw new Error(remoteRefusal(caller, this.#device()))
+    }
+    if (perCall && !reason && SAYS_WHY.has(action)) {
+      audit("refused", { why: "no reason" })
+      throw new Error(`The device asks its person before a Thread below full access acts there, and their card shows why: say it in reason, as d.run({cmd, reason: "…"}), and call it again.`)
     }
     if (this.#parts.trust) {
       trusted = await this.#parts.trust.check({
@@ -230,20 +302,40 @@ export class RemoteControlHost {
         label: caller.label,
         carried: { ...(caller.auth && { auth: caller.auth }), ...(caller.hybrid && { hybrid: caller.hybrid }) },
         action,
-        needs: capabilityOf(action, command),
-        digest: () => remoteCallDigest(caller, command),
+        needs,
+        digest: digestOf,
+        ...(perCall && { perCall }),
       })
       if (!trusted.run) {
         audit("refused", { why: trusted.why })
         throw new Error(`${this.#device()} refused it (${trusted.refusal}): ${trusted.why}`)
       }
     }
-    const binding = `remote:${via}:${caller.thread}`
+    if (perCall && this.#parts.trust) {
+      const decided = await this.#parts.trust.approve({
+        via, thread: caller.thread, label: caller.label, needs: needs ?? "computer",
+        call: { action: action === "files" ? "files-put" : action, what: asked(command) ?? action, ...cwdOf(command), reason: reason ?? "No reason given." },
+        // A forward opens one connection there at a time, each the same call: allowed once, the forward goes on.
+        ...(action === "net-open" ? { same: `net-open ${asked(command)}`, lasting: true } : { same: await digestOf() }),
+      })
+      if (!decided.run) {
+        approval = decided.waiting ? "waiting" : "denied"
+        audit("refused", { why: decided.why })
+        throw new Error(decided.waiting
+          ? `Waiting for the person on ${decided.waiting.device} to allow it: they're asked with this call as it is. Call wait with on: [{device: ${JSON.stringify(decided.waiting.device)}, ask: "${decided.waiting.ask}"}] and end your turn; once they allow it, make the same call again.`
+          : `${decided.why} Nothing ran on the device.`)
+      }
+      approval = decided.by
+    }
     this.#touch(binding)
     try {
-      const value = HOST_ACTIONS.has(action) ? await this.#hostAction(binding, action, command, signal) : await this.#session(binding, command, signal)
+      const runs = withoutReason(command)
+      const value = HOST_ACTIONS.has(action) ? await this.#hostAction(binding, action, runs, signal) : await this.#session(binding, runs, signal)
       audit("done", { ...(action === "xfer-commit" && { what: this.#planned.get(String(command.id)) }), ...sizeOf(action, value) })
-      if (action === "xfer-commit") this.#planned.delete(String(command.id))
+      if (action === "xfer-commit") {
+        this.#planned.delete(String(command.id))
+        this.#owners.delete(String(command.id))
+      }
       return value
     } catch (error) {
       audit("failed", { why: error instanceof Error ? error.message : String(error) })
@@ -256,8 +348,25 @@ export class RemoteControlHost {
     return withArtifacts(await this.#sessions.call(binding, command, signal))
   }
 
+  /**
+   * Whether a step goes on with its own Thread's work: a command's and a connection's are kept by the Thread already
+   * (`DeviceJobs`, `TunnelEnds`), a transfer's by the ID its read or write was given here.
+   */
+  #ownStep(binding: string, action: string, command: JsonObject): boolean {
+    if (!action.startsWith("xfer-")) return true
+    const id = StepIdSchema.safeParse(command).data?.id
+    if (id !== undefined) return this.#owners.get(id) === binding
+    // Pieces go by their hashes alone: only while this Thread has a transfer of its own open here.
+    for (const owner of this.#owners.values()) if (owner === binding) return true
+    return false
+  }
+
   async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     switch (action) {
+      case "approval": {
+        const ask = ApprovalLookSchema.parse(command).ask
+        return { ask, state: this.#parts.trust?.asked(ask) ?? "gone" }
+      }
       case "files": return this.#files(FilesSchema.parse(command))
       case "exec": return this.#jobs.start(binding, command, signal)
       case "exec-read": return this.#jobs.read(binding, command, signal)
@@ -277,6 +386,7 @@ export class RemoteControlHost {
       case "xfer-manifest": {
         const asked = XferManifestSchema.parse(command)
         const manifest = await store.manifest(onDevice(asked.path), asked.exclude)
+        this.#owners.set(manifest.id, binding)
         const page = store.page(manifest.id, 0)
         return { id: manifest.id, single: manifest.single, bytes: manifest.bytes, count: manifest.entries.length, entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
       }
@@ -300,6 +410,7 @@ export class RemoteControlHost {
         const dest = onDevice(asked.dest)
         const id = await store.plan(dest, { replace: asked.replace ?? false })
         this.#planned.set(id, `write ${dest}`)
+        this.#owners.set(id, binding)
         return { id }
       }
       case "xfer-entries": {
@@ -335,6 +446,7 @@ export class RemoteControlHost {
       this.#idle.delete(binding)
       // A command runs on unread: its Thread may come back to it later. Connections close as their own idle says.
       this.#tunnels.closeOwner(binding)
+      for (const [id, owner] of this.#owners) if (owner === binding) this.#owners.delete(id)
       if (this.#sessions.running(binding)) void this.#sessions.stop(binding).catch(() => undefined)
     }, REMOTE_IDLE_MS)
     timer.unref()
@@ -436,13 +548,26 @@ const copyMs = (minutes: number | undefined) => {
   return asked <= COPY_MOST_MS ? asked : COPY_MOST_MS
 }
 const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
+/** A command runs at most a day on a device (`JOB_MOST_MS`): one heard running longer ago than that has ended there. */
+const JOB_LEFT_MS = 24 * 3_600_000
+/** A command line as a note names it: its first `max` characters. */
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+/** What a device's answer to `exec` or `exec-read` says of its command: whether it still runs. */
+const JobStandingSchema = z.object({ job: z.string(), running: z.boolean() })
+/** The job an `exec-stop` names. */
+const JobNamedSchema = z.object({ job: z.string() })
+/** A command a Thread started on a device and hasn't seen end: what it ran, where, and when. */
+type StartedJob = { device: string; cmd: string; at: number }
+
 
 /** How many of a transfer's calls are on their way at once: the link's round trip is hidden behind the others'. */
 const TRANSFER_CALLS_AT_ONCE = 4
 
-const PullSchema = z.object({ action: z.literal("pull"), path: z.string().min(1).max(4096), local: z.string().max(4096).optional(), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional() }).strict()
-const PushSchema = z.object({ action: z.literal("push"), local: z.string().min(1).max(4096), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional() }).strict()
-const ForwardSchema = z.object({ action: z.literal("forward"), port: z.number().int().min(1).max(65_535), host: z.string().min(1).max(253).optional(), listen: z.number().int().min(1).max(65_535).optional() }).strict()
+/** Why, for the person's card on the device, when the Thread is below full access. */
+const ReasonOptionSchema = z.string().max(500).optional()
+const PullSchema = z.object({ action: z.literal("pull"), path: z.string().min(1).max(4096), local: z.string().max(4096).optional(), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict()
+const PushSchema = z.object({ action: z.literal("push"), local: z.string().min(1).max(4096), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict()
+const ForwardSchema = z.object({ action: z.literal("forward"), port: z.number().int().min(1).max(65_535), host: z.string().min(1).max(253).optional(), listen: z.number().int().min(1).max(65_535).optional(), reason: ReasonOptionSchema }).strict()
 const UnforwardSchema = z.object({ action: z.literal("unforward"), local: z.number().int().min(1).max(65_535) }).strict()
 const ManifestAnswerSchema = z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() })
 const PageAnswerSchema = z.object({ entries: EntriesSchema, next: z.number().optional() })
@@ -501,6 +626,10 @@ export class RemoteControl {
   readonly #deps: RemoteControlDeps
   readonly #forwards = new Forwards()
   readonly #transfers = new Map<string, HeldTransfer>()
+  /** The asks Threads' waits read where they stand (`watchAsk`), by Thread, device and ask. */
+  readonly #watching = new Set<string>()
+  /** Commands each Thread started on a device and last heard still running (`exec`, `exec-read`), by Thread and job. */
+  readonly #started = new Map<string, Map<string, StartedJob>>()
   #kept: { at: number; listed: Promise<{ devices: readonly AccountDevice[]; current: string }> } | undefined
 
   constructor(deps: RemoteControlDeps) {
@@ -605,7 +734,7 @@ export class RemoteControl {
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
     const local = this.#local(conversationId, asked.local ?? basename(asked.path))
-    const first = ManifestAnswerSchema.parse(await send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }) }))
+    const first = ManifestAnswerSchema.parse(await send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }), ...(asked.reason && { reason: asked.reason }) }))
     progress.bytes = first.bytes
     const entries: Entry[] = [...first.entries]
     for (let cursor = first.next; cursor !== undefined;) {
@@ -643,7 +772,7 @@ export class RemoteControl {
     const began = performance.now()
     const manifest = await store.manifest(this.#local(conversationId, asked.local), asked.exclude)
     progress.bytes = manifest.bytes
-    const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }) }))
+    const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }), ...(asked.reason && { reason: asked.reason }) }))
     const missing = new Set<string>()
     for (let cursor: number | undefined = 0; cursor !== undefined;) {
       const page = store.page(manifest.id, cursor)
@@ -670,6 +799,39 @@ export class RemoteControl {
   }
 
   /** One operation on device `name` for `conversationId`'s Thread; `files` moves a file between it and this Thread. */
+  /**
+   * A Thread's wait on the person's answer to one of its calls on device `name` (the `approval` look): read now, then
+   * every few seconds until it's answered or gone, `onEnd` told how, once. False when no such ask waits there.
+   */
+  async watchAsk(conversationId: string, name: string, ask: string, onEnd: (words: string) => void): Promise<boolean> {
+    const key = `${conversationId}\0${name}\0${ask}`
+    if (this.#watching.has(key)) return true
+    const read = async () => ApprovalStateSchema.parse(await this.call(conversationId, name, { action: "approval", ask }, AbortSignal.timeout(REMOTE_CONTROL_MS))).state
+    const first = await read().catch(() => undefined)
+    if (first === undefined || first === "gone") return false
+    if (first !== "waiting") {
+      queueMicrotask(() => onEnd(answeredWords(name, first)))
+      return true
+    }
+    const ends = this.#now() + ASK_WATCH_MS
+    const stop = () => {
+      clearInterval(timer)
+      this.#watching.delete(key)
+    }
+    const timer = setInterval(() => {
+      void read().catch(() => undefined).then((read) => {
+        // Past its time an ask is gone, whatever a device that can't be reached would say.
+        const state = this.#now() > ends && (read === undefined || read === "waiting") ? "gone" : read
+        if (!this.#watching.has(key) || state === undefined || state === "waiting") return
+        stop()
+        onEnd(answeredWords(name, state))
+      })
+    }, ASK_POLL_MS)
+    timer.unref()
+    this.#watching.add(key)
+    return true
+  }
+
   async call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
@@ -723,18 +885,57 @@ export class RemoteControl {
       case "forward": {
         const asked = ForwardSchema.parse(command)
         // A connection lives past the cell that opened the forward: its calls are held only by their own deadline.
-        return this.#forwards.open(conversationId, device.name, { host: asked.host ?? "127.0.0.1", port: asked.port }, asked.listen, (each) => send(each, new AbortController().signal))
+        // Each connection opens its own end there, and says why as the forward did.
+        return this.#forwards.open(conversationId, device.name, { host: asked.host ?? "127.0.0.1", port: asked.port }, asked.listen, (each) => send(each.action === "net-open" && asked.reason ? { ...each, reason: asked.reason } : each, new AbortController().signal))
       }
     }
     const value = await this.#send(conversationId, device, caller, command, signal)
+    this.#heard(conversationId, device.name, command, value)
     return this.#landed(conversationId, device.name, value)
+  }
+
+  /** Follows what a Thread's commands on devices said of themselves: started, still running, ended or stopped. */
+  #heard(conversationId: string, device: string, command: JsonObject, value: JsonValue): void {
+    if (command.action !== "exec" && command.action !== "exec-read" && command.action !== "exec-stop") return
+    const jobs = this.#started.get(conversationId) ?? new Map<string, StartedJob>()
+    const stopped = command.action === "exec-stop" ? JobNamedSchema.safeParse(command).data?.job : undefined
+    const standing = JobStandingSchema.safeParse(value).data
+    if (stopped) jobs.delete(stopped)
+    else if (standing && !standing.running) jobs.delete(standing.job)
+    else if (standing && command.action === "exec") jobs.set(standing.job, { device, cmd: String(command.cmd ?? ""), at: this.#now() })
+    if (jobs.size) this.#started.set(conversationId, jobs)
+    else this.#started.delete(conversationId)
+  }
+
+  /**
+   * What `conversationId`'s Thread left running on devices: each pull or push still under way, and each command it
+   * started that it last heard running, at most a day old (`JOB_LEFT_MS`). Read as its turn ends.
+   */
+  left(conversationId: string): { key: string; words: string }[] {
+    const now = this.#now()
+    const work: { key: string; words: string }[] = []
+    for (const [id, held] of this.#transfers)
+      if (held.owner === conversationId && !held.moved && !held.failed) work.push({ key: `transfer:${id}`, words: `the ${held.what} (d.transfer("${id}") waits on it)` })
+    const jobs = this.#started.get(conversationId)
+    for (const [job, started] of jobs ?? []) {
+      if (now - started.at > JOB_LEFT_MS) {
+        jobs!.delete(job)
+        continue
+      }
+      work.push({ key: `job:${job}`, words: `\`${clip(started.cmd, 80)}\` on ${started.device} (its job's wait() follows it to its end)` })
+    }
+    if (jobs && !jobs.size) this.#started.delete(conversationId)
+    return work
   }
 
   /**
    * One operation to `device`, held to `REMOTE_CONTROL_MS` and to the caller's own cancel, its failures in the device's
    * words: the link's own say "this cloud Thread", which a device isn't.
    */
-  async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, asked: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    // A reason is for the person's card below full access; at full access nothing asks, and a device before reasons
+    // would refuse a command that carries one.
+    const command = caller.tier === "full" ? withoutReason(asked) : asked
     // What the device checks the call's grant by: signed here, for this one call, never kept.
     const auth = await this.#deps.authorize?.(conversationId, device, caller, command)
     const args: readonly JsonValue[] = [auth ? { ...caller, ...auth } : caller, command]

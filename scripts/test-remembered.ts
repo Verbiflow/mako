@@ -8,7 +8,8 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { MachineRules, machineRulesPath } from "@mako/host/harnesses/machine-rules"
 import type { Actor } from "@mako/host/contracts/thread-identity"
-import { learnedItems, learnedLast, rulesAboveLearned, withLearned, withRulesAbove, type Memory } from "@mako/host/contracts/apexes"
+import { learnedItems, learnedLast, rulesAboveLearned, withLearned, withRulesAbove } from "@mako/host/contracts/apexes"
+import type { Memory } from "@mako/host/contracts/memory"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { Apexes, type ApexesDeps } from "@mako/host/conversations/apexes"
@@ -144,6 +145,28 @@ try {
   service.putMemory(reports)
   assert.deepEqual(service.remembered().memories.find((memory) => memory.id === reports.id), reports, "put back as it was")
 
+  // Where a lesson came from: the person's words, a decision, and one that replaces another.
+  const quoted = service.saveMemory({ scope: "folder", folder, topic: "release notes", lesson: "Keep them in RELEASES.md.", quote: "put the release notes in RELEASES.md, not the README", by: String(saver.thread) })
+  assert.ok(!("refused" in quoted))
+  const withQuote = service.remembered().memories.find((memory) => memory.topic === "release notes")!
+  assert.deepEqual([withQuote.quote, withQuote.saidBy, withQuote.kind], ["put the release notes in RELEASES.md, not the README", "person", undefined], "the person's words, said by them")
+  service.saveMemory({ scope: "folder", folder, topic: "release notes", lesson: "Keep them in RELEASES.md." })
+  assert.equal(service.remembered().memories.find((memory) => memory.topic === "release notes")!.quote, withQuote.quote, "saved again in the same words, where it came from stays")
+  const missing = service.saveMemory({ scope: "folder", folder, topic: "changelog", lesson: "x", replaces: "no such topic" })
+  assert.ok("refused" in missing && missing.refused === "invalid", "replacing a lesson that isn't there is refused")
+  const decided = service.saveMemory({ scope: "folder", folder, topic: "changelog", lesson: "One CHANGELOG.md at the root, written per release.", kind: "decision", replaces: "release notes" })
+  if ("refused" in decided) throw new Error(decided.why)
+  assert.equal(decided.superseded, "release notes")
+  const replacedNow = service.remembered().memories
+  assert.equal(replacedNow.find((memory) => memory.topic === "release notes")!.supersededBy, decided.id, "the older one is kept, replaced")
+  assert.deepEqual([replacedNow.find((memory) => memory.topic === "changelog")!.kind, replacedNow.find((memory) => memory.topic === "changelog")!.saidBy], ["decision", "agent"])
+  const replacedNote = heard(new Set())["rules:folder"]!
+  assert.match(replacedNote, /- changelog: One CHANGELOG\.md at the root, written per release\. \(decided /, "a decision reads as decided")
+  assert.doesNotMatch(replacedNote, /RELEASES\.md/, "the replaced lesson isn't read")
+  assert.equal(service.forgetMemory(decided.id), true)
+  assert.equal(service.remembered().memories.find((memory) => memory.topic === "release notes")!.supersededBy, undefined, "forgetting the newer one brings the older back")
+  assert.match(heard(new Set())["rules:folder"]!, /- release notes: Keep them in RELEASES\.md\./)
+
   // Forget a layer: an agent that read it is told it no longer applies.
   service.saveRule("you", "", {})
   service.forgetMemory(reports.id)
@@ -209,11 +232,18 @@ try {
     try {
       // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
       const { port } = server.address() as AddressInfo
-      const link = { gatewayUrl: `http://127.0.0.1:${port}`, machine: "m-0000000000000001", credential: "mmc_test" }
+      const linkUp = { gatewayUrl: `http://127.0.0.1:${port}`, machine: "m-0000000000000001", credential: "mmc_test" }
+      // A machine's workspace opens before its link is up (staging, 2026-12-03): that read asks nothing and keeps
+      // nothing, and the link coming up reads it.
+      let link: typeof linkUp | null = null
       const rules = new MachineRules({ link: () => link, projectOf: async (at) => (at === folder ? project : undefined) })
+      assert.equal(await rules.read(folder), undefined, "before the link, a read asks nothing")
+      assert.deepEqual(asked, [], "and asks the account nothing")
+      link = linkUp
+      rules.linked()
+      for (const deadline = Date.now() + 5_000; !rules.of(folder) && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.ok(rules.of(folder), "linked, the folder asked about before is read at once, not after a minute of none")
       assert.equal(await rules.read(other), undefined, "a folder that's no GitHub project reads none, asking nothing")
-      assert.equal(rules.of(folder), undefined, "nothing until its first read")
-      await rules.read(folder)
       assert.deepEqual(asked, [`${machineRulesPath("m-0000000000000001", project)} Bearer mmc_test`], "one read of its project, on the machine's credential")
       const machineRoot = join(root, "machine-user")
       mkdirSync(machineRoot)

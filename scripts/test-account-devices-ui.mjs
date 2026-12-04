@@ -140,7 +140,7 @@ async function checkWindow() {
   const pressIn = (name, label) => evaluate(`(() => { const row = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === ${literal(name)}).closest('[data-device-row]'); [...row.querySelectorAll('button')].find((each) => each.innerText.trim() === ${literal(label)}).click(); return true })()`)
 
   // 1. Settings › Account › Devices: every device of the account, this Mac first, each with its kind, system, Mako, health and how it joined.
-  await openSettings("&cloud=signed-in&invited&hold-approval", "devices")
+  await openSettings("&cloud=signed-in&invited&hold-approval&device-call", "devices")
   await until(`document.querySelectorAll('${DEVICES} [data-device-joined]').length >= 6`, "the devices")
   const lines = await evaluate(`[...document.querySelectorAll('[data-device-joined]')].map((line) => line.textContent)`)
   assert.ok(lines.some((line) => /^Joined .+ from San Francisco, United States, through the browser$/.test(line)), JSON.stringify(lines))
@@ -169,13 +169,13 @@ async function checkWindow() {
   // first, each from where, which Thread and what, secrets masked, a refusal said.
   const ACCESS = "[data-device-access]"
   await until(`document.querySelectorAll('${ACCESS} [data-device-audit]').length === 4`, "what Threads elsewhere did here")
-  assert.match(await evaluate(`document.querySelector('${ACCESS}').innerText.replace(/\\n+/g, '\\n')`), /^Use from elsewhere\nThreads on your other devices and in the cloud can use this Mac\nOnly Threads at full access, under a grant this Mac gives: commands, files, its network and its browser\. Each use is listed below, with its grant\./)
+  assert.match(await evaluate(`document.querySelector('${ACCESS}').innerText.replace(/\\n+/g, '\\n')`), /^Use from elsewhere\nThreads on your other devices and in the cloud can use this Mac\nCommands, files, its network and its browser, under a grant this Mac gives\. Below full access, each call that acts asks you first\. Each use is listed below\./)
   const audit = await evaluate(`[...document.querySelectorAll('${ACCESS} [data-device-audit]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`)
   const when = String.raw`(?:just now|\d+[mhd] ago)`
   assert.match(audit[0], new RegExp(`^${when} Cloud · Checkout flow · 127\\.0\\.0\\.1:5173$`), JSON.stringify(audit))
   assert.match(audit[1], new RegExp(`^${when} Cloud · Checkout flow · read ~/work/shop/fixtures$`), JSON.stringify(audit))
   assert.match(audit[2], new RegExp(`^${when} Cloud · Checkout flow · npm run seed -- --token=\\*\\*\\*$`), JSON.stringify(audit))
-  assert.match(audit[3], new RegExp(`^${when} Cloud · Docs · ls ~/Downloads refused$`), JSON.stringify(audit))
+  assert.match(audit[3], new RegExp(`^${when} Cloud · Docs · ls ~/Downloads allowed once$`), JSON.stringify(audit))
   assert.equal(await evaluate(`document.querySelector('${ACCESS} [role="switch"]').getAttribute('aria-checked')`), "true")
   await both("device-access", [ACCESS])
   await press(`${ACCESS} [role="switch"]`)
@@ -202,6 +202,17 @@ async function checkWindow() {
   await both("device-grants", [GRANTS])
   await press(`${GRANTS} [data-grant-ask] button`)
   await until(`!document.querySelector('${GRANTS} [data-grant-ask]')`, "the ask answered")
+
+  // A cloud Thread below full access, one call: the card shows it as it is (secrets masked), its folder and the
+  // agent's reason, then its four answers; Always is a setting the person turns off again here.
+  const CALL = `${GRANTS} [data-call-ask]`
+  const callText = await evaluate(`document.querySelector('${CALL}').innerText.replace(/\\s+/g, ' ')`)
+  assert.equal(callText, "Checkout flow wants to run npm run seed -- --token=*** in ~/work/shop “Seed the local database so the checkout test has products.” A Thread in the cloud below full access asks before each call that acts here. Don't allow Always allow Allow for this Thread Allow once")
+  await both("device-call-ask", [GRANTS])
+  await evaluate(`[...document.querySelectorAll('${CALL} button')].find((each) => each.innerText.trim() === 'Always allow').click()`)
+  await until(`!document.querySelector('${CALL}') && Boolean(document.querySelector('${GRANTS} [data-act-always]'))`, "always on, said in Settings")
+  await press(`${GRANTS} [data-act-always] button`)
+  await until(`!document.querySelector('${GRANTS} [data-act-always]')`, "asking each time again")
 
   // Remove asks first, and says what stops: the device's sign-in, wherever it is.
   await pressIn("gpu-rig", "Remove")

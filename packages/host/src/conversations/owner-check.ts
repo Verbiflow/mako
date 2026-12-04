@@ -40,7 +40,7 @@ export function ownerHold(parts: {
 
 export type OwnerCheckOptions = {
   /** The check ended, heard or given up: what it held runs now, here or where the account said. */
-  ended(): void
+  ended(outcome: "heard" | "gave-up"): void
   now?(): number
   checkMs?: number
   mostMs?: number
@@ -171,6 +171,6 @@ export class OwnerCheck {
     const fields = { why: check.why, ms, ...check.askedAt !== undefined && { askedAfterMs: check.askedAt - check.since }, ...why && { because: why } }
     if (outcome === "heard") hostLog("owner-check", "this Mac heard its account; what it held runs where the account says", fields)
     else hostWarn("owner-check", "this Mac didn't hear its account in time; what it held runs here", { ...fields, quiet: this.#quiet })
-    this.#options.ended()
+    this.#options.ended(outcome)
   }
 }

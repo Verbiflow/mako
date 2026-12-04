@@ -8,6 +8,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
+import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
 import { AppKeySchema, type AppKey } from "@mako/host/contracts/thread-environments"
 import { ThreadEnvironments } from "@mako/host/workspaces/thread-environment"
 import { RECIPE_PATH, type Recipe } from "@mako/host/workspaces/thread-recipe"
@@ -39,6 +40,11 @@ export interface WorldScale {
   trees?: readonly number[]
   /** Megabytes of the journals of Threads at rest, one each from the last Thread back: what a window opens. */
   journalsMb?: readonly number[]
+  /**
+   * Seeded Fins with scratch of their own, registered as a launch registers it (`ThreadScratch.ensure`): what the
+   * hourly scratch pass, a minute after the start, and Settings › Storage look at, each its Thread's journals.
+   */
+  scratch?: number
 }
 
 export const TODAY: WorldScale = { threads: 29, fins: [6, 6, 4, 3, 2, 2], files: [4900, 7400], apps: 95, running: 24, processes: 600, sessions: 1200 }
@@ -46,11 +52,12 @@ export const TODAY: WorldScale = { threads: 29, fins: [6, 6, 4, 3, 2, 2], files:
 /**
  * The person's host of 2026-11-17 as nearly as this builder makes one: 30 agents at work (25 Fins and their five
  * Apexes) in 54 checkouts of the two repositories (108 worktrees; theirs had 107), two Apexes of 226 and 130 finished
- * Fins, 600 sessions of the last week in a catalog of 5,336, and journals from a few kilobytes to past 100 MB.
+ * Fins, 600 sessions of the last week in a catalog of 5,336, and journals from a few kilobytes to past 100 MB; of its
+ * Threads, 141 owned scratch or data (2026-12-03).
  */
 export const PERSON: WorldScale = {
   threads: 29, fins: [7, 6, 5, 4, 3], files: [5000, 7700], apps: 95, running: 24, processes: 600, sessions: 600, olderSessions: 4736,
-  trees: [226, 130], journalsMb: [150, 120, 105, 60, 40, 25, 12, 8, 5, 3, 2, 1],
+  trees: [226, 130], journalsMb: [150, 120, 105, 60, 40, 25, 12, 8, 5, 3, 2, 1], scratch: 141,
 }
 
 export interface World {
@@ -254,6 +261,18 @@ export async function makeWorld(root: string, scale: WorldScale): Promise<World>
   const trees = scale.trees?.length
     ? await seedTrees(dataRoot, { trees: scale.trees, kilobytes: (index) => index % 40 === 7 ? 4_000 : index % 10 === 3 ? 900 : index % 3 === 1 ? 200 : 40, reports: 15, agedMs: 3 * 86_400_000 })
     : []
+  if (scale.scratch) {
+    const seeded = new ThreadStore(join(dataRoot, "threads.sqlite"))
+    try {
+      // Where the host keeps them: an isolated host's shared root is its data root.
+      const scratch = new ThreadScratch({
+        root: join(dataRoot, "thread-data"), registry: join(dataRoot, "scratch-owners"), settings: join(dataRoot, "scratch-retention.json"),
+        owner: () => undefined, using: async () => [], openFiles: async () => [], privateBytes: async () => null,
+      })
+      for (const edge of seeded.edges().all.slice(0, scale.scratch)) await scratch.ensure(edge.child)
+      scratch.close()
+    } finally { seeded.close() }
+  }
   const long: World["long"] = []
   const resting = checkouts.filter((checkout, index) => !checkout.fin && index >= scale.fins.length).reverse()
   for (const [index, megabytes] of (scale.journalsMb ?? []).entries()) {

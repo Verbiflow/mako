@@ -25,6 +25,7 @@ import { CommitAnswers, WorktreeSummaryCache, type HeldPoint, type HeldSummary, 
 import { storedRefs, WorktreeSizes } from "./worktree-status.js"
 import { WorktreeSpares, type Spare } from "./worktree-spares.js"
 import { fetchQuietly, WorktreeStarts } from "./worktree-start.js"
+import { WorktreeTargets } from "./worktree-targets.js"
 import { bringStayed, broughtSentence, MovePlanSchema, MoveOutcomeSchema, moveByAuthor, previewShares, pruneBackups, putBack, resumeMove, returnedSentence, stayedPaths, type AdjustHooks, type StayedPaths, type Adjuster, type MoveLedger, type MovePlan } from "./worktree-move.js"
 import type { MoveHaste, MoveOutcome, MoveShares } from "../contracts/workspace-moves.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -472,6 +473,8 @@ export class ThreadWorktreeService {
   private readonly wanting = new Set<Promise<void>>()
   private readonly spares: WorktreeSpares
   private readonly starts: WorktreeStarts
+  /** Each worktree's target branch, where a Thread named one (`worktree_update {base}`). */
+  private readonly targets: WorktreeTargets
   private readonly skips = new Map<string, () => void>()
   private readonly branchPulls = new Map<string, { at: number; heads: ReadonlySet<string>; branches: ReadonlyMap<string, string>; pulls: Promise<WorktreeBranchPull[] | null> }>()
   /** Each repository's pull requests as last read, kept past `forgetPulls`, for what a Fin's strip says (`heldPulls`). */
@@ -622,6 +625,7 @@ export class ThreadWorktreeService {
       },
     }, chosenBase)
     this.spares = new WorktreeSpares(git, root, (repoRoot) => this.projectFolder(repoRoot), setup)
+    this.targets = new WorktreeTargets(join(root, "targets.json"))
   }
 
   /**
@@ -1786,7 +1790,7 @@ export class ThreadWorktreeService {
   }
 
   /** One worktree's summary, with where its branch started; undefined for a folder that isn't one of Mako's worktrees. */
-  async summary(path: string, pullsOf?: PullsOf): Promise<(WorktreeSummary & { startedFrom: string | null }) | undefined> {
+  async summary(path: string, pullsOf?: PullsOf): Promise<(WorktreeSummary & { startedFrom: string | null; target?: string }) | undefined> {
     const { worktrees } = await this.list()
     const worktree = worktrees.find(entry => entry.path === path)
     if (!worktree) return undefined
@@ -1794,12 +1798,41 @@ export class ThreadWorktreeService {
     const facts = await this.repositoryFacts(worktree.repoRoot, false, worktrees)
     const head = await worktreeHead(worktree.path, facts.tips)
     const pulls = await this.pullsIn(worktree.repoRoot, pullsOf, await this.repositoryPoints(worktree.repoRoot, worktrees, facts))
-    return { ...await this.summarize(worktree, pulls, facts, head, { fresh: true, idle: false }), startedFrom: worktree.start?.from ?? null }
+    const summary = await this.summarize(worktree, pulls, facts, head, { fresh: true, idle: false })
+    const target = await this.targets.get(path)
+    if (target === undefined) return { ...summary, startedFrom: worktree.start?.from ?? null }
+    // Behind its target, not the start point: what Update would bring.
+    const behind = await this.behind(worktree.repoRoot, path, false)
+    return { ...summary, behind: behind && { from: behind.from, commits: behind.commits }, startedFrom: worktree.start?.from ?? null, target }
   }
 
   /** Where a worktree's new branch started (`origin/main`); null on a branch that existed already, or a folder that isn't one of Mako's worktrees. */
   async startedFrom(path: string): Promise<string | null> {
     return (await this.list()).worktrees.find((entry) => entry.path === path)?.start?.from ?? null
+  }
+
+  /** The branch a worktree's work goes into, where its Thread named one; undefined goes by the start point. */
+  target(path: string): Promise<string | undefined> {
+    return this.targets.get(path)
+  }
+
+  /**
+   * Keeps `branch` as the worktree's target, once its repository has it (origin's copy or a local branch), with how it
+   * was found: `local` when origin's isn't fetched here, so GitHub may not have it. Its start point's own branch
+   * forgets the target, as does null.
+   */
+  async setTarget(path: string, branch: string | null): Promise<{ kept: string | null; found: "origin" | "local" | null }> {
+    const worktree = this.known(path)
+    if (branch === null) {
+      await this.targets.set(path, null)
+      return { kept: null, found: null }
+    }
+    const point = await this.starts.targetPoint(worktree.repoRoot, branch, true)
+    if (!point) throw new Error(`${branch} isn't a branch of this repository here or on origin.`)
+    const start = await this.starts.point(worktree.repoRoot, false).catch(() => undefined)
+    const standard = start && (start.from === branch || start.from === `origin/${branch}`)
+    await this.targets.set(path, standard ? null : branch)
+    return { kept: standard ? null : branch, found: point.from === branch ? "local" : "origin" }
   }
 
   /** Forget the pull requests read, after something here opened or merged one, so the next summaries ask GitHub again. */
@@ -1909,7 +1942,11 @@ export class ThreadWorktreeService {
   async review(path: string): Promise<WorktreeReview> {
     const worktree = this.known(path)
     const into = await this.git.output(worktree.repoRoot, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "") || null
-    const base = into ? await this.git.output(path, ["merge-base", into, "HEAD"]).catch(() => worktree.base) : worktree.base
+    // A Thread's target branch is what its work goes into, so its diff is read from where the branch meets it.
+    const target = await this.targets.get(path)
+    const point = target === undefined ? undefined : await this.starts.targetPoint(worktree.repoRoot, target, false)
+    const against = point?.commit ?? into
+    const base = against ? await this.git.output(path, ["merge-base", against, "HEAD"]).catch(() => worktree.base) : worktree.base
     const [commits, diffed, untracked, status, behind] = await Promise.all([
       this.git.output(path, ["rev-list", "--count", `${base}..HEAD`]).then(Number),
       this.git.run({ cwd: path, args: [...NO_INDEX_REFRESH, "diff", "--numstat", "-z", "-M", "--no-ext-diff", base, "--"], read: true }).then((result) => numstatEntries(result.stdout)),
@@ -1930,7 +1967,7 @@ export class ThreadWorktreeService {
       files.push({ path: file, insertions: lines?.insertions ?? null, deletions: lines ? 0 : null })
     }
     return {
-      path, branch: worktree.branch, into, base, commits, files,
+      path, branch: worktree.branch, into, base, commits, files, ...target !== undefined && { target },
       merge: await this.mergeCheck(worktree, into, commits, status !== ""),
       behind: behind && { from: behind.from, commits: behind.commits },
     }
@@ -1939,7 +1976,9 @@ export class ThreadWorktreeService {
   /** What the start point has that the worktree's `HEAD` doesn't, by the same rule a new Thread starts by. */
   private async behind(repoRoot: string, path: string, fetch: boolean): Promise<{ from: string; commit: string; commits: number } | null> {
     try {
-      const point = await this.starts.point(repoRoot, fetch)
+      const target = await this.targets.get(path)
+      const point = target === undefined ? await this.starts.point(repoRoot, fetch) : await this.starts.targetPoint(repoRoot, target, fetch)
+      if (!point) return null
       return { from: point.from, commit: point.commit, commits: Number(await this.git.output(path, ["rev-list", "--count", `HEAD..${point.commit}`])) }
     } catch {
       return null

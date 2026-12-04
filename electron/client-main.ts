@@ -16,9 +16,9 @@ import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeData
 import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect } from "./host-reconnect.js"
-import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
+import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { runtimeEventRouting } from "@mako/host/contracts/runtime"
+import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
@@ -757,7 +757,14 @@ async function serveWindows() {
       }
       if (!runtime.info.methods.includes(channel)) throw new Error("This action requires a newer shared host. Existing agents have not been restarted.")
       if (channel === "mako:control-preview")
-        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewSizing ? args : args.slice(0, 3)), client.link)
+        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewHeld ? args : runtime.info.previewSizing ? args.slice(0, 4) : args.slice(0, 3)), client.link)
+      // A tapped tab's frames, from the host's frame server beside its socket: never through the host's thread.
+      if (channel === "mako:control-preview-frame") {
+        const frames = runtime.info.previewFrames ? previewFramesSocket(runtime.socket) : undefined
+        if (!frames) return "ended"
+        const [stream, key, after] = inputs.of("mako:control-preview-frame").parse(args)
+        return requestPreviewFrame(frames, stream, key, after).catch(() => "ended" as const)
+      }
       if (channel === "mako:control-video")
         return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, args), client.link)
       const correlationId = randomUUID()

@@ -15,6 +15,8 @@ export interface TerminalSession {
   exitCode?: number
   /** A shell on a cloud Thread's machine: the conversation whose folder it runs in. Absent for this computer's own. */
   conversation?: string
+  /** The program in its foreground when that isn't the shell (`npm`), as its daemon last listed it: a running command. */
+  foreground?: string
 }
 
 export interface TerminalSnapshot {
@@ -53,8 +55,20 @@ export type TerminalRead =
   | { kind: "output"; session: TerminalSession; output: TerminalChunk[] }
   | { kind: "removed" }
 
-/** A cloud machine's work while the person uses one of its shells (`TerminalReads.active`): it doesn't pause under them. */
-export const TERMINAL_WORK: LifecycleWork = { id: "terminal:in-use", token: "terminal:in-use", title: "A shell in use", provider: "", cwd: "", status: "running", stoppable: false }
+/**
+ * A cloud machine's work while its shells are used (`TerminalReads.work`): a command running in one (`running`, by its
+ * program's name, whatever it prints), or one typed in or writing in the last minute. The machine doesn't pause under
+ * either.
+ */
+export function terminalWork(running: readonly string[]): LifecycleWork {
+  const title = running.length ? `Running ${running.join(", ")} in a shell` : "A shell in use"
+  return { id: "terminal:in-use", token: "terminal:in-use", title, provider: "", cwd: "", status: "running", stoppable: false }
+}
+
+/** What a shell's running command means for its cloud machine, as its tab says it. */
+export function keepsAwakeWords(program: string): string {
+  return `Running ${program} keeps its cloud machine awake`
+}
 
 /** The longest a read waits on a machine for output before it answers with none. */
 export const TERMINAL_READ_HOLD_MS = 8_000

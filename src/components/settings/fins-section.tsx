@@ -85,8 +85,8 @@ function FinLimit() {
       <div>
         <h3 className="text-ui font-medium">Fins at once</h3>
         <p className="mt-0.5 text-label text-muted-foreground">
-          How many of your Fins run at the same time in each place, across every Apex. Past it, an Apex waits for one to
-          end only when it asks to.
+          How many of your Fins run at the same time in each place, across every Thread. Past it, a Thread that starts
+          one waits for one to end only when it asks to.
         </p>
       </div>
       <div role="list" className="flex flex-col gap-px">
@@ -180,7 +180,7 @@ function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile
                 ? `${gone} isn't listed by ${harnessLabel(harness)} anymore, so its Fins run as you do`
                 : chosen
                   ? "Every Fin here starts on this, whatever the Thread that starts it runs on"
-                  : `Your Apex's model, or ${words && elsewhere ? `${finTuningLine(words)} (${SOURCE_WORDS[elsewhere.source](harness)})` : `${harnessLabel(harness)}'s own default`}`}
+                  : `The model of the Thread that starts it, or ${words && elsewhere ? `${finTuningLine(words)} (${SOURCE_WORDS[elsewhere.source](harness)})` : `${harnessLabel(harness)}'s own default`}`}
         </p>
       </div>
       {signedIn && profile ? <FinPicker harness={harness} profile={profile} chosen={chosen} /> : null}
@@ -241,7 +241,7 @@ function FinPicker({ harness, profile, chosen }: { harness: string; profile: Har
         <MenuItem role="menuitemradio" aria-checked={!chosen} onSelect={() => save(null)}>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">Same as you</span>
-            <span className="truncate text-label text-faint">Your Apex's model, or the one you last used here</span>
+            <span className="truncate text-label text-faint">The model of the Thread that starts it, or the one you last used here</span>
           </span>
           {chosen ? null : <CheckIcon className="size-3.5 shrink-0" />}
         </MenuItem>

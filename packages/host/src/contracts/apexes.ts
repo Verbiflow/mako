@@ -1,9 +1,10 @@
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
 import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
-import { askWords, childGroup, childLine, childStateOf, openAsk } from "./children.js"
+import { askWords, childGroup, childStateOf, finLine, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
+import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
 
 /**
  * An Apex (AGENTS.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
@@ -182,29 +183,6 @@ export const RULE_LAYER_LINES = {
   "apex-fins": "rules:apex-fins",
 } as const satisfies Record<RuleLayer, string>
 
-/** The person's own scopes, which `memory_save` also saves lessons to. */
-export const MEMORY_SCOPES = ["you", "you-folder", "folder"] as const
-export type MemoryScope = (typeof MEMORY_SCOPES)[number]
-export const MEMORY_TOPIC_CHARS = 80
-export const MEMORY_LESSON_CHARS = 600
-/** Lessons kept in one scope (one folder's, for a folder's); a save past it drops the one confirmed longest ago. */
-export const MEMORY_KEPT = 60
-
-export const MemorySchema = z.lazy(() => z.object({
-  id: z.string().min(1).max(80),
-  scope: z.enum(MEMORY_SCOPES),
-  /** The project folder, for `you-folder` and `folder`. */
-  folder: z.string().min(1).max(4096).optional(),
-  topic: z.string().trim().min(1).max(MEMORY_TOPIC_CHARS),
-  lesson: z.string().trim().min(1).max(MEMORY_LESSON_CHARS),
-  savedAt: z.number(),
-  /** When it was last said or saved again: a lesson nobody confirms for long is the first to go. */
-  confirmedAt: z.number(),
-  /** The Thread whose agent saved it, when an agent did. */
-  by: z.string().uuid().optional(),
-}))
-export type Memory = z.infer<typeof MemorySchema>
-
 /** One layer as an agent's note carries it: its words, its lessons, and what was cut to fit. */
 export interface RulePart {
   layer: RuleLayer
@@ -264,11 +242,12 @@ const LABEL = (layer: RuleLayer, folder: string, apex: string): string => ({
   "apex-fins": `${apex}'s ${FIN_WORD}s`,
 })[layer]
 
+/** A scope's lessons, the last confirmed first; one another replaced (`supersededBy`) is never read. */
 function memoryLines(memories: readonly Memory[], scope: MemoryScope): string[] {
   return memories
-    .filter((memory) => memory.scope === scope)
+    .filter((memory) => memory.scope === scope && !memory.supersededBy)
     .sort((a, b) => b.confirmedAt - a.confirmedAt)
-    .map((memory) => `- ${memory.topic}: ${memory.lesson} (confirmed ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`)
+    .map((memory) => `- ${memory.topic}: ${memory.lesson} (${memory.kind === "decision" ? "decided" : "confirmed"} ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`)
 }
 
 /**
@@ -697,13 +676,13 @@ export function apexDigest(fins: readonly NativeAgent[], plan: string | undefine
     }
     if (group === "failed" || group === "done") {
       if (seenAt !== undefined && at <= seenAt) continue
-      const line = childLine(state) ?? (group === "failed" ? "Failed" : "Done")
+      const line = finLine(state) ?? (group === "failed" ? "Failed" : "Done")
       digest.new.push({ key: `${group}:${fin.thread}:${at}`, fin, line, kind: group, at })
       continue
     }
     if (group === "working" || group === "queued" || (group === "idle" && state.kind === "idle" && state.waitingOn?.length)) {
       const kind = group === "working" ? "working" : group === "queued" ? "queued" : "waiting"
-      digest.progress.push({ key: `${kind}:${fin.thread}`, fin, line: childLine(state) ?? "At work", kind, at })
+      digest.progress.push({ key: `${kind}:${fin.thread}`, fin, line: finLine(state) ?? "At work", kind, at })
     }
   }
   if (plan) {
@@ -1072,10 +1051,16 @@ export interface MemorySaveInput {
   topic: string
   /** The lesson, in a sentence or two, as the person would want it kept. */
   lesson: string
+  /** A decision (what was settled) or a lesson (how to work, the default). */
+  kind?: MemoryKind
+  /** The person's own words it comes from, when they said it. */
+  quote?: string
+  /** The topic of an older lesson in this scope that this one replaces: that one is no longer read. */
+  replaces?: string
   conversation?: string
   clientKey: string
 }
-export type MemorySaveResult = { outcome: "saved"; id: string; replaced?: true; scope: MemoryScope; next: string } | ApexRefused
+export type MemorySaveResult = { outcome: "saved"; id: string; replaced?: true; superseded?: string; scope: MemoryScope; next: string } | ApexRefused
 
 /** What each answer tells an agent to do next. */
 export const AFTER_APEX = {

@@ -1063,6 +1063,9 @@ const inputs = {
             apexFins: z.string().optional(),
           })
           .optional(),
+        home: z
+          .array(z.object({ path: z.string(), text: z.string() }))
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1899,6 +1902,8 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
+  "mako:cloud-global-instructions": () => z.tuple([]),
+  "mako:cloud-global-instructions-decide": () => z.tuple([z.boolean()]),
   "mako:cloud-keep-awake": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-machine-time": () => z.tuple([]),
@@ -1951,7 +1956,10 @@ const inputs = {
       z.boolean(),
       z.string(),
       z.object({ width: z.number(), height: z.number() }).optional(),
+      z.string().optional(),
     ]),
+  "mako:control-preview-frame": () =>
+    z.tuple([z.string(), z.string(), z.number()]),
   "mako:control-preview-source": () => z.tuple([z.string()]),
   "mako:control-preview-viewers": () => z.tuple([z.string()]),
   "mako:control-remote": () =>
@@ -2203,6 +2211,8 @@ const inputs = {
             z.literal("apex"),
             z.literal("thread"),
             z.literal("deny"),
+            z.literal("always"),
+            z.literal("once"),
           ]),
         }),
         z.object({ kind: z.literal("revoke"), grant: z.string() }),
@@ -2217,6 +2227,8 @@ const inputs = {
         z.object({ kind: z.literal("pair-cancel"), pairing: z.string() }),
         z.object({ kind: z.literal("remove-key"), device: z.string() }),
         z.object({ kind: z.literal("allow-again"), key: z.string() }),
+        z.object({ kind: z.literal("act-always"), on: z.boolean() }),
+        z.object({ kind: z.literal("ask-again"), key: z.string() }),
         z.object({ kind: z.literal("refresh") }),
       ]),
     ]),
@@ -2225,6 +2237,68 @@ const inputs = {
       z.string(),
       z.union([z.literal("mako:agents-list"), z.literal("mako:agents-read")]),
       z.string(),
+    ]),
+  "mako:diff-comment-write": () =>
+    z.tuple([
+      z.union([
+        z.object({ conversation: z.string() }),
+        z.object({ folder: z.string() }),
+      ]),
+      z.union([
+        z.object({
+          op: z.literal("add"),
+          id: z.string(),
+          anchor: z.object({
+            workspace: z.string(),
+            path: z.string(),
+            line: z.number(),
+            side: z.union([z.literal("deletions"), z.literal("additions")]),
+            code: z.string().optional(),
+            base: z.string().optional(),
+          }),
+          body: z.string(),
+        }),
+        z.object({ op: z.literal("edit"), id: z.string(), body: z.string() }),
+        z.object({ op: z.literal("remove"), ids: z.array(z.string()) }),
+        z.object({
+          op: z.literal("resolve"),
+          id: z.string(),
+          reply: z.object({ id: z.string(), body: z.string() }).optional(),
+        }),
+        z.object({ op: z.literal("reopen"), id: z.string() }),
+        z.object({
+          op: z.literal("reply"),
+          id: z.string(),
+          reply: z.object({ id: z.string(), body: z.string() }),
+        }),
+        z.object({
+          op: z.literal("adopt"),
+          comments: z.array(
+            z.intersection(
+              z.object({
+                workspace: z.string(),
+                path: z.string(),
+                line: z.number(),
+                side: z.union([z.literal("deletions"), z.literal("additions")]),
+                code: z.string().optional(),
+                base: z.string().optional(),
+              }),
+              z.object({
+                id: z.string(),
+                body: z.string(),
+                at: z.number().optional(),
+              })
+            )
+          ),
+        }),
+      ]),
+    ]),
+  "mako:diff-comments": () =>
+    z.tuple([
+      z.union([
+        z.object({ conversation: z.string() }),
+        z.object({ folder: z.string() }),
+      ]),
     ]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-start": () =>
@@ -2365,6 +2439,19 @@ const inputs = {
   "mako:git-diff-all": () => z.tuple([]),
   "mako:git-discard": () => z.tuple([z.array(z.string())]),
   "mako:git-doctor": () => z.tuple([z.string()]),
+  "mako:git-draft-evidence": () =>
+    z.tuple([
+      z.object({ requestId: z.string(), cwd: z.string(), limit: z.number() }),
+    ]),
+  "mako:git-draft-keep": () =>
+    z.tuple([
+      z.object({
+        requestId: z.string(),
+        cwd: z.string(),
+        message: z.string(),
+        calls: z.number(),
+      }),
+    ]),
   "mako:git-generate-message": () =>
     z.tuple([
       z.object({
@@ -2902,6 +2989,7 @@ const inputs = {
             repository: z
               .object({ url: z.string(), branch: z.string().optional() })
               .optional(),
+            desktop: z.literal(true).optional(),
           })
           .optional(),
         parent: z
@@ -3287,9 +3375,9 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z.union([
-          z.literal("read"),
-          z.literal("remove"),
           z.literal("add"),
+          z.literal("remove"),
+          z.literal("read"),
         ]),
         ssh: z.string().optional(),
         name: z.string().optional(),
@@ -3369,6 +3457,10 @@ const inputs = {
         confirmedAt: z.number(),
         folder: z.string().optional(),
         by: z.string().optional(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
+        supersededBy: z.string().optional(),
       }),
     ]),
   "mako:memory-save": () =>
@@ -3382,6 +3474,9 @@ const inputs = {
         ]),
         topic: z.string(),
         lesson: z.string(),
+        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        quote: z.string().optional(),
+        replaces: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -3922,8 +4017,8 @@ const inputs = {
           place: z.string(),
           row: z.string(),
           action: z.union([
-            z.literal("stop"),
             z.literal("add"),
+            z.literal("stop"),
             z.literal("keep"),
             z.literal("retry"),
             z.literal("send"),
@@ -4448,6 +4543,7 @@ const inputs = {
                 check: z.union([z.literal("full"), z.literal("quick")]),
                 target: z.string().optional(),
               }),
+              z.object({ device: z.string(), ask: z.string() }),
             ])
           )
           .optional(),
@@ -4734,6 +4830,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files-keep", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
+  ["mako:cloud-global-instructions", "workspaces"],
+  ["mako:cloud-global-instructions-decide", "workspaces"],
   ["mako:cloud-keep-awake", "conversations"],
   ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],
@@ -4761,6 +4859,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions-revoke", "control"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
+  ["mako:control-preview-frame", "control"],
   ["mako:control-preview-source", "control"],
   ["mako:control-preview-viewers", "control"],
   ["mako:control-remote", "control"],
@@ -4784,6 +4883,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-trust", "control"],
   ["mako:device-trust-act", "control"],
   ["mako:device-trust-proof-call", "control"],
+  ["mako:diff-comment-write", "git"],
+  ["mako:diff-comments", "git"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-start", "control"],
   ["mako:element-pick-targets", "control"],
@@ -4821,6 +4922,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:git-diff-all", "git"],
   ["mako:git-discard", "git"],
   ["mako:git-doctor", "git"],
+  ["mako:git-draft-evidence", "git"],
+  ["mako:git-draft-keep", "git"],
   ["mako:git-generate-message", "git"],
   ["mako:git-init", "git"],
   ["mako:git-log", "git"],

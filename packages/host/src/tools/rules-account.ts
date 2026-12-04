@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
-import { AccountMemorySchema, ProjectKeySchema, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
+import { AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
 import { PreferenceEntrySchema, type PreferenceEntry } from "@mako/protocol/preferences"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
-import { MemorySchema, type Memory } from "../contracts/apexes.js"
+import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
 
 /**
  * The person's rules and the lessons agents saved follow their account (`@mako/protocol/account-rules`), as their
@@ -50,6 +50,12 @@ export interface RulesAccountDeps {
   }
   /** A folder's project from its GitHub remote, or undefined for one without. */
   projectOf(folder: string): Promise<ProjectKey | undefined>
+  /**
+   * The harnesses the person trusted a folder's project in, for those that read a project's own files only once trusted
+   * (`ProviderLiveDriver.projectTrusted`): kept for its repository, so a cloud machine there reads them too. Only ever
+   * added from a device: trust the account holds is never written into a harness here.
+   */
+  trusted?(folder: string): readonly string[]
   /** Where what this device and the account last agreed on is kept, with each folder's project. */
   file: string
   now?(): number
@@ -64,14 +70,15 @@ const StateSchema = z.object({
 })
 type State = z.infer<typeof StateSchema>
 
-/** An entry as this device reads it: a layer's words, or a lesson. */
-type Value = { text: string } | { memory: AccountMemory }
+/** An entry as this device reads it: a layer's words, a lesson, or a harness's trust in a repository. */
+type Value = { text: string } | { memory: AccountMemory } | { trusted: true }
 type Local = Map<string, { value: Value; at: number }>
 
 const TextSchema = z.string().min(1)
 
 /** An account entry's value, read by what its name says it holds; undefined for one removed. */
 function valueOf(key: string, raw: PreferenceEntry["value"] | undefined): Value | undefined {
+  if (key.startsWith("trust:")) return raw === true ? { trusted: true } : undefined
   if (key.startsWith("memory:")) {
     const memory = AccountMemorySchema.safeParse(raw).data
     return memory && { memory }
@@ -83,6 +90,7 @@ function valueOf(key: string, raw: PreferenceEntry["value"] | undefined): Value 
 /** A value as one text, so a lesson compares by what it says whatever order its fields came in. */
 function said(value: Value | undefined): string {
   if (!value) return "null"
+  if ("trusted" in value) return "true"
   if ("text" in value) return JSON.stringify(value.text)
   const { scope, project, topic, lesson, savedAt, confirmedAt, by } = value.memory
   return JSON.stringify([scope, project ?? null, topic, lesson, savedAt, confirmedAt, by ?? null])
@@ -105,7 +113,8 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
   }
   for (const raw of file.memories) {
     const memory = MemorySchema.safeParse(raw).data
-    if (!memory) continue
+    // One replaced by another is no lesson any more: the account hears it removed, and this device keeps its history.
+    if (!memory || memory.supersededBy) continue
     const project = memory.scope === "you" ? undefined : memory.folder ? projectOf(memory.folder) : undefined
     if (memory.scope !== "you" && !project) continue
     const lesson: AccountMemory = { scope: memory.scope, ...(project && { project }), topic: memory.topic, lesson: memory.lesson, savedAt: memory.savedAt, confirmedAt: memory.confirmedAt, ...(memory.by && { by: memory.by }) }
@@ -130,7 +139,8 @@ export class RulesAccount {
     const state = await this.#state()
     const homes = await this.#homes(state)
     const projectOf = (folder: string) => [...homes].find(([, folders]) => folders.some((each) => sameFolder(each, folder)))?.[0]
-    const before = entriesOf(file, projectOf)
+    const trust = this.#trust(homes)
+    const before = withTrust(entriesOf(file, projectOf), trust)
     const writes = this.#changes(before, state.agreed)
     let answer: AccountRulesAnswer | undefined
     try {
@@ -142,6 +152,7 @@ export class RulesAccount {
     if (!answer) return 0
     const homed = (key: string, value: Value | undefined): boolean => {
       if (key === "you") return true
+      if (key.startsWith("trust:")) return [...homes.keys()].some((project) => key.endsWith(`:${repositoryOf(project)}`))
       if (!key.startsWith("memory:")) return homes.has(key.slice(key.indexOf(":") + 1))
       if (!value) return before.has(key) || key in state.agreed
       return "memory" in value && (value.memory.project === undefined || homes.has(value.memory.project))
@@ -151,10 +162,15 @@ export class RulesAccount {
     let read = false
     this.#deps.rules.change((now) => {
       read = true
-      const fresh = entriesOf(now, projectOf)
+      const fresh = withTrust(entriesOf(now, projectOf), trust)
       for (const [key, entry] of Object.entries(answer.rules)) {
         const value = valueOf(key, entry.value)
         if (!homed(key, value)) continue
+        // Trust the account holds is agreed on, never put into a harness here: the person trusts on each device.
+        if (key.startsWith("trust:")) {
+          agreed[key] = entry
+          continue
+        }
         // Edited while this look was out: the next one sends it.
         if (said(fresh.get(key)?.value) !== said(before.get(key)?.value)) {
           if (state.agreed[key]) agreed[key] = state.agreed[key]
@@ -182,10 +198,22 @@ export class RulesAccount {
       const here = local.get(key)
       const held = agreed[key]
       if (said(here?.value) === said(valueOf(key, held?.value))) continue
-      const value = here ? ("text" in here.value ? here.value.text : here.value.memory) : null
+      // Trust another device gave, or this one's harness no longer holds, isn't taken back from here.
+      if (!here && key.startsWith("trust:")) continue
+      const value = here ? ("trusted" in here.value ? true : "text" in here.value ? here.value.text : here.value.memory) : null
       writes[key] = { value, at: Math.max(here?.at ?? now, (held?.at ?? 0) + 1), op: randomUUID() }
     }
     return writes
+  }
+
+  /** Each repository's trust entries this device's harnesses hold, read from one folder of each project. */
+  #trust(homes: ReadonlyMap<ProjectKey, readonly string[]>): Map<string, true> {
+    const trusted = new Map<string, true>()
+    const read = this.#deps.trusted
+    if (!read) return trusted
+    for (const [project, folders] of homes)
+      for (const harness of new Set(folders.flatMap((folder) => read(folder)))) trusted.set(trustKey(harness, project), true)
+    return trusted
   }
 
   /** Each project with its folders here, its remote read once per folder and kept in the state. */
@@ -220,6 +248,12 @@ export class RulesAccount {
   }
 }
 
+/** `local` with each repository's trust this device's harnesses hold, stamped as old as can be so an edit never loses to it. */
+function withTrust(local: Local, trust: ReadonlyMap<string, true>): Local {
+  for (const key of trust.keys()) local.set(key, { value: { trusted: true }, at: 0 })
+  return local
+}
+
 /** One of the account's entries (undefined: removed) written into the file, at every folder of its project. */
 function apply(file: PersonRules, key: string, value: Value | undefined, at: number, homes: ReadonlyMap<ProjectKey, readonly string[]>): void {
   const text = value && "text" in value ? value.text : undefined
@@ -230,11 +264,14 @@ function apply(file: PersonRules, key: string, value: Value | undefined, at: num
   }
   if (key.startsWith("memory:")) {
     const id = key.slice("memory:".length)
+    const held = file.memories.map((raw) => MemorySchema.safeParse(raw).data).find((memory) => memory?.id === id)
     const memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id)
     const lesson = value && "memory" in value ? value.memory : undefined
     const folder = lesson?.project ? homes.get(lesson.project)?.[0] : undefined
     if (lesson && (lesson.scope === "you" || folder)) {
-      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }) }
+      // The account keeps no provenance: this device's stays while the lesson's words are the same.
+      const kept = held && held.lesson === lesson.lesson ? memoryProvenance(held) : {}
+      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...kept }
       memories.push(memory)
     }
     file.memories = memories
@@ -259,7 +296,8 @@ function settleClashes(file: PersonRules): void {
   const others: unknown[] = []
   for (const raw of file.memories) {
     const memory = MemorySchema.safeParse(raw).data
-    if (!memory) {
+    // A replaced one shares no topic with what reads: it stays as it is.
+    if (!memory || memory.supersededBy) {
       others.push(raw)
       continue
     }
