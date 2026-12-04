@@ -78,7 +78,8 @@ export const installAntigravity: ProviderModule = (host, context) => {
     acp, live: createAcpLiveDriver(acp, host, context), decoder: acpDecoderSource(acp),
     profile: antigravityProfile(host.discovery, context.dataRoot), accounts: antigravityAccounts(host.accounts.root, context.secrets.secrets),
     skills: { provider: acp.provider, command: () => agyExecutable(), userRoots: () => [skillRoot("config"), skillRoot("antigravity-cli")],
-      workspaceFolder: ".gemini", targetUserRoot: () => skillRoot("config"), readsUniversalRoot: false },
+      // A project's `.agents/skills` loads, `~/.agents/skills` doesn't (agy 1.5.22, `npm run harness:skills`, 2026-12-03).
+      workspaceFolder: ".gemini", targetUserRoot: () => skillRoot("config"), readsUniversalRoot: false, readsUniversalWorkspace: true },
     skillEditing: { provider: acp.provider, route: "skill-registry", operations: ["import", "remove"] },
     hooks: notBuilt("Mako does not edit Antigravity hooks."),
     commands: notBuilt("Antigravity supplies commands to the running session."),

@@ -1,7 +1,8 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { publishFile } from "../base/published-files.js"
 import { existsSync } from "node:fs"
 import { cp, mkdir, rename, rm } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import {
   hashSkillDirectory,
   skillSourceDirectory,
@@ -49,9 +50,14 @@ async function currentHash(directory: string): Promise<string | null> {
   return hashSkillDirectory(directory)
 }
 
-async function backupDirectory(root: string, name: string): Promise<string> {
-  const directory = join(dirname(root), ".mako-skill-backups")
+/**
+ * Where a skill folder a sync replaces or removes goes, in Mako's backups (`<data root>/backups/skills`), never beside
+ * the harness's own folder: one folder per skill root, named by its path's hash, which says the root in `root.txt`.
+ */
+export async function skillBackupFolder(backups: string, root: string, name: string): Promise<string> {
+  const directory = join(backups, createHash("sha256").update(root).digest("hex").slice(0, 16))
   await mkdir(directory, { recursive: true, mode: 0o700 })
+  await publishFile(join(directory, "root.txt"), `${root}\n`, { mode: 0o600 })
   return join(directory, `${name}-${Date.now()}-${randomUUID()}`)
 }
 
@@ -62,7 +68,7 @@ export interface SkillSync {
   apply(snapshot: SkillRegistrySnapshot, skillId: string, target: SkillSyncTarget): Promise<void>
 }
 
-export function skillSync(harnesses: ToolHarnesses, registry: SkillRegistry): SkillSync {
+export function skillSync(harnesses: ToolHarnesses, registry: SkillRegistry, backups: string): SkillSync {
   const previews = new Map<string, CachedPreview>()
   const writes = new Map<string, Promise<void>>()
 
@@ -203,7 +209,7 @@ export function skillSync(harnesses: ToolHarnesses, registry: SkillRegistry): Sk
         )
       if (cached.action === "remove") {
         if (!targetHash) return
-        await rename(targetDirectory, await backupDirectory(root, skill.name))
+        await rename(targetDirectory, await skillBackupFolder(backups, root, skill.name))
         return
       }
       if (!skill.portable)
@@ -223,7 +229,7 @@ export function skillSync(harnesses: ToolHarnesses, registry: SkillRegistry): Sk
           errorOnExist: true,
         })
         if (targetHash) {
-          backup = await backupDirectory(root, skill.name)
+          backup = await skillBackupFolder(backups, root, skill.name)
           await rename(targetDirectory, backup)
         }
         await rename(temporary, targetDirectory)

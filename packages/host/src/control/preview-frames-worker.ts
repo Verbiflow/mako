@@ -10,16 +10,23 @@ import {
   encodeFramePacket,
 } from "@mako/control-runtime/preview-contracts"
 import { exitWhenStopped } from "../base/worker-stop.js"
+import { ScreencastCast } from "./preview-frames-cast.js"
 
 /**
  * The host's frame server (`preview-frames.ts`), on a thread of its own: a preview's frames go from where they're made
  * to the windows that show them without waiting on the host's thread, whatever holds it. The host's thread says which
- * streams exist and ends them (`open`, `close`); everything else is here.
+ * streams exist and ends them (`open`, `close`), and for a browser reached over its debugging port, which tab a stream
+ * casts itself and when (`cast`, `pause`, `resize`, `uncast`); everything else is here.
  */
 const DataSchema = z.object({ socket: z.string().min(1) })
+const BoxSchema = z.object({ width: z.number().positive(), height: z.number().positive() }).optional()
 const ControlSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), stream: z.string(), inKey: z.string(), outKey: z.string() }),
   z.object({ kind: z.literal("close"), stream: z.string() }),
+  z.object({ kind: z.literal("cast"), id: z.number(), stream: z.string(), endpoint: z.string(), targetId: z.string(), box: BoxSchema }),
+  z.object({ kind: z.literal("pause"), id: z.number(), stream: z.string() }),
+  z.object({ kind: z.literal("resize"), stream: z.string(), box: BoxSchema }),
+  z.object({ kind: z.literal("uncast"), stream: z.string() }),
 ])
 
 /** A request's key header, as Node gives it: one string when sent once. */
@@ -43,6 +50,8 @@ interface Stream {
   nextAt?: number
   timer?: NodeJS.Timeout
   readers: Set<() => void>
+  /** The tab's screencast this server runs itself, for a browser reached over its debugging port. */
+  cast?: ScreencastCast
 }
 
 function sameKey(given: string | string[] | undefined, key: Buffer): boolean {
@@ -157,26 +166,74 @@ function serve(socket: string, port: NonNullable<typeof parentPort>) {
     port.postMessage({ listening: true })
   })
   server.once("error", (error) => port.postMessage({ failed: error.message }))
+  const answer = (id: number, ok: boolean) => port.postMessage({ answered: id, ok })
   port.on("message", (message) => {
     const control = ControlSchema.safeParse(message)
     if (!control.success) return
-    if (control.data.kind === "open") {
-      streams.set(control.data.stream, {
-        inKey: Buffer.from(control.data.inKey),
-        outKey: Buffer.from(control.data.outKey),
+    const order = control.data
+    if (order.kind === "open") {
+      streams.set(order.stream, {
+        inKey: Buffer.from(order.inKey),
+        outKey: Buffer.from(order.outKey),
         index: 0,
         sequence: 0,
         readers: new Set(),
       })
       return
     }
-    const stream = streams.get(control.data.stream)
+    const stream = streams.get(order.stream)
+    if (order.kind === "cast") {
+      if (!stream) return answer(order.id, false)
+      let cast = stream.cast
+      if (!cast) {
+        try {
+          const casting: ScreencastCast = new ScreencastCast(order,
+            (capturedAt, jpeg) => { if (stream.cast === casting) take(stream, capturedAt, jpeg) },
+            () => { if (stream.cast === casting) lost(order.stream, stream) })
+          cast = casting
+        } catch {
+          return answer(order.id, false)
+        }
+        stream.cast = cast
+      }
+      const started = cast
+      void started.start(order.box).then(
+        () => answer(order.id, stream.cast === started && streams.get(order.stream) === stream),
+        () => {
+          if (stream.cast === started) {
+            stream.cast = undefined
+            void started.end()
+          }
+          answer(order.id, false)
+        }
+      )
+      return
+    }
+    if (order.kind === "pause") {
+      const cast = stream?.cast
+      if (!cast) return answer(order.id, true)
+      void cast.pause().then(() => answer(order.id, true))
+      return
+    }
+    if (order.kind === "resize") {
+      void stream?.cast?.resize(order.box).catch(() => {})
+      return
+    }
     if (!stream) return
-    streams.delete(control.data.stream)
+    const cast = stream.cast
+    stream.cast = undefined
+    void cast?.end()
+    if (order.kind === "uncast") return
+    streams.delete(order.stream)
     clearTimeout(stream.timer)
     stream.producer?.destroy()
     for (const wake of stream.readers) wake()
   })
+  /** A cast whose browser connection or tab went: the host hears, and its windows go back to its own reads. */
+  const lost = (name: string, stream: Stream) => {
+    stream.cast = undefined
+    port.postMessage({ lost: name })
+  }
 }
 
 exitWhenStopped()

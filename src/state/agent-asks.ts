@@ -36,6 +36,7 @@ export function agentAskCard(conversationId: string, ask: AgentAsk, harness: str
   if (ask.want.kind === "proposal") {
     const want = ask.want
     const decline = { answer: "keep" as const, label: words.keep, choose: () => answerAgentAsk(conversationId, ask, false) }
+    if (want.of !== "automation") return { ...said, note: "Approve it in the Inbox, where its change is shown", choices: [decline] }
     if (!review) return { ...said, note: localWords("Approve it where its change is shown: the Inbox or Automations on the Mac"), choices: [decline] }
     return {
       ...said,
