@@ -247,6 +247,10 @@ export async function startConversationMcp(
   const makoUrl = serveMako ? `http://127.0.0.1:${parsed.port}/mako` : undefined
   return {
     mint(bindingId: string, conversationId: string): ToolGrant {
+      // The harness this grant is for asks the servers within a second or two of its start: the MCP SDK loads now,
+      // beside that start, not in the first request, where a cold host spent 80 to 760 ms (Grok's turn went on
+      // without Mako's tools, #1734). Loaded once; every later grant finds it in memory. A failure is the request's.
+      void Promise.all([heavy.mcpServer.load("a harness's grant"), heavy.mcpTypes.load("a harness's grant")]).catch(() => undefined)
       const token = randomBytes(32).toString("base64url")
       const scope: Scope = {
         bindingId,
