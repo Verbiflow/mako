@@ -25,6 +25,8 @@ const own = {
       .then(([{ McpServer }, { StdioServerTransport }]) => ({ McpServer, StdioServerTransport }))),
   /** MCP's client SDK on stdio, for a server on Mako's list that the host starts (`tools/mcp-proxy.ts`). */
   mcpStdioClient: lazyPackage("@modelcontextprotocol/sdk stdio client", () => import("@modelcontextprotocol/sdk/client/stdio.js")),
+  /** MCP's OAuth client steps, for the person's sign-in to a server Mako serves (`tools/mcp-oauth.ts`). */
+  mcpAuth: lazyPackage("@modelcontextprotocol/sdk OAuth client", () => import("@modelcontextprotocol/sdk/client/auth.js")),
   /** The keychain from this process, a native addon: see keychain.ts. */
   keyring: lazyPackage("@napi-rs/keyring", () => import("@napi-rs/keyring")),
   yaml: lazyPackage<typeof import("yaml")>("yaml", () => import("yaml")),

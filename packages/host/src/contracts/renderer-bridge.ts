@@ -780,6 +780,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
     /** A value an agent's MCP server asked for, typed on its card: kept for that server alone (a Thread's own with `thread`), never read back. */
     provideMcpSecret: (server: string, secret: string, value: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-secret-provide", server, secret, value, thread),
+    /** The person's Sign in to a server on Mako's list that signs in with OAuth: opens their default browser, answers once it's finished. */
+    signInMcpServer: (server: string, thread?: string) => invokeTrustedHost<{ signedIn: boolean; why?: string }>("mako:mcp-list-sign-in", server, thread),
+    signOutMcpServer: (server: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-list-sign-out", server, thread),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
     projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
     /** Settings › Projects › Environment: the project's setup, refresh and cloud snapshot builds. */

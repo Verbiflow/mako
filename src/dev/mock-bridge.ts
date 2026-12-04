@@ -3883,6 +3883,9 @@ export function installMockBridge() {
     configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
     // A server's value is kept by the host alone: the mock keeps only which names were given, for its checks.
     provideMcpSecret: async (server: string, secret: string) => void mcpSecretsGiven.push(`${server}/${secret}`),
+    // The person's browser signs them in at once on the mock desk; only the server's name is kept.
+    signInMcpServer: async (server: string) => (mcpSecretsGiven.push(`${server}/sign-in`), { signedIn: true }),
+    signOutMcpServer: async () => {},
     decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
       const decided = mockConfigProposals().decide(of, proposal, approve)
       const ask = decided && mockConfigProposals().askOf(proposal)

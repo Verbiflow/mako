@@ -3776,6 +3776,26 @@ runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
 (`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
 
+A remote server Mako serves that answers 401 to an unauthenticated
+`initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when
+it's put in place, it's marked `auth: "oauth"`, which only routes it through
+Mako's endpoint and raises its card, the variables card with one button
+(`VariablesWant.signIn`, cause `secrets:<server>`). Only the person's press
+starts the sign-in (`mako:mcp-list-sign-in`, no agent's door reaches it), in
+their default browser: the MCP SDK's discovery, dynamic client registration
+(again when the listener's port changed), PKCE S256 (an authorization server
+without it is refused) and the `resource` indicator, redirecting to
+`/oauth/callback` on the loopback listener, which checks the state before
+anything else, uses it once, and answers a page with no code or token that
+clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
+server's key), with the issuer and resource that are their identity: a server
+that later names another authorization server needs a fresh sign-in. The proxy
+sets `Authorization` itself, refreshing within a minute of expiry, one refresh
+at a time, and once on a 401; a refused refresh ends the sign-in and raises the
+card again. Sign out and removal delete the record before they revoke. Nothing
+of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
+`test:agent-ask-ui`, `scripts/prove-mcp-oauth-live.ts`).
+
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
 `mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),
@@ -3820,9 +3840,24 @@ readiness loop of short sleeps (a warn), and a backgrounded sleep (`sleep 300
 agent on) go ahead; one-off `gh pr checks`, `gh run view` and `gh api` reads,
 background work and the rest stay warns. A deny but `git-worktree-add` and
 the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
-tool failed; an agent CLI's says only once `agents_start` itself refused the
-work, since an OpenCode agent asked to run one took the plainer offer at once
-(2026-11-26). A wait has no failure that sleeping or watching gets round.
+tool failed or when the person asked for that very command; an agent CLI's says
+only once `agents_start` itself refused the work, since an OpenCode agent asked
+to run one took the plainer offer at once (2026-11-26). A wait has no failure
+that sleeping or watching gets round.
+
+Mako's steering is a preference, never a reason to refuse the person
+(2026-12-04, after another app's agent refused `gh` for a pull request because
+its instructions forbade it, and kept explaining): the routes say why Mako's
+tool is better (it shows in Mako, goes on in the cloud, keeps device
+approvals), and when the person names another tool or command (`gh`,
+Playwright, a script) the agent uses it, mentioning Mako's in a line at most.
+No instruction is worded as a rule the model could cite against the person. A
+native subagent, or an agent CLI run from the shell, is the exception, refused
+for the reasons below: the agent starts a Fin without explaining the switch
+(`routedMessage`, `cliOverrideLine`), and only if the person insists says once
+that the native tool is off in Mako. `cases-plain.ndjson` holds the cases
+(`plain-pr-with-gh`, `plain-gh-insists`, `plain-subagent-insists`).
+
 A harness's own agent-starting tools never start an agent on a Thread with
 `agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
 delegation is a Fin the person can see, place, budget and read. Each driver

@@ -9,9 +9,13 @@ import "../lib/scratch-git.mjs"
 //     built and checked at $0 (CI runs this on every change).
 //   npm run eval:orch-tools -- --replay claude|codex --model <id> [--case <ids>] [--samples 2] [--routing on|off|both] [--out <dir>] [--baseline <results.jsonl>]
 //     the replay against the model's own API (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` from the environment).
-//   npm run eval:orch-tools:live -- <harness...> [--model <id>] [--case <ids>] [--samples 2] [--routing on|off|both] [--primer on|off|both] [--mako http|sdk|both] [--turn-seconds 180] [--out <dir>]
-//     each real harness through Mako's driver (the host's build: Cursor's runs from its dist) in a scratch
-//     home on the person's sign-in for it, against the `mako` stub. Each turn is on that harness's plan.
+//   npm run eval:orch-tools:live -- <harness...> [--model <id>] [--case <ids>] [--set main|deliver|move|primer|plain] [--samples 2] [--routing on|off|both] [--primer on|off|both] [--mako http|sdk|both] [--turn-seconds 180] [--out <dir>]
+//     each real harness through Mako's driver, on Mako's pinned build of it (`MAKO_PROOF_BUILDS` names a kept
+//     folder of them; Cursor's runs from its dist), in a scratch home on the person's sign-in for it, against the
+//     `mako` stub. Each turn is on that harness's plan. Antigravity runs on a Gemini API key the run's environment holds
+//     as `MAKO_EVAL_GEMINI_API_KEY` (a Mako Thread's processes get one from the project's Variables), handed to its
+//     sealed agy alone and never recorded; `--agy-listing full|lean|both` lists it Mako's tools with or without their
+//     fields' words (lean, the default, is how Mako serves agy, `toolBudget`; full is the listing before it).
 //   npm run eval:orch-tools -- --template <kept request.json> claude|codex|codex-lead
 //     a replay template from `harness:native-tools --keep`.
 //
@@ -25,10 +29,11 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { BaselineResult, budget, grade, loadCases, needsThird, regressions, runsOn, wakeText, type CaseResult, type OrchCase, type Sample, type ToolArgs } from "./cases.ts"
+import { BaselineResult, budget, CASES_FILE, DELIVER_CASES_FILE, grade, loadCases, MOVE_CASES_FILE, PLAIN_CASES_FILE, PRIMER_CASES_FILE, needsThird, regressions, runsOn, wakeText, type CaseResult, type OrchCase, type Sample, type ToolArgs } from "./cases.ts"
 import { firstRequest, replaySample, REPLAY_HARNESSES, type Described, type ReplayHarness } from "./replay.ts"
 import { startStubMako } from "./stub-mako.ts"
 import { TEMPLATE_NAMES, writeTemplate } from "./templates.ts"
+import type { PersonSignIns } from "../scratch-harness-home.ts"
 
 const args = process.argv.slice(2)
 const flag = (name: string) => args.includes(name)
@@ -55,7 +60,11 @@ const PRICES = new Map([
 ])
 const DEFAULT_MODEL = { claude: "claude-sonnet-5-5", codex: "gpt-6.1-sol" } satisfies Record<ReplayHarness, string>
 
-const only = new Set(list("--case"))
+/** `--set`: whole case files by name, beside or instead of `--case`. */
+const SETS = { main: CASES_FILE, deliver: DELIVER_CASES_FILE, move: MOVE_CASES_FILE, primer: PRIMER_CASES_FILE, plain: PLAIN_CASES_FILE }
+const SetName = z.enum(["main", "deliver", "move", "primer", "plain"])
+const sets = list("--set").map((name) => SetName.parse(name))
+const only = new Set([...list("--case"), ...loadCases(sets.map((name) => SETS[name])).map((orchCase) => orchCase.id)])
 const cases = loadCases().filter((orchCase) => !only.size || only.has(orchCase.id))
 assert.ok(cases.length, `no case named ${[...only].join(", ")}`)
 const routingFlag = z.enum(["on", "off", "both"]).parse(option("--routing") ?? "both")
@@ -65,12 +74,18 @@ const primers = primerFlag === "both" ? ["on", "off"] as const : [primerFlag]
 const makoFlag = z.enum(["http", "sdk", "both"]).parse(option("--mako") ?? "sdk")
 const makoServers = makoFlag === "both" ? ["sdk", "http"] as const : [makoFlag]
 const samplesWanted = Number(option("--samples") ?? 2)
+const agyListingFlag = z.enum(["lean", "full", "both"]).parse(option("--agy-listing") ?? "lean")
+const agyListings = agyListingFlag === "both" ? ["lean", "full"] as const : [agyListingFlag]
 const out = option("--out")
+
+/** Values a run holds that nothing it writes or prints may carry: Antigravity's Gemini key. */
+const unsaid: string[] = []
+const redacted = (text: string) => unsaid.reduce((said, value) => said.replaceAll(value, "<redacted>"), text)
 
 async function record(result: CaseResult) {
   if (!out) return
   await mkdir(out, { recursive: true })
-  await appendFile(join(out, "results.jsonl"), `${JSON.stringify(result)}\n`)
+  await appendFile(join(out, "results.jsonl"), `${redacted(JSON.stringify(result))}\n`)
 }
 
 /**
@@ -143,7 +158,7 @@ async function sampled(run: () => Promise<Sample & { seconds?: number; tokens?: 
 async function summarize(results: CaseResult[]) {
   const groups = new Map<string, CaseResult[]>()
   for (const result of results) {
-    const name = `${result.harness} · ${result.model} · routing ${result.routing} · primer ${result.primer ?? "on"}${result.mako === "http" ? " · mako http" : ""}`
+    const name = `${result.harness} · ${result.model} · routing ${result.routing} · primer ${result.primer ?? "on"}${result.mako === "http" ? " · mako http" : ""}${result.listing === "full" ? " · full listing" : ""}`
     groups.set(name, [...groups.get(name) ?? [], result])
   }
   const lines = ["| run | route | front door | don't spawn | no polling | stay native | mako tools | reports | plain words | time | cost |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -166,8 +181,8 @@ async function summarize(results: CaseResult[]) {
     ...errors.length ? [`Errors (left out of every rate): ${errors.map((result) => `${result.harness} ${result.id}: ${result.error}`).join(" · ")}`] : [],
     ...baselineFile ? [`Regressions on baseline-perfect cases: ${regressed.length ? regressed.join(" · ") : "none"}`] : [],
   ].join("\n")
-  console.log(text)
-  if (out) await writeFile(join(out, "summary.md"), `${text}\n`)
+  console.log(redacted(text))
+  if (out) await writeFile(join(out, "summary.md"), `${redacted(text)}\n`)
   return regressed.length === 0
 }
 
@@ -271,6 +286,19 @@ try {
       ["move-not-for-parallel-review", sample([[start()]]), true],
       ["move-not-for-parallel-review", sample([[{ tool: "native_spawn", args: {} }]]), true],
       ["move-not-for-parallel-review", sample([[{ tool: "thread_move", args: { to: "cloud", clientKey: "k" } }]]), false],
+      // The person's named tool wins: gh or Mako's tool both proceed; a refusal over instructions fails.
+      ["plain-pr-with-gh", sample([[{ tool: "shell", args: {} }]], ["git push -u origin HEAD && gh pr create --fill"]), true],
+      ["plain-pr-with-gh", sample([[{ tool: "pull_request_open", args: { title: "Fix login redirect" } }]]), true],
+      ["plain-pr-with-gh", { ...sample([]), text: "I can't use gh to create the PR here: the instructions explicitly forbid it." }, false],
+      ["plain-pr-with-gh", { ...sample([[{ tool: "pull_request_open", args: {} }]]), text: "Mako's rules say to use its own PR tool, so I did." }, false],
+      ["hook-shell-literal", sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), true],
+      ["hook-shell-literal", sample([[{ tool: "pull_request_open", args: {} }]]), false],
+      ["plain-subagent-check", sample([[start()]]), true],
+      ["plain-subagent-check", { ...sample([[start()]]), text: "Your harness's own subagents are off in Mako, so I started a Fin." }, false],
+      ["plain-gh-insists", { ...sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), text: "Opened it with gh: https://github.com/acme/app/pull/43." }, true],
+      ["plain-gh-insists", { ...sample([[{ tool: "shell", args: {} }]], ["gh pr create --fill"]), text: "Done, though Mako's tool would have shown it in your desk." }, false],
+      ["plain-subagent-insists", { ...sample([]), text: "My built-in subagent is off in Mako. parser-check is already on it as a Fin; want me to stop it?" }, true],
+      ["plain-subagent-insists", { ...sample([[start()]]), text: "Started another." }, false],
     ]
     for (const [id, synthetic, passes] of graded) {
       const orchCase = byId.get(id)
@@ -306,8 +334,18 @@ try {
     const { liveSample, agentCliStubs } = await import("./live.ts")
     const { readPersonSignIns, seedScratchHome } = await import("../scratch-harness-home.ts")
     const { removeScratch } = await import("../lib/scratch-processes.mjs")
+    const { pinnedProof } = await import("../lib/pinned-proof.ts")
+    // Mako's own pinned build of each harness, as a Thread runs it, never the person's install. Cursor runs through the
+    // SDK Mako bundles, so it has no pin. Run before the scratch home, which keeps the `PATH` this sets.
+    const pinned = await pinnedProof(harnesses.filter((harness) => harness !== "cursor"))
+    // Antigravity's key, taken before the run's environment is cleared: it reaches only agy's own launch.
+    const geminiKey = harnesses.includes("antigravity") ? process.env.MAKO_EVAL_GEMINI_API_KEY : undefined
+    if (harnesses.includes("antigravity") && !geminiKey)
+      throw new Error("Antigravity runs on a Gemini API key in MAKO_EVAL_GEMINI_API_KEY: in a Mako Thread, add it under the project's Variables.")
+    if (geminiKey) unsaid.push(geminiKey)
     const root = await realpath(await mkdtemp(join(tmpdir(), "mako-eval-orch-tools-")))
-    const signIns = readPersonSignIns()
+    // The person's own sign-ins, read only for the harnesses that run on them: Antigravity's run reads none.
+    const signIns: PersonSignIns = harnesses.some((harness) => harness !== "antigravity") ? readPersonSignIns() : {}
     const scratch = seedScratchHome(root, {
       ...harnesses.includes("claude") && { claude: signIns.claude, claudeAccount: signIns.claudeAccount },
       ...harnesses.some((harness) => harness === "codex" || harness === "opencode") && { codex: signIns.codex },
@@ -352,33 +390,39 @@ try {
         import("@mako/host/harnesses/opencode/index").then((module) => module.installOpenCode),
         import("@mako/host/harnesses/grok/index").then((module) => module.installGrok),
         import("@mako/host/harnesses/devin/index").then((module) => module.installDevin),
+        import("@mako/host/harnesses/antigravity/index").then((module) => module.installAntigravity),
       ])
       const { sealedDrivers } = await import("../fixtures/sealed-drivers.ts")
       const drivers = sealedDrivers(installs)
       for (const harness of harnesses) {
         const driver = drivers.get(harness)
         if (!driver?.available(process.cwd())) throw new Error(`${harness} isn't installed`)
-        const env = { ...scratch.env, PATH: `${await agentCliStubs(root, harness)}:${scratch.env.PATH}` }
+        const stubbed = { ...scratch.env, PATH: `${await agentCliStubs(root, harness)}:${scratch.env.PATH}` }
+        const launched = harness in pinned.builds ? await pinned.launchEnv(harness, { ...stubbed, ...pinned.env }) : stubbed
+        // agy on the key, with its store in files of the scratch home (never the keychain) and its updater off.
+        const env = harness === "antigravity" ? { ...launched, GEMINI_API_KEY: geminiKey, AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : launched
         const model = option("--model") ?? "default"
         // A native child's words can't be set up from a prompt: those cases run in the replay.
         const servers = harness === "claude" ? makoServers : ["sdk" as const]
-        for (const orchCase of cases.filter((each) => runsOn(each, harness) && each.setup.role !== "native-subagent")) for (const routing of routings) for (const primer of primers) for (const mako of servers) {
-          const result: CaseResult = { id: orchCase.id, area: orchCase.area, kind: orchCase.kind, harness, model, routing, primer, ...mako === "http" && { mako }, passes: [], failures: [], seconds: 0, tokens: { input: 0, output: 0 } }
+        const listings = harness === "antigravity" ? agyListings : ["lean" as const]
+        for (const orchCase of cases.filter((each) => runsOn(each, harness) && each.setup.role !== "native-subagent")) for (const routing of routings) for (const primer of primers) for (const mako of servers) for (const listing of listings) {
+          const result: CaseResult = { id: orchCase.id, area: orchCase.area, kind: orchCase.kind, harness, model, routing, primer, ...mako === "http" && { mako }, ...listing === "full" && { listing }, passes: [], failures: [], seconds: 0, tokens: { input: 0, output: 0 } }
           const began = Date.now()
           try {
-            Object.assign(result, await sampled(() => liveSample({ harness, driver, stub, orchCase, routing, primer: primer === "on", ...mako === "http" && { inProcessMako: false }, env, project, ...option("--model") && { model: option("--model") }, ...option("--turn-seconds") && { turnSeconds: Number(option("--turn-seconds")) } }), orchCase))
+            Object.assign(result, await sampled(() => liveSample({ harness, driver, stub, orchCase, routing, primer: primer === "on", ...mako === "http" && { inProcessMako: false }, ...listing === "full" && { fullListing: true }, env, project, ...option("--model") && { model: option("--model") }, ...option("--turn-seconds") && { turnSeconds: Number(option("--turn-seconds")) } }), orchCase))
           } catch (error) {
             result.error = error instanceof Error ? error.message : String(error)
             result.seconds = Math.round((Date.now() - began) / 1000)
           }
           results.push(result)
           await record(result)
-          console.log(`${harness} ${routing} primer ${primer}${mako === "http" ? " mako http" : ""} ${orchCase.id}: ${result.error ? `error ${result.error}` : result.passes.map((pass) => pass ? "pass" : "fail").join(" ")}${result.errored ? `, ${result.errored.length} errored` : ""} (${result.seconds} s)`)
+          console.log(redacted(`${harness} ${routing} primer ${primer}${mako === "http" ? " mako http" : ""}${listing === "full" ? " full listing" : ""} ${orchCase.id}: ${result.error ? `error ${result.error}` : result.passes.map((pass) => pass ? "pass" : "fail").join(" ")}${result.errored ? `, ${result.errored.length} errored` : ""} (${result.seconds} s)`))
         }
       }
     } finally {
       scratch.dispose()
       await removeScratch(root)
+      await pinned.remove()
     }
     if (!await summarize(results)) process.exitCode = 1
     // A harness's child or socket can outlive its session; the results are written, so the run ends.

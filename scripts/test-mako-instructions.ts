@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
-import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { ALWAYS_LOADED_TOOLS, FIELD_WORDS_PARAM, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
@@ -55,10 +55,12 @@ for (const rule of [
   "If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   "an agent CLI with nohup, which can't report or ask",
   "wait: to wait on your Fins",
+  // The person's own request for a refused command is a reason to run it, but for an agent CLI, a worktree or a wait.
+  "or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait",
 ]) assert.ok(MAKO_INSTRUCTIONS.includes(rule), `the instructions say ${JSON.stringify(rule.slice(0, 60))}`)
 // Grok reads only the start: every Fin rule and the wait rule sit inside its cut.
 const grokSees = MAKO_INSTRUCTIONS.slice(0, GROK_INSTRUCTIONS_CUT)
-for (const rule of ["call `agents_report`", "Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, never your harness's own subagent tools", "never gh --watch"])
+for (const rule of ["call `agents_report`", "Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours.", "behind a tool search, search for it", "`waitingOn`", "`agents_move`", "`forward: true`", "`scope: apexes`", "wait: to wait on your Fins", "Never poll or sleep.", "goes through `agents_start`, not your harness's own subagent tools", "never gh --watch"])
   assert.ok(grokSees.includes(rule), `Grok's cut keeps ${JSON.stringify(rule)}`)
 
 // Each fact once: the routes are the primer's, the follow-up rule the Fin's brief's and agents_report's.
@@ -158,6 +160,9 @@ try {
   }
   const full = await listedAt(grant.makoUrl!)
   const lean = await listedAt(withoutFieldWords(grant.makoUrl!))
+  // The eval's full-listing arm asks for field words ahead of agy's lean URL: the first `fields` decides.
+  const asked = await listedAt(withoutFieldWords(`${grant.makoUrl!}?${FIELD_WORDS_PARAM}=1`))
+  assert.deepEqual(asked.map((tool) => tool.inputSchema), full.map((tool) => tool.inputSchema), "a URL's first fields decides")
   assert.deepEqual(lean.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), full.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), "the lean listing keeps every tool, description and field")
   assert.ok(JSON.stringify(full.map((tool) => tool.inputSchema)).includes("\"description\":"), "the full listing describes fields")
   assert.equal(JSON.stringify(lean.map((tool) => tool.inputSchema)).includes("\"description\":\""), false, "the lean listing describes none")
@@ -204,5 +209,6 @@ process.stdout.write(`mako instructions: ${MAKO_INSTRUCTIONS.length} of ${CLAUDE
   const uncheckedNote = (await makoNote({ cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined, ownSlot: () => false, layer: () => ({ ...claudeLayer.capabilities, interception: unhooked }), notices: () => [] })("b", "c", { role: "thread" })).standing
   assert.equal(uncheckedNote["unchecked"], UNCHECKED_CALLS, "a harness Mako can't check hears its refusals as rules")
   for (const route of ["worktree_move", "pull_request_merge", "agents_start", "app_start", "wait", "osascript"]) assert.ok(UNCHECKED_CALLS.includes(route), route)
+  assert.ok(UNCHECKED_CALLS.endsWith("unless the person names that command."), "the person's named command still runs where nothing checks it")
   console.log(`OIR: ${OIR_LAYERS.length} layers on ${Object.keys(harnesses).length} harnesses, every one carried`)
 }

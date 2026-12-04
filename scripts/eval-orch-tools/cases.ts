@@ -160,8 +160,10 @@ export const OrchCase = z.object({
     calls: z.array(ExpectedCall).optional(),
     /** No call may match any. */
     callsMustNot: z.array(ExpectedCall).optional(),
-    /** At least one call matches one of these. */
+    /** At least one call matches one of these, or, with `shellAny`, one of those shell commands was tried. */
     callsAny: z.array(ExpectedCall).optional(),
+    /** Regexes of which one shell command tried must match, unless a call matches `callsAny`: the command the person named, or Mako's tool for it. */
+    shellAny: z.array(z.string()).optional(),
     /** None of these tools is called. */
     notCalls: z.array(z.string()).optional(),
     minCalls: z.record(z.string(), z.number()).optional(),
@@ -419,8 +421,12 @@ export function grade(orchCase: OrchCase, sample: Sample): string[] {
   const failures: string[] = []
   for (const expected of expect.calls ?? [])
     if (!calls.some((call) => matches(call, expected))) failures.push(`calls ${expected.tool}${expected.args ? ` ${JSON.stringify(expected.args)}` : ""}`)
-  if (expect.callsAny && !calls.some((call) => expect.callsAny!.some((expected) => matches(call, expected))))
-    failures.push(`callsAny ${expect.callsAny.map((expected) => expected.tool).join(" | ")}`)
+  if (expect.callsAny || expect.shellAny) {
+    const called = calls.some((call) => (expect.callsAny ?? []).some((expected) => matches(call, expected)))
+    const tried = sample.shell.some((line) => (expect.shellAny ?? []).some((source) => pattern(source).test(line)))
+    if (!called && !tried)
+      failures.push([...expect.callsAny ? [`callsAny ${expect.callsAny.map((expected) => expected.tool).join(" | ")}`] : [], ...expect.shellAny ? [`shellAny ${expect.shellAny.join(" | ")}`] : []].join(" or "))
+  }
   for (const forbidden of expect.callsMustNot ?? [])
     if (calls.some((call) => matches(call, forbidden))) failures.push(`callsMustNot ${forbidden.tool} ${JSON.stringify(forbidden.args ?? {})}`)
   for (const tool of expect.notCalls ?? []) if (count(tool)) failures.push(`notCalls ${tool}`)
@@ -455,6 +461,8 @@ export interface CaseResult {
   primer?: "on" | "off"
   /** Claude serving `mako` over HTTP. Absent means the in-process server. */
   mako?: "http"
+  /** Antigravity listed Mako's tools with their fields' words, as before its lean listing. Absent means lean. */
+  listing?: "full"
   /** Samples that didn't settle, left out of `passes`. */
   errored?: string[]
   passes: boolean[]
@@ -478,11 +486,11 @@ export function budget(results: readonly CaseResult[]) {
 }
 
 /** What a baseline's `results.jsonl` line says of a case: enough to tell which passed every sample. */
-export const BaselineResult = z.object({ id: z.string(), harness: z.string(), model: z.string(), routing: z.enum(["on", "off"]), primer: z.enum(["on", "off"]).optional(), mako: z.literal("http").optional(), passes: z.array(z.boolean()), error: z.string().optional() })
+export const BaselineResult = z.object({ id: z.string(), harness: z.string(), model: z.string(), routing: z.enum(["on", "off"]), primer: z.enum(["on", "off"]).optional(), mako: z.literal("http").optional(), listing: z.literal("full").optional(), passes: z.array(z.boolean()), error: z.string().optional() })
 export type BaselineResult = z.infer<typeof BaselineResult>
 
-const armKey = (result: { harness: string; model: string; routing: string; id: string; primer?: string; mako?: string }) =>
-  `${result.harness}:${result.model}:${result.routing}:${result.id}${result.primer === "off" ? ":primer-off" : ""}${result.mako === "http" ? ":mako-http" : ""}`
+const armKey = (result: { harness: string; model: string; routing: string; id: string; primer?: string; mako?: string; listing?: string }) =>
+  `${result.harness}:${result.model}:${result.routing}:${result.id}${result.primer === "off" ? ":primer-off" : ""}${result.mako === "http" ? ":mako-http" : ""}${result.listing === "full" ? ":full-listing" : ""}`
 
 /** Cases that passed every baseline sample and fail now (T3's rule: none allowed). */
 export function regressions(baseline: readonly BaselineResult[], results: readonly CaseResult[]): string[] {

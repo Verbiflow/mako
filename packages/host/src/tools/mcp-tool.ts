@@ -11,6 +11,7 @@ import { onMakoList } from "../contracts/mcp-reach.js"
 import type { McpListServer, McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import type { McpActInput, McpActResult, McpListed, McpToolScope } from "../contracts/mcp-tool.js"
 import { McpList } from "./mcp-list.js"
+import type { McpOAuth } from "./mcp-oauth.js"
 import { serverFingerprint, type McpProposals } from "./mcp-proposals.js"
 import { parseMcpDefinition } from "./mcp-registry.js"
 import { CREDENTIAL_TEXT } from "./skill-folder.js"
@@ -25,6 +26,9 @@ export class ThreadServers {
   readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
   readonly #lists = new Map<string, McpList>()
 
+  /** A removed server's sign-in is forgotten and revoked (`McpOAuth.signOut`). */
+  signOut?: (key: string) => Promise<void>
+
   constructor(folder: (thread: string) => string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">) {
     this.#folder = folder
     this.#secrets = secrets
@@ -35,6 +39,7 @@ export class ThreadServers {
     let list = this.#lists.get(thread)
     if (!list) {
       list = new McpList(join(this.#folder(thread), "mcp-servers.json"), this.#secrets, undefined, `thread/${thread}/`)
+      if (this.signOut) list.signOut = this.signOut
       this.#lists.set(thread, list)
     }
     return list
@@ -55,6 +60,8 @@ export interface McpToolDeps {
   proposals: McpProposals
   /** The harnesses' own servers for a folder, as last listed (`McpRegistry.discoverKept`). */
   discover?(cwd: string): Promise<McpRegistrySnapshot>
+  /** Sign-ins of the servers that ask for one (`McpOAuth`). */
+  oauth?: Pick<McpOAuth, "needsSignIn" | "signedIn" | "begin" | "signOut">
   /** Whether the person lets agents add servers without asking (`agents.addServers`). */
   addServers(): boolean
   removals: RemovalHold
@@ -114,22 +121,68 @@ export class McpTool {
 
   /**
    * After a server is in place (at once, or once the person approved it): the person is asked for the values it names
-   * that aren't saved yet, on the secure card, once.
+   * that aren't saved yet, on the secure card, once; and a remote server that answers 401 to an unauthenticated request
+   * is marked as signing in (`auth: "oauth"`), which only routes it through Mako's endpoint and raises its card. Answers
+   * what was asked: value names, or the server's name for a sign-in.
    */
   async askValues(conversation: string, cwd: string, server: McpListServer, thread?: string): Promise<string[]> {
     const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
-    const missing = (await list.missing()).get(server.name) ?? []
-    if (!missing.length) return []
-    const want: VariablesWant = { kind: "variables", names: missing, why: `For the MCP server ${server.name}.`, scope: thread ? "thread" : "project", cwd, ...(thread && { thread }), server: server.name }
-    this.#deps.ask(conversation, want, (open) => open.kind === "variables" && open.server === server.name && open.thread === want.thread && sameNames(open.names, missing))
-    return missing
+    let placed = server
+    if (placed.transport !== "stdio" && placed.auth === undefined && (await this.#deps.oauth?.needsSignIn(placed.url))) {
+      placed = { ...placed, auth: "oauth" }
+      await list.change({ action: "put", server: placed })
+    }
+    const missing = (await list.missing()).get(placed.name) ?? []
+    if (missing.length) {
+      const want: VariablesWant = { kind: "variables", names: missing, why: `For the MCP server ${placed.name}.`, scope: thread ? "thread" : "project", cwd, ...(thread && { thread }), server: placed.name }
+      this.#deps.ask(conversation, want, (open) => open.kind === "variables" && open.server === placed.name && !open.signIn && open.thread === want.thread && sameNames(open.names, missing))
+    }
+    const signIn = placed.transport !== "stdio" && placed.auth === "oauth" && !(await this.#deps.oauth?.signedIn(list.signInKey(placed.name)))
+    if (signIn) this.askSignIn(conversation, cwd, placed.name, thread)
+    return [...missing, ...(signIn ? ["a sign-in"] : [])]
   }
 
-  /** The person's Provide, once the card wrote each value: every name must be saved, then the agent hears which. */
+  /** The person's card to sign in to a server: the agent can raise it, never start the sign-in. */
+  askSignIn(conversation: string, cwd: string, server: string, thread?: string): void {
+    const want: VariablesWant = { kind: "variables", names: [server], why: `To sign in to the MCP server ${server}.`, scope: thread ? "thread" : "project", cwd, ...(thread && { thread }), server, signIn: true }
+    this.#deps.ask(conversation, want, (open) => open.kind === "variables" && open.server === server && open.signIn === true && open.thread === want.thread)
+  }
+
+  /** A request reached a server that isn't signed in (`McpProxy`): its card, in the conversation that made it. */
+  signInNeeded(conversation: string, server: string, own: boolean): void {
+    const cwd = this.#deps.cwdOf(conversation)
+    const thread = own ? this.#deps.threadOf(conversation) : undefined
+    if (cwd) this.askSignIn(conversation, cwd, server, thread)
+  }
+
+  /**
+   * The person's Sign in on the card, never an agent's: opens the server's authorization page in their default browser
+   * (`McpOAuth.begin`) and answers once it's finished, with the page's address for a host with no browser.
+   */
+  async signIn(server: string, thread?: string): Promise<{ url: string; done: Promise<{ signedIn: boolean; why?: string }> }> {
+    const oauth = this.#deps.oauth
+    const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
+    const found = await list.server(server)
+    if (!oauth || !found || found.transport === "stdio" || found.auth !== "oauth") throw new Error(`${server} isn't a server Mako signs in to.`)
+    return oauth.begin(list.signInKey(server), found.url)
+  }
+
+  /** The person's Sign out: the sign-in is forgotten here first, then revoked where it was issued. */
+  async signOut(server: string, thread?: string): Promise<void> {
+    const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
+    await this.#deps.oauth?.signOut(list.signInKey(server))
+  }
+
+  /** The person's Provide (or a finished sign-in), once the card wrote each value: the agent hears which, never a value. */
   async provided(conversation: string, want: VariablesWant, ask: string): Promise<void> {
     const server = want.server
     if (!server) throw new Error("That ask isn't for a server.")
     const list = want.thread ? this.#deps.threads.of(want.thread) : this.#deps.list
+    if (want.signIn) {
+      if (!(await this.#deps.oauth?.signedIn(list.signInKey(server)))) throw new Error(`${server} isn't signed in yet.`)
+      await this.#deps.tell(conversation, `mcp-values\0${ask}\0provided`, `Signed in to ${server}. Mako serves it to your harness from its next start; you never see its token.`)
+      return
+    }
     const missing = ((await list.missing()).get(server) ?? []).filter((name) => want.names.includes(name))
     if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "has" : "have"} no value yet.`)
     await this.#deps.tell(conversation, `mcp-values\0${ask}\0provided`, `Provided ${namesWords(want.names)} for ${server}. Mako serves ${server} to your harness from its next start; you never see the values.`)
@@ -137,7 +190,7 @@ export class McpTool {
 
   /** The person's Not now. */
   async declined(conversation: string, want: VariablesWant, ask: string): Promise<void> {
-    await this.#deps.tell(conversation, `mcp-values\0${ask}\0declined`, `The person didn't provide ${namesWords(want.names)} for ${want.server}. It can't answer until they do; go on without it.`)
+    await this.#deps.tell(conversation, `mcp-values\0${ask}\0declined`, want.signIn ? `The person didn't sign in to ${want.server}. It can't answer until they do; go on without it.` : `The person didn't provide ${namesWords(want.names)} for ${want.server}. It can't answer until they do; go on without it.`)
   }
 
   /** A value the card wrote for a server, kept for it alone: on the Thread's own list with `thread`, else Mako's. */
@@ -191,10 +244,14 @@ export class McpTool {
       own.servers().catch(() => []), own.missing(), this.#deps.list.servers().catch(() => []), this.#deps.list.missing(),
       this.#deps.discover?.(cwd).catch(() => undefined),
     ])
-    const row = (server: McpListServer, scope: McpToolScope, waiting: readonly string[] | undefined): McpListed => ({ name: server.name, scope, transport: server.transport, on: server.enabled, ...(waiting?.length && { waiting: [...waiting] }) })
+    const signedOut = async (list: McpList, server: McpListServer) => server.transport !== "stdio" && server.auth === "oauth" && !(await this.#deps.oauth?.signedIn(list.signInKey(server.name)))
+    const row = async (list: McpList, server: McpListServer, scope: McpToolScope, values: readonly string[] | undefined): Promise<McpListed> => {
+      const waiting = [...(values ?? []), ...((await signedOut(list, server)) ? ["sign-in"] : [])]
+      return { name: server.name, scope, transport: server.transport, on: server.enabled, ...(waiting.length && { waiting }) }
+    }
     const servers: McpListed[] = [
-      ...ownServers.map((server) => row(server, "thread", ownMissing.get(server.name))),
-      ...listed.filter((server) => server.project === undefined || server.project === project).map((server) => row(server, server.project === undefined ? "you" : "project", missing.get(server.name))),
+      ...await Promise.all(ownServers.map((server) => row(own, server, "thread", ownMissing.get(server.name)))),
+      ...await Promise.all(listed.filter((server) => server.project === undefined || server.project === project).map((server) => row(this.#deps.list, server, server.project === undefined ? "you" : "project", missing.get(server.name)))),
       ...(snapshot?.servers ?? []).filter((server) => !onMakoList(server)).map((server): McpListed => ({ name: server.name, scope: "harness", transport: server.transport, on: server.origins.some((origin) => origin.enabled !== false) })),
     ]
     return { outcome: "listed", servers: servers.slice(0, LISTED), ...(servers.length > LISTED && { more: servers.length - LISTED }) }
@@ -204,6 +261,15 @@ export class McpTool {
 /** `mako:mcp-act` for agents, and the card's write of a value it was asked for (`VariablesAsk` with a server). */
 export function declareMcpToolMethods(methods: MethodTable, tool: () => McpTool | undefined): void {
   methods.handle("mako:mcp-act", (caller: AgentCaller, input: McpActInput): Promise<McpActResult> | McpActResult => tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host keeps no MCP servers of its own." })
+  // The person's Sign in and Sign out on a server's card or its Settings row; no agent's door reaches these.
+  methods.handle("mako:mcp-list-sign-in", async (server: string, thread?: string): Promise<{ signedIn: boolean; why?: string }> => {
+    const found = tool()
+    if (!found) throw new Error("This host keeps no MCP servers of its own.")
+    return (await found.signIn(server, thread)).done
+  })
+  methods.handle("mako:mcp-list-sign-out", async (server: string, thread?: string): Promise<void> => {
+    await tool()?.signOut(server, thread)
+  })
   methods.handle("mako:mcp-secret-provide", async (server: string, secret: string, value: string, thread?: string): Promise<void> => {
     const found = tool()
     if (!found) throw new Error("This host keeps no MCP servers of its own.")
