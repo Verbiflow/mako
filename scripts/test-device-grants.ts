@@ -330,10 +330,10 @@ try {
     const belowUrl = await gateway("t-below")
     const belowRunner = new MachineRunner(() => ({ gatewayUrl: belowUrl, machine: "m-below", credential: "mmc_test" }), fetch, now)
     const command = { action: "exec", cmd: "true", reason: "Check the shop's tools are installed", waitMs: 0 }
-    const auth = await belowRunner.authorize(mac.id, { action: "exec", digest: await remoteCallDigest(below, command) })
+    const carried = await belowRunner.authorize(mac.id, { action: "exec", digest: await remoteCallDigest(below, command) })
     const asked = prompts.length
     const grants = account.grants.length
-    const running = mac.host.run("cloud:t-below", { ...below, ...(auth && { auth }) }, command, AbortSignal.timeout(10_000))
+    const running = mac.host.run("cloud:t-below", { ...below, ...carried }, command, AbortSignal.timeout(10_000))
     let ask: Awaited<ReturnType<typeof mac.trust.view>>["asks"][number] | undefined
     while (!(ask = (await mac.trust.view()).asks.find((each) => each.call))) await new Promise((resolve) => setTimeout(resolve, 5))
     assert.deepEqual(ask.call, { action: "exec", what: "true", reason: "Check the shop's tools are installed" })
@@ -345,7 +345,7 @@ try {
     assert.equal(entry?.trust, "per-call")
     assert.equal(entry?.approval, "once")
     // Signed for another call: refused for that, and nobody is asked.
-    await assert.rejects(mac.host.run("cloud:t-below", { ...below, ...(auth && { auth }) }, { ...command, cmd: "echo another call" }, AbortSignal.timeout(5_000)), /refused it \(request-/)
+    await assert.rejects(mac.host.run("cloud:t-below", { ...below, ...carried }, { ...command, cmd: "echo another call" }, AbortSignal.timeout(5_000)), /refused it \(request-/)
     assert.equal((await mac.trust.view()).asks.filter((each) => each.call).length, 0)
   }
 
