@@ -50,9 +50,9 @@ interface KindInfo {
 
 const KINDS = {
   shell: { label: "Shell", work: "command", activity: "executing" },
-  "shell-output": { label: "Shell output", work: "other", activity: "executing" },
+  "shell-output": { label: "Command output", work: "other", activity: "executing" },
   "shell-input": { label: "Terminal input", work: "other", activity: "executing" },
-  "shell-stop": { label: "Stop shell", work: "other", activity: "executing" },
+  "shell-stop": { label: "Stop command", work: "other", activity: "executing" },
   read: { label: "Read", work: "read", activity: "searching" },
   edit: { label: "Edit", work: "change", activity: "editing" },
   write: { label: "Write", work: "change", activity: "editing" },
@@ -679,8 +679,9 @@ function targetFor(kind: ToolKind, identity: ToolIdentity, args: JsonRecord | un
       return identity.query ?? textOf(args?.["search_term"])
     case "agent":
       return field(args, "description", keys) ?? firstLine(field(args, "prompt", keys)) ?? textOf(args?.["subagent_type"]) ?? textOf(args?.["agent_id"])
+    // An agent by the name it was given; an agent's id says nothing, and the row of the agent it acts on names it.
     case "agent-message": case "agent-wait":
-      return textOf(args?.["target"]) ?? textOf(args?.["agent_id"]) ?? textOf(args?.["agentId"]) ?? firstLine(field(args, "prompt", keys))
+      return textOf(args?.["target"]) ?? textOf(args?.["to"]) ?? firstLine(field(args, "prompt", keys))
     case "question":
       return firstQuestion(args) ?? textOf(args?.["question"]) ?? field(args, "prompt", keys)
     case "plan":
@@ -691,8 +692,9 @@ function targetFor(kind: ToolKind, identity: ToolIdentity, args: JsonRecord | un
       return identity.query ?? textOf(args?.["server_name"]) ?? textOf(args?.["namespace"]) ?? textOf(args?.["pattern"])
     case "mode":
       return textOf(args?.["mode"]) ?? textOf(args?.["modeId"]) ?? textOf(args?.["mode_id"]) ?? textOf(args?.["target_mode_id"])
+    // A read, input or stop of a command is named by that command (`background-calls.ts`), never the handle it names.
     case "shell-output": case "shell-stop": case "shell-input":
-      return textOf(args?.["shell_id"]) ?? textOf(args?.["shellId"]) ?? textOf(args?.["cell_id"]) ?? textOf(args?.["task_ids"]) ?? textOf(args?.["task_id"]) ?? textOf(args?.["session_id"]) ?? textOf(args?.["id"])
+      return undefined
     case "code":
       return field(args, "description", keys) ?? firstLine(field(args, "code", keys) ?? (args ? undefined : input))
     case "computer":

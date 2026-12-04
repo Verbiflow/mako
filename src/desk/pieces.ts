@@ -30,12 +30,17 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
 /** A cloud Thread's machine in its Cloud chip's popover: its state, Keep awake, its time and setup (`run-place-choice.tsx`). */
 export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-machine-section"))
+/**
+ * Background work as the transcript draws it: which calls fold into which row, the standing at a row's end, an opened
+ * row's output and what later calls did (`background-work.ts`, its rows in `background-rows.tsx`). Read as a transcript is drawn (`ConversationTimeline`).
+ */
+export const backgroundWorkCode = chunk(() => import("@/components/transcript/background-work"))
 
 /** An agent's ask for values: its secure fields (`variables-ask.tsx`), drawn over the composer when one asks. */
 export const variablesAskCode = chunk(() => import("@/components/composer/variables-ask"))
 
 /** Reads every piece; each one already here or on its way is handed back, not read again. */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode]
+  const pieces = [paletteCode, inboxCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

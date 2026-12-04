@@ -46,6 +46,9 @@ import {
 } from "lucide-react"
 import { ToolGlyph } from "@/components/transcript/tool-views"
 import { PersonTokenNotice } from "./person-token-notice"
+import { useBackgroundLinks, type BackgroundLinks } from "@/lib/background-links"
+import { workKit } from "./work-kit"
+import { backgroundWorkCode } from "@/desk/pieces"
 import { Shimmer } from "@/components/ui/shimmer"
 
 /**
@@ -98,7 +101,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
       <ToolWords call={call} />
       <span className="flex-1" />
       {server ? <span className="shrink-0 text-label text-faint/70">{server}</span> : null}
-      <Status call={call} />
+      <CallEnd call={call} />
     </>
   )
   return (
@@ -211,6 +214,11 @@ export function ToolWords({ call }: { call: ToolCall }) {
   const cwd = useTranscriptCwd()
   const running = call.pending && turnRunning
   const steps = useRunningSteps(call)
+  const links = useBackgroundLinks()
+  const work = backgroundWorkCode.use()
+  // A read, input or stop of earlier work is named by that work: its command, never the handle it was named by.
+  const acting = links.names.get(call.id)
+  const stopped = stoppedByAct(links, call)
   // Mako's own tools say what they did in their own words, the whole phrase in one face.
   const mako = makoCallWords(call, harnessLabel)
   if (mako && running)
@@ -230,8 +238,10 @@ export function ToolWords({ call }: { call: ToolCall }) {
       </span>
     )
   if (mako) return <span className={cn("min-w-0 truncate", call.isError ? "text-negative" : "text-muted-foreground")}>{call.isError ? mako.label : mako.done}</span>
+  // A native spawn Mako's routing turned away: it didn't fail, its work goes to a Fin.
+  if (work && links.refused.has(call.id)) return <work.RefusedSpawn call={call} />
   const command = call.tool.kind === "shell"
-  const summary = view?.summary ? view.summary(call) : command ? toolTarget(call.tool) : relativeTo(cwd, toolTarget(call.tool))
+  const summary = acting ? acting : view?.summary ? view.summary(call) : command ? toolTarget(call.tool) : relativeTo(cwd, toolTarget(call.tool))
   // A command and an agent are named by what they do; the label would only repeat the glyph.
   const named = Boolean(summary) && (command || call.tool.kind === "agent")
   const label = named ? undefined : toolLabel(call.tool)
@@ -248,7 +258,7 @@ export function ToolWords({ call }: { call: ToolCall }) {
         {call.startedAt !== undefined ? <RunningFor since={call.startedAt} /> : null}
       </>
     )
-  const tone = call.isError ? "text-negative" : "text-muted-foreground"
+  const tone = call.isError && !stopped ? "text-negative" : "text-muted-foreground"
   // A program's last caption (`say`) is its line once its live steps are gone: what it said it did last.
   const said = callCaptions(call).at(-1)
   return (
@@ -264,6 +274,21 @@ export function ToolWords({ call }: { call: ToolCall }) {
 /** "for 4m" after work that has run a minute or more; nothing before that. */
 export function RunningFor({ since }: { since: number }) {
   return <Ticking words={(now) => (now - since >= QUIET_AFTER_MS ? `for ${quietDuration(now - since)}` : "")} className="shrink-0 text-faint empty:hidden" />
+}
+
+/** A command a later call stopped: its harness may report its call failed, but it ended as it was asked to. */
+function stoppedByAct(links: BackgroundLinks, call: ToolCall): boolean {
+  return links.acts.get(call.id)?.some((each) => each.act === "stop" && !each.call.isError) ?? false
+}
+
+/**
+ * The row's end: where the work it started stands once it runs on past its call, the same for an agent and a command
+ * whatever the harness (`CallEnd`), else how the call ended when that was other than well.
+ */
+function CallEnd({ call }: { call: ToolCall }) {
+  const links = useBackgroundLinks()
+  const work = backgroundWorkCode.use()
+  return work ? <work.CallEnd call={call} links={links} kit={workKit()} /> : <Status call={call} />
 }
 
 /** The folder the conversation runs in: a live conversation's own, else the one the workspace shows. */
@@ -298,7 +323,8 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  * sweep over the words.
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
-  const tone = call.isError && !makoCallRefusal(call) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const links = useBackgroundLinks()
+  const tone = call.isError && !makoCallRefusal(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
@@ -323,7 +349,7 @@ export function AgentMark({ callId, harness, className }: { callId?: string; har
 }
 
 /** How the call ended, in words, when it ended other than well ("failed · exit 2"); a running call says so in its words (`ToolWords`). */
-function Status({ call }: { call: ToolCall }) {
+export function Status({ call }: { call: ToolCall }) {
   const harness = useContext(HarnessContext)
   if (call.pending) return null
   const exit = failedExitCode(call, harness)

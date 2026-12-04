@@ -60,9 +60,11 @@ export function chunk<Module>(load: () => Promise<Module>) {
       listeners.delete(listener)
     }
   }
+  const getModule = () => module
   return {
     read,
-    use: () => useSyncExternalStore(subscribe, () => module),
+    // A static render (a check's) reads what's here as the window would: the same snapshot on the server.
+    use: () => useSyncExternalStore(subscribe, getModule, getModule),
     useFailed: () => useSyncExternalStore(subscribe, () => failed),
     useSlow: () => useSyncExternalStore(subscribe, () => slow),
   }

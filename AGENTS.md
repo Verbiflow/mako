@@ -423,6 +423,22 @@ named once by its own key (a check's start, a job's ID, a Fin's last report),
 never again however many turns it outlives; a Fin under the default `wake`
 isn't counted, its result wakes its Apex anyway. `npm run test:unwaited-work`.
 
+The transcript draws that work one way whatever the harness, from each tool's kind and what a harness declares
+beyond it (`BACKGROUND_ROLES`, `@mako/sessions/background-roles`, read by `@mako/sessions/background-calls`): a
+command that goes on past its call is the one row of the call that started it, named by its command, ending on its
+standing (Running, Completed or Failed with its exit, Stopped, or In the background where nothing says its end), and
+every later read, input or stop of it (Claude's TaskStop, Codex's empty `write_stdin`, Grok's
+`get_command_or_subagent_output`, Devin's `get_output`, agy's `manage_task`) folds into that row (`BackgroundLinks`),
+opening onto its newest output and a line for each. A call names its work by the handle the starting call's
+arguments or result state, the roster's `toolId`, or, where the harness never says the handle over its wire (agy,
+Grok), as the one command still running when it was made. No row is named by a handle. A subagent is one agent card
+ending on the same marks, its waits and messages folded in the same way; a native spawn Mako's routing refused reads
+"Didn't start …", never a failure. A Fin is a Thread, drawn as its card. The code that reads all of this is one piece
+read as a transcript draws (`background-work.ts` and its rows, `backgroundWorkCode`), handed what it needs of the transcript
+(`workKit`) so it splits nothing off the window's start; until it's here every call is its own row. The contract's
+`backgroundRows` entry words each harness's mapping (`npm run harness:checklist`); `npm run test:background-rows`
+renders each harness's recorded calls, and `npm run prove:background-rows-live` records them from the real builds.
+
 Glossary: a Thread another started or took is a **Fin** (`FIN_WORD`), and a
 Thread together with its Fins is a **Shiver** (`SHIVER_WORD`), as a group of
 sharks is. An **Apex** (`APEX_WORD`) is only a Thread the person made one, to
