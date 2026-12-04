@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, type ComponentType } from "react"
 import { accessWords, awayWords, LEFT_HERE_WORDS, staysWords, type CloudStartPlan } from "@mako/host/contracts/cloud-start"
 import { LockIcon, SparklesIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
@@ -7,15 +7,15 @@ import { cloudSetupNeed, giveStartAccess, noteSettingUp, readCloudStartPlan, use
 import { readEnvironmentSetup, rebuildSetup, useEnvironmentSetup } from "@/state/environment-setup"
 import { startProjectSetup } from "@/state/project-setup"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
-import { RunPlaceToggle } from "./run-place-choice"
 import { useSession } from "@/state/session"
 
 /**
  * Local or Cloud for a new Thread in `folder`, and beside Cloud what its start starts from and leaves here
  * (`CloudStartLine`). A folder no machine can clone (no remote, or one not on GitHub) keeps the choice on this Mac and
- * says why on the chip, with nothing to press.
+ * says why on the chip, with nothing to press. `Toggle` is the chip itself (`RunPlaceToggle`), handed in rather than
+ * imported so this code shares no module with the composer's that would split the desk's first paint.
  */
-export function NewThreadRunPlace({ folder }: { folder: string }) {
+export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: ComponentType<{ cloud: boolean; away?: string }> }) {
   const cloud = useRunPlace((state) => state.cloud)
   const away = useCloudStart((state) => {
     const plan = state.byFolder[folder]
@@ -27,7 +27,7 @@ export function NewThreadRunPlace({ folder }: { folder: string }) {
   }, [away])
   return (
     <>
-      <RunPlaceToggle cloud={cloud} {...away && { away }} />
+      <Toggle cloud={cloud} {...away && { away }} />
       {cloud && !away ? <CloudStartLine folder={folder} /> : null}
     </>
   )

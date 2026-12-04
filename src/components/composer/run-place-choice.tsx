@@ -54,7 +54,7 @@ export function RunPlaceChoice() {
 function NewThreadChoice({ folder }: { folder: string }) {
   const cloud = useRunPlace((state) => state.cloud)
   const code = cloudStartCode.use()
-  if (code) return <code.NewThreadRunPlace folder={folder} />
+  if (code) return <code.NewThreadRunPlace folder={folder} Toggle={RunPlaceToggle} />
   void cloudStartCode.read().catch(() => undefined)
   return <RunPlaceToggle cloud={cloud} />
 }
