@@ -184,7 +184,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -224,7 +224,7 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status (backlog, in-progress, in-review, done, none) and unread mark it in the list, at once.",
+    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status and unread mark it in the list, at once.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
       status: "status: backlog, in-progress, in-review, done or none.",
@@ -277,11 +277,11 @@ export const MACHINE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "machine",
     description: localWords(
-      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). add needs only that this Mac can ssh there with a key; run again, it updates it. It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
+      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
     ),
     fields: {
       action: "read, add or remove.",
-      ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config."),
+      ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config. add needs only that this Mac can ssh there with a key; run again, it updates it."),
       name: "add: its name in the account; its hostname by default.",
       harnesses: localWords("add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac."),
       clientKey: "Your own key for this: a repeat with it is the same action.",
@@ -437,8 +437,30 @@ export const HOOK_TOOL: ThreadToolDefinition = {
   },
 }
 
+export const MCP_TOOL: ThreadToolDefinition = {
+  channel: "mako:mcp-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "mcp",
+    description: "MCP servers for every harness: list, add, edit, remove (the person approves the project's and theirs).",
+    fields: {
+      action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision). The way to add any MCP server, a hosted one too (\"add the Linear MCP server\"), instead of your harness's own mcp add, plugins or config files, which other harnesses never read.",
+      name: "The server's name, lowercase.",
+      scope: "add: thread (default; this Thread only), project or you (every Thread).",
+      command: "add, edit: a local server's command.",
+      args: "add, edit: its arguments.",
+      url: "add, edit: a remote server's URL.",
+      secrets: "add, edit: the names of values it needs (its environment variables, or a remote one's headers such as Authorization). Never a value: the person types each on a secure card.",
+      why: "Your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

@@ -596,6 +596,10 @@ const replays = [
   "mako:skill-act",
   /** `HookTool.act`: a change is a proposal settled by the caller's key, or applied against the revision it previewed. */
   "mako:hook-act",
+  /** `McpTool.act`: a change beyond the Thread is a proposal settled by the caller's key; the Thread's own reaches the same end state. */
+  "mako:mcp-act",
+  /** A value written again is the same value kept. */
+  "mako:mcp-secret-provide",
   /** A decided proposal answers as it was decided. */
   "mako:config-proposal-decide",
   /** Importing names only fills Threads that have none, so a repeat changes nothing. */

@@ -307,6 +307,39 @@ async function check() {
   assert.ok((await written()).includes("SPEECH_API_KEY"), "the value was written once, before the allows")
   console.log("PASS: two Fins waiting on one value are one Inbox row, answered once")
 
+  // An MCP server's values ask on the same card: kept for that server alone, never the project's variables.
+  await window.loadURL(`${base}?mock&app=apex&ask=server-values`)
+  await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
+  await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+  await until("document.querySelectorAll('[data-agent-ask=variables] input[type=password]').length === 1", "the server's values card, the same secure card")
+  const serverAsked = await evaluate("document.querySelector('[data-agent-ask=variables]').innerText.replace(/\\s+/g, ' ')")
+  assert.ok(serverAsked.includes("Wants Authorization for the MCP server linear") && serverAsked.includes("for the MCP server linear alone") && !serverAsked.includes("account's variables"), serverAsked)
+  await type("[data-variable=Authorization]", "Bearer lin_mock_value_5")
+  await shoot("server-values-desk", "[data-agent-ask=variables]")
+  await evaluate("document.querySelector('[data-agent-ask=variables] [data-ask-send]').click(); true")
+  await until("!document.querySelector('[data-agent-ask=variables]')", "the provided card leaving the desk")
+  assert.deepEqual(await evaluate("[...globalThis.mockMcpSecrets]"), ["linear/Authorization"], "the value went to the server, by its name")
+  assert.ok(!(await written()).includes("Authorization"), "and not to the project's variables")
+  assert.ok(!(await evaluate("document.body.innerText")).includes("lin_mock_value_5"), "no value is drawn anywhere")
+  console.log("PASS: a server's values ask on the same secure card, and go to that server alone")
+
+  // Two Fins waiting on one server's value are one Inbox row (`secrets:linear`): typed once, then each Fin's ask allowed.
+  await window.loadURL(`${base}?mock&app=apex&ask=server-cause`)
+  await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
+  await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
+  await until("document.querySelectorAll('[data-inbox-kind=cause]').length === 1", "one row for the two Fins' server value")
+  await evaluate("document.querySelector('[data-inbox-kind=cause]').click(); true")
+  await until("Boolean(document.querySelector('[data-inbox-kind=cause] [data-variable=Authorization]'))", "the cause's field")
+  const serverRow = await evaluate("document.querySelector('[data-inbox-kind=cause]').innerText.replace(/\\s+/g, ' ')")
+  assert.ok(serverRow.includes("values for linear") && serverRow.includes("2 Threads wait on it"), serverRow)
+  await type("[data-inbox-kind=cause] [data-variable=Authorization]", "Bearer lin_mock_value_6")
+  await shoot("server-values-cause", "[data-inbox-kind=cause]")
+  const serverBefore = (await evaluate("window.apexScene.responds()")).length
+  await evaluate("document.querySelector('[data-inbox-kind=cause] [data-ask-send]').click(); true")
+  await until(`window.apexScene.responds().length >= ${serverBefore + 2}`, "both Fins' allows, each through its Apex")
+  assert.deepEqual(await evaluate("[...globalThis.mockMcpSecrets]"), ["linear/Authorization"], "the value was written once, for the server")
+  console.log("PASS: two Fins waiting on one server's value are one Inbox row, answered once")
+
   // The phone can't take a value: it says where to, and Not now still declines.
   window.setContentSize(390, 844)
   await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=variables&open=${APEX_THREAD}`)

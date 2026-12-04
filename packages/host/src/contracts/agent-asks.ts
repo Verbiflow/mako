@@ -60,11 +60,16 @@ export const VariablesWantSchema = z.object({
   scope: z.enum(["thread", "project"]),
   cwd: z.string().min(1),
   thread: z.string().max(128).optional(),
+  /**
+   * Values for an MCP server Mako serves (`mcp` tool), not the project's variables: each is kept in `Secrets` for that
+   * server alone (on Mako's list, or the Thread's own with `scope: thread`), and reaches no harness.
+   */
+  server: z.string().max(64).optional(),
 })
 export type VariablesWant = z.infer<typeof VariablesWantSchema>
 
 /** What a card needs to take the values a `variables` ask names, wherever it's drawn: a Fin's ask carries it to its Apex's surfaces. */
-export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true })
+export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true, server: true })
 export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
 
 /**
@@ -142,7 +147,7 @@ export function agentAskLine(want: AgentAskWant): string {
     case "proposal":
       return `${PROPOSAL_VERBS[want.change]} the ${PROPOSAL_NOUNS[want.of]} ${want.name ?? want.target}`
     case "variables":
-      return `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
+      return want.server ? `Wants ${namesWords(want.names)} for the MCP server ${want.server}` : `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
   }
 }
 

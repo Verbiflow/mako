@@ -1386,7 +1386,7 @@ async function reply(work: () => Promise<string>) {
 
 /** What an agent reads before calling it, in every session: kept short. */
 const DESCRIPTION = [
-  "Read history whole, every session and harness of it: this Thread's, a thread its messages referenced (a <mako_context> item), any Thread of its tree (its Fins, its Apex, the Fins beside it), and with search over thread project, every Thread of this project (\"what did we decide about X in the other thread\"). Turns are numbered as in a transcript Mako gave you. Changes nothing.",
+  "Read history whole, every session and harness of it: this Thread's, a thread its messages referenced (a <mako_context> item), any Thread of its tree (its Fins, its Apex, the Fins beside it), and with search over thread project, every Thread of this project (\"what did we decide about X in the other thread\"). Turns are numbered as in a transcript Mako gave you.",
   "turns: one line per turn, newest first. read: turns whole (\"12\", \"40-45\", \"12.7-14\", another session's as \"2:12\"); refs like 12.7, and a field too long to show gives its size and a ref like 12.7/output.",
   "search: text, or a regex with regex: true, over prompts, replies, thinking and tools; hits newest first with refs. payload: a ref's whole content, a page at a time. export: the transcript as a file per session.",
 ].join("\n")

@@ -95,7 +95,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpTool, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -305,6 +305,8 @@ interface LateParts {
   mcpProposals?: McpProposals
   ruleProposals?: RuleProposals
   hookTool?: HookTool
+  mcpTool?: McpTool
+  threadServers?: ThreadServers
   proposalCards?: ProposalCards
   agentAsks?: AgentAskGate
   /** The worktrees here of Threads that run in the cloud, following them at each turn's end. */
@@ -2301,6 +2303,40 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     late.mcpProposals = servers
     proposalCards.add("mcp", { ready: () => servers.ready(), view: (proposal) => servers.view(proposal) })
+    const threadData = () => {
+      const data = workspaces.threadData
+      if (!data) throw new Error("This host keeps no Thread data folders.")
+      return data
+    }
+    late.threadServers = new ThreadServers((thread) => threadData().path(ThreadIdSchema.parse(thread)), (fixtureDesk ? detachedSecrets() : secrets).secrets)
+    const mcpTool = new McpTool({
+      conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
+      cwdOf: (id) => live.session(id)?.cwd,
+      titleOf: (id) => live.listedOne(id)?.threadTitle,
+      harnessOf: (id) => live.session(id)?.harness,
+      threadOf: (id) => threads.store?.journalPlacement(id)?.thread,
+      threadFolder: async (id) => {
+        const thread = threads.store?.journalPlacement(id)?.thread
+        return thread ? workspaces.threadData?.ensure(thread) : undefined
+      },
+      threads: late.threadServers,
+      list: mcpList,
+      proposals: servers,
+      discover: (cwd) => tools.mcp.discoverKept(cwd),
+      addServers: () => preferences.value("agents.addServers") === true,
+      removals,
+      ask: (conversation, want, same) => late.agentAsks!.ask(conversation, want, same),
+      tell: async (conversation, key, text) => {
+        const agents = late.conversations?.agents
+        if (!agents) throw new Error("This host's agents aren't open.")
+        await agents.noteFromMako(conversation, automationUuid(key), text)
+      },
+    })
+    late.mcpTool = mcpTool
+    servers.approved = (proposal, server) => {
+      const cwd = proposal.cwd ?? live.session(proposal.by.conversation)?.cwd
+      return cwd ? mcpTool.askValues(proposal.by.conversation, cwd, server) : Promise.resolve([])
+    }
   }
   const ruleProposals = new RuleProposals({
     read: (layer, folder) => {
@@ -2350,7 +2386,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (id, want, ask) => {
-    if (want.kind === "variables") await variableAsks?.declined(id, want, ask)
+    if (want.kind === "variables") await (want.server ? late.mcpTool?.declined(id, want, ask) : variableAsks?.declined(id, want, ask))
     if (want.kind !== "proposal") return
     if (want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
     else await proposalCards.decide(want.of, want.proposal, false, "ask")
@@ -2367,6 +2403,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     file: async (id, want) => void (await late.threadActs?.run(id, want)),
     unfile: async (id, want) => void (await late.threadActs?.run(id, want)),
     variables: async (id, want, ask) => {
+      // A server's values, kept for it alone: the card wrote them through `mako:mcp-secret-provide`.
+      if (want.server) {
+        if (!late.mcpTool) throw new Error("This host keeps no MCP servers of its own.")
+        return late.mcpTool.provided(id, want, ask)
+      }
       if (!variableAsks) throw new Error("This Mako keeps no project variables.")
       await variableAsks.provided(id, want, ask)
     },
@@ -2914,7 +2955,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // with no report is sent back once to make one.
     return conversationGateAnswer(event, body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
-  tools.mcpList && new McpProxy({ list: tools.mcpList, cwd: (conversationId) => live.session(conversationId)?.cwd }))
+  tools.mcpList && new McpProxy({
+    list: tools.mcpList,
+    cwd: (conversationId) => live.session(conversationId)?.cwd,
+    threadList: (conversationId) => {
+      const thread = threads.store?.journalPlacement(conversationId)?.thread
+      return thread && workspaces.threadData ? late.threadServers?.of(thread) : undefined
+    },
+  }))
   trace("conversation tools ready")
   /**
    * The control domain's load: the modules a turn at a time, as the core's own load (`CORE_IMPORTS`), then control
@@ -3389,6 +3437,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareSkillToolMethods(methods, () => late.skillTool)
   declareHookToolMethods(methods, () => late.hookTool)
+  declareMcpToolMethods(methods, () => late.mcpTool)
   declareConfigProposalMethods(methods, () => late.proposalCards)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {

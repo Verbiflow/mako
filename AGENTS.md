@@ -1964,7 +1964,9 @@ the card's call, or a Fin's through its Apex); values are typed and written
 once. A Fin's person-only ask whose cause a sibling Fin of the same Apex already
 told it is kept delivered (`causeTold`), so twelve Fins blocked on one key wake
 their Apex once (`test:orch-answer`, `test:inbox-count`, `test:agent-ask-ui`).
-Kinds that join name their cause there: `secrets:<server>`, `device:<device>`.
+A server's values (a `variables` ask naming its `server`, below) join as
+`secrets:<server>` when the server is on Mako's list; a Thread's own server's are
+its alone. Kinds that join name their cause there: `device:<device>`.
 
 The record store (`~/.mako/records`) holds every session in the rail, not
 only those written since Mako started. Each capture keeps the session's
@@ -3734,8 +3736,30 @@ server's requests with its headers filled, and starts a stdio server itself as
 the grant is handed out (a harness that doesn't wait for a slow server, Grok,
 would leave it unconnected for the turn), in the Thread's checkout, with the
 default environment and its own variables only, stopping it with the grant. A missing
-value is answered as an MCP error naming it. `npm run test:mcp`
+value is answered as an MCP error naming it. A harness connects to them as its
+session opens, before its first turn (Grok, OpenCode, agy): the handshake and the
+listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`
 (`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
+
+An agent changes these servers with the `mcp` tool on the `mako` server
+(`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its
+Thread reaches (its own, Mako's list's for its project and the person, its
+harness's) and the values each waits on; `add`, `edit` and `remove` act in three
+scopes. A Thread's own server (`ThreadServers`: Mako's list's shape in
+`mcp-servers.json` in its data folder, its values under `thread/<thread>/`) is
+written at once and handed to that Thread's launches alone, every one through
+Mako's endpoint, with or without values. The project's and the person's go on
+Mako's list as `mcp` config proposals, unless the person's "Agents may add
+servers" (`agents.addServers`) lets them apply at once. A definition whose
+command, arguments or URL hold a value is refused with which part: a server
+names the values it needs (`secrets`). Once it's in place (at once, or when the
+person approves it), the values not saved yet are asked of the person on the
+variables card (`VariablesWant.server`, `serverSecretsDetail`), whose Provide
+writes each through `mako:mcp-secret-provide` into `Secrets` for that server
+alone; the agent hears "Provided Authorization for linear" in Mako's note and
+its harness gets the server from its next start. No value is in an answer, a
+note, a proposal or a transcript (`test-mcp-tool.ts`, `test:agent-ask-ui`,
+`scripts/prove-config-proposals-live.ts`).
 
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and

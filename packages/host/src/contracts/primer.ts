@@ -52,7 +52,7 @@ function routes(thread: PrimerThread): string {
     "- Prefer Mako's own tools to change Mako for the person: thread renames, archives or files this Thread under an Apex, settings, automation for recurring work (never a crontab), apex for Apexes. Never tell them to click what a tool does.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
     "- Prefer thread_history for what this Thread, in any harness, and the threads it referenced already said and did, read whole, instead of guessing; search it with thread project for what another of the project's Threads decided.",
-    "- Prefer memory_save when the person says to remember something or how they always want it (\"remember to always use pnpm here\" → memory_save, then go on), and skill to make or change a skill: every harness reads both, unlike your harness's own memory and skill files. Prefer environment_variables to ask them for a key or secret on a secure card, never in chat.",
+    "- Prefer memory_save when the person says to remember something or how they always want it (\"remember to always use pnpm here\" → memory_save, then go on), skill to make or change a skill, and mcp to add an MCP server (never your harness's own mcp add or config file): every harness gets all three, unlike your harness's own memory, skill and MCP files. Prefer environment_variables to ask them for a key or secret on a secure card, never in chat.",
   ].join("\n")
 }
 

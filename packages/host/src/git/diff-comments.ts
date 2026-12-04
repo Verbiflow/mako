@@ -314,9 +314,9 @@ export function registerDiffCommentTools(server: McpServer, tools: DiffCommentTo
     "diff_comments",
     {
       description:
-        "Line comments on this Thread's diff in Mako's Changes pane, the person's and agents'. Call list when the person mentions their comments or a review, and before calling work done after one. add leaves a comment on a changed line for the person (review findings, a question about a line) instead of a GitHub comment; resolve marks one addressed, with a reply saying how.",
+        "Line comments on this Thread's diff in Mako's Changes pane, the person's and agents'. Call list when the person mentions their comments or a review, and before calling work done after one. add one for the person instead of a GitHub comment.",
       inputSchema: z.object({
-        action: z.enum(["list", "add", "resolve"]),
+        action: z.enum(["list", "add", "resolve"]).describe("list; add: a comment on a changed line for the person (review findings, a question about a line); resolve: marks one addressed, with a reply saying how."),
         path: z.string().min(1).max(4096).optional().describe("add: the file, relative to your folder or absolute."),
         line: z.number().int().positive().optional().describe("add: the line number on that side of the diff."),
         side: z.enum(["additions", "deletions"]).optional().describe("add: deletions for a removed line's old number; additions (the default) otherwise."),

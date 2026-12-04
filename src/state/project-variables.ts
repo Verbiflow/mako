@@ -129,6 +129,7 @@ export function projectThreads(root: string): Array<{ id: string; title: string 
  * the card answers the ask only then. A value isn't kept past its call.
  */
 export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
+  if (provide.server) return provideServerValues(provide.server, provide, values)
   const folder = provide.cwd
   for (const name of provide.names) {
     const value = values[name]
@@ -137,6 +138,21 @@ export async function provideVariables(provide: VariablesProvide, values: Readon
   }
   if (projectVariablesStore.get().byFolder[folder]?.here === false && !(await setProjectVariablesHere(folder, true))) return failedToast(folder)
   return true
+}
+
+/** An MCP server's values (`VariablesProvide.server`): each kept by Mako for that server alone, not the project's. */
+async function provideServerValues(server: string, provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
+  try {
+    for (const name of provide.names) {
+      const value = values[name]
+      if (!value) return false
+      await getMako().provideMcpSecret(server, name, value, provide.scope === "thread" ? provide.thread : undefined)
+    }
+    return true
+  } catch (error) {
+    toast.error("Mako couldn't save that", { description: error instanceof Error ? error.message : "Try again." })
+    return false
+  }
 }
 
 function failedToast(folder: string): false {

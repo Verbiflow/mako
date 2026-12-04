@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -20,8 +21,8 @@ import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry
  */
 
 /** Where a value is kept: one record of the `mcp-secret` kind per server and name. */
-function secretName(server: string, secret: string): string {
-  return `${server}/${secret.toLowerCase()}`
+function secretName(server: string, secret: string, prefix = ""): string {
+  return `${prefix}${server}/${secret.toLowerCase()}`
 }
 
 const FileSchema = z.object({ version: z.literal(1), servers: z.array(z.unknown()) })
@@ -37,6 +38,8 @@ export class McpList {
   readonly #file: string
   readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
   readonly #projectOf: McpProjectOf | undefined
+  /** What its values' names start with: none for Mako's list, `thread/<thread>/` for a Thread's own (`ThreadServers`). */
+  readonly #prefix: string
   /** Each folder's project as last read, for what a launch's grant is handed without waiting: read once a folder. */
   readonly #projects = new Map<string, Promise<string | undefined>>()
   readonly #projectsNow = new Map<string, string | undefined>()
@@ -49,10 +52,11 @@ export class McpList {
   /** Writes queue behind each other, each on the list the last one left. */
   #writing: Promise<unknown> = Promise.resolve()
 
-  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">, projectOf?: McpProjectOf) {
+  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">, projectOf?: McpProjectOf, prefix = "") {
     this.#file = file
     this.#secrets = secrets
     this.#projectOf = projectOf
+    this.#prefix = prefix
   }
 
   /** `folder`'s project, read once and kept: a project's servers reach only the Threads there. */
@@ -90,6 +94,16 @@ export class McpList {
     return this.#servers
   }
 
+  /** The servers as last read, the file read now if it hasn't been: a Thread's own list at its launch, a small file. */
+  now(): McpListServer[] {
+    if (!this.#servers) {
+      const servers = readListNow(this.#file)
+      this.#current = servers
+      this.#servers = Promise.resolve(servers)
+    }
+    return this.#current
+  }
+
   /**
    * The servers a launch in `cwd` reaches through Mako's endpoint: on, naming secrets, none of them known to be missing,
    * and for that folder's project where a server names one (as its discovery last read the folder's project).
@@ -109,7 +123,7 @@ export class McpList {
     const values: Record<string, string> = {}
     const missing: string[] = []
     for (const secret of server.secrets) {
-      const name = secretName(server.name, secret)
+      const name = secretName(server.name, secret, this.#prefix)
       const lent = lease && this.#secrets.lend
         ? await this.#secrets.lend("mcp-secret", name, { thread: lease.thread }, `${server.name}'s ${secret} on Mako's MCP list`, `${lease.correlationId}:${secret}`)
         : undefined
@@ -126,12 +140,12 @@ export class McpList {
     const servers = (await this.servers().catch(() => [])).filter((server) => server.secrets.length > 0)
     if (!servers.length) return new Map()
     const saved = await this.#savedNames()
-    return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret)))]))
+    return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix)))]))
   }
 
   #missingNow(server: McpListServer): string[] {
     const saved = this.#savedNow
-    return saved ? server.secrets.filter((secret) => !saved.has(secretName(server.name, secret))) : []
+    return saved ? server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix))) : []
   }
 
   #savedNames(): Promise<Set<string>> {
@@ -173,9 +187,9 @@ export class McpList {
       this.#servers = Promise.resolve(updated)
       this.#current = updated
       // A value no server on the list names any more is forgotten: a removed server's, or a secret it no longer needs.
-      const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret))))
+      const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#prefix))))
       for (const server of servers)
-        for (const secret of server.secrets) if (!named.has(secretName(server.name, secret))) await this.#forget(secretName(server.name, secret))
+        for (const secret of server.secrets) if (!named.has(secretName(server.name, secret, this.#prefix))) await this.#forget(secretName(server.name, secret, this.#prefix))
     })
     this.#writing = next.catch(() => undefined)
     return next
@@ -185,7 +199,7 @@ export class McpList {
     const server = servers.find((each) => each.name === change.name)
     const secret = server?.secrets.find((each) => each.toLowerCase() === change.secret.toLowerCase())
     if (!server || !secret) throw new Error(`${change.name} on Mako's list names no secret ${change.secret}.`)
-    const name = secretName(server.name, secret)
+    const name = secretName(server.name, secret, this.#prefix)
     if (change.value === null) return this.#forget(name)
     if (!change.value) throw new Error(`${secret} needs a value.`)
     await this.#secrets.write("mcp-secret", name, change.value)
@@ -195,6 +209,15 @@ export class McpList {
   async #forget(name: string): Promise<void> {
     await this.#secrets.delete("mcp-secret", name)
     this.#savedNow?.delete(name)
+  }
+}
+
+/** The list as `readList` reads it, at once; one that isn't there or doesn't read is none. */
+function readListNow(file: string): McpListServer[] {
+  try {
+    return FileSchema.parse(JSON.parse(readFileSync(file, "utf8"))).servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
+  } catch {
+    return []
   }
 }
 
