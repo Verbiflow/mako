@@ -1,6 +1,9 @@
 {
  "harness": "claude",
  "version": "2.1.335",
+ "ran": [
+  "claude/2.1.335/package/claude"
+ ],
  "rows": [
   {
    "case": "thread",

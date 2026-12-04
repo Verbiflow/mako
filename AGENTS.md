@@ -411,6 +411,18 @@ Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
 
+Work Mako runs for a turn that nothing wakes its agent from is named once
+(`UnwaitedWork`, `conversations/unwaited-work.ts`): a turn that ends with its
+app check running or waiting for a build slot (`EnvironmentTools.checksUnderWay`),
+a command or a pull or push it left on another device (`RemoteControl.left`:
+what each `exec` and `exec-read` answer said still runs, at most a day), or a
+Fin it started with `wake: never` at work, and no wait of its agent's armed
+(Mako's own Shiver check-in isn't one), is told at its next turn's start what
+it left and how to wait on it, in the front door's lines. Each piece of work is
+named once by its own key (a check's start, a job's ID, a Fin's last report),
+never again however many turns it outlives; a Fin under the default `wake`
+isn't counted, its result wakes its Apex anyway. `npm run test:unwaited-work`.
+
 Glossary: a Thread another started or took is a **Fin** (`FIN_WORD`), and a
 Thread together with its Fins is a **Shiver** (`SHIVER_WORD`), as a group of
 sharks is. An **Apex** (`APEX_WORD`) is only a Thread the person made one, to
