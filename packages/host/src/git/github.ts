@@ -171,6 +171,24 @@ function parseGitHubRepository(value: JsonValue): GitHubRepository | null {
  * for a person's own sign-in), so the person is read from what the machine was given with it. Undefined anywhere
  * else, or while the machine has no access.
  */
+/**
+ * On a cloud machine, the repository its GitHub access is for (`access.json`'s `repository`), as `{ repo }`: what a
+ * machine with no access says, so the desk can offer the fix for that repository.
+ */
+const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+async function machineRepository(): Promise<{ repo?: string }> {
+  const folder = process.env[MACHINE_GITHUB_ENV]
+  if (!folder) return {}
+  try {
+    const value: JsonValue = JSON.parse(await readFile(join(folder, "access.json"), "utf8"))
+    const repo = (isJsonObject(value) ? stringValue(value.repository) : undefined)?.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
+    return repo && OWNER_NAME.test(repo) ? { repo } : {}
+  } catch {
+    return {}
+  }
+}
+
 async function machineUser(): Promise<GitHubUser | undefined> {
   const folder = process.env[MACHINE_GITHUB_ENV]
   if (!folder) return undefined
@@ -257,7 +275,8 @@ export async function githubStatus(cwd: string): Promise<GitHubStatus> {
   try {
     who = (await machineUser()) ?? (await accountUser(cwd))
     const login = who?.login
-    if (!login) return { installed: true, authenticated: false }
+    // A cloud machine has no `gh` login of its own: the account's GitHub access is missing, and the desk fixes it.
+    if (!login) return process.env[MACHINE_GITHUB_ENV] ? { installed: true, authenticated: false, cloud: true, ...await machineRepository() } : { installed: true, authenticated: false }
 
     const repo = await ghJson(
       cwd,

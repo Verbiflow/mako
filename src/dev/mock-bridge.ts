@@ -2147,6 +2147,8 @@ export function installMockBridge() {
     githubStatus: async () => {
       const github = new URLSearchParams(globalThis.location?.search).get("github")
       if (github === "off") return { installed: true, authenticated: false }
+      // A cloud machine whose account has no GitHub access for its repository (`?app=cloud-thread&github=cloud-off`).
+      if (github === "cloud-off") return { installed: true, authenticated: false, cloud: true as const, repo: "acme/shop" }
       const user = github === "other" ? { login: "ada-work", userId: "9100224" } : { login: "you", userId: MOCK_GITHUB_USER_ID }
       return { installed: true, authenticated: true, ...user, repo: "you/mako", defaultBranch: "main" }
     },
