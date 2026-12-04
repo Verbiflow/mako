@@ -199,14 +199,12 @@ try {
   )
   assert.equal(reads, 1, "Refused target cannot supply pixels")
   allowed = true
-  const waiting = [
-    invokeRuntimePreview(socket, client, ["held"]),
-    invokeRuntimePreview(socket, client, ["held"]),
-  ]
+  // Each preview a window shows may hold one read while it waits for its next frame: eight a client.
+  const waiting = Array.from({ length: 8 }, () => invokeRuntimePreview(socket, client, ["held"]))
   for (const promise of waiting) void promise.catch(() => {})
   const deadline = Date.now() + 2000
-  while (held < 2 && Date.now() < deadline) await delay(5)
-  assert.equal(held, 2)
+  while (held < 8 && Date.now() < deadline) await delay(5)
+  assert.equal(held, 8)
   await assert.rejects(
     invokeRuntimePreview(socket, client, ["fixture"]),
     /busy/

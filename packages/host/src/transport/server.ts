@@ -328,7 +328,8 @@ export async function startWebHost(
         if (hostCalls.heard) hostCalls.publish({ channel, args })
         if (channel === "mako:control-preview" && request.headers.accept === PREVIEW_MEDIA_TYPE) {
           if (!preview) throw new Error("Preview delivery requires a newer Mako host. Existing agents have not been restarted.")
-          if (media.size >= 16 || [...media.values()].filter(owner => owner === clientId).length >= 2)
+          // A read may wait up to a second for its viewer's next frame: each preview a window shows holds one.
+          if (media.size >= 32 || [...media.values()].filter(owner => owner === clientId).length >= 8)
             throw new Error("Preview delivery is busy; wait for the current frame before requesting another")
           media.set(response, clientId)
           const deadline = setTimeout(() => response.destroy(), 5000)
