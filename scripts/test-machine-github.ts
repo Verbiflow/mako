@@ -32,7 +32,12 @@ test("on a machine with GitHub access, GitHub is signed in as the Thread's perso
   assert.deepEqual(await githubStatus(root), { installed: true, authenticated: true, login: "ada", userId: "1001", repo: "acme/shop", defaultBranch: "main" })
 })
 
-test("with none (a public repository, or none given yet), it's what gh says: here, not signed in", async () => {
+test("with none (a public repository, or none given yet), it's a machine with no GitHub access, which the desk fixes, not gh's login", async () => {
   await rm(join(access, "access.json"), { force: true })
-  assert.deepEqual(await githubStatus(root), { installed: true, authenticated: false })
+  assert.deepEqual(await githubStatus(root), { installed: true, authenticated: false, cloud: true })
+})
+
+test("with access for a repository but no person, it names the repository its access is for", async () => {
+  await writeFile(join(access, "access.json"), JSON.stringify({ repository: "acme/shop", expiresAt: "2026-10-28T11:00:00.000Z", permissions: { contents: "read" } }))
+  assert.deepEqual(await githubStatus(root), { installed: true, authenticated: false, cloud: true, repo: "acme/shop" })
 })
