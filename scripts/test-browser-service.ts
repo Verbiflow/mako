@@ -1822,3 +1822,20 @@ try {
   profileService.close()
   await profileFixture.close()
 }
+
+// A browser drawn on the agents' own display (the machine's, headed on a cloud desktop): its tabs open in front even
+// when the opener asked for the background, so an agent's page is the picture its preview shows.
+const frontFixture = await browserFixture()
+const frontService = new BrowserService([{ ...frontFixture.definition, foreground: true }])
+try {
+  await frontService.execute("a", BrowserCommandSchema.parse({ action: "connect", browser: "fixture" }), new AbortController().signal)
+  await frontService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), new AbortController().signal)
+  const created = frontFixture.calls.filter((call) => call.method === "Target.createTarget")
+  assert.equal(created.length, 1)
+  assert.equal(created[0]!.params.background, false, "a foreground browser's tab opens in front")
+  console.log("Foreground browser: a tab opened in the background by default opens in front on the agents' display passed")
+} finally {
+  await frontService.releaseOwner("a")
+  frontService.close()
+  await frontFixture.close()
+}

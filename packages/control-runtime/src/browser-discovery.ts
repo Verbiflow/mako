@@ -22,6 +22,12 @@ export interface LocalBrowser {
   sourceRoot?: string
   /** A desk whose host refuses every call outside the fixture allowlist. */
   fixture?: true
+  /**
+   * Its tabs open in front, whatever the opener asked: a browser drawn on a display that is the agents' own (the
+   * machine's, headed on a cloud machine's desktop), whose picture is the preview. A tab opened behind another is
+   * nowhere in it, and nobody else's tab is covered.
+   */
+  foreground?: true
 }
 
 export async function localBrowsers(
