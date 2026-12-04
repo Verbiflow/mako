@@ -31,6 +31,8 @@ import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
+import { JournalRetirements } from "./journal-retirements.js"
+import { journalIds } from "./journal-files.js"
 import { LiveConversations } from "./live-conversations.js"
 import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
@@ -834,11 +836,15 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     external: async (path) => (await catalog.activityNow())[path]?.status ?? null,
     resumeRefusal: () => memory?.resumeRefusal()?.message ?? null,
   })
+  // Each journal's settled state, read off the thread and kept until its file changes: the passes that retire scratch,
+  // worktrees and records look at every Thread (`JournalRetirements`).
+  const retirements = store ? new JournalRetirements() : undefined
   const retirementThreads = store ? new WorktreeThreadState({
     store, dataRoot, memory,
     elsewhere: (id) => deps.elsewhere?.(id) ?? false,
     fin: (thread) => agents?.finishedThreadAt(thread),
     busy: (id) => live.atWork(id) || Boolean(live.held(id)?.requests.some(request => request.status === "queued" || request.status === "held" || request.status === "dispatching")),
+    journal: (path) => retirements?.state(path),
   }) : undefined
   // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
   // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
@@ -851,6 +857,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     await resumer?.resumeInSlices()
     hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
   })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
+  // Read before the first pass looks (a minute after the start), once what the start reads is read.
+  void resumed.then(() => {
+    const root = join(dataRoot, "conversations")
+    retirements?.warm(journalIds(root).map((id) => join(root, `${id}.sqlite`)))
+  })
   return {
     snapshotBudget: workspaceSnapshots.budget,
     commitAttribution,
@@ -893,6 +904,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       agents?.dispose()
       away?.close?.()
       await live.stop()
+      await retirements?.stop()
       for (const driver of host.liveDrivers.list()) driver.stop?.()
       native.stop()
     },
