@@ -109,6 +109,8 @@ interface Run {
   /** The probe's long answer reached the model as its start and the path of the file holding all of it. */
   retained?: { path: string; whole: boolean; tailInRequest: boolean }
   env: Record<string, string>
+  /** What the harness's processes ran from, as `ps` saw them under this run: Mako's copy, or the run fails. */
+  ran?: string[]
   failures: string[]
 }
 
@@ -165,6 +167,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
   const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
+  // What actually ran: every harness process this run starts must be Mako's copy (`assertRanPinned`).
+  const watch = pinned.watch()
   let close: () => Promise<void>
   if (harness === "antigravity") {
     // Gemini's wire, as agy asks it: a title request carries no tools and gets the aside; the conversation's take steps.
@@ -251,7 +255,10 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
         if (name && (/^MAKO_(THREAD|APP)_/.test(name) || name.startsWith("GIT_CONFIG_") || name === VARIABLE)) run.env[name] = value.join("=")
       }
     }
+    try { run.ran = pinned.assertRanPinned(harness, await watch.stop()) }
+    catch (error) { run.failures.push(error instanceof Error ? error.message : String(error)) }
   } finally {
+    await watch.stop()
     checkpoint.resolve()
     unhold()
     await Promise.resolve(driver.close(id)).catch(() => {})
@@ -307,7 +314,7 @@ try {
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
     const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()

@@ -45,6 +45,8 @@ interface Run {
   counted: number[]
   /** Whether the driver's events carried the name and version (`_meta` kept). */
   stated: boolean
+  /** What the harness's processes ran from, as `ps` saw them under this run: Mako's copy, or the run fails. */
+  ran?: string[]
   failures: string[]
 }
 
@@ -90,6 +92,8 @@ async function prove(harness: string, sandbox: Sandbox): Promise<Run> {
     return call ? { call } : { text: "Done." }
   }
   const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
+  // What actually ran: every harness process this run starts must be Mako's copy (`assertRanPinned`).
+  const watch = pinned.watch()
   let close: () => Promise<void>
   if (harness === "antigravity") {
     const model = await scriptedModel({ reply: next })
@@ -125,7 +129,10 @@ async function prove(harness: string, sandbox: Sandbox): Promise<Run> {
     const deadline = Date.now() + 120_000
     while (Date.now() < deadline && !(steps.length === 0 && bodies.some((body) => body.includes(`as ${NAME} v2`)))) await delay(100)
     await delay(1_000)
+    try { run.ran = pinned.assertRanPinned(harness, await watch.stop()) }
+    catch (error) { run.failures.push(error instanceof Error ? error.message : String(error)) }
   } finally {
+    await watch.stop()
     await Promise.resolve(driver.close(id)).catch(() => {})
     await close()
     media.close()
@@ -143,7 +150,7 @@ try {
   for (const harness of harnesses) {
     const run = await sandboxed("mako-show-versions", harness, (sandbox) => prove(harness, sandbox))
     runs.push(run)
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? ""}: heard ${run.heard.join(", ")}; counted ${run.counted.join(", ")}; events carry name and version: ${run.stated}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? ""}: heard ${run.heard.join(", ")}; counted ${run.counted.join(", ")}; events carry name and version: ${run.stated}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   tools.close()
