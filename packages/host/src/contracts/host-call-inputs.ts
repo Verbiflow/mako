@@ -1850,6 +1850,8 @@ const inputs = {
       z.string().optional(),
     ]),
   "mako:automations-templates": () => z.tuple([]),
+  "mako:backup-restore": () => z.tuple([z.string()]),
+  "mako:backups": () => z.tuple([]),
   "mako:board-pull": () =>
     z.tuple([z.object({ repository: z.string(), number: z.number() })]),
   "mako:boot": () => z.tuple([]),
@@ -4820,6 +4822,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-runs", "workspaces"],
   ["mako:automations-save", "workspaces"],
   ["mako:automations-templates", "workspaces"],
+  ["mako:backup-restore", "tools"],
+  ["mako:backups", "tools"],
   ["mako:board-pull", "git"],
   ["mako:boot", "workspaces"],
   ["mako:browser-control-connect", "control"],

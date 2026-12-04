@@ -302,6 +302,8 @@ const reads = [
   "mako:integrations",
   "mako:skills-discover",
   "mako:skills-resolve",
+  /** Settings › History: Mako's backups as kept, read from their folders. */
+  "mako:backups",
   /** Automations (`contracts/automations.ts`): reads of the project's file and this Mac's records. */
   "mako:automations-read",
   "mako:skill-proposal",

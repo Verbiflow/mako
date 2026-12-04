@@ -5047,6 +5047,16 @@ once, but an agent's third removal in ten minutes still waits for the person.
 A skill whose text looks like a key is refused; a removed one goes to Mako's
 backups (`<dataRoot>/backups/skills`, where skill sync's replaced copies go
 too, never beside a harness's folder). `scripts/test-skill-tool.ts` covers it.
+Settings › History (`history-section.tsx`, `BackupHistory` in
+`tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
+those backups and native config's (`<dataRoot>/backups/native-config`,
+`AuthoringFiles`) keep, newest first, by kind and where each goes back to.
+Restore writes one back over what's there now, which is kept in turn, so a
+restore is a change of its own: a skill's folder moves into the backups and
+the copy is copied back (and stays listed), a file goes through the one
+writer every edit of Mako's goes through, checked against what it holds now.
+Only an id the list named is restored. `scripts/test-backup-history.ts` and
+`test:history-ui` (the mock desk, light and dark) cover it.
 
 Context reaches an agent in one format, `src/lib/context/`. A chip in a
 draft is either typed text a catalog resolves (`@path`, `@thread:…`,

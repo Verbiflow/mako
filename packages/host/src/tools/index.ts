@@ -12,6 +12,7 @@ import { nativeAuthoring, type NativeAuthoring } from "./native-authoring.js"
 import type { AuthoringChange, AuthoringTarget } from "../contracts/native-authoring.js"
 import { resolveSkillReferences, skillRegistry, type SkillRegistry } from "./skill-registry.js"
 import { SkillSnapshots } from "./skill-snapshots.js"
+import { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"
 import { skillSync, type SkillSync } from "./skill-sync.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { githubStatus } from "../git/index.js"
@@ -48,6 +49,8 @@ export interface Tools {
   skillSnapshots: SkillSnapshots
   skillSync: SkillSync
   authoring: NativeAuthoring
+  /** What Mako's writes replaced, for Settings › History and Restore (`BackupHistory`). */
+  history: BackupHistory
 }
 
 /** Where Mako keeps each native config file as it was before Mako wrote it. */
@@ -82,6 +85,7 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
     // A sync writes skills: what a note says of them is read again.
     skillSync: { ...synced, apply: (snapshot, skillId, target) => synced.apply(snapshot, skillId, target).finally(() => skillSnapshots.changed()) },
     authoring: nativeAuthoring(harnesses, files),
+    history: new BackupHistory({ skills: skillBackups(dataRoot), config: authoringBackups(dataRoot), files, skillsChanged: () => skillSnapshots.changed() }),
   }
 }
 
@@ -113,6 +117,7 @@ export function declareAuthoringMethods(methods: MethodTable, authoring: NativeA
 /** Plugins, MCP servers, skills and each harness's own instructions, as people manage them. */
 export function declareToolMethods(methods: MethodTable, { tools, control, workspace, dataRoot, machine, warmLaunch }: ToolMethodsDeps): void {
   const { mcp, skills, authoring } = tools
+  declareBackupHistoryMethods(methods, () => tools.history)
   const plugins = pluginsDir(dataRoot)
   methods.handle("mako:list-plugins", () => listPlugins(plugins))
   methods.handle("mako:plugins-dir", () => plugins)
@@ -192,4 +197,5 @@ export { SkillAccount } from "./skill-account.js"
 export { RulesAccount } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
 export { SkillSnapshots } from "./skill-snapshots.js"
+export { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"
 export { workspaceBases } from "./skill-registry.js"
