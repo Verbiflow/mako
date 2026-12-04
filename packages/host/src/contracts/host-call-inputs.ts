@@ -1954,6 +1954,27 @@ const inputs = {
   "mako:computer-permissions": () => z.tuple([]),
   "mako:computer-permissions-request": () => z.tuple([]),
   "mako:computer-permissions-revoke": () => z.tuple([]),
+  "mako:config-proposal": () =>
+    z.tuple([
+      z.union([
+        z.literal("rule"),
+        z.literal("mcp"),
+        z.literal("hook"),
+        z.literal("skill"),
+      ]),
+      z.string(),
+    ]),
+  "mako:config-proposal-decide": () =>
+    z.tuple([
+      z.union([
+        z.literal("rule"),
+        z.literal("mcp"),
+        z.literal("hook"),
+        z.literal("skill"),
+      ]),
+      z.string(),
+      z.boolean(),
+    ]),
   "mako:continue-readings": () => z.tuple([]),
   "mako:control-preview": () =>
     z.tuple([
@@ -2547,6 +2568,27 @@ const inputs = {
           z.literal("install"),
         ]),
         harness: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
+  "mako:hook-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("list"),
+          z.literal("add"),
+          z.literal("edit"),
+          z.literal("remove"),
+        ]),
+        harness: z.string().optional(),
+        scope: z.union([z.literal("you"), z.literal("project")]).optional(),
+        event: z.string().optional(),
+        matcher: z.string().optional(),
+        command: z.string().optional(),
+        id: z.string().optional(),
+        why: z.string().optional(),
+        conversation: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -3407,6 +3449,7 @@ const inputs = {
                 name: z.string(),
                 enabled: z.boolean(),
                 secrets: z.array(z.string()),
+                project: z.string().optional(),
               }),
               z.object({
                 transport: z.literal("stdio"),
@@ -3419,6 +3462,7 @@ const inputs = {
                 name: z.string(),
                 enabled: z.boolean(),
                 secrets: z.array(z.string()),
+                project: z.string().optional(),
               }),
               z.object({
                 transport: z.union([z.literal("http"), z.literal("sse")]),
@@ -3499,6 +3543,7 @@ const inputs = {
         kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
         quote: z.string().optional(),
         replaces: z.string().optional(),
+        rule: z.boolean().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -3713,9 +3758,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -3728,9 +3773,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -3741,9 +3786,9 @@ const inputs = {
       z.object({
         provider: z.string(),
         family: z.union([
+          z.literal("mcp"),
           z.literal("hooks"),
           z.literal("commands"),
-          z.literal("mcp"),
         ]),
         cwd: z.string(),
       }),
@@ -4214,8 +4259,6 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
-  "mako:skill-proposal": () => z.tuple([z.string()]),
-  "mako:skill-proposal-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:skills-discover": () => z.tuple([]),
   "mako:skills-remove-preview": () =>
     z.tuple([
@@ -4908,6 +4951,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions", "control"],
   ["mako:computer-permissions-request", "control"],
   ["mako:computer-permissions-revoke", "control"],
+  ["mako:config-proposal", "tools"],
+  ["mako:config-proposal-decide", "tools"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
   ["mako:control-preview-frame", "control"],
@@ -5018,6 +5063,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:harness-update", "harnesses"],
   ["mako:harness-updates", "harnesses"],
   ["mako:harnesses-act", "conversations"],
+  ["mako:hook-act", "tools"],
   ["mako:host-log-path", "application"],
   ["mako:install-update", "application"],
   ["mako:installation-state", "application"],
@@ -5215,8 +5261,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:simulators-shot", "control"],
   ["mako:simulators-watch", "control"],
   ["mako:skill-act", "tools"],
-  ["mako:skill-proposal", "tools"],
-  ["mako:skill-proposal-decide", "tools"],
   ["mako:skills-discover", "tools"],
   ["mako:skills-remove-preview", "tools"],
   ["mako:skills-resolve", "tools"],

@@ -20,7 +20,7 @@ const jsString = (value) => JSON.stringify(value).replace(/[<>\b\f\n\r\t\0\u2028
  * causes, gate keys and context, folded skips, pull requests, Threads that open), the Thread an automation ran saying
  * so and leading back, the editor creating one from blank and a template, editing one and reading it back,
  * validation, "Make this an automation" from a Thread's menu, a proposal approved and declined from the view and from
- * the Inbox, and decided proposals. `MAKO_SHOTS=<dir>` keeps every screenshot there; otherwise in the printed
+ * the Inbox, decided proposals, and the Inbox's cards of agents' proposals of a skill, a server, a rule and a hook. `MAKO_SHOTS=<dir>` keeps every screenshot there; otherwise in the printed
  * scratch directory.
  */
 
@@ -358,18 +358,30 @@ async function checkWindow() {
   }
   console.log("PASS: the Inbox's card shows the diff and decides by what it shows, both ways")
 
-  // An agent's skill proposal: its card reads the proposal, shows SKILL.md's change line by line, and approves it there.
+  // An agent's proposals of a skill, a server on Mako's list, a rule and a hook: each card reads its proposal, shows where
+  // it applies and its change line by line, and is decided there; a server's card names the values it needs, never one.
   await open(`${base}?mock&app=automations`)
   await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
-  await until(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]') !== null`, "the skill proposal's ask")
-  assert.match(await text('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]'), /add the skill release-notes/)
-  await evaluate(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]').click(); true`)
-  await until(`document.querySelector('[data-inbox] [data-skill-proposal="p-skill-release-notes"]') !== null`, "the skill proposal's card")
-  assert.match(await text('[data-skill-proposal]'), /This project's skills[\s\S]*a skill keeps it the same[\s\S]*name: release-notes/)
-  await capture("inbox-skill-proposal.png")
-  await click('[data-skill-proposal] [data-skill-decide="approve"]')
-  await until(`document.querySelector('[data-skill-proposal]')?.dataset.proposalStatus === 'approved' || document.querySelector('[data-skill-proposal]') === null`, "approved from its card")
-  console.log("PASS: a skill proposal's card shows SKILL.md's change and approves it there")
+  const cards = [
+    { ask: "a7000000-ask0-4000-8000-0000000000ab", id: "p-skill-release-notes", line: /add the skill release-notes/, says: /This project's skills[\s\S]*a skill keeps it the same[\s\S]*name: release-notes/, shot: "inbox-skill-proposal.png", decide: "approve", status: "approved" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ac", id: "p-mcp-linear", line: /add the MCP server linear/, says: /MCP server linear, for every Thread[\s\S]*http: https:\/\/mcp\.linear\.app\/mcp[\s\S]*It needs Authorization: you give it on its own card/, shot: "inbox-mcp-proposal.png", decide: "approve", status: "approved" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ad", id: "p-rule-lint", line: /change the rules for this folder/, says: /The rules for this folder[\s\S]*always run lint before committing here[\s\S]*Run npm run lint before every commit\./, shot: "inbox-rule-proposal.png", decide: "decline", status: "declined" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ae", id: "p-hook-lint", line: /add the hook PreToolUse in Claude Code/, says: /Hook PreToolUse in Claude Code, in this project's files[\s\S]*\.claude\/settings\.json[\s\S]*npm run lint/, shot: "inbox-hook-proposal.png", decide: "approve", status: "approved" },
+  ]
+  for (const card of cards) {
+    const item = `[data-inbox-item$=":${card.ask}"]`
+    await until(`document.querySelector('${item}') !== null`, `the ${card.id} ask`)
+    assert.match(await text(item), card.line)
+    await evaluate(`document.querySelector('${item}').click(); true`)
+    const proposal = `[data-inbox] [data-config-proposal="${card.id}"]`
+    await until(`document.querySelector('${proposal}') !== null`, `${card.id}'s card`)
+    assert.match(await text(proposal), card.says)
+    await capture(card.shot)
+    await click(`${proposal} [data-proposal-decide="${card.decide}"]`)
+    await until(`document.querySelector('${proposal}')?.dataset.proposalStatus === '${card.status}' || document.querySelector('${proposal}') === null`, `${card.id} ${card.status} from its card`)
+  }
+  assert.ok(!(await text('[data-inbox]')).includes("Bearer"), "no value is on any card")
+  console.log("PASS: proposals of a skill, a server, a rule and a hook each show their change on their Inbox card and are decided there")
 
   // A proposal's ask card, in its Thread or before the Inbox read its proposal, never approves unseen: it leads to the
   // change, or only declines.

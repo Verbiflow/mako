@@ -5,7 +5,7 @@ import { deletePlugin, listPlugins, pluginsDir, watchPlugins, writePlugin, type 
 import { mcpRegistry, type McpRegistry } from "./mcp-registry.js"
 import type { McpListChange } from "../contracts/mcp-skills-integrations.js"
 import type { Secrets } from "../base/secrets.js"
-import { McpList, mcpListPath } from "./mcp-list.js"
+import { McpList, mcpListPath, type McpProjectOf } from "./mcp-list.js"
 import { mcpListingsPath } from "./mcp-listing-store.js"
 import { integrationCatalog } from "./integrations.js"
 import { mcpSync, type McpSync } from "./mcp-sync.js"
@@ -68,10 +68,11 @@ export function skillBackups(dataRoot: string): string {
  * `idle` resolves when no harness start is waiting: background work on a start's path waits for it. `userRoot` is where
  * the harnesses' MCP listings are kept between hosts (`mcpListingsPath`); without it they are kept in memory alone.
  * `repository` names the repository a folder is a checkout of, for a new worktree to borrow another's listing.
- * Mako's own MCP servers (`McpList`) are kept under `userRoot`, their values in `secrets`.
+ * Mako's own MCP servers (`McpList`) are kept under `userRoot`, their values in `secrets`; `projectOf` names the project a
+ * folder is, for the servers that are a project's.
  */
-export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string, secrets?: Secrets): Tools {
-  const mcpList = userRoot === undefined || !secrets ? undefined : new McpList(mcpListPath(userRoot), secrets)
+export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string, secrets?: Secrets, projectOf?: McpProjectOf): Tools {
+  const mcpList = userRoot === undefined || !secrets ? undefined : new McpList(mcpListPath(userRoot), secrets, projectOf)
   const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
   const skills = skillRegistry(harnesses)
   const skillSnapshots = new SkillSnapshots(skills)
@@ -202,3 +203,7 @@ export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
 export { SkillSnapshots } from "./skill-snapshots.js"
 export { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"
 export { workspaceBases } from "./skill-registry.js"
+export { McpProposals } from "./mcp-proposals.js"
+export { HookTool, declareHookToolMethods, declareConfigProposalMethods } from "./hook-tool.js"
+export { diffLines } from "./authoring-text.js"
+export { CREDENTIAL_TEXT } from "./skill-folder.js"

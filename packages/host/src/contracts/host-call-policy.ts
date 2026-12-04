@@ -308,7 +308,7 @@ const reads = [
   "mako:backups",
   /** Automations (`contracts/automations.ts`): reads of the project's file and this Mac's records. */
   "mako:automations-read",
-  "mako:skill-proposal",
+  "mako:config-proposal",
   "mako:automations-runs",
   "mako:automations-draft",
   "mako:automations-templates",
@@ -594,8 +594,10 @@ const replays = [
   "mako:memory-save",
   /** `SkillTool.act`: a change beyond the Thread is a proposal settled by the caller's key; its own skill reaches the same end state. */
   "mako:skill-act",
+  /** `HookTool.act`: a change is a proposal settled by the caller's key, or applied against the revision it previewed. */
+  "mako:hook-act",
   /** A decided proposal answers as it was decided. */
-  "mako:skill-proposal-decide",
+  "mako:config-proposal-decide",
   /** Importing names only fills Threads that have none, so a repeat changes nothing. */
   "mako:thread-titles-import",
   /** Choosing a task's model a second time is the same choice. */

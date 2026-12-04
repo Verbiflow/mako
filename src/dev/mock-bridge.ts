@@ -1,3 +1,4 @@
+import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
 import { harnessLabel } from "@/lib/harness-label"
@@ -116,7 +117,7 @@ import {
   initialTerminalSessions,
   mockThreads,
 } from "./mock-runtime-fixtures"
-import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockSkillProposal, RUN_THREADS } from "./mock-automations"
+import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
@@ -1551,8 +1552,9 @@ export function installMockBridge() {
       if (!snapshot?.control || !pending) return { outcome: "missing", ask } as const
       // As the host: a proposal is approved where its change is shown (its card's `decide`); its ask only declines.
       if (pending.want.kind === "proposal" && allow) throw new Error("A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines.")
-      if (pending.want.kind === "proposal" && pending.want.of === "automation") automationMock.decideByAsk(ask, allow)
-      else if (pending.want.kind === "proposal") mockSkillProposal().decide(pending.want.proposal, allow)
+      const proposal = pending.want.kind === "proposal" ? pending.want : undefined
+      if (proposal?.of === "automation") automationMock.decideByAsk(ask, allow)
+      else if (proposal) mockConfigProposals().decide(proposal.of, proposal.proposal, allow)
       settleAgentAsk(conversationId, ask)
       return { outcome: "answered", ask, allow, want: pending.want } as const
     },
@@ -3871,10 +3873,11 @@ export function installMockBridge() {
     usage: async () => fixtureUsageSummary(),
     ...automationMock.bridge,
     // Deciding a proposal settles the ask that carried it, wherever it waits, as the host's `decide` does.
-    skillProposal: async (proposal: string) => mockSkillProposal().read(proposal),
-    decideSkillProposal: async (proposal: string, approve: boolean) => {
-      const decided = mockSkillProposal().decide(proposal, approve)
-      if (decided?.ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, decided.ask)
+    configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
+    decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
+      const decided = mockConfigProposals().decide(of, proposal, approve)
+      const ask = decided && mockConfigProposals().askOf(proposal)
+      if (ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, ask)
       return decided
     },
     decideAutomationProposal: async (proposal: string, approve: boolean) => {

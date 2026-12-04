@@ -1,6 +1,5 @@
 import { z } from "zod"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
-import type { AuthoringDiffLine } from "./native-authoring.js"
 
 /**
  * The `skill` tool (`docs/agent-abilities.md`, "Skills"): an agent lists, reads, makes, changes and removes skills in
@@ -60,9 +59,3 @@ export const SkillProposalSchema = z.lazy(() => z.object({
   after: z.string().max(256 * 1024).optional(),
 }))
 export type SkillProposal = z.infer<typeof SkillProposalSchema>
-
-/** A skill proposal as its card shows it (`mako:skill-proposal`): the proposal, and SKILL.md's change line by line. */
-export interface SkillProposalReading {
-  proposal: SkillProposal
-  lines: AuthoringDiffLine[]
-}

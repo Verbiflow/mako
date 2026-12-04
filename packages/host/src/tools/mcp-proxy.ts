@@ -54,7 +54,7 @@ export class McpProxy {
    * wait for a slow one (Grok) would leave it unconnected for the turn.
    */
   open(grant: string, conversationId: string): string[] {
-    const served = this.#deps.list.served()
+    const served = this.#deps.list.served(this.#deps.cwd(conversationId))
     for (const server of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server).catch(() => undefined)
     return served.map((server) => server.name)
   }
