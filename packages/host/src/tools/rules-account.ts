@@ -7,7 +7,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
-import { MemorySchema, type Memory } from "../contracts/apexes.js"
+import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
 
 /**
  * The person's rules and the lessons agents saved follow their account (`@mako/protocol/account-rules`), as their
@@ -105,7 +105,8 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
   }
   for (const raw of file.memories) {
     const memory = MemorySchema.safeParse(raw).data
-    if (!memory) continue
+    // One replaced by another is no lesson any more: the account hears it removed, and this device keeps its history.
+    if (!memory || memory.supersededBy) continue
     const project = memory.scope === "you" ? undefined : memory.folder ? projectOf(memory.folder) : undefined
     if (memory.scope !== "you" && !project) continue
     const lesson: AccountMemory = { scope: memory.scope, ...(project && { project }), topic: memory.topic, lesson: memory.lesson, savedAt: memory.savedAt, confirmedAt: memory.confirmedAt, ...(memory.by && { by: memory.by }) }
@@ -230,11 +231,14 @@ function apply(file: PersonRules, key: string, value: Value | undefined, at: num
   }
   if (key.startsWith("memory:")) {
     const id = key.slice("memory:".length)
+    const held = file.memories.map((raw) => MemorySchema.safeParse(raw).data).find((memory) => memory?.id === id)
     const memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id)
     const lesson = value && "memory" in value ? value.memory : undefined
     const folder = lesson?.project ? homes.get(lesson.project)?.[0] : undefined
     if (lesson && (lesson.scope === "you" || folder)) {
-      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }) }
+      // The account keeps no provenance: this device's stays while the lesson's words are the same.
+      const kept = held && held.lesson === lesson.lesson ? memoryProvenance(held) : {}
+      const memory: Memory = { id, scope: lesson.scope, ...(folder && { folder }), topic: lesson.topic, lesson: lesson.lesson, savedAt: lesson.savedAt, confirmedAt: lesson.confirmedAt, ...(lesson.by && { by: lesson.by }), ...kept }
       memories.push(memory)
     }
     file.memories = memories
@@ -259,7 +263,8 @@ function settleClashes(file: PersonRules): void {
   const others: unknown[] = []
   for (const raw of file.memories) {
     const memory = MemorySchema.safeParse(raw).data
-    if (!memory) {
+    // A replaced one shares no topic with what reads: it stays as it is.
+    if (!memory || memory.supersededBy) {
       others.push(raw)
       continue
     }

@@ -12,7 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { accountRulesPath, AccountRulesAnswerSchema, rulesForProject, type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
-import { MemorySchema } from "@mako/host/contracts/apexes"
+import { MemorySchema } from "@mako/host/contracts/memory"
 import { RulesAccount, type PersonRules } from "@mako/host/tools/rules-account"
 
 const need = (name: string): string => process.env[name] || (() => { throw new Error(`${name} isn't set`) })()
