@@ -74,7 +74,7 @@ import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
-import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
+import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
 import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/platform.js"
@@ -152,6 +152,8 @@ export interface CoreShell {
   machinePassing?(event: RuntimeEvent): void
   /** On a cloud machine: whether its pull requests go as its person, asked now (`MachineRuntime.githubPerson`); undefined elsewhere. */
   machineGitHubPerson?(): Promise<GitHubPerson | undefined>
+  /** On a cloud machine: its desktop for its agents' computer use, started if it isn't (`MachineRuntime.desktop`). */
+  machineDesktop?(): Promise<MachineDesktopAnswer>
   owner: HostOwner
   methods: HostMethods
   stopping: HostStopping
@@ -636,11 +638,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // session, which listens from its launch and starts a worker at its first computer or browser call, reaching the
   // driver through control then; and the simulator tools its `mako` server may offer. Control takes both as its own
   // when it loads.
+  // On a cloud machine every session's driver comes at its agent's first computer use, through its machine agent,
+  // which starts the machine's desktop then and holds it to the Thread's Desktop switch (`Control.wantNative`).
+  const cloudMachine = config.machineAgentFd !== undefined
   const controlSessions = new ControlSessions(
-    async (bindingId) => (await control.load("an agent's first computer or browser call")).grantDriver(bindingId),
+    async (bindingId) => (cloudMachine ? undefined : (await control.load("an agent's first computer or browser call")).grantDriver(bindingId)),
     undefined,
     undefined,
-    (bindingId) => control.current()?.revokeDriver(bindingId)
+    (bindingId) => control.current()?.revokeDriver(bindingId),
+    cloudMachine ? async (bindingId) => (await control.load("an agent's first computer use")).wantNative(bindingId) : undefined
   )
   const simulatorTools = new SimulatorTools(simulatorAgent, borrowedSimulators !== undefined)
   const appUpdates = new Updates({
@@ -2860,7 +2866,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await load()
     }
     const { openControl, declareControlMethods } = await import("./control/index.js")
-    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
+    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
       leaseOf: (via, thread) => late.lending?.leaseOf(via, thread, "ios-simulator")?.id,
       used: (lease, verb) => late.lending?.used(lease, verb),
       artifact: async (lease, file, name) => {
@@ -3521,6 +3527,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return { handled: true, value: encodeRuntimeValue(machine ?? null) }
       }
       if (cloudConversations && channel === "mako:cloud-machine-time") return { handled: true, value: encodeRuntimeValue(await cloudConversations.machineTime()) }
+      if (cloudConversations && channel === "mako:cloud-desktop") {
+        // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-desktop`'s schema before routing it.
+        const [conversationId, on] = args as [string, boolean | undefined]
+        return { handled: true, value: encodeRuntimeValue((await cloudConversations.desktop(conversationId, on)) ?? null) }
+      }
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
         const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, MoveTarget | undefined]

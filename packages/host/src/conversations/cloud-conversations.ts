@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
-import type { ThreadMachine } from "@mako/protocol/machine-time"
+import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
@@ -1483,6 +1483,18 @@ export class CloudConversations {
     const account = this.#account()
     if (!account.keepAwake) throw new Error("This Mako's cloud doesn't keep machines awake.")
     return this.#heardMachine(threadId, await account.keepAwake(threadId, until))
+  }
+
+  /**
+   * Whether a cloud Thread's agents may have a desktop for computer use, read (`on` undefined) or set: its Desktop
+   * switch. Undefined for a conversation not in the cloud, or a cloud without the switch.
+   */
+  async desktop(conversationId: string, on?: boolean): Promise<ThreadDesktop | undefined> {
+    const threadId = await this.cloudThreadOf({ conversationId })
+    if (!threadId) return undefined
+    const said = await this.#account().threadDesktop?.(threadId, on)
+    if (on !== undefined && said) hostLog("cloud-conversations", "a cloud Thread's Desktop switch set", { threadId, on: said.on })
+    return said ?? undefined
   }
 
   /** The cloud's word on a Thread's machine, which this Mac's own reading follows: awake or asleep (waking passes). */

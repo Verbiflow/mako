@@ -1266,6 +1266,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const noMachine: (conversationId: string, until?: number | null) => null = () => null
   methods.handle("mako:cloud-thread-machine", noMachine)
   methods.handle("mako:cloud-keep-awake", noMachine)
+  const noDesktop: (conversationId: string, on?: boolean) => null = () => null
+  methods.handle("mako:cloud-desktop", noDesktop)
   methods.handle("mako:cloud-machine-time", () => null)
   /** Handing agents at work to the cloud: on a person's Mac `CloudHandOffs` answers first; elsewhere there's nothing to hand. */
   const nothingToHand: () => HandOffCandidate[] = () => []

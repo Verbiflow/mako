@@ -4,7 +4,7 @@ import type { Server, Socket } from "node:net"
 import { fileURLToPath } from "node:url"
 import { ControlFault } from "@mako/control/control/fault"
 import { controlSessionBuild, type SessionDescriptor } from "./control-session-protocol.js"
-import { DesktopWorkerReplySchema, type DesktopSessionConfig, type DesktopWorkerReply } from "./desktop-session-config.js"
+import { DesktopWorkerReplySchema, type DesktopSessionConfig, type DesktopWorkerReply, type NativeAnswer } from "./desktop-session-config.js"
 import { sweepAbandonedLaunches } from "./launch-folders.js"
 import { connectProven, drawKeptPipe, type KeptPipe } from "@mako/lazy/private-pipe"
 import { onWindows } from "./platform.js"
@@ -79,7 +79,14 @@ export class ControlWorker {
    * worker accepts on from now on. Refused before anything is sent when the
    * worker loaded other code than the session's clients speak.
    */
-  async bind(config: DesktopSessionConfig, descriptor: SessionDescriptor, directory: string, listener: Server): Promise<void> {
+  async bind(
+    config: DesktopSessionConfig,
+    descriptor: SessionDescriptor,
+    directory: string,
+    listener: Server,
+    /** With `config.nativeOnDemand`: what the host answers when the worker first needs the driver. */
+    wantNative?: () => Promise<NativeAnswer>
+  ): Promise<void> {
     if ((await this.loaded) !== descriptor.build)
       throw new ControlFault(
         "incompatible-session",
@@ -87,6 +94,16 @@ export class ControlWorker {
         "not-dispatched"
       )
     const ready = this.until("ready", (reply) => reply.kind === "ready" || undefined)
+    if (wantNative) this.child.on("message", (raw: Serializable) => {
+      const asked = DesktopWorkerReplySchema.safeParse(raw)
+      if (!asked.success || asked.data.kind !== "native-wanted") return
+      const { id } = asked.data
+      void wantNative()
+        .catch((error: Error): NativeAnswer => ({ refused: `The desktop for computer use couldn't be started: ${error.message.slice(0, 400)}` }))
+        .then((answer) => {
+          if (!this.gone && this.child.connected) this.child.send({ kind: "native-answer", id, answer }, () => {})
+        })
+    })
     if (onWindows()) {
       // Node hands no pipe to another process on Windows: the worker listens on a pipe drawn for it here, and each
       // connection this process accepted is relayed there (`hand`).

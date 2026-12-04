@@ -1900,6 +1900,7 @@ const inputs = {
   "mako:cloud-carried-files-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:cloud-carried-files-keep": () =>
     z.tuple([z.string(), z.string(), z.boolean()]),
+  "mako:cloud-desktop": () => z.tuple([z.string(), z.boolean().optional()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
   "mako:cloud-global-instructions": () => z.tuple([]),
@@ -4854,6 +4855,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files", "workspaces"],
   ["mako:cloud-carried-files-decide", "workspaces"],
   ["mako:cloud-carried-files-keep", "workspaces"],
+  ["mako:cloud-desktop", "conversations"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
   ["mako:cloud-global-instructions", "workspaces"],

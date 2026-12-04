@@ -5,3 +5,4 @@
  */
 export * from "./desktop-session.js"
 export * from "./control-workers.js"
+export type { NativeAnswer } from "./desktop-session-config.js"

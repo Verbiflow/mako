@@ -93,7 +93,7 @@ unsandboxed.close()
 
 // On a desktop made for the machine's agents: headed, maximized from the top-left corner, its pages never throttled
 // behind another window, and WebGL drawn by SwiftShader as headless draws it. Headless keeps none of those flags.
-const headed = new MachineBrowser({ executable, profile: join(root, "headed"), headed: true })
+const headed = new MachineBrowser({ executable, profile: join(root, "headed"), headed: () => true })
 await headed.definition.endpoint()
 const headedFlags = (await launches()).at(-1)!.args
 assert.equal(headed.definition.foreground, true, "its tabs open in front on the agents' display")
@@ -103,6 +103,21 @@ for (const flag of ["--disable-renderer-backgrounding", "--disable-backgrounding
   assert.ok(headedFlags.includes(flag), `the headed launch has ${flag}: ${headedFlags.join(" ")}`)
 assert.ok(!first!.args.includes("--start-maximized") && !first!.args.includes("--disable-renderer-backgrounding"), "a headless launch has no window flags")
 headed.close()
+
+// A desktop that starts after the browser did (a cloud machine's, at its agents' first computer use): read at each
+// launch, so the running one stays headless and the next is headed, its tabs in front from then on.
+let desktopUp = false
+const later = new MachineBrowser({ executable, profile: join(root, "later"), headed: () => desktopUp })
+await later.definition.endpoint()
+assert.ok((await launches()).at(-1)!.args.includes("--headless"), "headless before the desktop")
+assert.equal(later.definition.foreground, undefined)
+desktopUp = true
+assert.equal(later.definition.foreground, true, "in front once the desktop runs")
+later.close()
+const laterHeaded = new MachineBrowser({ executable, profile: join(root, "later"), headed: () => desktopUp })
+await laterHeaded.definition.endpoint()
+assert.ok(!(await launches()).at(-1)!.args.includes("--headless"), "headed at its next launch")
+laterHeaded.close()
 
 // The capture extension, written before the launch and named by its flags: allowlisted, so its tab capture needs no
 // gesture, and the only extension loaded. Its id is the one Chromium derives from the key in its manifest.

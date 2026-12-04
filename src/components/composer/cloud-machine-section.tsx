@@ -1,17 +1,17 @@
-import { useEffect } from "react"
-import { Action } from "@/components/ui/kit"
+import { useEffect, useState } from "react"
+import { Action, Toggle } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
 import { copyAge, formatTime } from "@/lib/format"
 import { formatSpan } from "@/lib/format-span"
 import { cn } from "@/lib/utils"
 import { useCloudMachines, type MachineSetup } from "@/state/cloud-machines"
-import { keepAwake, readMachine, readMachineSetup, readMachineSetupLog, runMachineSetup } from "@/state/cloud-machine-controls"
+import { keepAwake, readMachine, readMachineSetup, readMachineSetupLog, runMachineSetup, threadDesktop } from "@/state/cloud-machine-controls"
 
 /**
  * A cloud Thread's machine in its chip's popover, under where it runs: whether it's asleep, waking or awake, keeping it
  * awake for the next hour, what it is and how much it ran this week, and the recipe's setup on it, with its log and a
- * way to run it again when it didn't finish. Read as the popover opens (`readMachine`, `readMachineSetup`, both
- * answered without waking it) and kept current by this Mac's host (`cloud-machine`).
+ * way to run it again when it didn't finish, and its Desktop switch. Read as the popover opens (`readMachine`,
+ * `readMachineSetup`, `threadDesktop`, answered without waking it) and kept current by this Mac's host (`cloud-machine`).
  */
 export function CloudMachineSection({ conversation, folder }: { conversation: string; folder: string }) {
   const machine = useCloudMachines((state) => state.machines[conversation])
@@ -48,6 +48,40 @@ export function CloudMachineSection({ conversation, folder }: { conversation: st
         </p>
       ) : null}
       <SetupRow setup={setup} folder={folder} />
+      <DesktopRow conversation={conversation} />
+    </div>
+  )
+}
+
+/**
+ * Whether the Thread's agents may have a desktop: on, its machine starts one at their first computer use, and the
+ * agent's browser and the apps it drives are one picture in its preview; off, their computer use is refused, saying
+ * this switch turns it on. Said only where the cloud keeps the switch.
+ */
+function DesktopRow({ conversation }: { conversation: string }) {
+  const [on, setOn] = useState<boolean | null>(null)
+  const [setting, setSetting] = useState(false)
+  useEffect(() => {
+    let current = true
+    void threadDesktop(conversation).then((said) => current && setOn(said))
+    return () => {
+      current = false
+    }
+  }, [conversation])
+  if (on === null) return null
+  const flip = async () => {
+    setSetting(true)
+    const said = await threadDesktop(conversation, !on)
+    setSetting(false)
+    if (said !== null) setOn(said)
+  }
+  return (
+    <div className="flex items-start gap-2 px-2 py-1" data-cloud-desktop={on ? "on" : "off"}>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-ui">Desktop</span>
+        <span className="text-label text-faint">{on ? "Starts when an agent first uses the computer: its browser and apps on one screen in the preview." : "Off: agents can't use the computer here."}</span>
+      </span>
+      <Toggle label="Desktop for computer use" on={on} disabled={setting} onChange={() => void flip()} />
     </div>
   )
 }

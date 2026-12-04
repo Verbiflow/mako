@@ -15,7 +15,7 @@ import { listenPrivateControlSocket, type ControlCleanupPolicy } from "./private
 import { createLaunchFolder } from "./launch-folders.js"
 import { onWindows } from "./platform.js"
 import { ControlWorkers, type ControlWorker, type ControlWorkerOptions } from "./control-workers.js"
-import type { DesktopSessionConfig } from "./desktop-session-config.js"
+import type { DesktopSessionConfig, NativeAnswer } from "./desktop-session-config.js"
 
 export interface ControlLaunch {
   bin: string
@@ -40,6 +40,11 @@ export async function startDesktopControlSession(
     native?: () => Promise<NativeDriver | undefined>
     /** The task's browser access, resolved when the session first starts, in place of `input.browser`. */
     browser?: () => Promise<DesktopSessionConfig["browser"]>
+    /**
+     * Without a grant at its start: what the host answers at the task's first computer use, starting a desktop for
+     * it where it can (a cloud machine's, `ControlSessions`'s `wantNative`).
+     */
+    wantNative?: () => Promise<NativeAnswer>
   } & (
     | { workers: ControlWorkers; cleanup?: never }
     | { workers?: undefined; cleanup?: ControlCleanupPolicy }
@@ -80,7 +85,8 @@ export async function startDesktopControlSession(
       worker = taken
       const native = options.native ? await options.native() : input.native
       const browser = options.browser ? await options.browser() : input.browser
-      await taken.bind({ ...input, native, browser }, session, files, listener!.server)
+      const onDemand = native ? undefined : options.wantNative
+      await taken.bind({ ...input, native, browser, ...(onDemand && { nativeOnDemand: true as const }) }, session, files, listener!.server, onDemand)
       if (over()) return
       state = "running"
       for (const connection of waiting.splice(0)) taken.hand(connection, closed)
