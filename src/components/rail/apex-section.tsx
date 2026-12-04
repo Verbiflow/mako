@@ -13,7 +13,7 @@ import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useRailAcp } from "@/state/acp-state"
 import { apexFolderEditStore, deleteApexFolderById, foldApexFolderById, moveApexFolderBy, newApexFolder, renameApexFolderTo, sortApexesBy, useApexFolderEdit } from "@/state/apex-places"
-import { openPromoteFolder, useApexes } from "@/state/apexes"
+import { openPromoteFolder, useApexes, usePromoteOffered } from "@/state/apexes"
 import { threadAsking } from "@/state/fin-rollup"
 import { usePrefs } from "@/state/prefs"
 
@@ -129,6 +129,7 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
   }
   // Its Threads that aren't Apexes, by value: what Promote folder to Apex moves in as the new Apex's Fins.
   const plain = useApexes((state) => threads.split("\n").filter((thread) => thread && !state.byThread[thread]).join("\n"))
+  const promotable = usePromoteOffered()
   const contentId = `apex-folder-${folder.id}`
   const items = (
     <>
@@ -148,7 +149,7 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
           <ArrowDownIcon className="size-3.5" />Move down
         </MenuItem>
       )}
-      {plain ? (
+      {plain && promotable ? (
         <MenuItem data-apex-folder-action="promote" onSelect={() => openPromoteFolder({ id: folder.id, name: folder.name, threads: plain.split("\n") })}>
           <ApexMark className="size-3.5" />Promote folder to Apex…
         </MenuItem>

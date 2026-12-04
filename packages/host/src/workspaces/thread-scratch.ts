@@ -249,7 +249,7 @@ export class ThreadScratch {
       if (this.kind === "data" && !archived) {
         if (!fin) throw new ScratchRefused("A personal Thread keeps its data until it is archived.")
         if (!finished) throw new ScratchRefused("Thread data requires a finished owner; idle alone is not enough.")
-        if (this.#deps.ancestorsClosed?.(thread) !== true) wait("An ancestor Apex is open or its closure is unknown.")
+        if (this.#deps.ancestorsClosed?.(thread) !== true) wait("A Thread above it is open, or whether it closed is unknown.")
       }
       if (this.kind !== "data" && !archived && !(fin && finished) && !quiet)
         wait(`The Thread has not been quiet for ${settings.idleDays} days.`)

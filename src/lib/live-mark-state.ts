@@ -1,4 +1,4 @@
-import { finsWord, STARTED_IT, type ChildState } from "@mako/host/contracts/agents"
+import { ASKS_STARTED_IT, finsWord, type ChildState } from "@mako/host/contracts/agents"
 import { endedUnfinished, type Rollup } from "@mako/host/contracts/children"
 import { harnessLabel } from "@/lib/harness-label"
 import type { ThreadStatus } from "@/state/thread-status"
@@ -41,7 +41,7 @@ const WORDS = {
   background: "Waiting on background work",
   starting: "Starting",
   needs: "Needs you",
-  lead: `Asks ${STARTED_IT}`,
+  lead: ASKS_STARTED_IT,
   queued: "Queued",
   quiet: "Quiet",
   open: "Open in another app",

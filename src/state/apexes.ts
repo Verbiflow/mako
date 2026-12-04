@@ -285,9 +285,25 @@ export function openNewApex(folder?: string, cluster?: { key: string; name: stri
   apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }), ...(from && { suggestion: from.suggestion, name: from.name }) } })
 }
 
-/** Whether this window can open the Make this an Apex form: the desk's alone, a browser has none. */
-export function promoteOffered(): boolean {
-  return hasBridge()
+/**
+ * How many Apex dialogs this window has mounted (`ApexDialogSlot`): the desk's and the laptop browser's. What opens the
+ * dialog (Make this an Apex, Promote folder to Apex) is offered only where one is, so a phone's or an iPad's Overview,
+ * which draws none, offers nothing that does nothing.
+ */
+const dialogHostsStore = createStore<{ count: number }>({ count: 0 })
+const useDialogHosts = createHook(dialogHostsStore)
+
+/** Mounts this window's Apex dialog for as long as the caller is: what opens it is offered meanwhile. */
+export function useHostApexDialog(): void {
+  useEffect(() => {
+    dialogHostsStore.set({ count: dialogHostsStore.get().count + 1 })
+    return () => dialogHostsStore.set({ count: dialogHostsStore.get().count - 1 })
+  }, [])
+}
+
+/** Whether this window can open the Apex dialog: it has one mounted, and a host to make the Apex on. */
+export function usePromoteOffered(): boolean {
+  return useDialogHosts((state) => state.count > 0) && hasBridge()
 }
 
 export function openPromoteApex(conversation: string, name: string, suggestion?: string): void {
