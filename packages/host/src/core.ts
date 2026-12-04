@@ -2012,6 +2012,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       deviceId: async () => late.cloud?.deviceId(),
       join: (session, listed) => cloudMoves.joinContinue(session, listed),
       released: unpark,
+      claimed: (session) => {
+        const id = SessionIdSchema.safeParse(session)
+        const execution = id.success ? threads.store?.execution(id.data) : undefined
+        return execution?.state === "here" ? execution.generation : undefined
+      },
       changed: (sessions) => {
         awayHeld.set(sessions.length > 0)
         emit({ type: "away-held", conversations: heldConversations(sessions) })
