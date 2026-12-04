@@ -1,4 +1,4 @@
-import type { DeviceCheckpoint, DeviceCheckpointAnswer } from "@mako/protocol/device-checkpoints"
+import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -185,6 +185,7 @@ export interface CloudAccount {
   sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
   dropCloudCheckpoint?(thread: string): Promise<void>
+  listCloudCheckpoints?(): Promise<DeviceCheckpointList>
   /** Whether the account keeps cloud checkpoints of idle Threads unless the person said; undefined from a cloud before them. */
   checkpointPolicy?(): Promise<boolean | undefined>
   /** The account's switch to move a quiet device's Threads to the cloud by itself; undefined from a cloud before it. */
@@ -674,6 +675,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
     keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
     dropCloudCheckpoint: (thread) => cloud.dropCloudCheckpoint(thread),
+    listCloudCheckpoints: () => cloud.listCloudCheckpoints(),
     checkpointPolicy: () => cloud.checkpointPolicy(),
     autoContinue: () => cloud.autoContinue(),
     setAutoContinue: (on) => cloud.setAutoContinue(on),

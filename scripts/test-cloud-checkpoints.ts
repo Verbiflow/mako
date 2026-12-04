@@ -11,7 +11,7 @@ import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
 import type { PowerReading } from "@mako/host/base/power"
 import { parseNetworkCost, type NetworkCost } from "@mako/host/base/network-cost"
-import { blobId, checkoutWork, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
+import { blobId, checkoutWork, checkpointAccount, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 
 /*
@@ -368,4 +368,40 @@ test("the list is the account's, and deleting them all reaches a record this Mac
   } finally {
     w.done()
   }
+})
+
+test("the staging proof's worktree: a turn's start keeps it, its secret and its dependency folder left, the rest carried", async () => {
+  const w = world()
+  try {
+    // As continue-proof --checkpoint leaves it: a commit not pushed, a file not committed, the held turn's agent file,
+    // a settings file whose text reads like a secret, and a dependency folder Git doesn't ignore.
+    sh(w.work, "checkout", "-q", "-b", "continue-proof-zkqbr")
+    writeFileSync(join(w.work, "unpushed-ZKQBR.md"), "committed on the Mac and never pushed\n")
+    sh(w.work, "add", "unpushed-ZKQBR.md")
+    sh(w.work, "commit", "-q", "-m", "A commit the Mac never pushed")
+    writeFileSync(join(w.work, "uncommitted-ZKQBR.md"), "changed on the Mac and not committed\n")
+    writeFileSync(join(w.work, "agent-HOLDZKQBR.md"), "written by the agent in HOLDZKQBR\n")
+    writeFileSync(join(w.work, "settings-ZKQBR.ts"), 'export const settings = { api_key: "proof0123456789abcdef" }\n')
+    mkdirSync(join(w.work, "node_modules", "proof-ZKQBR"), { recursive: true })
+    writeFileSync(join(w.work, "node_modules", "proof-ZKQBR", "index.js"), "module.exports = 1\n")
+    w.thread.running = [{ conversation: w.thread.conversation, request: "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f" }]
+    w.checkpoints.started(w.thread.conversation)
+    await w.checkpoints.sweep()
+    const [record] = w.records
+    assert.ok(record, "a turn's start keeps a Thread's first checkpoint")
+    assert.equal(record.unpushed, 1)
+    assert.deepEqual(record.running?.map((each) => each.request), ["6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f"])
+    assert.deepEqual(record.left?.map((each) => [each.path.slice(w.work.length + 1), each.why]).sort(), [["node_modules", "folder"], ["settings-ZKQBR.ts", "secret"]])
+    const files = bundleFiles(w, record)
+    for (const carried of ["unpushed-ZKQBR.md", "uncommitted-ZKQBR.md", "agent-HOLDZKQBR.md"]) assert.ok(files.includes(carried), `${carried} is in the bundle`)
+    assert.ok(!files.includes("settings-ZKQBR.ts") && !files.some((each) => each.startsWith("node_modules/")), "neither the secret nor the dependency folder is")
+  } finally {
+    w.done()
+  }
+})
+
+test("an account relay without the list still keeps checkpoints; one missing a call a checkpoint needs keeps none", () => {
+  const calls = { sendCloudCheckpointBundle: async () => ({ sent: true }), keepCloudCheckpoint: async () => ({ kept: true as const }), dropCloudCheckpoint: async () => {} }
+  assert.ok(checkpointAccount(calls), "the list is Settings' alone: nothing kept waits on it")
+  assert.equal(checkpointAccount({ ...calls, dropCloudCheckpoint: undefined }), undefined)
 })
