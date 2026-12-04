@@ -80,6 +80,7 @@ import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
+import { mockCloudStart } from "./mock-cloud-start"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
@@ -2325,6 +2326,7 @@ export function installMockBridge() {
     ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
+    cloudStartPlan: mockCloudStart().cloudStartPlan,
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),

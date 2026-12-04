@@ -1,6 +1,7 @@
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
+import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -122,6 +123,7 @@ export { OwnerFiles } from "./owner-files.js"
 export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.js"
 export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
+export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
@@ -1254,6 +1256,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:cloud-prepare", prepareNowhere)
   const offerNowhere: (folders: string[]) => CloudProjectsOffer = () => "none"
   methods.handle("mako:cloud-offer-projects", offerNowhere)
+  /** Where no person's Mac starts cloud conversations, a folder starts nowhere but here; on a Mac, `CloudStartPlans` answers first. */
+  const planNowhere: (folder: string) => CloudStartPlan = () => ({ kind: "away", why: "not-git" })
+  methods.handle("mako:cloud-start-plan", planNowhere)
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
   const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)

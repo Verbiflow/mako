@@ -41,6 +41,7 @@ const WORKTREE_STEPS = {
  */
 export function startLabel(harnessName: string | undefined, cloudStep?: { step: CloudStartStep; project: string }, copy?: { progress?: number }): string {
   if (cloudStep?.step === "preparing") return `Getting ${cloudStep.project} ready`
+  if (cloudStep?.step === "bringing") return "Bringing your changes"
   if (copy) return `Getting ${harnessName ?? "the agent"} ready…${copy.progress === undefined ? "" : ` ${copy.progress}%`}`
   return harnessName ? `Starting ${harnessName}` : "Starting"
 }

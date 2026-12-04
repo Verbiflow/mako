@@ -1,0 +1,225 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { manualDevUpdates } from "../electron/dev-updates.mjs"
+import { testScratch } from "./lib/test-scratch.mjs"
+import { atSize, withMotion } from "./lib/test-window.mjs"
+
+/**
+ * A new Thread's Cloud choice saying what its start starts from and what stays here, against the production components
+ * and the mock bridge: "From origin/main · 3 uncommitted files and 2 commits stay here" with Bring them, which the
+ * start then carries (and Leave them undoes), saying what never leaves as a cloud checkpoint says it; an unpushed commit
+ * that holds a secret offers nothing to bring; a clean folder says only where it starts; a private repository Mako's
+ * GitHub App can't read offers Give access before the send, and reads again on coming back; one the person's GitHub
+ * account can't read offers Run on this Mac; a folder whose remote isn't on GitHub keeps the choice on this Mac and
+ * says why on the chip, with nothing to press; and a project the cloud has no setup for, or whose last build failed,
+ * offers Let an agent set it up, which starts the setup Thread at once, while a snapshot behind its published version
+ * is built again. Each state is photographed dark and light.
+ *
+ *   node scripts/test-cloud-start-ui.mjs [--shots <dir>]
+ */
+
+if (process.versions.electron) {
+  void checkWindow().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const root = testScratch("mako-start-ui-")
+  const shotsAt = process.argv.indexOf("--shots")
+  const shots = shotsAt > 0 ? resolve(process.argv[shotsAt + 1]) : root
+  await mkdir(shots, { recursive: true })
+  const server = await uiVite({
+    cacheDir: join(root, "cache"),
+    define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
+    plugins: [manualDevUpdates()],
+    server: { host: "127.0.0.1", port: 0 },
+  })
+  await server.listen()
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-start-check", main: fileURLToPath(import.meta.url) }))
+  const env = { ...process.env, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_SHOTS: shots, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
+    process.exitCode = await new Promise((resolveExit, reject) => {
+      child.once("error", reject)
+      child.once("exit", (code) => resolveExit(code ?? 1))
+    })
+  } finally {
+    await server.close()
+  }
+}
+
+async function checkWindow() {
+  const { app, BrowserWindow } = await import("electron")
+  const root = process.env.MAKO_UI_TEST_ROOT
+  const shots = process.env.MAKO_UI_TEST_SHOTS
+  const base = process.env.MAKO_UI_TEST_URL
+  app.setPath("userData", join(root, "profile"))
+  withMotion(app)
+  await app.whenReady()
+  const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  atSize(window, 1280, 900)
+  const page = window.webContents
+  const watchdog = setTimeout(() => {
+    console.error("Cloud start UI verification exceeded its 240-second limit")
+    app.exit(1)
+  }, 240_000)
+  page.on("console-message", (details) => {
+    if (details.level === "error") console.error(`[ui] ${details.message}`)
+  })
+  const evaluate = (code) => page.executeJavaScript(code)
+  const frames = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+  const settle = async () => {
+    await evaluate(`(() => { if (!document.getElementById('hide-toasts')) document.head.insertAdjacentHTML('beforeend', '<style id="hide-toasts">[data-sonner-toaster]{display:none!important}</style>'); return true })()`)
+    await evaluate("document.fonts.ready.then(() => true)")
+    await evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
+    await frames()
+  }
+  const rectOf = (around, pad = 24) =>
+    evaluate(`(() => {
+      const nodes = ${JSON.stringify(around)}.flatMap(selector => [...document.querySelectorAll(selector)])
+      if (!nodes.length) return null
+      const rects = nodes.map(node => node.getBoundingClientRect())
+      const pad = ${pad}
+      const x = Math.max(0, Math.floor(Math.min(...rects.map(r => r.left)) - pad))
+      const y = Math.max(0, Math.floor(Math.min(...rects.map(r => r.top)) - pad))
+      return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
+    })()`)
+  const capture = async (name, around) => {
+    await settle()
+    const rect = around ? await rectOf(around) : null
+    await writeFile(join(shots, `${name}.png`), (rect ? await page.capturePage(rect) : await page.capturePage()).toPNG())
+  }
+  const theme = async (next) => {
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)
+    await evaluate(`new Promise(resolve => { const check = () => document.documentElement.classList.contains('light') === ${next === "light"} ? resolve(true) : requestAnimationFrame(check); check() })`)
+  }
+  const composer = [".composer-input", "[data-run-place]"]
+  const both = async (name, around = composer) => {
+    await capture(name, around)
+    await theme("light")
+    await capture(`${name}-light`, around)
+    await theme("dark")
+  }
+  const until = async (code, label = code) => {
+    const deadline = Date.now() + 30_000
+    while (!(await evaluate(code))) {
+      if (Date.now() > deadline) {
+        await capture("cloud-start-failure")
+        throw new Error(`UI condition timed out: ${label}`)
+      }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 30))
+    }
+  }
+  const text = async (selector) => (await evaluate(`document.querySelector('${selector}')?.innerText ?? ''`)).replace(/\s+/g, " ").trim()
+  const click = (selector) => evaluate(`document.querySelector('${selector}').click(), true`)
+  /** The desk on `scene`, a new Thread in the mock's project, and Cloud chosen unless asked not to. */
+  const open = async (scene, choose = true) => {
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited${scene}`)
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
+    await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
+    await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+    await until(`Boolean(document.querySelector('[data-run-place]'))`, "the Local/Cloud choice")
+    if (!choose) return
+    await click('[data-run-place="local"]')
+    await until(`Boolean(document.querySelector('[data-run-place="cloud"]'))`, "Cloud chosen")
+  }
+  const runPlace = () => evaluate(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.get())`)
+
+  // 1. Changes stay unless brought: the line says what, Bring them carries them on the next start, Leave them doesn't.
+  await open("&cloud-start=changes")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'stays'`, "what stays here")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main · 3 uncommitted files and 2 commits stay here Bring them")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start] [title]').title`), /clones acme\/mako at origin\/main\. This folder's 3 uncommitted files and 2 commits stay here/)
+  await both("cloud-start-01-stays")
+  await click('[data-cloud-start-act="bring"]')
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'brings'`, "brought")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main, bringing 3 uncommitted files and 2 commits Leave them")
+  assert.deepEqual(await runPlace(), { cloud: true, bring: true }, "the next start brings them")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start] [title]').title`), /This folder keeps its own\. Ignored files, secrets, dependency and build folders, and files over 8 MB stay here\.$/, "what never leaves, in a cloud checkpoint's words")
+  await both("cloud-start-02-brings")
+  await click('[data-cloud-start-act="leave"]')
+  assert.deepEqual(await runPlace(), { cloud: true, bring: false })
+  await click('[data-run-place="cloud"]')
+  await until(`!document.querySelector('[data-cloud-start]')`, "nothing said for a start on this Mac")
+
+  // 1b. An unpushed commit holding a secret keeps every change here, as it keeps a cloud checkpoint: nothing to bring,
+  // and a Bring asked before it came is dropped.
+  await open("&cloud-start=held")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'held'`, "held by a secret")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main · 3 uncommitted files and 2 commits stay here Can't bring them")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start-held]').title`), /an unpushed commit holds \.env\.production, and a commit goes whole or not at all\. Remove it from the commit to bring them\.$/)
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-cloud-start-act]'))`), false, "no Bring them")
+  await evaluate(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.set({ bring: true })).then(() => true)`)
+  await until(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.get().bring === false)`, "a Bring dropped")
+  await both("cloud-start-01b-held")
+
+  // 2. A clean folder says only where it starts.
+  await open("&cloud-start=clean")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'clean'`, "a clean folder")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main")
+  await both("cloud-start-03-clean")
+
+  // 3. A private repository the App can't read: Give access before the send, read again on coming back.
+  await open("&cloud-start=private")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'no-access'`, "a private repository")
+  assert.equal(await text("[data-cloud-start]"), "acme/mako is private, and Mako's GitHub App can't read it yet Give access")
+  await both("cloud-start-04-private")
+  await evaluate(`(() => { window.__opened = []; window.mako.openUrl = async (url) => void window.__opened.push(url); return true })()`)
+  await click('[data-cloud-start-act="give-access"]')
+  assert.deepEqual(await evaluate("window.__opened"), ["https://github.com/apps/mako/installations/new"])
+  await evaluate(`window.__mockGitHubAccessGiven = true, window.dispatchEvent(new Event("focus")), true`)
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'stays'`, "read again on coming back, the line as for any other")
+
+  // 4. One the person's GitHub account can't read: Run on this Mac.
+  await open("&cloud-start=denied")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'no-access'`, "denied")
+  assert.equal(await text("[data-cloud-start]"), "Your GitHub account can't read acme/mako, so a cloud machine can't clone it Run on this Mac")
+  await both("cloud-start-05-denied")
+  await click('[data-cloud-start-act="run-here"]')
+  await until(`Boolean(document.querySelector('[data-run-place="local"]'))`, "back on this Mac")
+
+  // 5. A remote not on GitHub: the choice stays on this Mac and says why, with nothing to press.
+  await open("&cloud-start=away", false)
+  await until(`document.querySelector('[data-run-place]')?.hasAttribute('data-run-place-away')`, "the reason on the chip")
+  assert.equal(await evaluate(`document.querySelector('[data-run-place]').title`), "This project's remote is on gitlab.com, not GitHub, so a cloud machine can't clone it yet.")
+  await click("[data-run-place]")
+  await frames()
+  assert.equal(await evaluate(`document.querySelector('[data-run-place]').dataset.runPlace`), "local", "pressing it changes nothing")
+  assert.equal((await runPlace()).cloud, false)
+  await both("cloud-start-06-away")
+
+  // 6. A project the cloud has no setup for: one press starts the setup Thread; the line says it's setting up.
+  await open("&cloud-start=clean&setup=none")
+  await until(`Boolean(document.querySelector('[data-cloud-setup="none"]'))`, "no setup yet")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main No cloud setup yet · Let an agent set it up")
+  await both("cloud-start-07-no-setup")
+  await click('[data-cloud-setup="none"]')
+  // The setup Thread starts at once, in front, on this Mac in a worktree of its own.
+  await until(`[...document.querySelectorAll('[data-thread-row], [data-tab-title], h1, h2, span')].some((node) => node.textContent?.trim() === 'Set up mako')`, "the setup Thread, opened")
+  await capture("cloud-start-08-setup-thread")
+  // Back on the new cloud Thread, the line says the project is being set up, with nothing more to press.
+  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+  await until(`Boolean(document.querySelector('[data-cloud-setup="started"]'))`, "setting up, said on the line")
+  assert.equal(await text("[data-cloud-start]"), "From origin/main · Setting up")
+  await both("cloud-start-09-setting-up")
+
+  await open("&cloud-start=changes&setup=failed")
+  await until(`Boolean(document.querySelector('[data-cloud-setup="failed"]'))`, "a failed build")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-setup="failed"]').title`), /Its cloud setup failed: setup 2 exited with 1/)
+  await both("cloud-start-10-setup-failed")
+
+  await open("&cloud-start=clean&setup=behind")
+  await until(`Boolean(document.querySelector('[data-cloud-setup="behind"]'))`, "a snapshot behind")
+  assert.equal(await text('[data-cloud-setup="behind"]'), "Build setup v5")
+  await both("cloud-start-11-setup-behind")
+
+  clearTimeout(watchdog)
+  console.log(`Cloud start UI passed. Screenshots: ${shots}`)
+  app.exit(0)
+}

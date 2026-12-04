@@ -1,5 +1,6 @@
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
+import type { CloudStartPlan } from "./cloud-start.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
@@ -633,6 +634,8 @@ export function createMakoBridge(transport: BridgeTransport) {
      */
     cloudPrepare: (cwd: string, composingMs: number, launch?: CloudPrepareLaunch) =>
       invokeTrustedHost<CloudPrepareOutcome>("mako:cloud-prepare", cwd, composingMs, launch),
+    /** What a cloud start of `folder` starts from and leaves here, read as Cloud is chosen and again as its Git changes. */
+    cloudStartPlan: (folder: string) => invokeTrustedHost<CloudStartPlan>("mako:cloud-start-plan", folder),
     /**
      * Moves the Thread of `conversationId` to the cloud under `move`, a fresh id; asked again with the same id it
      * answers how that move went. Its steps arrive as `thread-move-step` events.

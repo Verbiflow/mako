@@ -210,9 +210,13 @@ async function checkWindow() {
 
   await open("&invited&turnon=private")
   said = await text()
-  assert.match(said, /mako is a private repository\nCloud Threads work with public GitHub repositories for now, so mako stays on this Mac\. Your first cloud Thread starts in api instead\./)
-  assert.equal(await evaluate(`document.querySelector('[data-turn-on-needs="private"] button')`), null, "nothing to press that would pretend to fix it")
+  assert.match(said, /mako is private\nA cloud machine reads it as your GitHub account, which can't read mako yet\. Once it can, cloud Threads clone it\. Your first cloud Thread starts in api instead\.\nOpen on GitHub/)
   await both("turn-on-13-private", [card])
+  // Never only "stays on this Mac": the repository on GitHub, where the person's own access is what's missing, and asked again on coming back.
+  await evaluate(`(() => { window.__opened = []; window.mako.openUrl = async (url) => void window.__opened.push(url); return true })()`)
+  await evaluate(`document.querySelector('[data-turn-on-fix="open-on-github"]').click(), true`)
+  assert.equal((await evaluate("window.__opened")).length, 1, "the repository's page, in the browser")
+  assert.match((await evaluate("window.__opened"))[0], /^https:\/\/github\.com\//)
 
   // A private project the cloud's GitHub App can be given: one button, to GitHub; back in Mako, it's asked again by itself.
   await open("&invited&turnon=private-access")

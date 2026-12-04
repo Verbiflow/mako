@@ -17,6 +17,7 @@ import { CodePiece } from "@/components/ui/code-piece"
 import { cloudMachineCode } from "@/desk/pieces"
 import { HarnessesBehind } from "./harnesses-behind"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
+import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
 import { useSession } from "@/state/session"
 import { useOnScreen } from "@/state/thread-sessions"
@@ -33,8 +34,7 @@ const triggerClass = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-
  */
 export function RunPlaceChoice() {
   const here = useOnScreen()
-  const cloud = useRunPlace((state) => state.cloud)
-  const inRepository = useSession((state) => Boolean(state.git?.root))
+  const folder = useSession((state) => (state.git?.root ? state.meta?.cwd ?? "" : ""))
   const invited = useCloudAccount((state) => state.account?.state.status === "signed-in" && state.account.state.account.entitlements.includes("cloud"))
   // On another of the account's devices: its kind and name, as one line so the chip wakes only when either changes.
   const device = useAcp((state) => {
@@ -43,21 +43,46 @@ export function RunPlaceChoice() {
   })
   if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
-  if (here.thread || here.draft || here.cwd || !inRepository || !invited) return null
-  const describe = cloud ? "Runs in the cloud, in a clone of this project's GitHub repository" : localWords("Runs on this Mac")
+  if (here.thread || here.draft || here.cwd || !folder || !invited) return null
+  return <NewThreadChoice folder={folder} />
+}
+
+/**
+ * Local or Cloud for a new Thread in `folder`. What a cloud start of it starts from and leaves here is its own code
+ * (`cloudStartCode`), read as the choice first shows: until it's here, the choice is the plain toggle it draws as.
+ */
+function NewThreadChoice({ folder }: { folder: string }) {
+  const cloud = useRunPlace((state) => state.cloud)
+  const code = cloudStartCode.use()
+  if (code) return <code.NewThreadRunPlace folder={folder} Toggle={RunPlaceToggle} />
+  void cloudStartCode.read().catch(() => undefined)
+  return <RunPlaceToggle cloud={cloud} />
+}
+
+/**
+ * The Local/Cloud toggle itself. `away`: why no machine can clone the folder, said on the chip in place of the choice,
+ * which then stays on this Mac and presses to nothing.
+ */
+export function RunPlaceToggle({ cloud, away }: { cloud: boolean; away?: string }) {
+  const inCloud = cloud && !away
+  const describe = away ?? (inCloud ? "Runs in the cloud, in a clone of this project's GitHub repository" : localWords("Runs on this Mac"))
   return (
     <button
       type="button"
-      data-run-place={cloud ? "cloud" : "local"}
-      aria-pressed={cloud}
-      aria-label={`${describe}. Switch to ${cloud ? localWords("this Mac") : "the cloud"}`}
+      data-run-place={inCloud ? "cloud" : "local"}
+      data-run-place-away={away ? "" : undefined}
+      aria-pressed={inCloud}
+      aria-disabled={away ? true : undefined}
+      aria-label={away ? `${localWords("Runs on this Mac")}. ${away}` : `${describe}. Switch to ${inCloud ? localWords("this Mac") : "the cloud"}`}
       title={describe}
-      onClick={() => runPlaceStore.set({ cloud: !cloud })}
-      className={triggerClass}
+      onClick={() => {
+        if (!away) runPlaceStore.set({ cloud: !inCloud, bring: false })
+      }}
+      className={cn(triggerClass, away && "cursor-default hover:bg-transparent hover:text-faint")}
     >
-      {cloud ? <CloudIcon className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
+      {inCloud ? <CloudIcon className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
       <span data-collapse="1" className="truncate">
-        {cloud ? "Cloud" : "Local"}
+        {inCloud ? "Cloud" : "Local"}
       </span>
     </button>
   )
