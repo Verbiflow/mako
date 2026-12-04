@@ -46,6 +46,11 @@ export const PREFERENCE_SCHEMAS = {
    * older build on another Mac does the same; read with it (`runOutOf`), so that build's own switch still counts.
    */
   "fins.moveOnLimit": z.boolean(),
+  /**
+   * Agents may add the person's and a project's skills and servers without asking (`docs/agent-abilities.md`): off, each
+   * is a proposal they approve; a run of removals is held for them either way.
+   */
+  "agents.addTools": z.boolean(),
   /** The person's harness order, most preferred first: each harness at its first row in Settings › Models (`model-order.ts`). */
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
   /** Settings › Models' list with the rows the person pinned, in their order; none while nothing is pinned (`model-order.ts`). */

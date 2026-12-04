@@ -119,6 +119,8 @@ export interface Prefs {
   openApexes: string[]
   /** The rail's Apexes as the person arranged them: folders, their order and the sort (`rail.apexes`, which follows the account). */
   railApexes: ApexPlaces
+  /** Agents may add the person's and a project's skills without asking (`agents.addTools`, which follows the account). */
+  agentsAddTools: boolean
   /** Which of the rail's top rows show (Customize sidebar); New thread always does. */
   railNav: RailNav
   /** Finish setting up: open or folded above the footer, or put away (then it's in the palette and the account menu). */
@@ -230,6 +232,7 @@ const defaults: Prefs = {
   hiddenProjects: [],
   openApexes: [],
   railApexes: NO_APEX_PLACES,
+  agentsAddTools: false,
   railNav: { search: true, inbox: true, pulls: true, automations: true, setup: false },
   setupChecklist: { open: true, putAway: false },
   automationsSeenAt: Date.now(),
@@ -493,6 +496,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     hiddenProjects: readStringList(value.hiddenProjects, defaults.hiddenProjects),
     openApexes: ThreadIdListSchema.parse(value.openApexes),
     railApexes: readApexPlaces(value.railApexes),
+    agentsAddTools: readBoolean(value.agentsAddTools, defaults.agentsAddTools),
     railNav: RailNavSchema.parse(value.railNav),
     setupChecklist: SetupChecklistSchema.parse(value.setupChecklist),
     // A desk from before this counts only what fails from now on, not every run that ever failed.

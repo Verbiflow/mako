@@ -1,4 +1,4 @@
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "./host-log.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import type { ForwardedOutcome, ProposalCore } from "../contracts/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"

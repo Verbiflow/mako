@@ -25,6 +25,7 @@ import {
   type AutomationView,
 } from "@mako/host/contracts/automations"
 import type { ThreadRef } from "@/lib/types"
+import { SKILL_PROPOSAL_ASK, skillProposalMock } from "@/dev/mock-skill-proposals"
 
 /*
  * Automations for the mock desk: three projects, a dozen automations in every standing (off, on, paused after
@@ -504,6 +505,12 @@ function snapshot(entry: { conversation: string; title: string; harness: string 
   }
 }
 
+/** The mock desk's skill proposal, made by the release notes run's agent. */
+export function mockSkillProposal(): ReturnType<typeof skillProposalMock> {
+  return (skillProposal ??= skillProposalMock(CWD, RUN_THREADS.proposer.conversation, NOW))
+}
+let skillProposal: ReturnType<typeof skillProposalMock> | undefined
+
 export function automationSnapshots(): LiveSnapshot[] {
   const t = RUN_THREADS
   return [
@@ -517,6 +524,7 @@ export function automationSnapshots(): LiveSnapshot[] {
     snapshot(t.byHand, 8, "Run the automation now.", "Nothing to fix this time."),
     snapshot(t.proposer, 7, "The nightly triage takes too long. Can it be faster without missing failures?", "Sonnet matched Opus on the last five runs in a third of the time. I proposed the change; it's waiting for you in Automations.", [
       { id: PROPOSAL_ASK, at: NOW - 35 * MINUTE, want: { kind: "proposal", proposal: "p-triage-faster", of: "automation", change: "update", target: "nightly-ci-triage", name: "Nightly CI triage", cwd: CWD } },
+      { id: SKILL_PROPOSAL_ASK, at: NOW - 12 * MINUTE, want: mockSkillProposal().want },
     ], 40 * MINUTE),
   ]
 }

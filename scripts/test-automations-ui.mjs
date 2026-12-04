@@ -342,8 +342,8 @@ async function checkWindow() {
     await open(`${base}?mock&app=automations`)
     await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
     // Only the selected ask opens its card.
-    await until(`[...document.querySelectorAll('[data-inbox-kind="agent-ask"]')].some((node) => node.innerText.includes('Speed up the nightly triage'))`, "the proposing Thread's ask")
-    await evaluate(`[...document.querySelectorAll('[data-inbox-kind="agent-ask"]')].find((node) => node.innerText.includes('Speed up the nightly triage')).click(); true`)
+    await until(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000aa"]') !== null`, "the proposing Thread's ask")
+    await evaluate(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000aa"]').click(); true`)
     await until(`document.querySelector('[data-inbox] [data-inbox-proposal="p-triage-faster"] [data-diff-field="prompt"]') !== null`, "the Inbox's proposal card")
     assert.match(await text('[data-inbox-proposal]'), /Proposes a change/)
     assert.match(await text('[data-inbox-item]:has([data-inbox-proposal])'), /Speed up the nightly triage/, "the card names the proposing Thread")
@@ -357,6 +357,19 @@ async function checkWindow() {
     assert.equal(model, answer === "approve" ? "claude-sonnet-5" : "claude-opus-5-5")
   }
   console.log("PASS: the Inbox's card shows the diff and decides by what it shows, both ways")
+
+  // An agent's skill proposal: its card reads the proposal, shows SKILL.md's change line by line, and approves it there.
+  await open(`${base}?mock&app=automations`)
+  await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
+  await until(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]') !== null`, "the skill proposal's ask")
+  assert.match(await text('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]'), /add the skill release-notes/)
+  await evaluate(`document.querySelector('[data-inbox-item$=":a7000000-ask0-4000-8000-0000000000ab"]').click(); true`)
+  await until(`document.querySelector('[data-inbox] [data-skill-proposal="p-skill-release-notes"]') !== null`, "the skill proposal's card")
+  assert.match(await text('[data-skill-proposal]'), /This project's skills[\s\S]*a skill keeps it the same[\s\S]*name: release-notes/)
+  await capture("inbox-skill-proposal.png")
+  await click('[data-skill-proposal] [data-skill-decide="approve"]')
+  await until(`document.querySelector('[data-skill-proposal]')?.dataset.proposalStatus === 'approved' || document.querySelector('[data-skill-proposal]') === null`, "approved from its card")
+  console.log("PASS: a skill proposal's card shows SKILL.md's change and approves it there")
 
   // A proposal's ask card, in its Thread or before the Inbox read its proposal, never approves unseen: it leads to the
   // change, or only declines.

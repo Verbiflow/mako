@@ -3624,6 +3624,30 @@ const inputs = {
         leave: z.boolean().optional(),
       }),
     ]),
+  "mako:skill-act": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([
+          z.literal("list"),
+          z.literal("create"),
+          z.literal("read"),
+          z.literal("edit"),
+          z.literal("remove"),
+        ]),
+        name: z.string().optional(),
+        scope: z
+          .union([z.literal("thread"), z.literal("you"), z.literal("project")])
+          .optional(),
+        description: z.string().optional(),
+        body: z.string().optional(),
+        why: z.string().optional(),
+        conversation: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
+  "mako:skill-proposal": () => z.tuple([z.string()]),
+  "mako:skill-proposal-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:skills-discover": () => z.tuple([]),
   "mako:skills-remove-preview": () =>
     z.tuple([
@@ -4611,6 +4635,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:simulators-release", "control"],
   ["mako:simulators-shot", "control"],
   ["mako:simulators-watch", "control"],
+  ["mako:skill-act", "tools"],
+  ["mako:skill-proposal", "tools"],
+  ["mako:skill-proposal-decide", "tools"],
   ["mako:skills-discover", "tools"],
   ["mako:skills-remove-preview", "tools"],
   ["mako:skills-resolve", "tools"],

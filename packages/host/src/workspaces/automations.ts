@@ -50,7 +50,7 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import type { AutomationStore } from "./automation-store.js"
 import { AUTOMATION_TEMPLATES } from "./automation-templates.js"
-import { ConfigProposals } from "./config-proposals.js"
+import { ConfigProposals } from "../base/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**

@@ -3,6 +3,7 @@ import { CheckIcon, CornerDownLeftIcon, RotateCcwIcon, XIcon } from "lucide-reac
 import { approvalWords, childStateOf } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
+import { SkillProposalCard } from "@/components/inbox/skill-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
@@ -314,6 +315,20 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
  * (`decide`, which settles its ask too). Until the proposal is read, the ask's own answers.
  */
 function ProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
+  const ask = item.ask.want.kind === "proposal" ? item.ask.want : undefined
+  if (ask?.of === "skill") {
+    const fallback = <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
+    return (
+      <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7" onClick={(event) => event.stopPropagation()}>
+        <SkillProposalCard proposal={ask.proposal} fallback={fallback} actions={<OpenHint onOpen={() => openInboxItem(item)} />} />
+      </div>
+    )
+  }
+  return <AutomationProposalAsk item={item} sending={sending} setSending={setSending} />
+}
+
+/** An automation proposal's card: its diff, read from the proposal Automations holds, decided as there. */
+function AutomationProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
   const want = item.ask.want.kind === "proposal" && item.ask.want.of === "automation" ? item.ask.want : undefined
   const proposal = useAutomations((state) => (want ? proposalById(state, want.proposal) : undefined))
   useEffect(() => {

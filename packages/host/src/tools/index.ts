@@ -52,6 +52,11 @@ export function authoringBackups(dataRoot: string): string {
   return join(dataRoot, "backups", "native-config")
 }
 
+/** Where Mako keeps each skill folder a sync replaced or removed. */
+export function skillBackups(dataRoot: string): string {
+  return join(dataRoot, "backups", "skills")
+}
+
 /**
  * `idle` resolves when no harness start is waiting: background work on a start's path waits for it. `userRoot` is where
  * the harnesses' MCP listings are kept between hosts (`mcpListingsPath`); without it they are kept in memory alone.
@@ -68,7 +73,7 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
     ...mcpList && { mcpList },
     mcpSync: mcpSync(harnesses, mcp, files),
     skills,
-    skillSync: skillSync(harnesses, skills),
+    skillSync: skillSync(harnesses, skills, skillBackups(dataRoot)),
     authoring: nativeAuthoring(harnesses, files),
   }
 }
@@ -178,3 +183,4 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
 export { McpAccount, portableUserServers } from "./mcp-account.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount } from "./rules-account.js"
+export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"

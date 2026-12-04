@@ -3,7 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { AUTHORING_SCOPES } from "@/lib/authoring-scopes"
 import { homeRelative } from "@/lib/skill-matrix"
 import { cn } from "@/lib/utils"
-import type { AuthoringPlan } from "@/lib/types"
+import type { AuthoringDiffLine, AuthoringPlan } from "@/lib/types"
 import { authoring, useAuthoring } from "@/state/native-authoring"
 
 const EFFECT = {
@@ -24,7 +24,7 @@ export function PlanPanel({ plan }: { plan: AuthoringPlan }) {
         <Chip tone={plan.effect === "delete-file" ? "caution" : "neutral"}>{EFFECT[plan.effect]}</Chip>
       </div>
       <p className="truncate px-2.5 pt-2 font-mono text-label text-faint" title={plan.path}>{homeRelative(plan.path)}</p>
-      <DiffLines plan={plan} />
+      <DiffLines lines={plan.lines} same="The file already says this." />
       <div className="flex items-center gap-2 px-2.5 pb-2.5">
         <Action tone="solid" disabled={busy} onClick={() => void authoring.apply()}>{busy ? "Writing…" : plan.effect === "unchanged" ? "Done" : "Apply"}</Action>
         <Action disabled={busy} onClick={() => authoring.dismiss()}>Back</Action>
@@ -34,11 +34,12 @@ export function PlanPanel({ plan }: { plan: AuthoringPlan }) {
   )
 }
 
-function DiffLines({ plan }: { plan: AuthoringPlan }) {
-  if (!plan.lines.some((line) => line.kind !== "context")) return <p className="px-2.5 py-2 text-label text-faint">The file already says this.</p>
+/** A file's change line by line, as the host diffed it (`diffLines`); `same` when nothing changes. */
+export function DiffLines({ lines, same }: { lines: readonly AuthoringDiffLine[]; same: string }) {
+  if (!lines.some((line) => line.kind !== "context")) return <p className="px-2.5 py-2 text-label text-faint">{same}</p>
   return (
     <div className="my-2 max-h-72 overflow-auto font-mono text-label leading-[1.6]">
-      {plan.lines.map((line, index) => (
+      {lines.map((line, index) => (
         <div key={index} className={cn("flex gap-2 px-2.5", line.kind === "add" && "bg-added/10 text-added", line.kind === "remove" && "bg-removed/10 text-removed", line.kind === "context" && "text-faint")}>
           <span className="w-8 shrink-0 text-right opacity-60 select-none">{line.before ?? line.after ?? ""}</span>
           <span className="w-2 shrink-0 opacity-60 select-none">{line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}</span>

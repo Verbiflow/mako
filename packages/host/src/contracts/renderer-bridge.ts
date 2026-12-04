@@ -118,6 +118,7 @@ import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UpdateState, UsageSummary } from "./automations-usage-updates.js"
 import type { AutomationDraft, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
+import type { SkillProposal, SkillProposalReading } from "./skill-tool.js"
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
 import type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "./host-events-boot.js"
@@ -1196,6 +1197,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     setAutomationEnabled: (project: string, id: string, enabled: boolean, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-enabled", project, id, enabled, approve),
     runAutomation: (project: string, id: string, clientKey: string, approve?: string) => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-now", project, id, clientKey, approve),
     decideAutomationProposal: (proposal: string, approve: boolean) => invokeTrustedHost<AutomationProposal>("mako:automations-decide", proposal, approve),
+    /** An agent's skill proposal as its card shows it; null once the host keeps no such proposal. */
+    skillProposal: (proposal: string) => invokeTrustedHost<SkillProposalReading | null>("mako:skill-proposal", proposal),
+    decideSkillProposal: (proposal: string, approve: boolean) => invokeTrustedHost<SkillProposal | null>("mako:skill-proposal-decide", proposal, approve),
     draftAutomation: (conversationId: string) => invokeTrustedHost<AutomationDraft>("mako:automations-draft", conversationId),
     automationTemplates: () => invokeTrustedHost<AutomationTemplate[]>("mako:automations-templates"),
     /** The run a Thread is, by its conversation, however old: for "Run of <name>"; null for a Thread no automation started. */
