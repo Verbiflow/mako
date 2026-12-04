@@ -757,7 +757,7 @@ async function serveWindows() {
       }
       if (!runtime.info.methods.includes(channel)) throw new Error("This action requires a newer shared host. Existing agents have not been restarted.")
       if (channel === "mako:control-preview")
-        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewSizing ? args : args.slice(0, 3)), client.link)
+        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewHeld ? args : runtime.info.previewSizing ? args.slice(0, 4) : args.slice(0, 3)), client.link)
       if (channel === "mako:control-video")
         return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, args), client.link)
       const correlationId = randomUUID()

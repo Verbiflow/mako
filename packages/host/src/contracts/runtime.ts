@@ -89,6 +89,11 @@ export const RuntimeInfoSchema = z.lazy(() => z.object({
   fixture: z.literal(true).optional(),
   /** Preview reads accept the viewers' device-pixel box; older hosts refuse a fourth argument. */
   previewSizing: z.literal(true).optional(),
+  /**
+   * Preview reads take the frame the viewer holds and wait for a newer one, so a streaming preview costs no event per
+   * frame; older hosts refuse a fifth argument.
+   */
+  previewHeld: z.literal(true).optional(),
   methods: z.array(z.string()),
   /** Each domain's state, in `/health` only; a call to one still loading waits for it. */
   domains: z.array(HostDomainSchema).optional(),
