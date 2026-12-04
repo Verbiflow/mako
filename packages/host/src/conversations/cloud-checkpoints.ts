@@ -168,8 +168,8 @@ export type CloudCheckpointsOptions = {
   /** A folder of this host's own for bundles while they go up. */
   scratch: string
   account(): CheckpointAccount | undefined
-  /** Whether this Mac keeps cloud checkpoints now: the person's switch (or the account's default) and the cloud on. */
-  enabled(): Promise<boolean>
+  /** Why this Mac keeps no cloud checkpoints now (the cloud off, the person's switch or the account's default off), or undefined. */
+  off(): Promise<string | undefined>
   /** This Mac's Threads that may keep one: in a repository with a remote a machine clones, owned here. */
   threads(): CheckpointThread[]
   /** The Thread a conversation of this Mac's is in. */
@@ -213,7 +213,7 @@ export class CloudCheckpoints {
   #running: Promise<void> | undefined
   /** What went up in the last hour: when, and how much. */
   readonly #sent: Array<{ at: number; bytes: number }> = []
-  /** By Thread: why it keeps none, said once until it changes. */
+  /** By Thread (or conversation, or `*` for this Mac): why it keeps none, said once until it changes. */
   readonly #said = new Map<string, string>()
   /** By Thread: its worktree's last capture, which an unchanged checkout reuses without a bundle (`CapturedBefore`). */
   readonly #captured = new Map<string, CapturedBefore>()
@@ -231,7 +231,7 @@ export class CloudCheckpoints {
 
   /** A tool call of a conversation's that may have written: its Thread's capture is due a moment from now, one burst one capture. */
   wrote(conversation: string): void {
-    const thread = this.#options.threadOf(conversation)
+    const thread = this.#threadOf(conversation)
     if (!thread || this.#due.has(thread)) return
     const timer = setTimeout(() => {
       this.#due.delete(thread)
@@ -248,13 +248,13 @@ export class CloudCheckpoints {
    * few hundred bytes. A Thread this Mac kept none of yet is captured as a write would.
    */
   started(conversation: string): void {
-    const thread = this.#options.threadOf(conversation)
+    const thread = this.#threadOf(conversation)
     if (thread) this.#ask(thread, "start")
   }
 
   /** A conversation's turn ended: its Thread's capture goes now, whatever its spacing. */
   ended(conversation: string): void {
-    const thread = this.#options.threadOf(conversation)
+    const thread = this.#threadOf(conversation)
     if (!thread) return
     clearTimeout(this.#due.get(thread))
     this.#due.delete(thread)
@@ -263,7 +263,7 @@ export class CloudCheckpoints {
 
   /** Threads worked in this week, looked at for changes made outside a turn. */
   async sweep(): Promise<void> {
-    if (!(await this.#options.enabled())) return
+    if (await this.#isOff("*")) return
     const since = this.#now() - SWEEP_DAYS_MS
     const recent = this.#options.threads().filter((each) => each.activityAt >= since).sort((left, right) => right.activityAt - left.activityAt).slice(0, SWEEP_THREADS)
     for (const each of recent) this.#ask(each.thread, "sweep")
@@ -275,7 +275,7 @@ export class CloudCheckpoints {
    * at most. What doesn't make it, the account goes on without: it never waits.
    */
   async flush(by: number): Promise<void> {
-    if (!(await this.#options.enabled())) return
+    if (await this.#isOff("*")) return
     const kept = await this.#load()
     for (const timer of this.#due.values()) clearTimeout(timer)
     for (const thread of this.#due.keys()) this.#ask(thread, "flush")
@@ -322,6 +322,21 @@ export class CloudCheckpoints {
     await this.#save()
   }
 
+  /** The Thread of a conversation of this Mac's; one with none is said once, since its Thread can keep no checkpoint. */
+  #threadOf(conversation: string): string | undefined {
+    const thread = this.#options.threadOf(conversation)
+    if (!thread) this.#skip(conversation, "its conversation has no Thread in the Thread store")
+    return thread
+  }
+
+  /** Whether this Mac keeps none now, said once for `key` (a Thread, or `*` for a sweep or the flush) until that changes. */
+  async #isOff(key: string): Promise<boolean> {
+    const off = await this.#options.off()
+    if (off) this.#skip(key, off)
+    else if (key === "*") this.#said.delete(key)
+    return off !== undefined
+  }
+
   #ask(thread: string, cause: CheckpointCause): void {
     const held = this.#queue.get(thread)
     // A start, an end and the flush go whatever the spacing, and a capture asked beside one goes with it.
@@ -348,13 +363,15 @@ export class CloudCheckpoints {
     }
   }
 
+  // Every way out says why, once per Thread until it changes (`#skip`, `#sayOnce`): a silent one hid that no checkpoint
+  // was ever attempted (2026-12-04).
   async #take(thread: string, cause: CheckpointCause, urgent: boolean): Promise<void> {
-    if (!(await this.#options.enabled())) return
+    if (await this.#isOff(thread)) return
     const account = this.#options.account()
-    // On, and no account to keep it in: said, never a silent no-op.
     if (!account) return this.#sayOnce(thread, "the link to the account lacks the calls a cloud checkpoint needs")
-    const found = this.#options.threads().find((each) => each.thread === thread)
-    if (!found) return
+    const listed = this.#options.threads()
+    const found = listed.find((each) => each.thread === thread)
+    if (!found) return this.#skip(thread, `it isn't among the ${listed.length} Threads reported that may keep one: none of its Sessions is in a repository with a remote, not moving`)
     const kept = await this.#load()
     const last = kept[thread]
     const now = this.#now()
@@ -362,13 +379,14 @@ export class CloudCheckpoints {
     if (!urgent && last && now < last.sentAt + spacing(last.bytes)) {
       // Too soon after its last: asked again once its spacing has passed.
       this.#later(thread, last.sentAt + spacing(last.bytes) - now)
-      return
+      return this.#skip(thread, "too soon after its last: it waits its spacing")
     }
     if (cause !== "flush") {
       const power = await this.#options.power?.()
-      if (power && (power.lowPower || (power.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT))) return
+      if (power?.lowPower) return this.#skip(thread, "Low Power Mode is on")
+      if (power?.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT) return this.#skip(thread, `on battery under ${LOW_BATTERY_PERCENT}%`)
     }
-    if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return
+    if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return this.#skip(thread, "the hour's budget of checkpoints is spent")
     // A phone's hotspot or Low Data Mode: no bundle goes, the flush's neither. A turn's start still says it runs: it's a
     // record, no bigger than a message.
     const network = await this.#options.network?.()
@@ -386,7 +404,7 @@ export class CloudCheckpoints {
     if (await this.#options.optedOut?.(found.project)) {
       this.#hold(thread, undefined)
       if (last) await this.forget(thread)
-      return
+      return this.#skip(thread, "the person keeps its project out of cloud checkpoints")
     }
     await mkdir(this.#options.scratch, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.scratch, "checkpoint-"))
@@ -402,7 +420,7 @@ export class CloudCheckpoints {
       if (!taken) {
         // Nothing the remote lacks: the Thread keeps no checkpoint, and any it kept goes.
         if (last) await this.forget(thread)
-        return
+        return this.#skip(thread, "its remote has all its work")
       }
       const record: DeviceCheckpoint = {
         version: 1,
@@ -423,7 +441,7 @@ export class CloudCheckpoints {
       if (found.running.length) record.running = found.running
       if (taken.left.length) record.left = taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX)
       const same = JSON.stringify({ ...record, at: undefined })
-      if (last?.record === same) return
+      if (last?.record === same) return this.#skip(thread, "nothing changed since its last")
       const hashes = [taken.checkpoint.sha256, ...taken.others.map((each) => each.checkpoint.sha256)]
       let bytes = 0
       for (const bundle of taken.bundles) {
@@ -455,7 +473,7 @@ export class CloudCheckpoints {
     if (found.running.length) record.running = found.running
     else delete record.running
     const same = JSON.stringify({ ...record, at: undefined })
-    if (same === last.record) return
+    if (same === last.record) return this.#skip(thread, "nothing changed since its last")
     const answer = await account.keepCloudCheckpoint(record)
     if (!answer.kept) {
       // The account let its bundle go: the next write or the turn's end captures it whole again.
@@ -465,6 +483,7 @@ export class CloudCheckpoints {
     const kept = await this.#load()
     kept[thread] = { ...last, record: same, sentAt: this.#now() }
     await this.#save()
+    this.#said.delete(thread)
     hostLog("checkpoints", "a Thread's turn started: its cloud checkpoint says so", { thread, running: found.running.length })
   }
 
@@ -549,10 +568,18 @@ export class CloudCheckpoints {
     this.#options.changed?.()
   }
 
+  /** Something went wrong: a warning, once per Thread until the reason changes. */
   #sayOnce(thread: string, reason: string): void {
     if (this.#said.get(thread) === reason) return
     this.#said.set(thread, reason)
     hostWarn("checkpoints", "a Thread's cloud checkpoint wasn't kept", { thread, reason })
+  }
+
+  /** Nothing went wrong, and none was taken: why, once per Thread (or conversation, or `*`) until the reason changes. */
+  #skip(key: string, reason: string): void {
+    if (this.#said.get(key) === reason) return
+    this.#said.set(key, reason)
+    hostLog("checkpoints", "no cloud checkpoint taken", { of: key, reason })
   }
 
   async #load(): Promise<Record<string, Kept>> {

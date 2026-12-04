@@ -148,7 +148,7 @@ try {
     const again = new CloudHandOffs({ file: join(root, "handoff.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {} })
     assert.equal(await again.onSleep(), false, "kept across a restart")
     const kept = new CloudHandOffs({ file: join(root, "handoff-account.json"), working: () => [], moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 }, unavailable: async () => undefined, changed: () => {}, account: () => account })
-    assert.equal(await kept.checkpointsOn(), false, "the person's choice outlasts a restart, over the account's default")
+    assert.equal((await kept.settings()).checkpoints, false, "the person's choice outlasts a restart, over the account's default")
     // The first checkpoint kept is said once, until answered; a Thread an unpushed commit's secret keeps out is said
     // while it lasts; neither while checkpoints are off.
     let told = { anyKept: true, held: [{ thread: "t-1", project: "/work/api", path: ".env.production" }] }

@@ -13,6 +13,7 @@ import type { PowerReading } from "@mako/host/base/power"
 import { parseNetworkCost, type NetworkCost } from "@mako/host/base/network-cost"
 import { blobId, checkoutWork, checkpointAccount, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
+import { CloudHandOffs } from "@mako/host/conversations/cloud-handoffs"
 
 /*
  * A cloud checkpoint of every Thread with work its remote lacks (`CloudCheckpoints`), idle ones included: none of a
@@ -29,7 +30,8 @@ import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
-function world() {
+/** `off`: why this Mac keeps none, as core asks it of the hand-off settings; on unless given. */
+function world(off: () => Promise<string | undefined> = async () => undefined) {
   const dir = mkdtempSync(join(tmpdir(), "mako-device-checkpoints-"))
   const remote = join(dir, "remote.git")
   const work = join(dir, "work")
@@ -74,7 +76,7 @@ function world() {
     git,
     scratch: join(dir, "scratch"),
     account: () => account,
-    enabled: async () => true,
+    off,
     threads: () => [thread],
     threadOf: () => thread.thread,
     plan: async () => plan,
@@ -404,4 +406,52 @@ test("an account relay without the list still keeps checkpoints; one missing a c
   const calls = { sendCloudCheckpointBundle: async () => ({ sent: true }), keepCloudCheckpoint: async () => ({ kept: true as const }), dropCloudCheckpoint: async () => {} }
   assert.ok(checkpointAccount(calls), "the list is Settings' alone: nothing kept waits on it")
   assert.equal(checkpointAccount({ ...calls, dropCloudCheckpoint: undefined }), undefined)
+})
+
+test("on by the account's default: a read of it before this Mac signed in, or one that failed, turns nothing off", async () => {
+  // As the host wires them (`core.ts`): the uploader asks the hand-off settings why it's off, and they ask the account.
+  // On staging a window read the settings before its Mac had signed in: the failed read was kept as off for ten minutes,
+  // and no checkpoint was attempted, nor any line said why.
+  const signedIn = { now: false, failing: 0 }
+  const policyReads: boolean[] = []
+  const w = world(() => handOffs.checkpointsOffBecause())
+  const handOffs = new CloudHandOffs({
+    file: join(w.dir, "data", "handoff.json"),
+    working: () => [],
+    moves: { move: async () => ({ kind: "moved", cloudThread: "" }), refusal: async () => undefined, leaving: () => false, settled: async () => 0 },
+    unavailable: async () => (signedIn.now ? undefined : "Sign in to Mako Cloud to hand agents to the cloud."),
+    changed: () => {},
+    account: () => ({
+      async checkpointPolicy() {
+        policyReads.push(signedIn.now)
+        if (!signedIn.now || signedIn.failing-- > 0) throw new Error("This Mac isn't signed in to Mako.")
+        return true
+      },
+      autoContinue: async () => false,
+      setAutoContinue: async (on: boolean) => on,
+    }),
+  })
+  try {
+    // The window opens and reads the settings while the Mac signs in: the account isn't asked.
+    assert.equal((await handOffs.settings()).checkpoints, false)
+    assert.deepEqual(policyReads, [], "signed out, the account's default isn't read")
+    sh(w.work, "checkout", "-q", "-b", "continue-proof")
+    writeFileSync(join(w.work, "uncommitted.md"), "changed on the Mac\n")
+    w.checkpoints.started(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 0, "signed out: none")
+    assert.deepEqual(policyReads, [], "nor by the uploader")
+    // Signed in, a read of the default that fails says so, and isn't kept as an answer: the next ask reads it again.
+    signedIn.now = true
+    signedIn.failing = 1
+    assert.match((await handOffs.checkpointsOffBecause()) ?? "", /the account's default couldn't be read/)
+    assert.equal(await handOffs.checkpointsOffBecause(), undefined, "read again, and on")
+    assert.deepEqual(policyReads, [true, true])
+    w.checkpoints.started(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 1, "the Thread's checkpoint kept")
+    assert.deepEqual(policyReads, [true, true], "the answer is kept: the turn and the sweep read nothing more")
+  } finally {
+    w.done()
+  }
 })

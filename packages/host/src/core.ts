@@ -2433,7 +2433,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       git,
       scratch: join(environment.dataRoot, "cloud", "checkpoints"),
       account: () => checkpointAccount(late.cloud),
-      enabled: async () => !(await handOffUnavailable()) && (await cloudHandOffs.checkpointsOn()),
+      off: () => cloudHandOffs.checkpointsOffBecause(),
       threads: () => checkpointThreads(reportedRows()?.rows ?? [], (conversation) => live.activeRequest(conversation)),
       threadOf: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       plan: (conversation) => cloudMoves.readyPlan(conversation),
