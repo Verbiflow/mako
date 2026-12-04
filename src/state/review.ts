@@ -66,6 +66,9 @@ function ownerOf(key: string): DiffCommentOwner {
 }
 
 function hold(key: string, comments: readonly DiffComment[]): void {
+  // A read that brings back what's shown changes nothing, so the panes drawing it don't draw again.
+  const shown = reviewStore.get().held[key]
+  if (shown && (shown === comments || JSON.stringify(shown) === JSON.stringify(comments))) return
   reviewStore.set((state) => {
     const held = { ...state.held, [key]: comments }
     return { held, comments: Object.entries(held).flatMap(([each, list]) => list.map((comment) => ({ ...comment, owner: ownerOf(each) }))) }
