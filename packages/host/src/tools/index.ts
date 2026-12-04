@@ -11,6 +11,7 @@ import { mcpSync, type McpSync } from "./mcp-sync.js"
 import { nativeAuthoring, type NativeAuthoring } from "./native-authoring.js"
 import type { AuthoringChange, AuthoringTarget } from "../contracts/native-authoring.js"
 import { resolveSkillReferences, skillRegistry, type SkillRegistry } from "./skill-registry.js"
+import { SkillSnapshots } from "./skill-snapshots.js"
 import { skillSync, type SkillSync } from "./skill-sync.js"
 import type { ToolHarnesses } from "./harnesses.js"
 import { githubStatus } from "../git/index.js"
@@ -43,6 +44,8 @@ export interface Tools {
   /** Mako's own MCP servers, which every harness gets; absent without a user root to keep them in. */
   mcpList?: McpList
   skills: SkillRegistry
+  /** What a note says of the skills a Thread reaches, kept until a skill is written (`SkillSnapshots`). */
+  skillSnapshots: SkillSnapshots
   skillSync: SkillSync
   authoring: NativeAuthoring
 }
@@ -66,6 +69,8 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
   const mcpList = userRoot === undefined ? undefined : new McpList(mcpListPath(userRoot))
   const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
   const skills = skillRegistry(harnesses)
+  const skillSnapshots = new SkillSnapshots(skills)
+  const synced = skillSync(harnesses, skills, skillBackups(dataRoot))
   // One writer, so a sync and an edit of the same file in this process queue behind each other.
   const files = new AuthoringFiles(authoringBackups(dataRoot))
   return {
@@ -73,7 +78,9 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
     ...mcpList && { mcpList },
     mcpSync: mcpSync(harnesses, mcp, files),
     skills,
-    skillSync: skillSync(harnesses, skills, skillBackups(dataRoot)),
+    skillSnapshots,
+    // A sync writes skills: what a note says of them is read again.
+    skillSync: { ...synced, apply: (snapshot, skillId, target) => synced.apply(snapshot, skillId, target).finally(() => skillSnapshots.changed()) },
     authoring: nativeAuthoring(harnesses, files),
   }
 }
@@ -184,3 +191,5 @@ export { McpAccount, portableUserServers } from "./mcp-account.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
+export { SkillSnapshots } from "./skill-snapshots.js"
+export { workspaceBases } from "./skill-registry.js"

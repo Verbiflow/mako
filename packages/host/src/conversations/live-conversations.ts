@@ -576,6 +576,18 @@ export class LiveConversations {
     return breakdown.read(bindingId)
   }
 
+  /**
+   * A skill this conversation's agent reaches was written: its connected session takes it, where its harness can
+   * (`skillsChanged`). A conversation not in memory or not connected reads it at its next launch.
+   */
+  async skillsChanged(id: string): Promise<void> {
+    const resident = this.records.get(id)
+    const bindingId = resident && conversationControl(resident).activeBindingId
+    const changed = resident?.driver?.skillsChanged
+    if (!changed || !bindingId || resident.snapshot.session.connection !== "connected") return
+    await changed(bindingId)
+  }
+
   /** The session as the listing has it, without reading an unloaded conversation's transcript back. */
   session(id: string): LiveSessionState | undefined {
     return this.records.session(id)

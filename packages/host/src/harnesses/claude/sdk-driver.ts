@@ -88,7 +88,7 @@ type ClaudeQuery = Pick<
   | "applyFlagSettings"
   | "setPermissionMode"
   | "close"
-> & Partial<Pick<Query, "getContextUsage" | "stopTask">> & {
+> & Partial<Pick<Query, "getContextUsage" | "stopTask" | "reloadPlugins">> & {
   /**
    * The SDK's `Query.interrupt`, with the option its implementation takes and its types leave out (0.3.326):
    * `cancelQueued` sends the control request's `cancel_queued`, which a CLI that says `interrupt_cancel_queued_v1`
@@ -118,6 +118,8 @@ interface Receipt {
   timer: ReturnType<typeof setTimeout>
 }
 interface Live {
+  /** Makes its skills plugin match the skills as they are now, for `reloadPlugins`; absent without the plugin. */
+  skills?(): Promise<void>
   /** The reasoning level and fast lane the process is known to have (`tune`); undefined when a message may have changed them. */
   tuned: ClaudeFlags | undefined
   /** Amends the launch account's usage: a turn reporting its limits moves the meter without a request. */
@@ -186,6 +188,8 @@ interface Live {
 export interface ClaudeSdkConfiguration {
   options: Options
   account: SelectedAccount
+  /** Makes the launch's skills plugin match the Thread's and project's skills again (`claudeThreadPlugin`). */
+  skills?(): Promise<void>
 }
 
 export interface ClaudeSdkDependencies {
@@ -826,11 +830,13 @@ export function createClaudeSdkDriver(
       const approvals = new ClaudeApprovalObserver(nativeId, options.observedApprovals ?? [], publishDecision)
       let config: Options
       let account: SelectedAccount
+      let skills: ClaudeSdkConfiguration["skills"]
       let toolApprovals: ClaudePermissionObserver | undefined
       try {
         const configured = await trace.step("configuration", () => dependencies.configure(cwd, options, trace))
         config = configured.options
         account = configured.account
+        skills = configured.skills
         // Every launch holds its writes, so the message goes at once. Where the person's own code may run beside Mako's
         // hook (anything in the settings Claude Code resolves for it, `settingsRunCode`; unasked, it may), every tool
         // waits, reads included. Their code that runs with no tool or beside Mako's hook (a SessionStart,
@@ -985,6 +991,7 @@ export function createClaudeSdkDriver(
       }
       const context = launchContext("claude-agent-sdk", CLAUDE_NATIVE_IDENTITY, account, config.pathToClaudeCodeExecutable)
       const live: Live = {
+        ...skills && { skills },
         observeUsage: options.observeUsage,
         query,
         exited: () => exited,
@@ -1239,6 +1246,14 @@ export function createClaudeSdkDriver(
       const live = sessions.get(id)
       dispatch.report(live ? live.permissions.respond(requestId, response)
         : { kind: "not-submitted", pending: false, reason: "request-ended" })
+    },
+    async skillsChanged(id) {
+      const live = sessions.get(id)
+      const reload = live?.query.reloadPlugins
+      if (!live?.skills || !reload || live.closed) return
+      await live.skills()
+      // Plugins are read again at once, mid-turn too: a skill made this turn is the agent's next step's.
+      await providerCall(reload.call(live.query))
     },
     async setMode(id, modeId) {
       const live = requireLive(id)

@@ -582,6 +582,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
    * `stoppable`), leaving the session and the rest of its work running.
    */
   stopNativeAgent?(id: string, nativeId: string): Promise<void>
+  /**
+   * A skill the session reaches was written while it runs: the session takes it now, where the harness can load what
+   * Mako hands its launch again (Claude's plugin, `reloadPlugins`). Without it, the `skills` block says it.
+   */
+  skillsChanged?(id: string): Promise<void>
   turnRecovery: TurnRecovery
   /** What its start runs first, run ahead while a cloud machine boots (`StartPrefetch`). */
   startPrefetch: StartPrefetch

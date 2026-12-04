@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { projectKey, trustKey } from "@mako/protocol/account-rules"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
+import { skillsBlock, unloadedSkills } from "./contracts/skill-reach.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
@@ -1267,7 +1268,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       agentsRoot: join(homedir(), ".agents", "skills"),
       file: join(environment.userRoot, "skill-account.json"),
     })
-    followSkills = async () => void (await skillAccount.follow(await tools.skills.discover(homedir())))
+    followSkills = async () => {
+      await skillAccount.follow(await tools.skills.discover(homedir()))
+      // What the follow installed is read at the next note, as a skill written by hand is by then.
+      tools.skillSnapshots.changed()
+    }
     shell.jobs.every("follow the account's skills", 10 * 60_000, followSkills, { firstAfterMs: 120_000 })
     // The person's rules and the lessons agents saved follow it too, each project named by its repository.
     const rulesProject = async (folder: string) => {
@@ -1746,6 +1751,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         const session = late.conversations?.live.session(conversationId)
         return session && (await harnesses.host.liveDrivers.projectFiles(session.harness, session.cwd, conversationId))?.block
       },
+      // Read from what's kept (`SkillSnapshots`): a prompt reads no skill folder while nothing was written.
+      skills: async (conversationId) => {
+        const session = late.conversations?.live.session(conversationId)
+        if (!session) return undefined
+        const thread = threads.store?.journalPlacement(conversationId)?.thread
+        const data = thread && workspaces.threadData?.path(thread)
+        const [snapshot, own] = await Promise.all([tools.skillSnapshots.folder(session.cwd), data ? tools.skillSnapshots.thread(data) : []])
+        return skillsBlock(unloadedSkills(snapshot, own, session.harness))
+      },
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
         signal.throwIfAborted()
@@ -2217,6 +2231,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     backups: skillBackups(environment.dataRoot),
     addTools: () => preferences.value("agents.addTools") === true,
     spread: async () => followSkills?.(),
+    changed: (conversation) => {
+      tools.skillSnapshots.changed()
+      void live.skillsChanged(conversation).catch((error: Error) => hostWarn("skills", "a running session didn't take a skill written for it; its next launch does", { conversation, error: error.message }))
+    },
     store: new ProposalFile(join(environment.dataRoot, "proposals", "skill.json"), SkillProposalSchema),
     proposals: {
       asks: { raise: (conversation, want) => late.agentAsks!.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id, settle: (conversation, ask) => void live.asks.settle(conversation, ask) },

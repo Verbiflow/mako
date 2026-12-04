@@ -4908,8 +4908,8 @@ The + menu's "What this agent loads" (`AgentLoadPanel`, `agentLoad` in
 message's agent takes in: Mako's primer and its server's instructions
 (`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers for the
 folder as the note carries them, cut to its budget (`ruleParts` over
-`mako:rule-layers`), the skills it loads itself (its name and description)
-or that are handed over only when used (`skillDelivery`), and the MCP servers
+`mako:rule-layers`), the skills it loads itself or Mako's `skills` block lists
+(`skillDelivery`; each its name and description), and the MCP servers
 it reaches (`reachableMcpServers`, the predicate the launch and the `/` menu
 read), each with its size in rough tokens where Mako knows it before the
 launch; a server's tools it can't. It reads the snapshots the composer
@@ -4927,7 +4927,20 @@ source, `false` until a live check shows the CLI loading a skill that exists
 in `.agents/skills` alone: Codex, Cursor, OpenCode, Grok and Devin read it,
 Claude and Antigravity don't (Antigravity reads a project's `.agents/skills`,
 `readsUniversalWorkspace`, not the person's), so those two are handed a
-universal skill they hold no copy of. A user skill new to `~/.agents/skills`, from the account or made on this
+universal skill they hold no copy of. A Mako launch of Claude also reads a
+project's `.agents/skills` and the Thread's own skills (`readsUniversalWorkspace`,
+`readsThreadSkills`): its launch is handed one Mako plugin per Thread
+(`<MAKO_THREAD_DATA_DIR>/claude-plugin`, `claudeThreadPlugin`), a manifest and
+a link per skill, which Claude Code 2.1.335 loads as `mako:<name>` (alias
+`<name>`); a skill written while its session runs is linked and taken by
+`reloadPlugins` (`ProviderLiveDriver.skillsChanged`). Every harness hears
+the skills it doesn't load itself in Mako's note as the `skills` block
+(`skillsBlock`, `unloadedSkills`: one line each, `name: description`, and
+`skill read` for the instructions, within 2,000 characters), a standing line
+said once and again when it changes, so a Thread skill made mid-session is
+named at the next message. It reads kept snapshots (`SkillSnapshots`), read
+again only once a skill is written through Mako (the `skill` tool, a sync,
+the account follow) or ten minutes pass, so a prompt reads no skill folder. A user skill new to `~/.agents/skills`, from the account or made on this
 device, is also copied into those two harnesses' own user folders once, only
 where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
 a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
