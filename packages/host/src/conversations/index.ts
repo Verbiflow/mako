@@ -238,6 +238,10 @@ export interface ConversationsDeps {
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */
+  checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
+  /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
+  deviceWork?(conversation: string): readonly { key: string; words: string }[]
   telemetry: HostTelemetry
   /** This host's start on its data root, which its epoch carries (`takeHostStart`). */
   start?: import("../base/host-start.js").HostStart
@@ -655,6 +659,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       readPull: (target) => readPull(target, undefined, requiredChecks),
       watchCheck: (conversation, tier, onEnd) => deps.watchCheck?.(conversation, tier, onEnd) ?? Promise.resolve(false),
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
+      checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
+      deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.

@@ -414,7 +414,12 @@ async function main() {
 
     // The project's Threads: this one, D's, one in a folder inside it and one in a worktree of it, newest first; never another
     // project's, nor an archived one's.
-    const project = await text({ action: "search", thread: "project", query: "zephyr" })
+    // A Session being read in or let go as it's searched says so and is searched again in a moment, as the answer says.
+    let project = ""
+    for (let tries = 0; tries < 20 && !/^2 hits/.test(project); tries++) {
+      if (tries) await delay(250)
+      project = await text({ action: "search", thread: "project", query: "zephyr" })
+    }
     console.log(project)
     assert.match(project, /^2 hits for "zephyr" across 4 Threads; 1–2 shown\.$/m)
     const threadOf = (id: string) => placed(id)!.threadId!

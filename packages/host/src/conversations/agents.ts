@@ -203,6 +203,7 @@ import { FinMoves, type FinPlace } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PULL_WATCH_EVERY_MS, PullWatch, type PullWait } from "./pull-watch.js"
 import { QuietWatch } from "./fin-quiet.js"
+import { UnwaitedWork, type LeftWork } from "./unwaited-work.js"
 import { FinCollisions, statedWrites, type Mate } from "./fin-collisions.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { TurnWaits } from "./turn-waits.js"
@@ -584,6 +585,10 @@ export interface AgentsDeps {
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  /** The conversation's app checks running or waiting for a build slot now, each with when it began (`EnvironmentTools.checksUnderWay`). */
+  checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
+  /** What the conversation's Thread left running on other devices: commands and transfers (`RemoteControl.left`). */
+  deviceWork?(conversation: string): readonly LeftWork[]
   now?(): number
 }
 
@@ -1056,6 +1061,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   readonly quiet: QuietWatch
   /** Fins the person said to do first (`first`), by Thread, or by queued start's op: Now until their work ends. */
   private readonly firsts = new Set<string>()
+  /** What each conversation's last turn left running with no wait, said once at its next turn's start. */
+  private readonly unwaited = new UnwaitedWork()
   /** What each quiet Fin's notice read of it: its last step then, and whether that ran. */
   private readonly quietSteps = new Map<string, { since: number; step?: string; running?: true }>()
   /** Threads of one Shiver that changed the same file in one folder, from the writes their calls state (`FinCollisions`). */
@@ -1795,7 +1802,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (roster && open.length) this.doorSaid.set(conversation, this.changes.tick(now))
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
-    const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation), ...this.fyiNote(conversation)]
+    const unwaited = this.unwaited.take(conversation)
+    const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation), ...this.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -1897,6 +1905,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   async archived(conversation: string): Promise<boolean> {
     // Its own wait ends with it, a Fin's or not.
     this.turnWaits.cancelOf(conversation, "archive")
+    this.unwaited.forget(conversation)
     this.apexArchived(conversation)
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
@@ -1952,12 +1961,44 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (edge) void this.baseMoved(edge)
     if (!edge) this.apexLimit(conversation, request)
+    // Read before Mako's own check-in is armed, which is no wait of the agent's.
+    void this.leftUnwaited(conversation)
     this.shiverCheckIn(conversation, request)
     // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
     this.apexes?.healthMoved()
     void this.drain()
     // Where the engine settles anyway: a Fin whose time came since the last pass closes without waiting for the job.
     if (this.finishedDemand.on) this.sweepFinished()
+  }
+
+  /**
+   * A turn that ended with an app check, a device's command or transfer, or a Fin that never wakes it still running,
+   * and no wait of its agent's armed: what it left is said once at its next turn's start (`UnwaitedWork`). A Fin under
+   * the default `wake` isn't counted: its result wakes its Apex anyway. Nothing is read that the turn's end doesn't
+   * already hold, but the conversation's check runs.
+   */
+  private async leftUnwaited(conversation: string): Promise<void> {
+    const store = this.store()
+    const thread = store?.journalPlacement(conversation)?.thread
+    if (!store || !thread || this.deps.archived?.(conversation)) return
+    const agentWaits = () => {
+      const armed = store.armedTurnWaitOf(conversation)
+      return armed !== undefined && armed.armedBy !== "mako"
+    }
+    if (agentWaits()) return
+    const fins = store.edges().children(thread).flatMap((edge): LeftWork[] => {
+      if (edge.closedAt !== undefined || edge.asked.wake !== "never" || edge.asked.mode === "wait") return []
+      const group = childGroup(this.stateOf(edge))
+      if (group !== "working" && group !== "queued") return []
+      return [{ key: `fin:${edge.child}:${this.latest.get(edge.child)?.id ?? "start"}`, words: `fin:${edge.name}, started with wake: never (wait on {fin: "${edge.name}"})` }]
+    })
+    // What's held already is kept at once, so a next turn dispatched straight after hears it; the checks follow.
+    const held = [...this.deps.deviceWork?.(conversation) ?? [], ...fins]
+    if (held.length) this.unwaited.left(conversation, held)
+    const checks = await this.deps.checksUnderWay?.(conversation).catch(() => []) ?? []
+    // A wait armed while the check was read covers what the turn left.
+    if (checks.length && !agentWaits())
+      this.unwaited.left(conversation, checks.map((check) => ({ key: `check:${check.tier}:${check.since}`, words: `the ${check.tier} app check (wait on {check: "${check.tier}"})` })))
   }
 
   /**
