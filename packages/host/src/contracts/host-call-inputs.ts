@@ -787,6 +787,9 @@ const inputs = {
             apexFins: z.string().optional(),
           })
           .optional(),
+        home: z
+          .array(z.object({ path: z.string(), text: z.string() }))
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1531,6 +1534,8 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:cloud-device-remove": () => z.tuple([z.string()]),
   "mako:cloud-devices": () => z.tuple([]),
+  "mako:cloud-global-instructions": () => z.tuple([]),
+  "mako:cloud-global-instructions-decide": () => z.tuple([z.boolean()]),
   "mako:cloud-keep-awake": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-machine-time": () => z.tuple([]),
@@ -4279,6 +4284,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-carried-files-keep", "workspaces"],
   ["mako:cloud-device-remove", "usage"],
   ["mako:cloud-devices", "usage"],
+  ["mako:cloud-global-instructions", "workspaces"],
+  ["mako:cloud-global-instructions-decide", "workspaces"],
   ["mako:cloud-keep-awake", "conversations"],
   ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],
