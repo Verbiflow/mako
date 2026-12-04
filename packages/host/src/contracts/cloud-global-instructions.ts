@@ -1,5 +1,3 @@
-import { z } from "zod"
-
 /**
  * The person's own instruction files on cloud machines: the files each harness reads for every project from the home
  * folder (`HarnessConcepts.instructions.user`: `~/.claude/CLAUDE.md` and its `@` imports, `~/.claude/rules`,
@@ -10,21 +8,10 @@ import { z } from "zod"
  * past the limits stays here, and Settings says which and why.
  */
 
-/** The most one file may weigh, and all of them together. */
-export const GLOBAL_INSTRUCTION_FILE_BYTES = 64 * 1024
-export const GLOBAL_INSTRUCTION_BYTES = 256 * 1024
-/** The most files that go: a rules folder of hundreds stays mostly here. */
-export const GLOBAL_INSTRUCTION_FILES = 64
-
-/** One file as it goes: its path under the home folder (`.claude/CLAUDE.md`), and its text. */
-export const GlobalInstructionFileSchema = z.lazy(() => z.object({
-  path: z.string().min(1).max(300),
-  text: z.string().max(GLOBAL_INSTRUCTION_FILE_BYTES),
-}))
-export type GlobalInstructionFile = z.infer<typeof GlobalInstructionFileSchema>
-
-/** What a move or a placement carries of them: at most the limits, each checked again where it lands. */
-export const GlobalInstructionFilesSchema = z.lazy(() => z.array(GlobalInstructionFileSchema).max(GLOBAL_INSTRUCTION_FILES))
+export {
+  GLOBAL_INSTRUCTION_BYTES, GLOBAL_INSTRUCTION_FILE_BYTES, GLOBAL_INSTRUCTION_FILES, GLOBAL_INSTRUCTION_ROOTS, GlobalInstructionFileSchema,
+  GlobalInstructionFilesSchema, globalInstructionPath, type GlobalInstructionFile,
+} from "@mako/protocol/account-home"
 
 /** The person's word: not asked yet, send them to cloud machines, or keep them on this Mac. */
 export type GlobalInstructionsDecision = "unasked" | "allowed" | "declined"
@@ -37,19 +24,11 @@ export type GlobalInstructionsView = {
   decision: GlobalInstructionsDecision
   files: Array<{ path: string; bytes: number }>
   staying: Array<{ path: string; why: GlobalInstructionStays }>
-}
-
-/**
- * The home folders a harness keeps its own files in: the only places a carried file may be written, so a carry can
- * never write `~/.ssh` or a shell's startup file. Every declared user instruction path is under one of them.
- */
-export const GLOBAL_INSTRUCTION_ROOTS = [".claude/", ".codex/", ".config/opencode/", ".gemini/", ".grok/", ".config/devin/", ".devin/", ".cursor/"] as const
-
-/** Whether `path`, relative to the home folder, is one a carried instruction file may take: a Markdown file under a harness's own folder. */
-export function globalInstructionPath(path: string): boolean {
-  if (!/\.(md|mdc)$/.test(path) || path.startsWith("/")) return false
-  if (path.split("/").some((part) => !part || part === "." || part === "..")) return false
-  return GLOBAL_INSTRUCTION_ROOTS.some((root) => path.startsWith(root))
+  /**
+   * The account's copy, for Threads started in the cloud: the set it keeps and when this Mac read it, none, or (just
+   * turned off) one still to be deleted, which this Mac deletes as soon as it reaches the account.
+   */
+  account?: { kept: { at: number; files: number } | null; removing?: true }
 }
 
 /**
