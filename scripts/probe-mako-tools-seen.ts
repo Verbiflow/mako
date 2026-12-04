@@ -48,7 +48,7 @@ const registrars = makoRegistrars("thread", { fullAccess: true })
 /** Every tool and description the `mako` server lists, read from its own registrations. */
 const listed = new Map<string, string>()
 const recording: MakoTools = (server: McpServer) => {
-  type Register = (name: string, config: Parameters<McpServer["registerTool"]>[1], handler: Parameters<McpServer["registerTool"]>[2]) => ReturnType<McpServer["registerTool"]>
+  type Register = (name: string, config: { description?: string }, handler: never) => ReturnType<McpServer["registerTool"]>
   // SAFETY: every registrar calls `registerTool(name, config, handler)`, which this signature names; nothing else is read.
   const register = server.registerTool.bind(server) as Register
   const recorded: Register = (name, config, handler) => {
@@ -127,6 +127,7 @@ async function capture(harness: string, sandbox: Sandbox): Promise<Seen> {
   return { harness, ...version && { version }, bodies }
 }
 
+const Json = z.json()
 const JsonText = z.string()
 const JsonList = z.array(z.json())
 const JsonRecord = z.record(z.string(), z.json())
@@ -135,7 +136,7 @@ const JsonRecord = z.record(z.string(), z.json())
 function innerJson(text: string): JsonValue | undefined {
   if (!/^\s*[[{]/.test(text)) return undefined
   try {
-    return z.json().parse(JSON.parse(text))
+    return Json.parse(JSON.parse(text))
   } catch {
     return undefined
   }
