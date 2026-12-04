@@ -89,7 +89,7 @@ async function prove(harness: string, sandbox: Sandbox): Promise<Run> {
     const call = steps.shift()
     return call ? { call } : { text: "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env, ...pinned.env }
+  const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
   let close: () => Promise<void>
   if (harness === "antigravity") {
     const model = await scriptedModel({ reply: next })

@@ -164,7 +164,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     if (call) return { call }
     return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
-  const env: NodeJS.ProcessEnv = { ...sandbox.env, ...pinned.env }
+  const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
   let close: () => Promise<void>
   if (harness === "antigravity") {
     // Gemini's wire, as agy asks it: a title request carries no tools and gets the aside; the conversation's take steps.
