@@ -31,7 +31,22 @@ export type DeviceGrantAskView = {
   apex?: string
   verified: boolean
   at: number
+  /**
+   * One call of a Thread below full access, asked of the person as it is (`DeviceTrustHost.approve`): what it runs,
+   * secrets masked, where, and the agent's reason. Absent for a Thread's first use under `enforce`, which asks for a grant.
+   */
+  call?: DeviceCallAskView
 }
+
+/** The call a per-call ask shows: its action, what it runs or touches (secrets masked), its folder and the agent's reason. */
+export type DeviceCallAskView = { action: string; what: string; cwd?: string; reason: string }
+
+/**
+ * The person's answers: a grant for this Thread or its Apex, or no. A per-call ask also takes this one call (`once`) and
+ * every call from Threads elsewhere from now on (`always`, the device's `actAlways`).
+ */
+export const DEVICE_ASK_ANSWERS = ["once", "thread", "apex", "always", "deny"] as const
+export type DeviceAskAnswer = (typeof DEVICE_ASK_ANSWERS)[number]
 
 /** A pairing as this device sees it. */
 export type DevicePairingView =
@@ -52,13 +67,17 @@ export type DeviceTrustView = {
   asks: DeviceGrantAskView[]
   /** Threads and Apexes refused here for now: said no to, or their grant revoked. Allowing one again lets it ask. */
   refused: Array<{ key: string; label: string; why: "denied" | "revoked"; until: number }>
+  /** A Thread elsewhere below full access acts here without asking each call: the person's Always. */
+  actAlways: boolean
+  /** Threads and Apexes below full access whose calls act here without asking each, for now. Asking again ends one. */
+  allowed: Array<{ key: string; label: string; until: number }>
   pairings: DevicePairingView[]
 }
 
 /** What Settings › Devices changes: each the person's own, from this device's windows alone. */
 export const DeviceTrustActSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mode"), mode: z.enum(["off", "observe", "enforce"]) }).strict(),
-  z.object({ kind: z.literal("answer"), ask: z.string().min(1).max(200), answer: z.enum(["thread", "apex", "deny"]) }).strict(),
+  z.object({ kind: z.literal("answer"), ask: z.string().min(1).max(200), answer: z.enum(DEVICE_ASK_ANSWERS) }).strict(),
   z.object({ kind: z.literal("revoke"), grant: z.uuid() }).strict(),
   z.object({ kind: z.literal("renew"), grant: z.uuid() }).strict(),
   z.object({ kind: z.literal("pair-start") }).strict(),
@@ -67,6 +86,10 @@ export const DeviceTrustActSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pair-cancel"), pairing: z.uuid() }).strict(),
   z.object({ kind: z.literal("remove-key"), device: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("allow-again"), key: z.string().min(1).max(400) }).strict(),
+  /** Calls from elsewhere below full access act without asking each (the card's Always), or ask again. */
+  z.object({ kind: z.literal("act-always"), on: z.boolean() }).strict(),
+  /** A Thread or Apex allowed below full access asks before each call again. */
+  z.object({ kind: z.literal("ask-again"), key: z.string().min(1).max(400) }).strict(),
   z.object({ kind: z.literal("refresh") }).strict(),
 ]))
 export type DeviceTrustAct = z.infer<typeof DeviceTrustActSchema>

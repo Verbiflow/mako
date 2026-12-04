@@ -35,6 +35,8 @@ try {
   // An app check as the environment tools would hear it: running or not, and its end said when the test says so.
   let checkRunning = false
   const checkEnds: Array<(words: string) => void> = []
+  const askEnds: Array<(words: string) => void> = []
+  let askWaiting = false
   const script: Script = async (turn) => {
     const name = fins.get(turn.conversation)
     if (!name) {
@@ -51,7 +53,11 @@ try {
     }
     return "ok"
   }
-  const world = new AgentsWorld({ root, script, now, watchCheck: async (_conversation, _tier, onEnd) => {
+  const world = new AgentsWorld({ root, script, now, watchDeviceAsk: async (_conversation, device, ask, onEnd) => {
+    if (!askWaiting || device !== "studio" || ask !== "ask-1") return false
+    askEnds.push(onEnd)
+    return true
+  }, watchCheck: async (_conversation, _tier, onEnd) => {
     if (!checkRunning) return false
     checkEnds.push(onEnd)
     return true
@@ -154,6 +160,19 @@ try {
   assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined, "nothing armed that could never end")
   releaseSlow!()
   readGate = undefined
+
+  // The person's answer on a device: no such ask waiting is never; one waiting is heard once answered, and a restart
+  // reads it again.
+  const noAsk = await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "no-ask" })
+  assert.ok("refused" in noAsk && noAsk.refused === "never" && /make the call again/.test(noAsk.why), JSON.stringify(noAsk))
+  askWaiting = true
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for the person on studio", on: [{ device: "studio", ask: "ask-1" }], clientKey: "ask" }))
+  await world.restart()
+  assert.equal(askEnds.length, 2, "a restarted host reads the armed wait's ask again")
+  askEnds.at(-1)!("the person on studio allowed it: make the same call again")
+  await world.settle(300)
+  assert.ok(apexTexts.includes("Mako: the wait \"Waiting for the person on studio\" is over.\n- the person's answer on studio: the person on studio allowed it: make the same call again"), apexTexts.at(-1))
+  askWaiting = false
 
   // An app check: none running is never; one running is heard as it ends, and a restart watches it again.
   const noCheck = await world.agents.turnWait(apex.caller, { description: "Waiting for the quick check", on: [{ check: "quick" }], clientKey: "no-check" })

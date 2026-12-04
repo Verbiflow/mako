@@ -1743,6 +1743,8 @@ const inputs = {
             z.literal("apex"),
             z.literal("thread"),
             z.literal("deny"),
+            z.literal("always"),
+            z.literal("once"),
           ]),
         }),
         z.object({ kind: z.literal("revoke"), grant: z.string() }),
@@ -1757,6 +1759,8 @@ const inputs = {
         z.object({ kind: z.literal("pair-cancel"), pairing: z.string() }),
         z.object({ kind: z.literal("remove-key"), device: z.string() }),
         z.object({ kind: z.literal("allow-again"), key: z.string() }),
+        z.object({ kind: z.literal("act-always"), on: z.boolean() }),
+        z.object({ kind: z.literal("ask-again"), key: z.string() }),
         z.object({ kind: z.literal("refresh") }),
       ]),
     ]),
@@ -3988,6 +3992,7 @@ const inputs = {
                 check: z.union([z.literal("full"), z.literal("quick")]),
                 target: z.string().optional(),
               }),
+              z.object({ device: z.string(), ask: z.string() }),
             ])
           )
           .optional(),

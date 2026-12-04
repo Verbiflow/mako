@@ -29,6 +29,7 @@ import { answerFin, type FinAnswer } from "@/state/fin-asks"
 import { continueNext, limitPlaces } from "@/state/limit-moves"
 import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
 import { setupAskCard } from "@/state/setup"
+import { deviceAskCard } from "@/state/device-ask-card"
 
 /*
  * The Inbox's rows (`inbox-view.tsx`): an ask in two lines (where it is, then its question), its answers only while
@@ -82,6 +83,7 @@ function askedQuestions(item: ApprovalInboxItem) {
 
 function AskMark({ item }: { item: InboxAsk }) {
   if (item.kind === "fin") return <FinMark agent={item.agent} state={childStateOf(item.agent)} read />
+  if (item.kind === "device") return <LiveMark state="needs" kind="thread" label="Needs you" />
   if (item.kind === "setup")
     return (
       <LiveMark state="needs" kind={item.ask.by.fin ? "fin" : "thread"} label="Needs you">
@@ -168,8 +170,10 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
               <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
             ) : item.kind === "setup" ? (
               <AskChoices card={setupAskCard(item.folder, item.ask, item.away)} sending={sending} setSending={setSending} />
+            ) : item.kind === "device" ? (
+              <AskChoices card={deviceAskCard(item.ask)} sending={sending} setSending={setSending} />
             ) : null}
-            <OpenHint onOpen={() => openInboxItem(item)} />
+            {item.kind === "device" ? null : <OpenHint onOpen={() => openInboxItem(item)} />}
           </div>
         )
       ) : null}

@@ -577,6 +577,8 @@ export interface AgentsDeps {
   readPull?(target: ReadTarget): Promise<PullReading | null>
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
+  /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
+  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
   now?(): number
 }
 
@@ -4701,8 +4703,16 @@ export class Agents implements AgentOperations, ConversationChildren {
         return { refused: "never", why: `No ${on.check} check of this Thread's app is running or waiting for a build slot: run app_check with tier "${on.check}" first, then wait on it.` }
       checks.set(index, item)
     }
+    const devices = new Map<number, Extract<TurnWaitItem, { kind: "device" }>>()
     for (const [index, on] of asked.entries()) {
-      if ("fin" in on || "check" in on) continue
+      if (!("device" in on)) continue
+      const item: Extract<TurnWaitItem, { kind: "device" }> = { kind: "device", device: on.device, ask: on.ask }
+      if (!(await this.watchDeviceAsk(conversation, item)))
+        return { refused: "never", why: `No ask ${on.ask} of this Thread's waits on ${on.device} now: make the call again, and wait on the ask it names.` }
+      devices.set(index, item)
+    }
+    for (const [index, on] of asked.entries()) {
+      if ("fin" in on || "check" in on || "device" in on) continue
       const ref = pullRef(on.pull)
       if (!ref) return { refused: "invalid", why: `${on.pull} isn't a pull request: name it as owner/name#412, #412 or its URL.` }
       const item: Extract<TurnWaitItem, { kind: "pull" }> = { kind: "pull", pull: pullKey(ref), ...(on.until && { until: on.until }) }
@@ -4715,7 +4725,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       pulls.set(index, item)
     }
     for (const [index, on] of asked.entries()) {
-      const pull = pulls.get(index) ?? checks.get(index)
+      const pull = pulls.get(index) ?? checks.get(index) ?? devices.get(index)
       if (pull) {
         items.push(pull)
         continue
@@ -4769,11 +4779,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     }).catch(() => false)
   }
 
+  /** Reads the person's answer on a device for this conversation's waits on it. False when no such ask waits there. */
+  private async watchDeviceAsk(conversation: string, item: Extract<TurnWaitItem, { kind: "device" }>): Promise<boolean> {
+    if (!this.deps.watchDeviceAsk) return false
+    return await this.deps.watchDeviceAsk(conversation, item.device, item.ask, (words) => {
+      this.turnWaits.metWhere((each, wait) => wait.conversation === conversation && each.kind === "device" && each.device === item.device && each.ask === item.ask, words)
+    }).catch(() => false)
+  }
+
   /** The armed waits' app checks, watched again by a host that starts: their runs' exits were the last host's to hear. */
   private rewatchChecks(): void {
     for (const wait of this.store()?.armedTurnWaits() ?? [])
       for (const item of wait.items) {
-        if (item.kind !== "check" || wait.met[turnWaitItemKey(item)] !== undefined) continue
+        if (wait.met[turnWaitItemKey(item)] !== undefined) continue
+        // An ask on a device is read again where it stands; one gone while Mako was stopped ends its wait.
+        if (item.kind === "device") {
+          void this.watchDeviceAsk(wait.conversation, item).then((watching) => {
+            if (!watching) this.turnWaits.met(wait.id, item, `the ask on ${item.device} ended while Mako was stopped: make the call again to ask once more`)
+          })
+          continue
+        }
+        if (item.kind !== "check") continue
         void this.watchCheck(wait.conversation, item).then((watching) => {
           if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended while Mako was stopped; app_check with tier "${item.tier}" reads how`)
         })
