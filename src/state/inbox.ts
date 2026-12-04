@@ -26,6 +26,8 @@ import { threadStatus } from "@/state/thread-status"
 import { threadsStore } from "@/state/thread-store"
 import { threadTitle } from "@/state/thread-titles"
 import { allAsks, setupAskWords, setupStore } from "@/state/setup"
+import { deviceAskLine, deviceTrust, deviceTrustStore } from "@/state/device-trust"
+import type { DeviceCallAskView, DeviceGrantAskView } from "@mako/host/contracts/device-trust"
 import { openProjectSettings } from "@/state/project-settings"
 import type { SetupAsk } from "@mako/host/contracts/setup"
 
@@ -117,7 +119,18 @@ export interface SetupInboxItem {
   away: boolean
 }
 
-export type InboxAsk = FinInboxItem | ApprovalInboxItem | AgentAskInboxItem | WaitingInboxItem | SetupInboxItem
+/** A call from a Thread elsewhere, below full access, waiting for the person to allow it on this device (`DeviceTrustHost.approve`). */
+export interface DeviceInboxItem {
+  kind: "device"
+  key: string
+  title: string
+  harness: string
+  question: string
+  since: number
+  ask: DeviceGrantAskView & { call: DeviceCallAskView }
+}
+
+export type InboxAsk = FinInboxItem | ApprovalInboxItem | AgentAskInboxItem | WaitingInboxItem | SetupInboxItem | DeviceInboxItem
 
 /** An answer not yet read, or a failure: opening its Thread is reading it. */
 export interface ReadInboxItem {
@@ -222,15 +235,16 @@ function refsByPath(refs: readonly ThreadRef[]): Map<string, ThreadRef> {
   return index
 }
 
-type Inputs = [AcpState["conversations"], ThreadRef[], ThreadsState["attention"], ThreadsState["externalActivity"], ThreadsState["working"], SetupStateOf["byFolder"]]
+type Inputs = [AcpState["conversations"], ThreadRef[], ThreadsState["attention"], ThreadsState["externalActivity"], ThreadsState["working"], SetupStateOf["byFolder"], DeviceAsks]
 type SetupStateOf = ReturnType<typeof setupStore.get>
+type DeviceAsks = readonly DeviceGrantAskView[] | undefined
 let last: { inputs: Inputs; model: InboxModel } | null = null
 
 /** What waits on the person and what's to read, the same object while none of what it reads has changed. */
-export function inboxModel(acp: AcpState = acpStore.get(), threads: ThreadsState = threadsStore.get(), setup: SetupStateOf = setupStore.get()): InboxModel {
-  const inputs: Inputs = [acp.conversations, threads.threads, threads.attention, threads.externalActivity, threads.working, setup.byFolder]
+export function inboxModel(acp: AcpState = acpStore.get(), threads: ThreadsState = threadsStore.get(), setup: SetupStateOf = setupStore.get(), devices: DeviceAsks = deviceTrustStore.get().view?.asks): InboxModel {
+  const inputs: Inputs = [acp.conversations, threads.threads, threads.attention, threads.externalActivity, threads.working, setup.byFolder, devices]
   if (last && last.inputs.every((input, index) => input === inputs[index])) return last.model
-  const model = buildModel(acp, threads, setup)
+  const model = buildModel(acp, threads, setup, devices)
   const previous = last?.model
   // Unchanged items keep the last model, so a reader comparing it by identity never repaints for a token.
   const kept = previous && sameItems(previous.asks, model.asks) && sameItems(previous.toRead, model.toRead) ? previous : model
@@ -238,7 +252,7 @@ export function inboxModel(acp: AcpState = acpStore.get(), threads: ThreadsState
   return kept
 }
 
-function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf): InboxModel {
+function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf, devices: DeviceAsks): InboxModel {
   const conversations = Object.values(acp.conversations)
   const asks: InboxAsk[] = []
   // Threads whose asks are said here already: an Apex's by its Fins, a conversation's by its approval.
@@ -315,6 +329,9 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf): 
   }
   for (const { folder, ask } of allAsks(setup))
     asks.push({ kind: "setup", key: `setup:${ask.id}`, title: ask.by.title, harness: ask.by.harness ?? "", question: setupAskWords(ask), since: ask.at, folder, ask, away: Boolean(setup.byFolder[folder]?.away) })
+  // A call from elsewhere that waits on this device's person; a Thread's first-use grant stays Settings' and the prompt's.
+  for (const ask of devices ?? [])
+    if (ask.call) asks.push({ kind: "device", key: `device:${ask.id}`, title: ask.label, harness: "", question: deviceAskLine(ask.call), since: ask.at, ask: { ...ask, call: ask.call } })
   asks.sort((left, right) => left.since - right.since)
 
   const toRead: ReadInboxItem[] = []
@@ -338,6 +355,7 @@ function sameItem(left: InboxAsk | ReadInboxItem, right: InboxAsk | ReadInboxIte
   if (left.kind === "agent-ask") return right.kind === "agent-ask" && left.ask === right.ask
   if (left.kind === "waiting") return right.kind === "waiting" && left.question === right.question && left.since === right.since
   if (left.kind === "setup") return right.kind === "setup" && left.ask === right.ask
+  if (left.kind === "device") return right.kind === "device" && left.ask.id === right.ask.id
   return (right.kind === "review" || right.kind === "failed") && left.at === right.at && left.detail === right.detail
 }
 
@@ -353,14 +371,23 @@ export function inboxCount(model: InboxModel, plans: readonly PlanAsk[]): number
   return model.asks.length + plans.length
 }
 
+/** Whether the calls waiting on this device were read once: after that, the host's word that they changed reads them. */
+let devicesRead = false
+
 function subscribe(listener: () => void): () => void {
+  if (!devicesRead) {
+    devicesRead = true
+    deviceTrust.load()
+  }
   const offAcp = acpStore.subscribe(listener)
   const offThreads = threadsStore.subscribe(listener)
   const offSetup = setupStore.subscribe(listener)
+  const offDevices = deviceTrustStore.subscribe(listener)
   return () => {
     offAcp()
     offThreads()
     offSetup()
+    offDevices()
   }
 }
 
@@ -422,6 +449,8 @@ export function useInboxRosters(): void {
 
 /** Opens an item's Thread, or the Fin inside its Apex, and leaves the Inbox for it. */
 export function openInboxItem(item: InboxAsk | ReadInboxItem): void {
+  // A call waiting on this device is answered on its row: it has no Thread here to open.
+  if (item.kind === "device") return
   inboxView.close()
   const { routes } = windowRoutesStore.get()
   const conversation = (key: string) => {

@@ -463,7 +463,8 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-permissions", () => control.computerPermissions())
   // Another of the person's devices: a desktop's call through the account, or the account's own for one of its cloud
   // Threads (`accountCall`, `@mako/protocol/device-control`), never a phone's, a browser's or a machine's directly;
-  // refused while the person's switch here is off, and acting only for a Thread at full access (`remoteRefusal`).
+  // refused while the person's switch here is off; a Thread below full access acts only once the person here allows
+  // the call (`RemoteControlHost.run`, `DeviceTrustHost.approve`).
   methods.handle("mako:control-remote", (caller: RemoteCaller, command: JsonObject) => {
     const client = hostClient()
     const cloud = accountCall(client)
