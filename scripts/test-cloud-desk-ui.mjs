@@ -12,7 +12,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  *   in its place, and says where it runs before one exists;
  * - a machine from before shells there (`&shell=older`) says so, with Bring back to this Mac;
  * - its Pull requests tab reads the folder's board, which the host sends to its machine;
- * - Open in editor says it opened this Mac's copy (`&copy=1`), or offers Bring back to edit.
+ * - Open in editor and Reveal in Finder say they opened this Mac's copy (`&copy=1`), or offer Bring back to edit.
  * Each is captured dark and light into `MAKO_UI_SHOTS` (or the printed directory) as `cloud-desk-*.png`. The child runs
  * under a scratch HOME, so nothing of the person's is read or shown.
  */
@@ -132,7 +132,9 @@ async function checkWindow() {
     // 2. Its Pull requests tab reads the folder's board, which the host answers on its machine.
     await until(`import('/src/state/project-board.ts').then(({ boardStore }) => Object.hasOwn(boardStore.get().projects, ${JSON.stringify(folder)}))`, "the cloud folder's board")
 
-    // 3. Opening its folder here without a copy offers Bring back to edit, in the notice's words.
+    // 3. Showing or opening its folder here without a copy offers Bring back to edit, in the notice's words.
+    await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.revealPath(${JSON.stringify(folder)})).then(() => true)`)
+    await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes('no copy of it to open') && node.innerText.includes('Bring back to edit'))`, "Reveal's Bring back to edit")
     await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.openInEditor(${JSON.stringify(`${folder}/src/charges.ts`)})).then(() => true)`)
     await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes('no copy of it to open') && node.innerText.includes('Bring back to edit'))`, "Bring back to edit")
     await both("open-no-copy", ["[data-sonner-toast]"])
@@ -142,6 +144,8 @@ async function checkWindow() {
     await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.openInEditor(${JSON.stringify(folder)})).then(() => true)`)
     await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes("Opened this Mac's copy"))`, "the copy opened")
     await both("open-copy", ["[data-sonner-toast]"])
+    await evaluate(`import('/src/state/desktop.ts').then(({ desktop }) => desktop.revealPath(${JSON.stringify(folder)})).then(() => true)`)
+    await until(`[...document.querySelectorAll('[data-sonner-toast]')].some(node => node.innerText.includes("Showed this Mac's copy"))`, "the copy shown in Finder")
 
     // 5. A machine from before shells there: said, with Bring back, and no shell of this Mac's in its place.
     await open("&shell=older")
