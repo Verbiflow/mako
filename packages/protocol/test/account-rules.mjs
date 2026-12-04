@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { AccountRulesSchema, AccountRulesWritesSchema, accountRulesPath, projectKey, rulesForProject } from "../dist/account-rules.js"
+import { AccountRulesSchema, AccountRulesWritesSchema, accountRulesPath, projectKey, rulesForProject, trustKey } from "../dist/account-rules.js"
 import { applyPreferenceWrites } from "../dist/preferences.js"
 
 const APP = "github.com/acme/app"
@@ -44,4 +44,15 @@ test("a removal is an entry, so a device that still holds it doesn't put it back
   const held = { "memory:a": entry(lesson("you", undefined, "old"), 10, "x") }
   const { preferences } = applyPreferenceWrites(held, { "memory:a": entry(null, 20, "y") }, 100)
   assert.equal(applyPreferenceWrites(preferences, { "memory:a": entry(lesson("you", undefined, "old"), 10, "x") }, 100).preferences["memory:a"].value, null)
+})
+
+test("a harness's trust is kept by repository, read by every folder of it, and only as true", () => {
+  assert.equal(trustKey("grok", WEB), `trust:grok:${APP}`)
+  assert.ok(AccountRulesSchema.safeParse({ [`trust:grok:${APP}`]: entry(true), [`trust:claude-code:${APP}`]: entry(null) }).success)
+  assert.ok(!AccountRulesSchema.safeParse({ [`trust:grok:${APP}`]: entry(false) }).success, "a decline isn't kept")
+  assert.ok(!AccountRulesSchema.safeParse({ [`trust:grok:${WEB}`]: entry(true) }).success, "trust names a repository, not a folder in it")
+  const rules = { [`trust:grok:${APP}`]: entry(true), "trust:grok:github.com/acme/other": entry(true), [`trust:devin:${APP}`]: entry(null) }
+  assert.deepEqual(rulesForProject(rules, WEB).trusted, ["grok"])
+  assert.equal(rulesForProject(rules, undefined).trusted, undefined)
+  assert.equal(rulesForProject({}, APP).trusted, undefined)
 })
