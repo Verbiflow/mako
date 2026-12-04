@@ -6,47 +6,47 @@ export const HARNESS_BUILDS: HarnessBuilds = {
   "format": 1,
   "builds": {
     "claude": {
-      "version": "2.1.335",
+      "version": "2.1.336",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.335.tgz",
-          "sha256": "69ea4d39231c4284a86b51fecace15a41010b5ea697f841c7d7b16f074a56948",
-          "size": 182805969,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.336.tgz",
+          "sha256": "afb9f06de043fb7787bb19efe137a49e4c9a156382ff19f5c8cfeb4b15bab4de",
+          "size": 185935428,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.335.tgz",
-          "sha256": "e8e66d73952b1c1fa8eeefbe1afc933fa8b6ac6149f7c1ea4e0b61af1051c5db",
-          "size": 189486651,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.336.tgz",
+          "sha256": "7a5b9f455de6f0ca3355e5149a16889c3893750006d73b900aea380c89544a0f",
+          "size": 191845238,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.335.tgz",
-          "sha256": "dcc35f5252305d6639c7ed09e46b7a92ae6a6b8364c6113aa2ab9068b5dbb6cd",
-          "size": 193044497,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.336.tgz",
+          "sha256": "07c26aff85fad65b1ce46c2d9332e95c4c1fabf95d06e4a3b15857a4ecf945cd",
+          "size": 195569984,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.335.tgz",
-          "sha256": "a2a373ef37484d67b899f748fe7f15e402b1ca3f1f84cb59385aff3a5fe10d5b",
-          "size": 190906004,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.336.tgz",
+          "sha256": "a2f43b365b8a7d799ed716f042dc906d29bce1ab252b679ced419c18da16bf47",
+          "size": 193510592,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.335.tgz",
-          "sha256": "f20316a8b2e5bde3daca56328da2a69e14ea04af1f8e68678507490d30507e26",
-          "size": 194444170,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.336.tgz",
+          "sha256": "3c0ebe41533abf5e247b75da565bb835d501fa473fa907ef3574b2d560ccd1e2",
+          "size": 171978473,
           "archive": "tar.gz",
           "executable": "package/claude.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.335.tgz",
-          "sha256": "26454440640e904799ad96b1c2494cafe4d519cbd1515ae0713be80a7e48f120",
-          "size": 191158943,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.336.tgz",
+          "sha256": "c52d37cccbfade6375046eac1d748ab5a13425893c63b1eab46877335780a93c",
+          "size": 194620621,
           "archive": "tar.gz",
           "executable": "package/claude.exe"
         }

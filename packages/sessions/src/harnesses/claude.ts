@@ -69,7 +69,11 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
  * a host whose PostToolUse matcher asks for it in place of its own hook
  * (`sendsShellCwd`); Mako's hooks don't ask, and no transcript keeps it.
  * 2.1.334's `ui_audio` is a sound clip for a host's own player, sent only on
- * the stream to a host that plays one; no transcript keeps it.
+ * the stream to a host that plays one; no transcript keeps it. 2.1.336's
+ * `subagent_file_changes` lists the files subagents and Stop hooks changed
+ * since the last one (names and line counts, no hunks), kept and sent at a
+ * turn's end where Bash edit diffs are on (by default in bypass and auto);
+ * Claude Code's own view draws nothing for it, and nor does history.
  */
 export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "agents_killed", "api_error", "api_retry", "away_summary", "background_tasks_changed",
@@ -88,7 +92,7 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "ui_panes", "ui_placed", "ui_scroll", "ui_status", "ui_toast",
   "vcs_state_changed", "worker_shutting_down", "session_writes_lost", "start_folder",
   "ui_notify", "ui_notify_cancel", "voice_call_talk", "late_allow_not_run",
-  "shell_cwd", "ui_audio",
+  "shell_cwd", "ui_audio", "subagent_file_changes",
 ]
 
 /**
@@ -118,7 +122,10 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
  * a Claude project's instructions carried into the session
  * (`projects_instructions`), the MCP servers a REPL session has
  * (`repl_mcp_servers`), and which tools a request offered or hid
- * (`tool_offer_record`). History draws none of them.
+ * (`tool_offer_record`). 2.1.336's are context too: the auto mode's rules,
+ * given again only when they change (`auto_mode_rules`), and a routine that
+ * fired, by its time, name and trigger (`routine_fire`). History draws none
+ * of them.
  */
 export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "account_memory_recall", "advisor_stripped", "advisor_tool", "agent_listing_delta", "agent_mention",
@@ -151,6 +158,7 @@ export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "agent_ask_notice",
   "attachment_answer", "first_week", "plugin_rules", "progress_reminder_sent", "projects_instructions",
   "repl_mcp_servers", "tool_offer_record",
+  "auto_mode_rules", "routine_fire",
 ]
 
 const MCP_RESOURCES = "Defined only beside an MCP server that offers resources; the capture runs with none."
@@ -174,9 +182,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.335",
-    on: "2026-12-03",
-    against: "the model request of the SDK's Claude Code 2.1.335, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
+    version: "2.1.336",
+    on: "2026-12-04",
+    against: "the model request of the SDK's Claude Code 2.1.336, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional, none changed in 2.1.335 or 2.1.336), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -228,9 +236,9 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.1.335",
-      on: "2026-12-03",
-      against: "SDK 0.3.335 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334 and Interrupt in 0.3.335, which Mako sets no hook for; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
+      version: "2.1.336",
+      on: "2026-12-04",
+      against: "SDK 0.3.336 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334 and Interrupt in 0.3.335, which Mako sets no hook for, and none in 0.3.336; 0.3.336's permission answer may be classified `config`, an answer no person gave, which Mako never sends, as it answers only what the person or an Apex chose; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],

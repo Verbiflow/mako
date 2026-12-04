@@ -77,6 +77,14 @@ const NEWER = untyped({
    * Untyped in SDK 0.3.326.
    */
   "system/late_allow_not_run": "ignored",
+  /**
+   * Claude Code 2.1.336: at a turn's end, the files its subagents and Stop
+   * hooks changed since the last one (`bash_edit_diff`: names and line counts,
+   * no hunks), sent where Bash edit diffs are on, as they are by default in
+   * bypass and auto. Mako refuses native subagents and sets no Stop hook, and
+   * Claude Code's own view draws nothing for it. Untyped in SDK 0.3.336.
+   */
+  "system/subagent_file_changes": "ignored",
 })
 
 function untyped<const Kinds extends Record<string, "shown" | "state" | "ignored">>(

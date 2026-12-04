@@ -63,6 +63,13 @@ const { sandboxed } = await import("./harness-sandbox.ts")
 const { pointAt, SCRIPTED_GETS } = await import("./scripted-harness-env.ts")
 const { scriptedModel } = await import("./scripted-model.ts")
 const { scriptedWindsurf } = await import("./scripted-windsurf.ts")
+const { startConversationMcp } = await import("@mako/host/tools/conversation-mcp")
+const { AppKeySchema } = await import("@mako/host/contracts/thread-environments")
+
+// Claude loads a project's `.agents/skills` through Mako's plugin (`claudeThreadPlugin`), which a launch gets only as a
+// Thread's start is made by a host: Mako's tools granted and the Thread's own folder named. Its start here is one; the
+// others start bare, as a Thread's would hand them a project's skill in Mako's note instead of their own listing.
+const makoTools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [() => {}])
 
 // Claude runs the build its SDK ships, the version Mako pins in its lockfile; the rest run the copies Mako downloads.
 const builds = new PinnedBuilds({ root: store, progress: () => {} })
@@ -172,6 +179,13 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   try {
     await driver.start(sandbox.project, admitted(harness, {
       conversationId: id, modeId: "access:full",
+      ...harness === "claude" && {
+        conversationTools: makoTools.mint(id, id),
+        threadEnvironment: {
+          app: AppKeySchema.parse("folder-0000000000000001"), host: "127.0.0.1", port: 45_000, ports: 10,
+          dataDir: join(sandbox.root, "data"), threadDataDir: join(sandbox.root, "thread"), commits: { hooks: join(sandbox.root, "hooks") }, variables: {},
+        },
+      },
       // A harness's own asks (Grok's folder trust for the scratch project) are allowed, as the person would.
       emit: (event) => {
         if (event.type !== "live-permission") return
@@ -203,7 +217,9 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   } finally {
     process.env.HOME = home
   }
-  return { harness, delivery, copied, ours, loaded: first?.includes(marker) ?? false, project: first?.includes(projectMarker) ?? false, projectDelivery }
+  // Claude's comes as the plugin's skill, `mako:<name>`, not from anywhere else in the request.
+  const project = (first?.includes(projectMarker) ?? false) && (harness !== "claude" || (first?.includes(`mako:${PROJECT_SKILL}`) ?? false))
+  return { harness, delivery, copied, ours, loaded: first?.includes(marker) ?? false, project, projectDelivery }
 }
 
 const runs: Run[] = []
@@ -221,6 +237,7 @@ try {
   }
 } finally {
   for (const driver of drivers.values()) await driver.stop?.()
+  makoTools.close()
 }
 assert.deepEqual(runs.filter((run) => !run.ours).map((run) => run.harness), [], "every harness ran from Mako's copy")
 assert.deepEqual(runs.filter((run) => !run.loaded || run.delivery !== "native").map((run) => run.harness), [], "every harness loads a skill made in ~/.agents/skills itself")
