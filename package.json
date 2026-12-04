@@ -179,6 +179,7 @@
     "harness:self-report": "tsx scripts/harness-self-report.ts",
     "harness:native-tools": "tsx scripts/harness-native-tools.ts",
     "harness:layer": "tsx scripts/prove-mako-layer-live.ts",
+    "harness:tools-seen": "tsx scripts/probe-mako-tools-seen.ts",
     "harness:grok-trust": "tsx scripts/prove-grok-trust-live.ts",
     "harness:skills": "tsx scripts/prove-skills-live.ts",
     "harness:instructions": "tsx scripts/prove-instructions-live.ts",
