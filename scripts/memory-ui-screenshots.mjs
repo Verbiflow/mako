@@ -102,6 +102,7 @@ async function shoot() {
     assert.equal(overflow, 0, "no row's words run past its edge")
     await capture(`memory-${theme}.png`)
 
+
     // Under focus a row offers Edit and Forget; Edit opens its words in place.
     await evaluate("document.querySelector('[data-memory-entry=\"memory:m1\"] [data-memory-edit]').focus(); true")
     await capture(`memory-${theme}-row-actions.png`)
@@ -152,6 +153,18 @@ async function shoot() {
       assert.match(await text("[data-memory-entry^='apex:']"), /Never merge without my word/, "and the Apex's rules above it")
 
     }
+
+    // The person's own instruction files: off until turned on; on, the account keeps them for cloud Threads; off, removed.
+    await until("Boolean(document.querySelector('[data-global-instructions]'))", "the instruction files row")
+    const toggle = "document.querySelector('[data-global-instructions] [role=switch], [data-global-instructions] button')"
+    await evaluate(`${toggle}.click(); true`)
+    await until("document.querySelector('[data-global-instructions]')?.getAttribute('data-global-instructions') === 'allowed'", "turned on")
+    assert.match(await text("[data-global-instructions]"), /Your account keeps 2 files for Threads started in the cloud\./, "on, the account's copy is said")
+    await evaluate("document.querySelector('[data-global-instructions]').scrollIntoView({ block: 'center' }); true")
+    await capture(`memory-${theme}-instruction-files.png`)
+    await evaluate(`${toggle}.click(); true`)
+    await until("document.querySelector('[data-global-instructions]')?.getAttribute('data-global-instructions') === 'declined'", "turned off")
+    assert.doesNotMatch(await text("[data-global-instructions]"), /Your account keeps/, "off, the account keeps none")
   }
   app.exit(0)
 }

@@ -25,12 +25,18 @@ export function GlobalInstructionsRow() {
   const files = view.files.map((file) => `~/${file.path}`)
   const going = files.length ? `${on ? "Goes" : "Would go"}: ${files.join(", ")}.` : "You have none now."
   const staying = view.staying.length ? ` Stays here: ${view.staying.map((file) => `~/${file.path} (${STAYS[file.why]})`).join(", ")}.` : ""
+  const kept = view.account?.kept
+  const account = view.account?.removing
+    ? " Removing them from your account."
+    : kept
+      ? ` Your account keeps ${kept.files === 1 ? "1 file" : `${kept.files} files`} for Threads started in the cloud.`
+      : ""
   return (
     <div data-global-instructions={view.decision}>
       <SettingRow
         title="Your instruction files in the cloud"
         warning={failed}
-        description={`Each agent's own files for every project, like ~/.claude/CLAUDE.md, copied to a cloud machine when a Thread moves there or a Fin starts there. ${going}${staying}`}
+        description={`Each agent's own files for every project, like ~/.claude/CLAUDE.md, on every cloud machine of yours: kept in your account, sealed, while this is on, and removed from it when it's off. ${going}${staying}${account}`}
       >
         <Toggle label="Copy your instruction files to cloud machines" on={on} disabled={busy} onChange={() => void decideGlobalInstructions(!on)} />
       </SettingRow>

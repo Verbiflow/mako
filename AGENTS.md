@@ -1617,7 +1617,14 @@ listed. The person's layers and lessons follow the account (`RulesAccount`, `too
 ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
 (`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
 entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
-(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). `npm run
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). The person's own
+instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
+they turn on Settings › Memory's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
+account keeps the same set, sealed under a key of the account, for Threads started in the cloud
+(`@mako/protocol/account-home`, `CloudGlobalInstructions.sync`). The Mac sends it only when its digest changed, at a
+cloud start or prepare, a move, and an edit its watch pool hears; turned off, the account's copy is deleted and the
+answer confirms it. A machine reads it with its rules (`home` on `MachineRules`' answer) and writes each file only where
+`globalInstructionPath` allows, the later of a carry and the account's copy winning. `npm run
 test:remembered` covers the reading and each write; `node scripts/memory-ui-screenshots.mjs <out>`
 checks the page on the mock bridge (`?mock&app=apex&memory`) and shoots it light and dark. A deliberate Apex reads its plan (`PLAN_SECTIONS`, at most `PLAN_TURN_CHARS`) and what needs the person at
 every turn's start (`Apexes.turnLines`, in `frontDoor`), with whether that changed since its last turn: it speaks to
