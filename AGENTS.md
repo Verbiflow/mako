@@ -2552,6 +2552,13 @@ writes both, and `thread_history` reads the caller's referenced threads and
 its own tree (`thread-tree.ts`): its Fins, its Apex and the Fins beside it, each
 by Thread ID or a Fin's name. `thread: "tree"` searches all of them, and `export`
 writes a Thread out through the bundle a switch and a chip hand over.
+`thread: "project"` searches every Thread of the caller's project on this
+device, newest worked first: a Thread with a conversation here, not archived
+nor run elsewhere, whose folder's project (`projectFolder` over the store's
+worktrees) is the caller's or inside it, read from the listing alone. Each hit
+names its Thread's title and ID, which `read` then opens; another project's
+Thread stays unreadable. One `SEARCH_CHARS` covers them all, and the Threads
+past it aren't opened, only counted (`test-thread-history.ts`).
 `agents_read`'s transcript is a quick tail, and says where the whole is. Its
 `view: "outcome"` is the Fin's latest result (done, failed, blocked or
 needs-input) and how it stands, without the progress after it, and its `search`
@@ -7246,6 +7253,23 @@ read by read. A capture's Git reads go ahead of the host's other reads until its
 checkpoint holds the workspace (`RunOptions.urgent`). `bench-checkpoint-load.ts`
 measures how long turns wait at the scale of several worktrees and a project
 folder under load.
+
+Where the system keeps no journal of file changes (Linux, so every cloud
+machine, and Windows), the history is what the host's live watches heard
+(`LiveHistory`, `workspaces/live-history.ts`): a repository a checkpoint is
+taken of is watched from then on, through the watcher child, its Git-ignored
+folders and `.git` left out. Before it, every turn there read the whole
+tree; on a woken machine, a cold page cache's read of Mako's 6,738 files held
+the turn 4.7 s before its model was asked (42 ms warm). A root reads as lost,
+and its turn captures whole, unless its watch was live at the mark and
+nothing since could have dropped an event: a drop, a silence, a restart, more
+than 4,096 paths, or a delivery of `BURST_EVENTS` or more to any watch in the
+child, since parcel's inotify backend drops a kernel queue overflow (16,384
+events) unsaid and the queue is the child's. A burst on the root itself also
+watches it again with its ignored folders read afresh (an install). A read
+writes two sentinels into a scratch folder the same child watches and waits
+to hear each, so it holds everything before it. `test-live-file-history.ts`
+covers it, through inotify on Linux CI.
 
 Retained checkpoint payloads are limited to 1 GiB per profile/workspace, with a
 512 MiB per-capture limit, a 30-day/1,000-record retention target, and at most 64
