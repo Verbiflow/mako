@@ -644,11 +644,11 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
   server.registerTool(
     "worktree_bring",
     {
-      description: "Bring files from the originating main checkout into this Thread's worktree. After a move (worktree_status's afterMove): stayed: true brings the changes it left that might be this Thread's, once you've read them, naming each in entries; putBack returns files it took that aren't. Ignored files: when the recipe's carry changed, this Thread needs a one-off local file, or a linked entry must become this worktree's own. Leave entries out for the recipe's carry, or name paths or patterns. Copies by default; link: true shares an entry with the main checkout. Reads no file values; refuses outside paths and Python virtual environments.",
+      description: "Bring files from the originating main checkout into this Thread's worktree: after a move (worktree_status's afterMove), stayed: true for what it left that might be this Thread's, putBack for what it took that isn't; and ignored files, when the recipe's carry changed, this Thread needs a one-off local file, or a linked entry must become this worktree's own. Reads no file values; refuses outside paths and Python virtual environments.",
       inputSchema: z.object({
-        entries: z.array(z.object({ path: checkoutPattern, link: z.boolean().optional() }).strict()).max(20).optional(),
-        stayed: z.literal(true).optional(),
-        putBack: z.array(z.string().min(1).max(1_000)).min(1).max(1_000).optional(),
+        entries: z.array(z.object({ path: checkoutPattern, link: z.boolean().optional().describe("true: share it with the main checkout; copied by default.") }).strict()).max(20).optional().describe("Ignored files: leave out for the recipe's carry, or name paths or patterns. After stayed's read: each change it left that is this Thread's."),
+        stayed: z.literal(true).optional().describe("After a move: bring the changes it left that might be this Thread's, once you've read them, naming each in entries."),
+        putBack: z.array(z.string().min(1).max(1_000)).min(1).max(1_000).optional().describe("After a move: files it took that aren't this Thread's, to return."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

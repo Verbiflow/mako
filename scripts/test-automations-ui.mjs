@@ -386,7 +386,7 @@ async function checkWindow() {
   // A proposal's ask card, in its Thread or before the Inbox read its proposal, never approves unseen: it leads to the
   // change, or only declines.
   const ask = `{ id: 'ask-1', want: { kind: 'proposal', proposal: 'p-x', of: 'automation', change: 'enable', target: 'x', cwd: '/Users/you/mako' }, at: 0 }`
-  const choices = await evaluate(`import('/src/state/agent-asks.ts').then(({ agentAskCard }) => [agentAskCard('c', ${ask}, 'Claude').choices.map((each) => each.label), agentAskCard('c', ${ask}, 'Claude', undefined, () => {}).choices.map((each) => each.label)])`)
+  const choices = await evaluate(`import('/src/state/agent-ask-cards.ts').then(({ agentAskCard }) => [agentAskCard('c', ${ask}, 'Claude').choices.map((each) => each.label), agentAskCard('c', ${ask}, 'Claude', undefined, () => {}).choices.map((each) => each.label)])`)
   assert.deepEqual(choices, [["Decline"], ["Review the change", "Decline"]], "no Allow without the change shown")
   console.log("PASS: a proposal's ask card leads to its change, never approves unseen")
 

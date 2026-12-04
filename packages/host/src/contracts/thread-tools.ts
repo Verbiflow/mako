@@ -242,10 +242,10 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (continue, wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) and free-space (now: Storage's Free up). Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or change the settings an agent may change for the person, as Settings does: handing off on sleep, continuing after a restart, their models' order, what happens when one runs out, the commit model and attribution, keeping awake, the theme, hot days and freeing space. Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
     fields: {
       action: "read or set.",
-      setting: "set: which one.",
+      setting: "set: which one: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (continue, wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) or free-space (now: Storage's Free up).",
       value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; continue, wait or ask; a model; system, light or dark; 3, 7, 14 or 30 for hot-days; now for free-space.",
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
@@ -277,10 +277,10 @@ export const MACHINE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "machine",
     description: localWords(
-      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. read says how each setup stands; remove takes it out of the account and Mako off it. On full access add and remove start now; otherwise it says how the person does it."
+      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. On full access add and remove start now; otherwise it says how the person does it."
     ),
     fields: {
-      action: "read, add or remove.",
+      action: "read (how each setup stands), add, or remove (out of the account, and Mako off it).",
       ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config. add needs only that this Mac can ssh there with a key; run again, it updates it."),
       name: "add: its name in the account; its hostname by default.",
       harnesses: localWords("add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac."),
@@ -320,15 +320,15 @@ export const WAIT_TOOL: ThreadToolDefinition = {
     name: "wait",
     description: [
       "Wait for your Fins, a pull request or a time, then end your turn: Mako wakes this Thread with a note once it's over, so never poll or sleep.",
-      "Name what you wait on in `on` ({fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}, as in \"merge it once checks pass\"; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device), a time (`seconds`, or `at` as an ISO time), or both, the time then the longest; up to 7 days.",
+      "Name what you wait on in `on` (\"merge it once checks pass\": a pull request until checks), a time, or both, the time then the longest; up to 7 days.",
       "`returnWhen: all` wakes on the last instead of the first. One wait per Thread: a new one replaces the last. A wait that could never end is refused.",
       "action cancel ends it; list says what it waits on. agents_wait is for a result you need within 30 seconds.",
     ].join(" "),
     fields: {
       action: "start (the default), cancel or list.",
       description: "start: 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
-      on: "start: what to wait on, up to 16: {fin}, {pull, until}, {check} or {device, ask}.",
-      seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest.",
+      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device.",
+      seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
       clientKey: "Your own key for this: a repeat with it is the same wait.",
@@ -346,7 +346,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
     description: [
       "Apexes are agents the person keeps for an area of work, each with a description of what it handles, a plan, rules and Fins.",
       "For the person, when they ask: create one (name, description, folder), promote this Thread into one, demote it, update its name, list or get them.",
-      `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns; plan_write replaces it, plan_edit swaps old for new, plan_check ticks an item. Update it before ending a turn where what you do, wait on or decided changed. Sections: ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; a question for the person ends in ? with answers as [A | B].`,
+      `For yourself as an Apex: plan reads ${PLAN_FILE}, your memory between turns; plan_write replaces it, plan_edit swaps old for new, plan_check ticks an item. Update it before ending a turn where what you do, wait on or decided changed.`,
       "rules reads every layer you and your Fins read; rules_write sets layer apex (RULES.md, how you work) or fins (FIN-RULES.md, what your Fins follow) whole; rules_edit swaps old for new. Write one when the person gives a lasting instruction, or a mistake would repeat.",
       "describe proposes a new description when your work has moved; the person decides, never you. gather moves Threads the person names into you; hand gives one Fin to another Apex.",
     ].join(" "),
@@ -358,7 +358,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
       folder: "create: its folder; absent, this Thread's.",
       harness: "create: its harness; absent, this Thread's.",
       model: "create: its model; absent, this Thread's.",
-      text: `plan_write: the whole plan. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person is one dated line under ## Learned, and nowhere else.`,
+      text: `plan_write: the whole plan, in sections ${PLAN_SECTIONS.join(", ")}; items "- [ ] fin:<name> what"; a question for the person ends in ? with answers as [A | B]. rules_write: the whole layer, at most ${RULE_LAYER_CHARS} characters; a correction from the person is one dated line under ## Learned, and nowhere else.`,
       old: "plan_edit, rules_edit: the exact text to replace.",
       new: "plan_edit, rules_edit: what replaces it; empty removes it.",
       section: "plan_check: the item's section.",
@@ -443,9 +443,9 @@ export const MCP_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "mcp",
-    description: "MCP servers for every harness: list, add, edit, remove (the person approves the project's and theirs).",
+    description: "Add any MCP server here, a hosted one too (\"add the Linear MCP server\"): every harness gets it through Mako. Use this, not your harness's own mcp add, plugins or config. list, add, edit, remove; the person approves the project's and theirs.",
     fields: {
-      action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision). The way to add any MCP server, a hosted one too (\"add the Linear MCP server\"), instead of your harness's own mcp add, plugins or config files, which other harnesses never read.",
+      action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
       name: "The server's name, lowercase.",
       scope: "add: thread (default; this Thread only), project or you (every Thread).",
       command: "add, edit: a local server's command.",

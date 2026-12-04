@@ -1,5 +1,5 @@
 import { askCause, causeWords, variablesCause } from "@mako/host/contracts/ask-causes"
-import { answerAgentAsk } from "@/state/agent-asks"
+import { answerAgentAsk } from "@/state/agent-ask-cards"
 import { answerFin } from "@/state/fin-asks"
 import type { AgentAskInboxItem, FinInboxItem, InboxAsk } from "@/state/inbox"
 
