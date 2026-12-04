@@ -240,6 +240,9 @@ export function ToolWords({ call }: { call: ToolCall }) {
   if (mako) return <span className={cn("min-w-0 truncate", call.isError ? "text-negative" : "text-muted-foreground")}>{call.isError ? mako.label : mako.done}</span>
   // A native spawn Mako's routing turned away: it didn't fail, its work goes to a Fin.
   if (work && links.refused.has(call.id)) return <work.RefusedSpawn call={call} />
+  // A list of every background task or agent says what it did: a bare noun reads as a heading.
+  const listed = links.lists.get(call.id)
+  if (work && listed) return <work.ListWords call={call} on={listed} running={running} kit={workKit()} />
   const command = call.tool.kind === "shell"
   const summary = acting ? acting : view?.summary ? view.summary(call) : command ? toolTarget(call.tool) : relativeTo(cwd, toolTarget(call.tool))
   // A command and an agent are named by what they do; the label would only repeat the glyph.

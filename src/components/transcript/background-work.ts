@@ -7,7 +7,7 @@ import type { SubagentStanding } from "@/lib/tools"
 import type { ChatMessage, NativeAgent } from "@/lib/types"
 import { argumentsOf } from "./background-arguments"
 
-export { CallEnd, CommandBody, FoldedActs, RefusedSpawn, StandingLabel } from "./background-rows"
+export { CallEnd, CommandBody, FoldedActs, ListWords, RefusedSpawn, StandingLabel } from "./background-rows"
 
 /**
  * Background work as the transcript draws it, the same for every harness, read where the transcript is drawn
@@ -82,6 +82,7 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
   const handles = new Map<string, string>()
   const names = new Map<string, string>()
   const refused = new Set<string>()
+  const lists = new Map<string, "command" | "agent">()
   const entries = new Map<string, NativeAgent>()
   const index = roster?.length ? rosterIndex(roster) : undefined
   const rostered = new Map((roster ?? []).flatMap((agent) => (agent.toolId ? [[agent.nativeId, agent.toolId] as const] : [])))
@@ -101,6 +102,8 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
         } else if (reading.starts === "command") unnamed.push(call)
         continue
       }
+      // A list of every task or agent names none: its row says what it did.
+      if (reading.acts === "list") lists.set(call.id, reading.on === "agent" ? "agent" : "command")
       const handle = reading.handles[0]
       if (handle) handles.set(call.id, handle)
       // A read of several at once (Grok's `task_ids`) folds only where it reads one.
@@ -118,7 +121,7 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
       list.push({ act: reading.acts, call })
       acts.set(origin.id, list)
     }
-  const next = { into, acts, handles, names, refused, entries }
+  const next = { into, acts, handles, names, refused, entries, lists }
   return previous && sameLinks(previous, next) ? previous : next
 }
 
@@ -131,6 +134,7 @@ function sameLinks(one: BackgroundLinks, other: BackgroundLinks): boolean {
   }
   for (const [id, handle] of one.handles) if (other.handles.get(id) !== handle) return false
   for (const id of one.refused) if (!other.refused.has(id)) return false
+  if (one.lists.size !== other.lists.size) return false
   if (one.entries.size !== other.entries.size) return false
   for (const [id, entry] of one.entries) if (other.entries.get(id) !== entry) return false
   return true

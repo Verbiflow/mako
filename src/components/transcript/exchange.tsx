@@ -263,7 +263,7 @@ function TurnExchange({
   const stop = stopShown ? (interrupted === true || (interrupted !== undefined && interrupted !== false && endedAsChosen(interrupted.reason)) ? "chosen" as const : "cut" as const) : undefined
   const links = useBackgroundLinks()
   const rows = useMemo(
-    () => turnRows({ opening, sections, began, mode: foldable ? "settled" : "head", calm: calmIn(links), ...(foldable && stop && { stop }) }),
+    () => turnRows({ opening, sections, began, mode: foldable ? "settled" : "head", calm: calmIn(links), folded: (call) => links.into.has(call.id), ...(foldable && stop && { stop }) }),
     [opening, sections, began, foldable, stop, links]
   )
   // The answer's own last section: what it made may be drawn after it, but the turn is still at work there.
@@ -874,7 +874,9 @@ function summarizeWork(
 ): WorkSummaryData {
   const paired = messages.flatMap((message) => pairTools(message.blocks))
   const running = new Set(settled?.map((call) => call.id))
-  const calls = settled ? paired.filter((call) => !call.pending && !running.has(call.id)) : paired
+  // A call drawn inside another's row (a read or stop of a command it started) is counted with that row, not apart.
+  const shown = paired.filter((call) => !links.into.has(call.id))
+  const calls = settled ? shown.filter((call) => !call.pending && !running.has(call.id)) : shown
   const summary = summarizeToolWork(calls, messages.find((message) => message.provider)?.provider, calmIn(links))
   const agents = Math.max(summary.agents, ...calls.map(reportedSubagentCount))
   const completed = messages.at(-1)?.timestamp

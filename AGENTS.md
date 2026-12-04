@@ -437,7 +437,9 @@ opening onto its newest output and a line for each. A call names its work by the
 arguments or result state, the roster's `toolId`, or, where the harness never says the handle over its wire (agy,
 Grok), as the one command still running when it was made. No row is named by a handle. A subagent is one agent card
 ending on the same marks, its waits and messages folded in the same way; a native spawn Mako's routing refused reads
-"Didn't start …", never a failure. A Fin is a Thread, drawn as its card. The code that reads all of this is one piece
+"Didn't start …", never a failure. A call that lists every task says so ("Listed background tasks"). The summary
+over the work counts what its rows show: a folded call with its command, and a refused spawn as no agent started. A
+Fin is a Thread, drawn as its card. The code that reads all of this is one piece
 read as a transcript draws (`background-work.ts` and its rows, `backgroundWorkCode`), handed what it needs of the transcript
 (`workKit`) so it splits nothing off the window's start; until it's here every call is its own row. The contract's
 `backgroundRows` entry words each harness's mapping (`npm run harness:checklist`); `npm run test:background-rows`

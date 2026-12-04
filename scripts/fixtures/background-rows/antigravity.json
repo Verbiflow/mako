@@ -122,6 +122,10 @@
   "handles": [
    "223b0dbb-5704-440c-9e03-9c90948d94d6/task-2",
    "task-2"
+  ],
+  "summary": "ran a command · started an agent · used 2 other tools",
+  "lists": [
+   "call_2"
   ]
  }
 }
