@@ -298,14 +298,15 @@ export function mockMcpListChange(servers: McpServerRecord[], change: McpListCha
   if (change.action === "remove") return servers.filter((server) => !listed(server, change.name))
   if (change.action === "enable")
     return servers.map((server) => (listed(server, change.name) ? { ...server, origins: server.origins.map((origin) => ({ ...origin, enabled: change.enabled })) } : server))
+  if (change.action === "secret")
+    return servers.map((server) => (listed(server, change.name) ? { ...server, missing: change.value === null ? [...new Set([...(server.missing ?? []), change.secret])] : server.missing?.filter((secret) => secret !== change.secret) } : server))
   const { server } = change
   const record: McpServerRecord = {
     id: `mock-mako-${server.name}`,
     name: server.name,
     transport: server.transport,
-    ...(server.transport === "stdio" ? { command: server.command, args: server.args } : { url: server.url }),
-    envNames: [],
-    headerNames: [],
+    ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: server.secrets, headerNames: [] } : { url: server.url, envNames: [], headerNames: server.secrets }),
+    ...(server.secrets.length && { missing: server.secrets }),
     portable: true,
     origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled }],
   }

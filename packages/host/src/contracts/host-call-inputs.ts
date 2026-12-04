@@ -3403,7 +3403,11 @@ const inputs = {
           action: z.literal("put"),
           server: z.union([
             z.intersection(
-              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                name: z.string(),
+                enabled: z.boolean(),
+                secrets: z.array(z.string()),
+              }),
               z.object({
                 transport: z.literal("stdio"),
                 command: z.string(),
@@ -3411,7 +3415,11 @@ const inputs = {
               })
             ),
             z.intersection(
-              z.object({ name: z.string(), enabled: z.boolean() }),
+              z.object({
+                name: z.string(),
+                enabled: z.boolean(),
+                secrets: z.array(z.string()),
+              }),
               z.object({
                 transport: z.union([z.literal("http"), z.literal("sse")]),
                 url: z.string(),
@@ -3426,6 +3434,12 @@ const inputs = {
           enabled: z.boolean(),
         }),
         z.object({ action: z.literal("remove"), name: z.string() }),
+        z.object({
+          action: z.literal("secret"),
+          name: z.string(),
+          secret: z.string(),
+          value: z.union([z.null(), z.string()]),
+        }),
       ]),
     ]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),

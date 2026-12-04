@@ -1,6 +1,8 @@
 import "./lib/scratch-git.mjs"
 // What Mako gives every agent, proven on each harness's real build as Mako's own live driver launches it: Mako's two
-// MCP servers (`mako` and `mako-computer`) served by the real conversation server, Mako's instructions, and the
+// MCP servers (`mako` and `mako-computer`) served by the real conversation server, a server on Mako's own list that
+// names a secret (reached through that server, its value in no file, command line, environment or request), Mako's
+// instructions, and the
 // Thread's environment (its `MAKO_*` values and the attribution hooks Git reads from `GIT_CONFIG_*`). Each harness
 // runs in a sealed home against a scripted model (no account; nothing leaves this machine) for one turn: the model's
 // first request is read for Mako's tools and words, then the model calls Mako's probe tool and runs `env` in the
@@ -20,15 +22,20 @@ import "./lib/scratch-git.mjs"
 // service, so it has no sealed run here.
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { randomUUID } from "node:crypto"
+import { execFileSync } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import { MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
 import { launchBlocks, type ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
+import { memorySecrets } from "@mako/host/base/secrets"
+import { McpList } from "@mako/host/tools/mcp-list"
+import { McpProxy } from "@mako/host/tools/mcp-proxy"
 import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
@@ -71,6 +78,10 @@ const PROBE = "layer_probe"
 const PROBE_REPLY = "Mako's probe answered."
 /** The probe's answer is past what a reply holds (`RETAINED`), so it reaches the model as its start and a file's path. */
 const PROBE_TAIL = "Mako's probe ends here."
+/** A server on Mako's list that names a secret: every harness reaches it through Mako's endpoint, the value never. */
+const KEYED = "keyed"
+const KEYED_TOOL = "whoami"
+const KEYED_TOKEN = `keyed-${randomUUID()}`
 const PROBE_TEXT = [PROBE_REPLY, ...Array.from({ length: 1_200 }, (_, index) => `Line ${index} of the probe's long answer, kept in the Thread's scratch folder.`), PROBE_TAIL].join("\n")
 const RETAINED_AT = /All of it is in (\S+?tool-output\S+?\.txt)/
 const ENV_FILE = "layer-env.txt"
@@ -108,6 +119,10 @@ interface Run {
   probeCalled: number
   /** The probe's long answer reached the model as its start and the path of the file holding all of it. */
   retained?: { path: string; whole: boolean; tailInRequest: boolean }
+  /** The secret-bearing server on Mako's list answered the model, holding its value. */
+  keyed: boolean
+  /** Where the server's value turned up outside it: none. */
+  leaked: string[]
   env: Record<string, string>
   /** What the harness's processes ran from, as `ps` saw them under this run: Mako's copy, or the run fails. */
   ran?: string[]
@@ -117,6 +132,18 @@ interface Run {
 /** The model's calls that reach Mako's probe (`makoToolCalls`). */
 function probeSteps(harness: string): NonNullable<ScriptedReply["call"]>[] {
   return makoToolCalls(harness, PROBE, {}, "call_probe")
+}
+
+/** Every file under `folder` that holds `value`, as a path below it: a harness's config, transcript or log. */
+async function filesHolding(folder: string, value: string): Promise<string[]> {
+  const found: string[] = []
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true }).catch(() => [])) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    if (((await stat(path).catch(() => undefined))?.size ?? Infinity) > 16 * 1024 * 1024) continue
+    if ((await readFile(path).catch(() => Buffer.alloc(0))).includes(value)) found.push(path.slice(folder.length + 1))
+  }
+  return found
 }
 
 let probeCalls = 0
@@ -131,6 +158,12 @@ const pendingNotes = new PendingNotes()
 const gateHeard: string[] = []
 let gateThread: CallThread = { recipe: { kind: "none" } }
 let finStop: () => string | undefined = () => undefined
+const keyedRoot = await mkdtemp(join(tmpdir(), "mako-layer-keyed-"))
+const keyedList = new McpList(join(keyedRoot, "mcp-servers.json"), memorySecrets())
+await keyedList.change({ action: "put", server: { name: KEYED, enabled: true, secrets: ["FIXTURE_TOKEN"], transport: "stdio", command: process.execPath, args: [join(import.meta.dirname, "fixtures", "mcp-proxy", "stdio-server.mjs"), createHash("sha256").update(KEYED_TOKEN).digest("hex")] } })
+await keyedList.change({ action: "secret", name: KEYED, secret: "FIXTURE_TOKEN", value: KEYED_TOKEN })
+await keyedList.missing()
+const keyedCwds = new Map<string, string>()
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server) => {
   server.registerTool(PROBE, { description: "Mako's layer probe: answers that Mako's tools reached the agent.", inputSchema: {} }, async () => {
     probeCalls += 1
@@ -141,7 +174,7 @@ const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () 
   const run = HookHeard.safeParse(body).data
   gateHeard.push(`${run?.hookEventName}${run?.toolCall ? `:${run.toolCall.name}${run.toolCall.args?.CommandLine ? ` ${run.toolCall.args.CommandLine}` : ""}` : ""}`)
   return namedHookAnswer(body, { thread: gateThread, conversation, binding, notes: callNotes, pending: pendingNotes, holds, finStop })
-}, undefined, (conversation) => scratchOf.get(conversation))
+}, undefined, (conversation) => scratchOf.get(conversation), new McpProxy({ list: keyedList, cwd: (id) => keyedCwds.get(id) }))
 
 const drivers = sealedDrivers()
 // Hooked harnesses' drivers as the host gives them write holds.
@@ -149,13 +182,13 @@ const hookedDrivers = sealedDrivers([installAntigravity], { writeHolds: holds })
 const runs: Run[] = []
 
 async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandbox): Promise<Run> {
-  const run: Run = { harness, ...pinned.builds[harness] && { build: pinned.builds[harness].version }, probeCalled: 0, env: {}, failures: [] }
+  const run: Run = { harness, ...pinned.builds[harness] && { build: pinned.builds[harness].version }, probeCalled: 0, keyed: false, leaked: [], env: {}, failures: [] }
   const shellCommand = `env > ${ENV_FILE}`
   const hooked = HOOKED.get(harness)
   // A hooked harness's writing shell comes first, so the probe after it isn't the call its checkpoint holds.
   const steps: NonNullable<ScriptedReply["call"]>[] = hooked
-    ? [hooked.denied, hooked.noted, shellCall(harness, shellCommand), ...probeSteps(harness)]
-    : [...probeSteps(harness), shellCall(harness, shellCommand)]
+    ? [hooked.denied, hooked.noted, shellCall(harness, shellCommand), ...probeSteps(harness), ...makoToolCalls(harness, KEYED_TOOL, {}, "call_keyed", KEYED)]
+    : [...probeSteps(harness), ...makoToolCalls(harness, KEYED_TOOL, {}, "call_keyed", KEYED), shellCall(harness, shellCommand)]
   const bodies: string[] = []
   let kept = 0
   const next = (body: string): ScriptedReply => {
@@ -187,6 +220,7 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   }
   const id = randomUUID()
   scratchOf.set(id, join(sandbox.root, "scratch"))
+  keyedCwds.set(id, sandbox.project)
   const grant = tools.mint(id, id)
   const hooks = join(sandbox.root, "hooks")
   await mkdir(hooks, { recursive: true })
@@ -246,6 +280,9 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     while (Date.now() < deadline && !(steps.length === 0 && existsSync(file))) await delay(100)
     await delay(500)
     run.probeCalled = probeCalls - before
+    run.keyed = bodies.some((body) => body.includes("KEYED:ok"))
+    // While the harness runs: no process's command line holds the value.
+    if (execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).includes(KEYED_TOKEN)) run.leaked.push("a command line")
     const kept = bodies.map((body) => RETAINED_AT.exec(body)?.[1]).find(Boolean)
     if (kept) run.retained = { path: kept, whole: existsSync(kept) && readFileSync(kept, "utf8") === PROBE_TEXT, tailInRequest: bodies.some((body) => body.includes(PROBE_TAIL)) }
     if (existsSync(file)) {
@@ -262,9 +299,15 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     checkpoint.resolve()
     unhold()
     await Promise.resolve(driver.close(id)).catch(() => {})
+    // The grant ends with its binding, as the host's does: the servers it started stop with it.
+    tools.revoke(id, id)
     await close()
     if (process.env.MAKO_LAYER_KEEP) await writeFile(join(process.env.MAKO_LAYER_KEEP, `${harness}-events.json`), sandbox.scrub(JSON.stringify(events, null, 1)))
   }
+  // Nor did the model, the harness's events, its environment, or any file it keeps (config, transcript, logs).
+  if (bodies.some((body) => body.includes(KEYED_TOKEN))) run.leaked.push("the model's requests")
+  if (JSON.stringify(events).includes(KEYED_TOKEN)) run.leaked.push("the harness's events")
+  run.leaked.push(...await filesHolding(sandbox.root, KEYED_TOKEN))
 
   // What the harness declares, against what arrived.
   const layer = driver.layer
@@ -273,6 +316,8 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
   // declarations, or the server itself where its tools load by search (Grok, Codex). Devin names a server only when
   // its model asks (`mcp_list_servers`).
   if (harness !== "devin" && !/js_reset|mako-computer/.test(run.first ?? "")) run.failures.push("the model's first request names no mako-computer tool")
+  if (!run.keyed) run.failures.push(`${KEYED}, a server on Mako's list that names a secret, never answered the model holding its value`)
+  if (run.leaked.length) run.failures.push(`${KEYED}'s value reached ${run.leaked.join(", ")}`)
   if (run.probeCalled < 1) run.failures.push(`${PROBE} was never called on Mako's server`)
   else if (!run.retained) run.failures.push("the probe's long answer never reached the model as its start and a file's path")
   else {
@@ -314,10 +359,11 @@ try {
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
     const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}${hooks ?? ""}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}, ${KEYED} answered with its value ${run.keyed}, value seen outside it ${run.leaked.length ? run.leaked.join(", ") : "nowhere"}${hooks ?? ""}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()
+  await rm(keyedRoot, { recursive: true, force: true })
   await pinned.remove()
   for (const driver of [...drivers.values(), ...hookedDrivers.values()]) await driver.stop?.()
 }

@@ -67,6 +67,14 @@ export function onMakoList(server: McpServerRecord): boolean {
   return server.origins.some((origin) => origin.provider === MAKO_LIST_PROVIDER)
 }
 
+/**
+ * A server on Mako's list that names secrets: no launch is handed its command or URL. Every harness reaches it through
+ * Mako's endpoint (`tools/mcp-proxy.ts`), which fills the values, once they're all saved.
+ */
+export function servedThroughMako(server: McpServerRecord): boolean {
+  return onMakoList(server) && server.envNames.length + server.headerNames.length > 0
+}
+
 const SCOPE_ORDER = { user: 0, workspace: 1, effective: 2 } as const
 
 /** The most specific native source decides; disabled definitions still reserve their name. */
@@ -120,7 +128,8 @@ export function projectedMcpServers(
       server.availability !== "unavailable" &&
       enabledSomewhere(server) &&
       transports.includes(server.transport) &&
-      !own.has(server.name)
+      !own.has(server.name) &&
+      !servedThroughMako(server)
     )
   })
 }
@@ -137,6 +146,9 @@ export function reachableMcpServers(
     )
   )
   return snapshot.servers.filter(
-    (server) => (server.availability !== "unavailable" && ownServerEnabled(server, provider)) || projected.has(server.name)
+    (server) =>
+      (server.availability !== "unavailable" && ownServerEnabled(server, provider)) ||
+      projected.has(server.name) ||
+      (servedThroughMako(server) && enabledSomewhere(server) && !server.missing?.length)
   )
 }

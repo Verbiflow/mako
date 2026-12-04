@@ -3723,7 +3723,19 @@ through the same projection as another harness's portable server
 whose own file holds the same server loads its own; a name defined two ways is
 a conflict, projected nowhere. The list holds no secret (a server whose
 arguments or URL carry one is refused) and is read once per host, so a launch
-reads nothing more for it. `npm run test:mcp` (`test-mcp-list.ts`) holds it.
+reads nothing more for it. A server can name secrets instead (a stdio server's
+environment variables, an HTTP server's headers); their values are typed in
+Settings, kept in `Secrets` (kind `mcp-secret`, `<server>/<name>`), and never
+reach a harness: such a server is never projected, and every launch is handed
+it as one of Mako's servers, on the binding's endpoint (`/servers/<name>`,
+`ToolGrant.servers`, `conversationServers`) with the grant's token, once its
+values are all saved. `McpProxy` (`tools/mcp-proxy.ts`) forwards an HTTP
+server's requests with its headers filled, and starts a stdio server itself as
+the grant is handed out (a harness that doesn't wait for a slow server, Grok,
+would leave it unconnected for the turn), in the Thread's checkout, with the
+default environment and its own variables only, stopping it with the grant. A missing
+value is answered as an MCP error naming it. `npm run test:mcp`
+(`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
 
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and

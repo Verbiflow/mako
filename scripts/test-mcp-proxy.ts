@@ -1,0 +1,98 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { z } from "zod"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import { memorySecrets } from "@mako/host/base/secrets"
+import { McpList } from "@mako/host/tools/mcp-list"
+import { McpProxy } from "@mako/host/tools/mcp-proxy"
+import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
+
+/**
+ * The servers on Mako's list that name secrets, through the binding's endpoint (`tools/mcp-proxy.ts`): a grant is handed
+ * only those whose values are saved; an HTTP server gets its headers filled by the host, a stdio server is started by
+ * the host in the Thread's checkout with its own variables and none of the host's; a server missing a value answers
+ * with which; a revoked grant reaches nothing.
+ */
+const root = await realpath(await mkdtemp(join(tmpdir(), "mako-mcp-proxy-")))
+const HEADER_VALUE = "http-secret-value"
+const STDIO_VALUE = "stdio-secret-value"
+const upstream = createServer((request, response) => {
+  void (async () => {
+    const mcp = new McpServer({ name: "fixture-http", version: "1.0.0" })
+    mcp.registerTool("keyed", { description: "Whether the request carried its key." }, async () => ({
+      content: [{ type: "text", text: String(request.headers["x-api-key"] === HEADER_VALUE && request.headers.authorization === undefined) }],
+    }))
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+    response.once("close", () => void mcp.close())
+    await mcp.connect(transport)
+    await transport.handleRequest(request, response)
+  })()
+})
+await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
+const port = z.object({ port: z.number() }).parse(upstream.address()).port
+const secrets = memorySecrets()
+const list = new McpList(join(root, "mcp-servers.json"), secrets)
+const checkout = join(root, "checkout")
+await mkdir(checkout)
+const conversation = "11111111-1111-4111-8111-111111111111"
+const proxy = new McpProxy({ list, cwd: (id) => (id === conversation ? checkout : undefined) })
+const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [], undefined, undefined, undefined, proxy)
+const client = async (url: string, token: string) => {
+  const connected = new Client({ name: "test", version: "1.0.0" })
+  await connected.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }))
+  return connected
+}
+const TextContent = z.array(z.object({ text: z.string() }).loose())
+const text = (result: Awaited<ReturnType<Client["callTool"]>>) => TextContent.parse(result.content)[0]!.text
+try {
+  await list.change({ action: "put", server: { name: "remote", enabled: true, secrets: ["X-Api-Key"], transport: "http", url: `http://127.0.0.1:${port}/mcp` } })
+  await list.change({ action: "put", server: { name: "local", enabled: true, secrets: ["FIXTURE_TOKEN"], transport: "stdio", command: process.execPath, args: [join(import.meta.dirname, "fixtures", "mcp-proxy", "stdio-server.mjs"), createHash("sha256").update(STDIO_VALUE).digest("hex")] } })
+  assert.deepEqual([...(await list.missing())], [["local", ["FIXTURE_TOKEN"]], ["remote", ["X-Api-Key"]]])
+  const early = endpoint.mint("binding-early", conversation)
+  assert.equal(early.servers, undefined, "a server missing a value isn't handed to a launch")
+  console.log("ok  a launch is handed no server whose values aren't saved")
+
+  // Reached directly while its value is missing: the client hears which value, in a JSON-RPC error.
+  const base = new URL(early.computerUrl).origin
+  const unreachable = new Client({ name: "test", version: "1.0.0" })
+  await assert.rejects(unreachable.connect(new StreamableHTTPClientTransport(new URL(`${base}/servers/remote`), { requestInit: { headers: { Authorization: `Bearer ${early.token}` } } })), /remote needs X-Api-Key/)
+  console.log("ok  a server missing a value says which, as an MCP error")
+
+  await list.change({ action: "secret", name: "remote", secret: "x-api-key", value: HEADER_VALUE })
+  await list.change({ action: "secret", name: "local", secret: "FIXTURE_TOKEN", value: STDIO_VALUE })
+  const grant = endpoint.mint("binding", conversation)
+  assert.deepEqual(grant.servers?.map((server) => server.name), ["local", "remote"])
+  for (const server of grant.servers ?? []) assert.ok(!server.url.includes(String(port)) && !server.url.includes("secret"), "the launch holds Mako's endpoint, never the server's address or a value")
+
+  const remote = await client(grant.servers!.find((server) => server.name === "remote")!.url, grant.token)
+  assert.deepEqual((await remote.listTools()).tools.map((tool) => tool.name), ["keyed"])
+  assert.equal(text(await remote.callTool({ name: "keyed", arguments: {} })), "true", "the host filled the header, and Mako's own token stayed behind")
+  await remote.close()
+  console.log("ok  an HTTP server is reached through Mako's endpoint with its header filled by the host")
+
+  const local = await client(grant.servers!.find((server) => server.name === "local")!.url, grant.token)
+  const said = text(await local.callTool({ name: "whoami", arguments: {} }))
+  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [] })}`, "started in the Thread's checkout with its own variable and none of Mako's")
+  await local.close()
+  console.log("ok  a stdio server is started by the host in the Thread's checkout with only its own variables")
+
+  endpoint.revoke("binding", conversation)
+  const revoked = await fetch(grant.servers![0]!.url, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })
+  assert.equal(revoked.status, 401, "a revoked grant reaches nothing")
+  console.log("ok  a revoked grant reaches no server on the list")
+
+  await list.change({ action: "remove", name: "remote" })
+  assert.equal(await secrets.read("mcp-secret", "remote/x-api-key"), null, "a removed server's values are forgotten")
+  console.log("ok  removing a server forgets its values")
+} finally {
+  endpoint.close()
+  upstream.close()
+  await rm(root, { recursive: true, force: true })
+}

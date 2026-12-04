@@ -44,6 +44,8 @@ export const SECRET_KINDS = [
   "browser-sign-in",
   /** This host's own sign-in to Mako's cloud. */
   "mako-sign-in",
+  /** A value a server on Mako's MCP list names (`tools/mcp-list.ts`): `<server>/<secret>`. */
+  "mcp-secret",
 ] as const
 export type SecretKind = (typeof SECRET_KINDS)[number]
 
