@@ -37,7 +37,7 @@ import { buildMetadataAt } from "@mako/host/base/build-identity"
 import { userRootFor } from "@mako/host/base/host-environment"
 import { dataKeyPath } from "@mako/host/base/host-secrets"
 import { SecretKeyLink } from "./secret-key-link.js"
-import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-electron.js"
+import { electronSecretEncryption } from "./secure-storage-electron.js"
 import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
 import { liveVideoAnswers } from "./live-video-electron.js"
@@ -598,8 +598,8 @@ async function start() {
   const opening = openWindow({ id: first })
   opening.catch(() => undefined)
   runtime = await attaching
-  // Before any window reads a secret: the host runs as Node, and its keychain reads would ask the person.
-  secretKeys = new SecretKeyLink(() => runtime.socket, dataKeyPath(userRootFor({ dataRoot, appData: app.getPath("appData"), home: homedir() })), { wrapping: desktopWrappingKeys(app.getName()), safeStorage: electronSafeStorage() })
+  // Before any window reads a secret: the host runs as Node and has no `safeStorage` of its own.
+  secretKeys = new SecretKeyLink(() => runtime.socket, dataKeyPath(userRootFor({ dataRoot, appData: app.getPath("appData"), home: homedir() })), electronSecretEncryption())
   await secretKeys.attached()
   attachHost()
   bootEarly(first)

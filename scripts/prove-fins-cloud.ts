@@ -13,7 +13,7 @@ import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
 import type { RuntimeValue } from "@mako/host/contracts/runtime"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
+import { assertScratchEnvironment, hostSafeStorage, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel } from "./scripted-model.ts"
 
 /**
@@ -170,6 +170,8 @@ try {
   // SAFETY: the electron package's main export is the path of its executable.
   const electron = createRequire(import.meta.url)("electron") as string
   const command = hostCommand({ executable: electron, args: [process.cwd()], env: { ...hostEnv, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket } })
+  // A host in Node mode reads its data key from the scratch keychain but never makes it: without this it keeps no secret.
+  hostSafeStorage(home, command.executable, process.cwd())
   /** The host in a process group of its own, so its stop reaches every process it started. */
   const startHost = async (): Promise<void> => {
     host = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: true })

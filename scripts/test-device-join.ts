@@ -36,8 +36,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { aesSealer, fileKey, fileSecrets, SecretLocked } from "@mako/host/base/secrets"
 import { openHostSecrets, secretKeyFile } from "@mako/host/base/host-secrets"
 import { linuxPlatform, onMac } from "@mako/host/base/platform"
-import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
-import { NO_WRAPPING_KEYS } from "@mako/host/base/wrapping-keys"
+import type { SecretEncryption } from "@mako/host/base/secure-storage"
 
 const scratch = await mkdtemp(join(tmpdir(), "mako-device-join-"))
 after(() => rm(scratch, { recursive: true, force: true }))
@@ -193,12 +192,16 @@ async function fakeGateway(entitlements: string[] = ["cloud"]) {
 }
 
 /** A machine with no keychain and no desktop: its store's data key in a file of its own. */
-const noKeychain = { wrapping: NO_WRAPPING_KEYS, safeStorage: NO_SAFE_STORAGE }
+const noKeychain: SecretEncryption = {
+  available: async () => false,
+  encrypt: async () => assert.fail("no keychain here"),
+  decrypt: async () => assert.fail("no keychain here"),
+}
 
 /** A machine's store under `root`, as the host opens it with no keychain: `keyFile` keeps its data key. */
 function machineStore(root: string) {
   const keyFile = join(root, "secrets", "host-key")
-  return { keyFile, secrets: openHostSecrets({ userRoot: root, ...noKeychain, legacy: [], keyFile }).secrets }
+  return { keyFile, secrets: openHostSecrets({ userRoot: root, keychain: noKeychain, legacy: [], keyFile }).secrets }
 }
 
 /** This machine's CloudAccounts, with every state it announced, and `until` to wait for one. */
@@ -376,7 +379,7 @@ test("the key file is made once, mode 0600 in a 0700 folder, reused after a rest
   assert.equal(await readFile(first.keyFile, "utf8"), key, "with the same key, never made again")
 
   // Without a key file, as before: nothing outlives the process.
-  assert.equal(await openHostSecrets({ userRoot: join(scratch, "no-key-file"), ...noKeychain, legacy: [] }).secrets.durable(), false)
+  assert.equal(await openHostSecrets({ userRoot: join(scratch, "no-key-file"), keychain: noKeychain, legacy: [] }).secrets.durable(), false)
 
   // A key made elsewhere works; one that isn't 32 bytes opens nothing.
   const made = join(scratch, "made-key")

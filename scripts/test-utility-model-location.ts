@@ -9,7 +9,7 @@ import {
 } from "@mako/host/git/utility-model-location"
 import { UtilityModelStore } from "@mako/host/git/utility-model-store"
 import { adoptingLegacy, memorySecrets } from "@mako/host/base/secrets"
-import type { LegacySafeStorage } from "@mako/host/base/secure-storage"
+import type { SecretEncryption } from "@mako/host/base/secure-storage"
 
 const root = await mkdtemp(join(tmpdir(), "mako-utility-model-location-"))
 const home = join(root, "home")
@@ -99,8 +99,9 @@ assert.deepEqual(await migrateUtilityModels(shared, shared), { moved: [], replac
 assert.equal(await readFile(join(shared, "google.enc"), "utf8"), "google@dev")
 
 // The store waits for the migration before its first read, then the host's secrets take the moved file over.
-const encryption: LegacySafeStorage = {
+const encryption: SecretEncryption = {
   available: async () => true,
+  encrypt: async (value) => Buffer.from(value, "utf8"),
   decrypt: async (value) => value.toString("utf8"),
 }
 const inner = memorySecrets()

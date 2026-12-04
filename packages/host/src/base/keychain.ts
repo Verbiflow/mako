@@ -49,14 +49,8 @@ export function passwordRead(password: string | null | undefined): KeychainRead 
  * event loop. A prompt from macOS keeps the read waiting until the person
  * answers, without holding up anything else. The host hands in
  * `heavy.keyring`, so the addon loads with the first keychain call.
- *
- * `persistent` pins Linux to the Secret Service: left to itself the addon
- * falls back to the kernel's keyring, which forgets everything at a reboot.
- * A key that must outlive the machine's uptime (a wrapping key) can't be
- * kept there; without a Secret Service it is unavailable instead.
  */
-export function processKeychain(keyring: () => Promise<typeof Keyring>, { persistent = false }: { persistent?: boolean } = {}): Keychain {
-  const options: Keyring.EntryOptions | undefined = persistent ? { linux: { store: "secret-service" } } : undefined
+export function processKeychain(keyring: () => Promise<typeof Keyring>): Keychain {
   return {
     async read(item) {
       try {
@@ -65,7 +59,7 @@ export function processKeychain(keyring: () => Promise<typeof Keyring>, { persis
           const [first] = await findCredentialsAsync(item.service)
           return passwordRead(first?.password)
         }
-        return passwordRead(await new AsyncEntry(item.service, item.account, options).getPassword())
+        return passwordRead(await new AsyncEntry(item.service, item.account).getPassword())
       } catch (error) {
         return { kind: "failed", reason: error instanceof Error ? error.message : String(error) }
       }
@@ -73,14 +67,14 @@ export function processKeychain(keyring: () => Promise<typeof Keyring>, { persis
     async write(item, value) {
       const { AsyncEntry } = await keyring()
       try {
-        await new AsyncEntry(item.service, item.account, options).setPassword(value)
+        await new AsyncEntry(item.service, item.account).setPassword(value)
       } catch (error) {
         throw new Error(`Couldn't save "${item.service}" to the keychain`, { cause: error })
       }
     },
     async delete(item) {
       const { AsyncEntry } = await keyring()
-      return new AsyncEntry(item.service, item.account, options).deleteCredential()
+      return new AsyncEntry(item.service, item.account).deleteCredential()
     },
   }
 }

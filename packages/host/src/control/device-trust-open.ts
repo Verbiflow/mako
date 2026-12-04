@@ -1,7 +1,7 @@
 import { apexFinCallDigest, type ApexFinCall } from "@mako/protocol/apex-cloud"
-import { capabilityOf, DeviceCallAuthSchema, type CarriedAuth, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
+import { capabilityOf, DeviceCallAuthSchema, type DeviceCallAuth, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { Json } from "@mako/protocol"
-import { agentCallDigest, agentCallParts, carriedOf, GRANTED_AGENT_CHANNELS } from "../contracts/agent-call-trust.js"
+import { agentCallDigest, agentCallParts, GRANTED_AGENT_CHANNELS } from "../contracts/agent-call-trust.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { Keychain } from "../base/keychain.js"
 import { hostLog, type HostLogFields } from "../base/host-log.js"
@@ -85,14 +85,18 @@ export function openDeviceTrust(options: {
   return { access, trust }
 }
 
+/**
+ * A cloud Apex's relayed call on one of its Fins here (`mako:apex-fin-call`), held to the grant this device gave it,
+ * as a control call from elsewhere is, and written down in the same audit.
+ */
 /** One agents call from elsewhere, checked and written down in the device's audit like any call from elsewhere. */
-async function checkedAgentCall(parts: DeviceTrustParts, call: { via: string; thread: string; label: string; carried: CarriedAuth; channel: string; what: string; digest: () => Promise<string> }): Promise<{ run: true } | { run: false; refusal: string; why: string }> {
+async function checkedAgentCall(parts: DeviceTrustParts, call: { via: string; thread: string; label: string; auth: DeviceCallAuth | undefined; channel: string; what: string; digest: () => Promise<string> }): Promise<{ run: true } | { run: false; refusal: string; why: string }> {
   const began = performance.now()
   const outcome = await parts.trust.check({
     via: call.via,
     thread: call.thread,
     label: call.label,
-    carried: call.carried,
+    ...(call.auth && { auth: call.auth }),
     action: call.channel,
     needs: capabilityOf(call.channel),
     digest: call.digest,
@@ -122,8 +126,7 @@ async function checkedAgentCall(parts: DeviceTrustParts, call: { via: string; th
  * as a control call from elsewhere is, and written down in the same audit.
  */
 export function relayedTrust(parts: DeviceTrustParts, call: ApexFinCall, label: string, cloudThread: string): Promise<{ run: true } | { run: false; refusal: string; why: string }> {
-  const carried = carriedOf({ auth: DeviceCallAuthSchema.safeParse(call.caller.auth).data, hybrid: DeviceCallAuthSchema.safeParse(call.caller.hybrid).data }, call.caller.hybrid !== undefined)
-  return checkedAgentCall(parts, { via: `cloud:${cloudThread}`, thread: call.caller.thread, label, carried, channel: call.channel, what: `Fin ${call.child}`, digest: () => apexFinCallDigest(call) })
+  return checkedAgentCall(parts, { via: `cloud:${cloudThread}`, thread: call.caller.thread, label, auth: DeviceCallAuthSchema.safeParse(call.caller.auth).data, channel: call.channel, what: `Fin ${call.child}`, digest: () => apexFinCallDigest(call) })
 }
 
 /**
@@ -135,6 +138,6 @@ export async function agentCallTrust(parts: DeviceTrustParts, via: string, chann
   if (!GRANTED_AGENT_CHANNELS.has(channel)) return undefined
   const read = agentCallParts(args, (value) => DeviceCallAuthSchema.safeParse(value).data)
   if (!read) return undefined
-  const outcome = await checkedAgentCall(parts, { via, thread: read.thread, label: label(read.thread), carried: read.carried, channel, what: channel === "mako:agents-place" ? "placed a Fin" : "a Fin of its own", digest: () => agentCallDigest(channel, read.bare) })
+  const outcome = await checkedAgentCall(parts, { via, thread: read.thread, label: label(read.thread), auth: read.auth, channel, what: channel === "mako:agents-place" ? "placed a Fin" : "a Fin of its own", digest: () => agentCallDigest(channel, read.bare) })
   return outcome.run ? undefined : { refused: "access", why: `This device refused it (${outcome.refusal}): ${outcome.why}` }
 }

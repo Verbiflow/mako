@@ -68,16 +68,14 @@ export const DEVICE_CALLER_TIERS = ["plan", "chat", "ask", "edits", "auto", "ful
 
 /**
  * Who calls, as the machine's host stamps it from its own Thread: never wider than the person gave that Thread. `auth`
- * and `hybrid` are the grant, runner certificate and signed request the device checks (`device-trust.ts`,
- * `CarriedAuth`): `auth` P-256 alone, `hybrid` with ML-DSA-65 beside it. A device from before grants drops both unread,
- * as it drops anything a caller adds, and one from before hybrid signatures drops `hybrid`.
+ * is the grant, runner certificate and signed request the device checks (`device-trust.ts`); a device from before
+ * grants drops it unread, as it drops anything a caller adds.
  */
 export const DeviceCallerSchema = z.lazy(() => z.object({
   thread: z.string().min(1).max(200),
   label: z.string().max(200),
   tier: z.enum(DEVICE_CALLER_TIERS),
   auth: DeviceCallAuthSchema.optional(),
-  hybrid: DeviceCallAuthSchema.optional(),
 }).strict())
 export type DeviceCaller = z.infer<typeof DeviceCallerSchema>
 

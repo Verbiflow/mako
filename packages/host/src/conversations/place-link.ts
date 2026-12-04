@@ -6,10 +6,10 @@ import { gatewayHostCalls } from "../transport/index.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { PlaceLink } from "./agent-places.js"
 import { agentCallDigest, agentCallParts, GRANTED_AGENT_CHANNELS, withAuth } from "../contracts/agent-call-trust.js"
-import type { CarriedAuth } from "@mako/protocol/device-trust"
+import type { DeviceCallAuth } from "@mako/protocol/device-trust"
 
 /** What signs this device's call on another device under the grant it gave (control's `DeviceTrustHost.callerAuth`). */
-export type DeviceCallSigner = (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => Promise<CarriedAuth | undefined>
+export type DeviceCallSigner = (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => Promise<DeviceCallAuth | undefined>
 
 const CALL_LOG: GatewayCallLog = { warn: (message, fields) => hostWarn("agent-places", message, fields), info: (message, fields) => hostLog("agent-places", message, fields) }
 

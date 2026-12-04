@@ -1,7 +1,12 @@
 import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  randomUUID,
+} from "node:crypto"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { z } from "zod"
@@ -11,20 +16,38 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { UtilityModelStore } from "@mako/host/git/utility-model-store"
-import { wrappedKey } from "@mako/host/base/data-key"
-import { aesSealer, fileSecrets } from "@mako/host/base/secrets"
-import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
-import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
-import { standInKeychain, standInWrapping } from "./lib/stand-in-keychain.ts"
+import { aesSealer, fileSecrets, wrappedKey } from "@mako/host/base/secrets"
+import type { SecretEncryption } from "@mako/host/base/secure-storage"
 import { GitDrafting } from "@mako/host/git/drafting"
 import { UtilityWork } from "@mako/host/git/utility-work"
 
 const gitRunner = new Git()
 
-const login = standInKeychain()
-const shut = standInKeychain()
-shut.open = false
-const keychain = standInWrapping(login)
+const secret = randomBytes(32)
+const encryption: SecretEncryption = {
+  available: async () => true,
+  encrypt: async (value) => {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", secret, iv)
+    const encrypted = Buffer.concat([
+      cipher.update(value, "utf8"),
+      cipher.final(),
+    ])
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted])
+  },
+  decrypt: async (value) => {
+    const cipher = createDecipheriv(
+      "aes-256-gcm",
+      secret,
+      value.subarray(0, 12)
+    )
+    cipher.setAuthTag(value.subarray(12, 28))
+    return Buffer.concat([
+      cipher.update(value.subarray(28)),
+      cipher.final(),
+    ]).toString("utf8")
+  },
+}
 const root = await mkdtemp(join(tmpdir(), "mako-commit-connections-"))
 const apiKey = `synthetic-${randomUUID()}`
 const requests: string[] = []
@@ -80,7 +103,7 @@ const input = {
 } satisfies Parameters<UtilityModelStore["connect"]>[0]
 try {
   /** The host's store, under a stand-in keychain. */
-  const secrets = (wrapping: WrappingKeys = keychain) => fileSecrets(join(root, "secrets"), aesSealer(wrappedKey(join(root, "secrets", "data-key"), { wrapping, safeStorage: NO_SAFE_STORAGE, migrate: true })))
+  const secrets = (keychain = encryption) => fileSecrets(join(root, "secrets"), aesSealer(wrappedKey(join(root, "secrets", "data-key"), keychain)))
   const store = new UtilityModelStore(join(root, "connections"), secrets())
   assert.deepEqual((await store.settings()).connections, [])
   const saved = await store.connect(input)
@@ -167,7 +190,7 @@ try {
       requestId: randomUUID(),
     }),
   ])
-  const locked = new UtilityModelStore(join(root, "connections"), secrets(standInWrapping(shut)))
+  const locked = new UtilityModelStore(join(root, "connections"), secrets({ ...encryption, available: async () => false }))
   assert.equal((await locked.settings()).issues.length, 1)
   await assert.rejects(locked.connect(input), /Secure key storage/)
   await writeFile(path, "corrupt")

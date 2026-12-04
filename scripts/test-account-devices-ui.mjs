@@ -195,8 +195,6 @@ async function checkWindow() {
   assert.match(grantsText, /Scrape the dashboard You revoked its grant\. It isn't asked about again until you allow it\. Allow again/)
   assert.match(grantsText, /Checkout flow · this Thread commands, files, ports, screen and browser · \d+ days left/)
   assert.match(grantsText, /Release captain · Apex and its Fins/)
-  // A key whose halves are held apart says where each is, never all of it in the enclave.
-  assert.match(await evaluate(`document.querySelector('${GRANTS} [data-device-key]').innerText`), /Held in the Secure Enclave, its post-quantum half in the system keychain\. It signs its own grants/)
   const approve = `[...document.querySelectorAll('${GRANTS} [data-pairing="approving"] button')].find((each) => each.innerText.trim() === 'Approve')`
   assert.equal(await evaluate(`${approve}.disabled`), true, "Approve waits for the code and the tick")
   await both("device-grants", [GRANTS])

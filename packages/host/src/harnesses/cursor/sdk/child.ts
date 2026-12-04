@@ -10,7 +10,6 @@
  * drains without logging because it can carry provider input.
  */
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { preferPostQuantumTls } from "../../../base/tls-groups.js"
 import { crashSummary, cursorBusyRefusal, cursorLocalSteerOutcome, cursorSdkWireError } from "./errors.js"
 import { guardShellFolder } from "./shell-folder.js"
 import { routeShellCall, type CallThread } from "../../../contracts/native-calls.js"
@@ -1349,8 +1348,6 @@ function headlessMain(raw: string | undefined): void {
 
 function main(): void {
   process.title = "mako-cursor-sdk"
-  // The SDK's own requests to Cursor carry the session's content: the same groups as the host's.
-  preferPostQuantumTls()
   // Anything the SDK prints belongs on stderr; stdout is the protocol.
   console.log = (...args) => console.error(...args)
   console.info = (...args) => console.error(...args)

@@ -1,13 +1,10 @@
 import { join, resolve } from "node:path"
-import { handedKey, wrappedKey } from "./data-key.js"
 import { heavy } from "./heavy-packages.js"
 import type { HostEnvironment } from "./host-environment.js"
-import { hostWarn } from "./host-log.js"
 import { processKeychain } from "./keychain.js"
-import { nodePlatform, onMac } from "./platform.js"
-import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
-import { chromiumSafeStorage, keychainReachable, type LegacySafeStorage } from "./secure-storage.js"
-import { keychainWrappingKeys, type WrappingKeys } from "./wrapping-keys.js"
+import { onMac } from "./platform.js"
+import { adoptingLegacy, aesSealer, fileKey, fileSecrets, handedKey, legacyFiles, memorySecrets, wrappedKey, type LegacyFiles, type SecretKey, type SecretKind, type Secrets } from "./secrets.js"
+import { chromiumSafeStorage, type SecretEncryption } from "./secure-storage.js"
 import { GrantedSecrets } from "./secret-grants.js"
 import type { LocalBorrowing } from "./local-borrowing.js"
 
@@ -18,43 +15,30 @@ export interface HostSecretsInput {
   /** `HostEnvironment.userRoot`: the store is `<userRoot>/secrets`. */
   userRoot: string
   /**
-   * This binary's wrapping keys (`keychainWrappingKeys`): what opens the data
-   * key when no desktop hands it over. None off macOS, where a host keeps its
-   * key in `keyFile`.
+   * The keychain item older builds' `safeStorage` used, read in this process
+   * (`chromiumSafeStorage`); none off macOS.
    */
-  wrapping: WrappingKeys
-  /**
-   * LEGACY: the keychain item older builds' `safeStorage` used, read in this
-   * process (`chromiumSafeStorage`) to open a data key the desktop hasn't moved
-   * to AES-256-GCM yet, and each domain's older files. None off macOS.
-   */
-  safeStorage: LegacySafeStorage
+  keychain: SecretEncryption
   /** Each domain's older files; read as they are when a record is first asked for. */
   legacy: readonly LegacyFiles[]
   /** Until when (epoch ms) a read waits for the desktop's handover before asking `keychain`. */
   handoverUntil?: number
   /**
-   * The data key's own file, for a machine no desktop runs on (`secretKeyFile`): used when `wrapping` can't answer,
+   * The data key's own file, for a machine no desktop runs on (`secretKeyFile`): used when `keychain` can't answer,
    * and no handover is waited for.
    */
   keyFile?: string
 }
 
 /**
- * How the host gets its data key from the desktop app, which opens it from
- * its own keychain item without asking the person, on the host's private
- * socket (`/secret-key`).
+ * How the host gets its data key from the desktop app, whose `safeStorage`
+ * has it, on the host's private socket (`/secret-key`).
  */
 export interface SecretKeyHandover {
   /** This host holds no handed key. */
   wanted(): Promise<boolean>
   /** Refused unless it is this store's key. */
   offer(key: Buffer): Promise<void>
-  /**
-   * Calls `listener` when a key this host was handed goes stale (another process changed the store), so a desktop
-   * waiting to be asked is asked at once. Returns its removal. A handover whose key never goes stale leaves it out.
-   */
-  onWanted?(listener: () => void): () => void
 }
 
 export interface HostSecrets {
@@ -79,78 +63,41 @@ export function secretKeyFile(userRoot: string, { env, cloudMachine }: { env: No
 /**
  * The secrets of every host this user runs: the installed app and
  * `npm run dev` read one Cursor key, and a host isolated in a temporary root
- * keeps its own. The data key is wrapped with AES-256-GCM under a 256-bit
- * key of each binary's own in the keychain (`data-key.ts`).
+ * keeps its own. The data key is wrapped by the keychain item older builds
+ * used through `safeStorage`, so moving onto this store asks for nothing new.
  *
- * The desktop hands the key over, since it reads its own item without asking
- * the person, and moves a store older builds wrapped with `safeStorage` as it
- * does. The host reads the keychain itself only without a handover, as Mako
- * Helper, after giving a desktop that started it a moment to hand the key
- * over. Handed the key, the host wraps it for itself too, so on its own
- * later it opens the store from an item it made, which asks nothing. Either
- * way each older file is taken over the first time its record is read.
+ * The desktop hands the key over, since its `safeStorage` reads the item
+ * without asking the person. The host reads the item itself only without
+ * one, as Mako Helper, after giving a desktop that started it a moment to
+ * hand the key over. Either way each older file is taken over the first time
+ * its record is read, opened by the same keychain.
  */
-export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, handoverUntil = 0, keyFile }: HostSecretsInput): HostSecrets {
+export function openHostSecrets({ userRoot, keychain, legacy, handoverUntil = 0, keyFile }: HostSecretsInput): HostSecrets {
   const path = dataKeyPath(userRoot)
-  const wrapped = wrappedKey(path, { wrapping, safeStorage, migrate: false })
+  const wrapped = wrappedKey(path, keychain)
   const handed = handedKey(path)
   const own = keyFile === undefined ? undefined : fileKey(keyFile)
-  let received = false
-  const resolve = async (create: boolean, id?: string): Promise<Buffer | null> => {
-    const held = await handed.current({ id })
-    if (held) return held
-    if (received) {
-      // Handed a key that went stale: the desktop was asked again the moment it did (`onWanted`). Wait for it once,
-      // from then, not once per secret: past the grace every operation answers at once.
-      await handed.arrival((handed.staleSince() ?? 0) + HANDOVER_GRACE_MS - Date.now())
-      const again = await handed.current({ fresh: true })
-      if (again) return again
-      throw new SecretLocked("unavailable")
-    }
-    if (!(await wrapping.available())) return handed.key(create, id)
-    await handed.arrival(handoverUntil - Date.now())
-    return (await handed.current({ fresh: true })) ?? wrapped.key(create, id)
-  }
   const key: SecretKey = own
     ? {
         available: async () => true,
-        key: async (create, id) => ((await wrapping.available()) ? wrapped.key(create, id) : own.key(create, id)),
+        key: async (create) => ((await keychain.available()) ? wrapped.key(create) : own.key(create)),
       }
     : {
-        // Checked against the key file when it's used (`resolve`), not here too: every read asks both.
-        available: async () => received || handed.holds() || (await wrapping.available()),
-        key: resolve,
-        refresh: () => {
-          handed.refresh?.()
-          wrapped.refresh?.()
+        available: async () => handed.held() || (await keychain.available()),
+        async key(create) {
+          if (!handed.held() && (await keychain.available())) await handed.arrival(handoverUntil - Date.now())
+          if (handed.held() || !(await keychain.available())) return handed.key(create)
+          return wrapped.key(create)
         },
       }
-  key.withLock = async <T>(work: () => Promise<T>, needsKey = true): Promise<T> => {
-    if (!needsKey) return wrapped.withLock(work, false)
-    if (own && !(await wrapping.available())) return work()
-    for (;;) {
-      // Never wait for a desktop handover, or the keychain, holding the lock the desktop needs to open/rotate its key.
-      const result = await wrapped.guarded(work, await key.key(true))
-      if (result.done) return result.value
-      // The key changed under it: look again rather than trust a recent check.
-      key.refresh?.()
-    }
-  }
   return {
     secrets: new GrantedSecrets(adoptingLegacy(fileSecrets(join(userRoot, "secrets"), aesSealer(key)), {
-      encryption: safeStorage,
+      encryption: keychain,
       ...legacyFiles(legacy),
     }), join(userRoot, "borrowing")),
     handover: {
-      wanted: async () => !(await handed.held()),
-      async offer(value) {
-        await handed.offer(value)
-        received = true
-        // Behind the answer, so the desktop isn't kept waiting on this binary's keychain; on a copy, since the caller
-        // clears its buffer once the offer is taken.
-        if (!own) void wrapped.adopt(Buffer.from(value)).catch((error: Error) => hostWarn("secrets", "the handed data key couldn't be wrapped for this host", { reason: error.message }))
-      },
-      onWanted: (listener) => handed.onStale(listener),
+      wanted: async () => !handed.held(),
+      offer: (value) => handed.offer(value),
     },
   }
 }
@@ -182,8 +129,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
   let opened: HostSecrets | undefined
   const host = () => (opened ??= openHostSecrets({
     userRoot,
-    wrapping: hostWrappingKeys(appName),
-    safeStorage: chromiumSafeStorage({ appName, keychain: processKeychain(() => heavy.keyring.load("keychain")) }),
+    keychain: chromiumSafeStorage({ appName, keychain: processKeychain(() => heavy.keyring.load("keychain")) }),
     legacy,
     handoverUntil: performance.timeOrigin + HANDOVER_GRACE_MS,
     ...(keyFile !== undefined && { keyFile }),
@@ -199,7 +145,6 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     handover: {
       wanted: () => host().handover.wanted(),
       offer: (key) => host().handover.offer(key),
-      onWanted: (listener) => host().handover.onWanted?.(listener) ?? (() => false),
     },
     borrowing: async () => {
       const { secrets } = host()
@@ -216,19 +161,6 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
       legacy.push(files)
     },
   }
-}
-
-/**
- * A host's wrapping keys: in this binary's own items of the login keychain on
- * macOS, and none elsewhere, where a host keeps its data key in a file of its
- * own (`secretKeyFile`) or is handed one.
- */
-export function hostWrappingKeys(appName: string, { platform = nodePlatform(), home }: { platform?: NodeJS.Platform; home?: string } = {}): WrappingKeys {
-  return keychainWrappingKeys({
-    appName,
-    keychain: processKeychain(() => heavy.keyring.load("keychain"), { persistent: true }),
-    reachable: async () => platform === "darwin" && keychainReachable(home),
-  })
 }
 
 /** Secrets held in memory and lost with the process, for a fixture desk or a detached host. */

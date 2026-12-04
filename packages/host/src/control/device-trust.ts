@@ -5,10 +5,10 @@ import { z } from "zod"
 import {
   CAPABILITY_WORDS, DEVICE_CAPABILITIES, DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH,
   GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
-  carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
-  readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
-  type CarriedAuth, type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
-  type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RetiredKey, type RunnerCert, type TrustPostAnswer, type TrustSigner,
+  deviceTrustPairingPath, keyEntryHash, newKeyPair, newNonce, pairingCode, pairingNonce, pairingRevealed, possession, readKeyList, revokeSigned,
+  signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, softwareSigner, verifyDeviceCall, verifySignature,
+  type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
+  type NonceBook, type Pairing, type ProtectionMode, type RunnerCert, type TrustPostAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
 import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
 import type { DeviceAskAnswer, DeviceCallAskView, DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
@@ -36,11 +36,6 @@ import type { DeviceKey, DeviceKeys } from "./device-key.js"
  *
  * It also keeps this device on the person's key list: the first device starts the list, a new one pairs with a code
  * shown here and typed on a trusted device; and it signs this device's grants, revocations and runners' certificates.
- *
- * Its key is hybrid, ECDSA P-256 and ML-DSA-65 (`device-key.ts`). A device whose key is P-256 alone, made before hybrid
- * keys, moves to a hybrid one as it next reads the list (`#upgrade`): it rotates to it on the list, signed by its old
- * key, then gives again, under the new key, each grant it gave under the old one, and revokes the old. A cloud that
- * doesn't take the rotation (one from before hybrid keys) leaves it on P-256, asked again at most hourly, as it was.
  */
 
 const DAY_MS = 86_400_000
@@ -55,14 +50,9 @@ const PAIRING_TRIES = 3
 /** A runner certificate is made again when this little of it is left. */
 const RUNNER_RENEW_MS = 10 * 60_000
 /** The refusals the person's answer settles: everything else about the call checked out. */
-const ANSWERABLE_LIST: readonly DeviceTrustRefusal[] = ["grant-missing", "capability-missing", "grant-expired", "grant-revoked"]
-const ANSWERABLE: ReadonlySet<DeviceTrustRefusal> = new Set(ANSWERABLE_LIST)
+const ANSWERABLE: ReadonlySet<DeviceTrustRefusal> = new Set(["grant-missing", "capability-missing", "grant-expired", "grant-revoked"])
 /** A call allowed once after it stopped waiting goes ahead when its Thread makes it again within this long. */
 const ONCE_KEPT_MS = ASK_KEPT_MS
-/** A rotation to a hybrid key the account refused is asked again after this long. */
-const UPGRADE_AGAIN_MS = 3_600_000
-/** The refusals this device's own record of a grant it gave settles: no grant that serves, or one its old key signed. */
-const KEPT_SERVES: ReadonlySet<DeviceTrustRefusal> = new Set([...ANSWERABLE_LIST, "grant-invalid"])
 /** What a prompt grants: everything but copying sign-ins, which is granted when a call needs it. */
 const USUAL_CAPS: DeviceCapability[] = ["run", "files", "ports", "computer"]
 
@@ -85,7 +75,7 @@ export type DeviceTrustDeps = {
   keys: DeviceKeys
   account: TrustAccount
   /** The platform keys this build pins for a cloud (`pinnedPlatformKeys`). */
-  platform(env: string): readonly PlatformKey[]
+  platform(env: string): readonly string[]
   /** The person's protection mode here, and its change. */
   mode(): Promise<ProtectionMode>
   setMode(mode: ProtectionMode): Promise<void>
@@ -109,10 +99,10 @@ export type DeviceTrustDeps = {
 export type TrustCheck = {
   /** How it came: `cloud:<cloud Thread>` from the account, `desktop:<device>` from another device. */
   via: string
-  /** The caller's Thread as it names itself, its label, and what it carried (`CarriedAuth`): checked by what this device pins (`carriedAuth`). */
+  /** The caller's Thread as it names itself, its label, and what it carried (`DeviceCallAuth`). */
   thread: string
   label: string
-  carried?: CarriedAuth
+  auth?: DeviceCallAuth
   action: string
   needs: DeviceCapability | undefined
   /** The call's digest (`callDigest`), worked out only when the mode checks it: a large call's takes a moment. */
@@ -194,10 +184,7 @@ export class FileNonceBook implements NonceBook {
 
 type Pending = { view: DeviceGrantAskView; scope: { thread: string; apex?: string; via: string; label: string }; needs: DeviceCapability; call?: { same: string; lasting: boolean }; answered: Promise<DeviceAskAnswer | undefined>; answer: (answer: DeviceAskAnswer | undefined) => void; until: number }
 type Joining = { id: string; nonce: string; key: KeyRecord; revealed: boolean; code?: string; by?: string; expires: number }
-/** A pairing this device answered, and the key it answered with: the code covers that key, whatever this device holds by the time it's typed. */
-type Answering = { id: string; nonce: string; tries: number; key: { spki: string; mldsa?: string } }
-/** The person's acts that run a pairing: no rotation starts while one runs (`#upgrade`). */
-const PAIRING_ACTS: ReadonlySet<DeviceTrustAct["kind"]> = new Set(["pair-start", "pair-answer", "pair-confirm"])
+type Answering = { id: string; nonce: string; tries: number }
 
 export class DeviceTrustHost {
   readonly #deps: DeviceTrustDeps
@@ -208,8 +195,6 @@ export class DeviceTrustHost {
   #saving: Promise<void> = Promise.resolve()
   #trust: DeviceTrust | undefined
   #live: ReadonlyMap<string, KeyRecord> = new Map()
-  /** Keys rotated out of the list: what each signed before its rotation still stands (`revokeSigned`). */
-  #retired: ReadonlyMap<string, RetiredKey> = new Map()
   #listProblem: string | undefined
   #revision = -1
   #lastAsked = 0
@@ -223,14 +208,6 @@ export class DeviceTrustHost {
   #joining: Joining | undefined
   readonly #answering = new Map<string, Answering>()
   #runner: { signer: TrustSigner; cert: RunnerCert } | undefined
-  /** When this device last asked the account to take its hybrid key. */
-  #upgradeAsked = Number.NEGATIVE_INFINITY
-  /** A rotation to a hybrid key waits for a pairing to end: it goes on as the pairing does. */
-  #upgradeWaits = false
-  /** A rotation under way: a pairing act waits for it, so it answers with the key the list has. */
-  #rotating: Promise<unknown> | undefined
-  /** The person's pairing acts running now. */
-  #pairingActs = 0
 
   constructor(deps: DeviceTrustDeps) {
     this.#deps = deps
@@ -315,10 +292,9 @@ export class DeviceTrustHost {
     }
     this.#trust = trust
     this.#revision = Math.max(this.#revision, trust.revision)
-    let key = await this.#key(facts)
+    const key = await this.#key(facts)
     if (!trust.keys.length) {
-      // The person's first device on grants starts the list with its own key: hybrid, made so now if it was P-256.
-      if (!key.mldsa) key = await this.#replaced(facts)
+      // The person's first device on grants starts the list with its own key.
       const record = this.#record(facts, key)
       const genesis = await signKeyEntry({ env: facts.env, account: facts.account, seq: 0, prev: "", op: "genesis", key: record, at: this.#now() }, key)
       const posted = await this.#deps.account.post(DEVICE_TRUST_KEYS_PATH, genesis)
@@ -334,12 +310,10 @@ export class DeviceTrustHost {
     } else {
       this.#listProblem = undefined
       this.#live = read.live
-      this.#retired = read.retired
       this.#state.pin = { seq: read.seq, head: read.head }
-      key = await this.#upgrade(facts, key)
     }
     for (const revoke of trust.revokes)
-      if (revoke.device === facts.device && !this.#state.revoked.includes(revoke.grant) && (await revokeSigned(revoke, { env: facts.env, account: facts.account, live: this.#live, retired: this.#retired }))) {
+      if (revoke.device === facts.device && !this.#state.revoked.includes(revoke.grant) && (await revokeSigned(revoke, { env: facts.env, account: facts.account, live: this.#live }))) {
         this.#revoked(revoke.grant)
         this.#log("a grant was revoked", { grant: revoke.grant, by: revoke.by })
       }
@@ -355,95 +329,7 @@ export class DeviceTrustHost {
   }
 
   #record(facts: TrustFacts, key: DeviceKey): KeyRecord {
-    return { id: key.id, spki: key.spki, device: facts.device, name: facts.name.slice(0, 200), posture: key.posture, ...(key.mldsa && { mldsa: { spki: key.mldsa.spki, posture: key.mldsa.posture } }) }
-  }
-
-  /** A hybrid key in place of this device's P-256 one, where nothing on the list vouches for the old: made and kept here. */
-  async #replaced(facts: TrustFacts): Promise<DeviceKey> {
-    const next = (await this.#deps.keys.pending(facts.device)) ?? (await this.#deps.keys.fresh(facts.device))
-    await next.commit()
-    this.#log("this device's key is hybrid now (ECDSA P-256 and ML-DSA-65)", { key: next.key.id, listed: false })
-    return next.key
-  }
-
-  /**
-   * Moves this device from a P-256 key to a hybrid one, once it has read the list. Listed, it rotates on the list: the
-   * entry signed by its old key, proven by both halves of the new, which is kept aside (`DeviceKeys.fresh`) until the
-   * account takes it, so a stop in between goes on with the same key. Not listed (never paired, or taken off), nothing
-   * vouches for the old key, and the new one simply takes its place. Joining or answering a pairing, it waits until the
-   * pairing ends: the code both devices show covers this device's key.
-   */
-  async #upgrade(facts: TrustFacts, key: DeviceKey): Promise<DeviceKey> {
-    if (key.mldsa) return key
-    if (this.#pairing()) {
-      this.#upgradeWaits = true
-      return key
-    }
-    this.#upgradeWaits = false
-    const rotating = this.#rotate(facts, key)
-    this.#rotating = rotating
-    try {
-      return await rotating
-    } finally {
-      if (this.#rotating === rotating) this.#rotating = undefined
-    }
-  }
-
-  /** Whether a pairing runs here: one this device is joining by, answered, or an act of the person's starting one. */
-  #pairing(): boolean {
-    const now = this.#now()
-    return (this.#joining !== undefined && this.#joining.expires > now) || this.#answering.size > 0 || this.#pairingActs > 0
-  }
-
-  async #rotate(facts: TrustFacts, key: DeviceKey): Promise<DeviceKey> {
-    const pending = await this.#deps.keys.pending(facts.device)
-    if (pending && this.#live.has(pending.key.id)) {
-      // The account took the rotation before this device kept its new key.
-      await pending.commit()
-      this.#log("this device's key is hybrid now (ECDSA P-256 and ML-DSA-65)", { key: pending.key.id, listed: true })
-      await this.#reissue(facts, key, pending.key)
-      return pending.key
-    }
-    if (!this.#live.has(key.id)) return this.#replaced(facts)
-    const pin = this.#state.pin
-    if (!pin || this.#now() - this.#upgradeAsked < UPGRADE_AGAIN_MS) return key
-    this.#upgradeAsked = this.#now()
-    const next = pending ?? (await this.#deps.keys.fresh(facts.device))
-    const entry = await signKeyEntry({ env: facts.env, account: facts.account, seq: pin.seq + 1, prev: pin.head, op: "rotate", key: this.#record(facts, next.key), at: this.#now() }, key, next.key)
-    const posted = await this.#deps.account.post(DEVICE_TRUST_KEYS_PATH, entry)
-    if (!posted.ok) {
-      this.#log("the account didn't take this device's hybrid key; it signs with its P-256 key and asks again later", { why: posted.why })
-      return key
-    }
-    await next.commit()
-    const old = this.#live.get(key.id)
-    if (old) this.#retired = new Map([...this.#retired, [key.id, { key: old, at: entry.at }]])
-    this.#live = new Map([...this.#live].filter(([id]) => id !== key.id).concat([[next.key.id, entry.key]]))
-    this.#state.pin = { seq: entry.seq, head: await keyEntryHash(entry) }
-    this.#log("this device's key is hybrid now (ECDSA P-256 and ML-DSA-65)", { key: next.key.id, listed: true, from: key.id })
-    await this.#reissue(facts, key, next.key)
-    this.#again = true
-    return next.key
-  }
-
-  /**
-   * Each grant this device gave under its old key, standing, given again under its new one for the rest of its life
-   * (`renews`), and the old one revoked, so callers carry the one that checks. A call that still carries an old one is
-   * served by this device's own record of the new (`check`).
-   */
-  async #reissue(facts: TrustFacts, old: DeviceKey, next: DeviceKey): Promise<void> {
-    const now = this.#now()
-    for (const grant of this.#state.issued.filter((each) => each.key === old.id && each.expires > now && !this.#state.revoked.includes(each.id))) {
-      const renewed = await signGrant({ id: randomUUID(), env: facts.env, account: facts.account, device: facts.device, scope: grant.scope, caps: grant.caps, at: now, expires: grant.expires, renews: grant.id }, next)
-      this.#state.issued.push(renewed)
-      this.#state.unpublished.push(renewed.id)
-      await this.#publish(renewed)
-      // Revoked as this device's own word, never as the person's: its Thread isn't refused for it.
-      this.#state.revoked.push(grant.id)
-      const revoke = await signRevoke({ id: randomUUID(), env: facts.env, account: facts.account, device: facts.device, grant: grant.id, at: now }, next)
-      await this.#deps.account.post(DEVICE_TRUST_REVOKES_PATH, revoke).catch(() => undefined)
-    }
-    await this.#save()
+    return { id: key.id, spki: key.spki, device: facts.device, name: facts.name.slice(0, 200), posture: key.posture }
   }
 
   // ── Calls from elsewhere ──────────────────────────────────────────────────────────────────────────────────────────
@@ -463,35 +349,29 @@ export class DeviceTrustHost {
     }
     const key = await this.#key(facts)
     const digest = await call.digest()
-    const platform = this.#deps.platform(facts.env)
-    const auth = carriedAuth(call.carried ?? {}, platform)
-    const verdict = await verifyDeviceCall(auth, {
+    const verdict = await verifyDeviceCall(call.auth, {
       env: facts.env,
       account: facts.account,
       device: facts.device,
-      own: this.#ownKey(key),
-      platform,
+      own: { id: key.id, spki: key.spki },
+      platform: this.#deps.platform(facts.env),
       live: this.#live,
       revoked: (grant) => this.#state.revoked.includes(grant),
       nonces: this.nonces,
       now: this.#now(),
     }, { action: call.action, digest, needs: call.needs, ...(call.via.startsWith("desktop:") && { thread: call.thread }) })
-    if (this.#deps.replayProof && auth) void this.#replayCheck(auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
+    if (this.#deps.replayProof && call.auth) void this.#replayCheck(call.auth, { env: facts.env, account: facts.account, device: facts.device, own: { id: key.id, spki: key.spki } }, { action: call.action, digest, needs: call.needs })
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
     // A call they allowed as it is (`approve`) is answered already, and isn't asked about again.
     if (ANSWERABLE.has(verdict.refusal) && call.perCall) return { run: true, trust: "per-call", refusal: verdict.refusal, why: verdict.why }
-    if (KEPT_SERVES.has(verdict.refusal) && call.needs) {
-      const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
-      // A grant this device gave that its caller doesn't carry yet (the account hasn't taken it, the caller reads its
-      // grants again behind its calls, or carries the one this device's old key signed before it became hybrid): this
-      // device's own record of it serves, its runner and request checked all the same.
-      const kept = this.#issuedFor(scope, call.needs)
-      if (kept) return { run: true, trust: "granted", grant: kept }
-    }
     if (ANSWERABLE.has(verdict.refusal) && call.needs) {
       const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
+      // A grant this device gave that its caller doesn't carry yet (the account hasn't taken it, or the caller reads its
+      // grants again behind its calls): this device's own record of it serves, its request checked all the same.
+      const kept = this.#issuedFor(scope, call.needs)
+      if (kept) return { run: true, trust: "granted", grant: kept }
       const held = this.#denied(scope)
       if (held?.why === "revoked") return { run: false, refusal: "grant-revoked", why: `The person revoked ${call.label}'s grant on ${facts.name}. It's asked about again only once they allow it again there, in Settings › Devices.` }
       if (held) return { run: false, refusal: "denied", why: `The person said no to ${call.label} on ${facts.name}. They can allow it again there, in Settings › Devices.` }
@@ -503,11 +383,6 @@ export class DeviceTrustHost {
       return { run: true, trust: "issued", grant }
     }
     return { run: false, refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
-  }
-
-  /** This device's key as a verifier reads it: both halves of a hybrid one. */
-  #ownKey(key: DeviceKey): NamedTrustKey {
-    return { id: key.id, spki: key.spki, ...(key.mldsa && { mldsa: { spki: key.mldsa.spki } }) }
   }
 
   #denied(scope: { thread: string; apex?: string }): State["denied"][number] | undefined {
@@ -531,7 +406,7 @@ export class DeviceTrustHost {
   }
 
   /** A proof's second look at a request it just took, as a replay would come: written down beside the audit. */
-  async #replayCheck(auth: DeviceCallAuth, who: { env: string; account: string; device: string; own: NamedTrustKey }, facts: { action: string; digest: string; needs: DeviceCapability | undefined }): Promise<void> {
+  async #replayCheck(auth: DeviceCallAuth, who: { env: string; account: string; device: string; own: { id: string; spki: string } }, facts: { action: string; digest: string; needs: DeviceCapability | undefined }): Promise<void> {
     const again = await verifyDeviceCall(auth, { ...who, platform: this.#deps.platform(who.env), live: this.#live, revoked: (grant) => this.#state.revoked.includes(grant), nonces: this.nonces, now: this.#now() }, facts)
     const line = JSON.stringify({ at: new Date(this.#now()).toISOString(), action: facts.action, nonce: auth.req.nonce, outcome: again.ok ? "taken" : again.refusal })
     await appendFile(join(this.#deps.userRoot, "devices", "replay-checks.jsonl"), `${line}\n`).catch(() => undefined)
@@ -723,10 +598,9 @@ export class DeviceTrustHost {
 
   /**
    * What this device's call to `target` carries: the grant `target` gave the calling Thread (or its Apex), a runner
-   * certificate this device's key signed, and the request signed by that runner, under the name the call carries it by
-   * (`CarriedAuth`: `hybrid` once this device's key is). Undefined while signed out.
+   * certificate this device's key signed, and the request signed by that runner. Undefined while signed out.
    */
-  async callerAuth(target: string, call: { thread: string; apex?: string; action: string; digest: string }): Promise<CarriedAuth | undefined> {
+  async callerAuth(target: string, call: { thread: string; apex?: string; action: string; digest: string }): Promise<DeviceCallAuth | undefined> {
     const facts = await this.#deps.account.facts()
     if (!facts) return undefined
     if (!this.#trust) await this.refresh().catch(() => undefined)
@@ -739,16 +613,15 @@ export class DeviceTrustHost {
       .sort((left, right) => (left.scope.kind === right.scope.kind ? right.expires - left.expires : left.scope.kind === "thread" ? -1 : 1))[0]
     // None: the target may have just granted it, so the account's grants are read again for the next call.
     if (!grant) this.heard()
-    return carry(await signDeviceCall({ cert: runner.cert, ...(grant && { grant }), req: { device: target, thread: call.thread, ...(call.apex && { apex: call.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: now } }, runner.signer))
+    return signDeviceCall({ cert: runner.cert, ...(grant && { grant }), req: { device: target, thread: call.thread, ...(call.apex && { apex: call.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: now } }, runner.signer)
   }
 
-  /** This device's runner and its certificate, an hour at most: hybrid when its key is, as a hybrid key certifies no other. */
   async #ownRunner(facts: TrustFacts): Promise<{ signer: TrustSigner; cert: RunnerCert }> {
     const now = this.#now()
+    if (this.#runner && this.#runner.cert.expires - now > RUNNER_RENEW_MS && this.#runner.cert.account === facts.account) return this.#runner
     const key = await this.#key(facts)
-    if (this.#runner && this.#runner.cert.expires - now > RUNNER_RENEW_MS && this.#runner.cert.account === facts.account && this.#runner.cert.issuer.key === key.id) return this.#runner
-    const signer = await newRunnerSigner(key.mldsa !== undefined)
-    const cert = await signRunnerCert({ env: facts.env, account: facts.account, issuer: { kind: "device", key: key.id, device: facts.device }, runner: signer.spki, ...(signer.mldsa && { runnerMldsa: signer.mldsa.spki }), at: now, expires: now + RUNNER_CERT_MOST_MS }, key)
+    const signer = await softwareSigner(await newKeyPair())
+    const cert = await signRunnerCert({ env: facts.env, account: facts.account, issuer: { kind: "device", key: key.id, device: facts.device }, runner: signer.spki, at: now, expires: now + RUNNER_CERT_MOST_MS }, key)
     this.#runner = { signer, cert }
     return this.#runner
   }
@@ -764,28 +637,19 @@ export class DeviceTrustHost {
         this.#joining = undefined
       } else if (!pairing || pairing.expires < this.#now()) this.#joining = undefined
       else if (pairing.answer && !joining.revealed) {
-        // Its key must be one the list has live, or one its device rotated out since it answered: the code the person
-        // types covers it, and the entry that adds this device is signed by that device's key on the list.
-        const by = this.#live.get(pairing.answer.by) ?? this.#rotatedOut(pairing.answer.by)
-        if (by && by.spki === pairing.answer.spki && by.mldsa?.spki === pairing.answer.mldsa) {
+        // Its key must be one the list has live: the code the person types covers it.
+        const by = this.#live.get(pairing.answer.by)
+        if (by && by.spki === pairing.answer.spki) {
           const posted = await this.#deps.account.post(deviceTrustPairingPath(joining.id, "reveal"), { nonce: joining.nonce })
           if (posted.ok) {
             joining.revealed = true
             joining.by = by.name
-            joining.code = await pairingCode({ newSpki: key.spki, newMldsa: key.mldsa?.spki, trustedSpki: by.spki, trustedMldsa: by.mldsa?.spki, newNonce: joining.nonce, trustedNonce: pairing.answer.nonce })
+            joining.code = await pairingCode({ newSpki: key.spki, trustedSpki: by.spki, newNonce: joining.nonce, trustedNonce: pairing.answer.nonce })
           }
         }
       }
     }
     for (const [id] of this.#answering) if (!pairings.some((each) => each.id === id && each.expires > this.#now())) this.#answering.delete(id)
-    // The pairing over, a rotation that waited for it goes on.
-    if (this.#upgradeWaits && !this.#pairing()) this.#again = true
-  }
-
-  /** A key rotated out whose device still has one on the list. */
-  #rotatedOut(id: string): KeyRecord | undefined {
-    const retired = this.#retired.get(id)?.key
-    return retired && [...this.#live.values()].some((each) => each.device === retired.device) ? retired : undefined
   }
 
   async #pairStart(facts: TrustFacts, key: DeviceKey): Promise<string | undefined> {
@@ -793,7 +657,7 @@ export class DeviceTrustHost {
     const record = this.#record(facts, key)
     const { nonce, commit } = await pairingNonce()
     const id = randomUUID()
-    const posted = await this.#deps.account.post(DEVICE_TRUST_PAIRINGS_PATH, { id, key: record, proof: await possessionProof(facts.env, facts.account, record, key), commit })
+    const posted = await this.#deps.account.post(DEVICE_TRUST_PAIRINGS_PATH, { id, key: record, proof: await key.sign(possession(facts.env, facts.account, record)), commit })
     if (!posted.ok) return posted.why
     this.#joining = { id, nonce, key: record, revealed: false, expires: this.#now() + PAIRING_MS }
     return undefined
@@ -802,9 +666,9 @@ export class DeviceTrustHost {
   async #pairAnswer(facts: TrustFacts, key: DeviceKey, id: string): Promise<string | undefined> {
     if (!this.#live.has(key.id)) return "Only a device on your device list lets another join it."
     const { nonce } = await pairingNonce()
-    const posted = await this.#deps.account.post(deviceTrustPairingPath(id, "answer"), { by: key.id, spki: key.spki, ...(key.mldsa && { mldsa: key.mldsa.spki }), nonce, name: facts.name.slice(0, 200) })
+    const posted = await this.#deps.account.post(deviceTrustPairingPath(id, "answer"), { by: key.id, spki: key.spki, nonce, name: facts.name.slice(0, 200) })
     if (!posted.ok) return posted.why
-    this.#answering.set(id, { id, nonce, tries: 0, key: { spki: key.spki, ...(key.mldsa && { mldsa: key.mldsa.spki }) } })
+    this.#answering.set(id, { id, nonce, tries: 0 })
     return undefined
   }
 
@@ -814,10 +678,8 @@ export class DeviceTrustHost {
     const pairing = this.#trust?.pairings.find((each) => each.id === id)
     if (!answering || !pairing) return "That pairing isn't waiting any more: start it again on the other device."
     if (!pairing.reveal || !(await pairingRevealed(pairing.commit, pairing.reveal.nonce))) return "The other device hasn't shown its code yet."
-    if (!(await possessionProven(facts.env, facts.account, pairing.key, pairing.proof))) return "The other device's key didn't prove itself: start again there."
-    if (key.mldsa && !pairing.key.mldsa) return "The other device's Mako is from before hybrid device keys: update it, then pair it."
-    // Of the key this device answered with: the one the joining device's code covers, should this one have rotated since.
-    const expected = await pairingCode({ newSpki: pairing.key.spki, newMldsa: pairing.key.mldsa?.spki, trustedSpki: answering.key.spki, trustedMldsa: answering.key.mldsa, newNonce: pairing.reveal.nonce, trustedNonce: answering.nonce })
+    if (!(await verifySignature(pairing.key.spki, pairing.proof, possession(facts.env, facts.account, pairing.key)))) return "The other device's key didn't prove itself: start again there."
+    const expected = await pairingCode({ newSpki: pairing.key.spki, trustedSpki: key.spki, newNonce: pairing.reveal.nonce, trustedNonce: answering.nonce })
     if (expected !== code) {
       answering.tries += 1
       if (answering.tries >= PAIRING_TRIES) {
@@ -887,7 +749,7 @@ export class DeviceTrustHost {
         revoked: revoked.has(grant.id),
         mine: id === facts.device,
       })).sort((left, right) => right.at - left.at)
-      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), ...(record?.mldsa && { quantum: record.mldsa.posture }), you: id === facts.device, grants: own }
+      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), you: id === facts.device, grants: own }
     }).sort((left, right) => Number(right.you) - Number(left.you) || left.name.localeCompare(right.name))
     const pairings: DevicePairingView[] = []
     if (this.#joining) pairings.push({ id: this.#joining.id, role: "joining", ...(this.#joining.code && { code: this.#joining.code }), ...(this.#joining.by && { by: this.#joining.by }), expires: this.#joining.expires })
@@ -898,7 +760,7 @@ export class DeviceTrustHost {
     return {
       available: true,
       mode,
-      key: { id: key.id, posture: key.posture, ...(key.mldsa && { quantum: key.mldsa.posture }), listed: this.#live.has(key.id) },
+      key: { id: key.id, posture: key.posture, listed: this.#live.has(key.id) },
       ...(this.#listProblem && { listProblem: this.#listProblem }),
       devices,
       ...calls,
@@ -909,15 +771,7 @@ export class DeviceTrustHost {
 
   /** One of the person's changes from this device's own windows. */
   async act(act: DeviceTrustAct): Promise<DeviceTrustActed> {
-    const pairing = PAIRING_ACTS.has(act.kind)
-    if (pairing) {
-      this.#pairingActs += 1
-      // A rotation under way finishes first, so the pairing names the key the list has.
-      await this.#rotating?.catch(() => undefined)
-    }
-    const error = await this.#act(act).catch((failure: Error) => failure.message).finally(() => {
-      if (pairing) this.#pairingActs -= 1
-    })
+    const error = await this.#act(act).catch((failure: Error) => failure.message)
     if (act.kind !== "answer" && act.kind !== "mode" && act.kind !== "act-always" && act.kind !== "ask-again") await this.refresh().catch(() => undefined)
     return { view: await this.view(), ...(error && { error }) }
   }

@@ -3,10 +3,8 @@ import { runtimeConnection } from "@mako/host/transport/pipe"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
-import { wrappedKey } from "@mako/host/base/data-key"
-import { SecretLocked, SecretUnavailable } from "@mako/host/base/secrets"
-import type { LegacySafeStorage } from "@mako/host/base/secure-storage"
-import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
+import { wrappedKey } from "@mako/host/base/secrets"
+import type { SecretEncryption } from "@mako/host/base/secure-storage"
 
 const WantedSchema = z.object({ wanted: z.boolean() })
 const ASK_TIMEOUT_MS = 5_000
@@ -15,16 +13,6 @@ const RETRY_FIRST_MS = 500
 const RETRY_LAST_MS = 5_000
 
 export type SecretKeyHandoverResult = "not-wanted" | "handed" | "unavailable"
-
-/**
- * What the desktop opens the data key with: its own wrapping key, and, LEGACY,
- * the `safeStorage` an older build wrapped it with, from which the desktop
- * moves it to AES-256-GCM as it opens it.
- */
-export interface DesktopKeys {
-  wrapping: WrappingKeys
-  safeStorage: LegacySafeStorage
-}
 
 function keyRequest(socket: string, method: "GET" | "POST", path: string, options: { body?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -49,18 +37,10 @@ async function wanted(socket: string, wait: boolean, signal?: AbortSignal): Prom
   return WantedSchema.parse(JSON.parse(reply.body)).wanted
 }
 
-async function offer(socket: string, keyPath: string, keys: DesktopKeys): Promise<SecretKeyHandoverResult> {
-  // Without a keychain item of its own, the desktop still opens a store an older build wrapped with `safeStorage`.
-  const keeps = await keys.wrapping.available()
-  if (!keeps && !(await keys.safeStorage.available())) return "unavailable"
+async function offer(socket: string, keyPath: string, encryption: SecretEncryption): Promise<SecretKeyHandoverResult> {
+  if (!(await encryption.available())) return "unavailable"
   // A new unwrap each time, so the key stays in this process only as long as the handover.
-  let key: Buffer | null
-  try {
-    key = await wrappedKey(keyPath, { ...keys, migrate: true }).key(keeps)
-  } catch (error) {
-    if ((error instanceof SecretLocked && error.reason === "unavailable") || error instanceof SecretUnavailable) return "unavailable"
-    throw error
-  }
+  const key = await wrappedKey(keyPath, encryption).key(true)
   if (!key) return "unavailable"
   const body = JSON.stringify({ key: key.toString("base64") })
   key.fill(0)
@@ -72,11 +52,10 @@ async function offer(socket: string, keyPath: string, keys: DesktopKeys): Promis
 /**
  * Hands the host on `socket` the data key, unwrapped through this process's
  * keychain, when the host asks for it: a host under the Helper in Node mode
- * would have to ask the person. Makes the key when the store has none, and
- * moves one an older build wrapped with `safeStorage` to AES-256-GCM.
+ * can't reach the keychain. Makes the key when the store has none.
  */
-export async function handOverSecretKey(socket: string, keyPath: string, keys: DesktopKeys): Promise<SecretKeyHandoverResult> {
-  return (await wanted(socket, false)) ? offer(socket, keyPath, keys) : "not-wanted"
+export async function handOverSecretKey(socket: string, keyPath: string, encryption: SecretEncryption): Promise<SecretKeyHandoverResult> {
+  return (await wanted(socket, false)) ? offer(socket, keyPath, encryption) : "not-wanted"
 }
 
 /**
@@ -91,7 +70,7 @@ export class SecretKeyLink {
   /** Where the host is now: read at each request, so a host that started again on a new pipe is the one asked. */
   private readonly socket: () => string
   private readonly keyPath: string
-  private readonly keys: DesktopKeys
+  private readonly encryption: SecretEncryption
   private readonly stop = new AbortController()
   private watching = false
   /** The last handover wasn't made: the keychain isn't asked again before the next attach. */
@@ -99,10 +78,10 @@ export class SecretKeyLink {
   private handing: Promise<SecretKeyHandoverResult | "failed"> | undefined
   private resume: (() => void) | undefined
 
-  constructor(socket: () => string, keyPath: string, keys: DesktopKeys) {
+  constructor(socket: () => string, keyPath: string, encryption: SecretEncryption) {
     this.socket = socket
     this.keyPath = keyPath
-    this.keys = keys
+    this.encryption = encryption
   }
 
   /**
@@ -111,7 +90,7 @@ export class SecretKeyLink {
    * handover carries on behind it.
    */
   async attached(waitMs = ATTACH_WAIT_MS): Promise<SecretKeyHandoverResult | "failed" | "pending"> {
-    const handing = this.hand(() => handOverSecretKey(this.socket(), this.keyPath, this.keys)).then((result) => {
+    const handing = this.hand(() => handOverSecretKey(this.socket(), this.keyPath, this.encryption)).then((result) => {
       this.paused = result !== "handed" && result !== "not-wanted"
       if (!this.paused) this.resume?.()
       if (!this.watching && !this.stop.signal.aborted) {
@@ -170,7 +149,7 @@ export class SecretKeyLink {
       }
       retry = RETRY_FIRST_MS
       // Not asked: a host older than the handover answered at once. Asked and not handed: the keychain refused.
-      const result = asked ? await this.hand(() => offer(this.socket(), this.keyPath, this.keys)) : "not-wanted"
+      const result = asked ? await this.hand(() => offer(this.socket(), this.keyPath, this.encryption)) : "not-wanted"
       if (result !== "handed") this.paused = true
     }
   }

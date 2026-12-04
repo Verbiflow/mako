@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
 import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
-import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
+import { callDigest, capabilityOf, DeviceCallAuthSchema, type DeviceCallAuth } from "@mako/protocol/device-trust"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -25,10 +25,9 @@ import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
 /**
  * Who calls from another device: its Thread, as its person reads it, and the access the person gave that Thread; and
- * what this device checks its grant by (`auth`, P-256 alone, and `hybrid`, with ML-DSA-65: `CarriedAuth` in
- * `@mako/protocol/device-trust`), which a caller from before grants lacks.
+ * what this device checks its grant by (`auth`, `@mako/protocol/device-trust`), which a caller from before grants lacks.
  */
-export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min(1).max(200), label: z.string().max(200), tier: z.enum(ACCESS_TIER_NAMES), auth: DeviceCallAuthSchema.optional(), hybrid: DeviceCallAuthSchema.optional() }))
+export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min(1).max(200), label: z.string().max(200), tier: z.enum(ACCESS_TIER_NAMES), auth: DeviceCallAuthSchema.optional() }))
 export type RemoteCaller = z.infer<typeof RemoteCallerSchema>
 
 /** What a call's digest covers: who calls (without what it carries to be checked) and the command, as both ends read them. */
@@ -296,11 +295,12 @@ export class RemoteControlHost {
       throw new Error(`The device asks its person before a Thread below full access acts there, and their card shows why: say it in reason, as d.run({cmd, reason: "…"}), and call it again.`)
     }
     if (this.#parts.trust) {
+      const auth = caller.auth
       trusted = await this.#parts.trust.check({
         via,
         thread: caller.thread,
         label: caller.label,
-        carried: { ...(caller.auth && { auth: caller.auth }), ...(caller.hybrid && { hybrid: caller.hybrid }) },
+        ...(auth && { auth }),
         action,
         needs,
         digest: digestOf,
@@ -515,7 +515,7 @@ export interface RemoteControlDeps {
    * What a call to `device` carries for its grant to be checked (`@mako/protocol/device-trust`): the grant, a runner's
    * certificate and the request signed for this call. None from a host that can't sign one, as before grants.
    */
-  authorize?(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject): Promise<CarriedAuth | undefined>
+  authorize?(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject): Promise<DeviceCallAuth | undefined>
   /** Where the calling Thread's files go (its data folder): what comes back from a device lands there. */
   dataDir(conversationId: string): string | undefined
   /** Since when the account's stream has held a device quiet (`device-quiet`); undefined while it hasn't, or unheard. */
@@ -938,7 +938,7 @@ export class RemoteControl {
     const command = caller.tier === "full" ? withoutReason(asked) : asked
     // What the device checks the call's grant by: signed here, for this one call, never kept.
     const auth = await this.#deps.authorize?.(conversationId, device, caller, command)
-    const args: readonly JsonValue[] = [auth ? { ...caller, ...auth } : caller, command]
+    const args: readonly JsonValue[] = [auth ? { ...caller, auth } : caller, command]
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
     const unconfirmed = `whether it ran there isn't known: look (observe, status) before repeating it.`
     let stop: (() => void) | undefined

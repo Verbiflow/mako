@@ -23,8 +23,6 @@ import { drawHostPipe, publishHostPipe, runtimeIdentity, windowsRuntimeDirectory
 import { runtimeLocation } from "@mako/host/transport/service"
 import { TerminalDaemonClient, terminalEndpoint } from "@mako/host/terminals/client"
 import { handOverSecretKey } from "../electron/secret-key-link.js"
-import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
-import { standInKeychain, standInWrapping } from "./lib/stand-in-keychain.ts"
 import { promisify } from "node:util"
 import { execFile } from "node:child_process"
 import { connectDaemon, onDemandCatalogPaths } from "@mako/sessions"
@@ -101,7 +99,7 @@ try {
   await assert.rejects(invokeRuntime(first.pipe, randomUUID(), "mako:boot", []), "a call isn't made")
   await assert.rejects(runtimeRequest({ socket: first.pipe, path: "/secret-key", read: (body) => body, call: { channel: "x", body: '{"key":"DATA-KEY-MATERIAL"}' } }))
   const unsubscribe = subscribeRuntime(first.pipe, randomUUID(), () => assert.fail("no event comes from an impostor"), () => undefined)
-  const handed = await handOverSecretKey(first.pipe, join(scratch, "no-key"), { wrapping: standInWrapping(standInKeychain()), safeStorage: NO_SAFE_STORAGE }).catch((error: Error) => error)
+  const handed = await handOverSecretKey(first.pipe, join(scratch, "no-key"), { available: async () => true, encrypt: async () => Buffer.from("DATA-KEY-MATERIAL"), decrypt: async () => "DATA-KEY-MATERIAL" }).catch((error: Error) => error)
   assert.ok(handed instanceof Error, `the desktop's handover fails, not ${String(handed)}`)
   await delay(500)
   unsubscribe()

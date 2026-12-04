@@ -21,13 +21,6 @@ const MODE_WORDS = {
 } satisfies Record<Mode, string>
 
 const POSTURE_WORDS = { "secure-enclave": "Held in the Secure Enclave", keychain: "Held in the system keychain", file: "Held in a file only you can read" } as const
-const PLACE_WORDS = { "secure-enclave": "the Secure Enclave", keychain: "the system keychain", file: "a file only you can read" } as const
-
-/** Where a key is held, naming each half where they differ, so a key half in the keychain never reads as all in the enclave. */
-function postureWords(key: Pick<NonNullable<DeviceTrustView["key"]>, "posture" | "quantum">): string {
-  if (!key.quantum || key.quantum === key.posture) return POSTURE_WORDS[key.posture]
-  return `Held in ${PLACE_WORDS[key.posture]}, its post-quantum half in ${PLACE_WORDS[key.quantum]}`
-}
 
 const CAP_WORDS = { run: "commands", files: "files", ports: "ports", computer: "screen and browser", "sign-ins": "sign-ins" } as const
 
@@ -91,7 +84,7 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
           <div className="min-w-0 flex-1">
             <p className="text-ui">{listed ? `${label} is one of your trusted devices` : `${label} isn't one of your trusted devices yet`}</p>
             <p className="text-label text-faint">
-              {view.key ? postureWords(view.key) : null}
+              {view.key ? POSTURE_WORDS[view.key.posture] : null}
               {listed ? ". It signs its own grants, and can revoke any device's." : ". It signs its own grants; adding it lets it revoke others' and call your other devices."}
             </p>
           </div>

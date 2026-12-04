@@ -762,8 +762,7 @@ function sumCalls(first: NonNullable<SyncReport["calls"]>, second: NonNullable<S
  * Where a store's records go: a remote's routes and the header its calls carry, with when the header's token is due
  * for renewal on this Mac's clock (`renewAtMs`), which a link handed to the catalog's process carries (`LinkCredential`).
  */
-// ML-DSA-65 connection tokens carry a 3,309-byte signature; their Bearer value exceeds 4 KiB.
-export const RecordsLinkSchema = z.lazy(() => z.object({ id: z.string().min(1).max(2_048), base: z.url(), authorization: z.string().min(1).max(8_192), renewAt: z.number().optional() }))
+export const RecordsLinkSchema = z.lazy(() => z.object({ id: z.string().min(1).max(2_048), base: z.url(), authorization: z.string().min(1).max(4_096), renewAt: z.number().optional() }))
 export type RecordsLink = z.infer<typeof RecordsLinkSchema>
 
 /** Which of a catalog's links (`SessionCatalog.syncRecords`, `syncCopies`, `syncOriginals`). */
