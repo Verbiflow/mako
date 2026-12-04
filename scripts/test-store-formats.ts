@@ -170,7 +170,7 @@ async function threadStoreRaisedWhileOpen(): Promise<void> {
   const subscribed = jobs.demand("a client is subscribed")
   subscribed.set(true)
   let told = 0
-  const stop = followOtherHosts(open, () => {}, { jobs, subscribed, everyMs: 20, formats: { read: () => open.standing(), key: (standing) => JSON.stringify(standing), changed: () => told++ } })
+  const stop = followOtherHosts(open, () => {}, { jobs, subscribed, everyMs: 20, formatsEveryMs: 0, formats: { read: () => open.standing(), key: (standing) => JSON.stringify(standing), changed: () => told++ } })
 
   // A development build starts beside the running app and migrates the store.
   const newer = new ThreadStore(path, { now, realPath, format: NEWER, writer: "0.0.1+development" })
@@ -195,6 +195,20 @@ async function threadStoreRaisedWhileOpen(): Promise<void> {
   assert.throws(() => ancient.prepare("UPDATE threads SET title = 'overwritten'").run(), /no such function: mako_store_format/)
   ancient.close()
   console.log("PASS: a store a newer Mako raises under a running host turns read-only there, and its windows are told")
+
+  // Read as it starts, then at most every `FORMATS_EVERY_MS`: the stores other processes write aren't opened at every look.
+  const looked = new ThreadStore(join(root, "threads-looked.sqlite"), { now, realPath })
+  const lookJobs = new HostJobs()
+  const lookDemand = lookJobs.demand("a client is subscribed")
+  lookDemand.set(true)
+  let reads = 0
+  const stopLooking = followOtherHosts(looked, () => {}, { jobs: lookJobs, subscribed: lookDemand, everyMs: 20, formats: { read: () => { reads += 1; return "" }, key: (reading) => reading, changed: () => {} } })
+  await delay(400)
+  stopLooking()
+  lookJobs.stop()
+  looked.close()
+  assert.equal(reads, 1, "the formats are read once as following starts, not at each look")
+  console.log("PASS: the shared stores' formats aren't read at every look for other hosts' changes")
 }
 
 /**
@@ -219,7 +233,7 @@ async function formatsToldOncePerChange(): Promise<void> {
     return reading
   }
   const told: string[] = []
-  const stop = followOtherHosts(open, () => {}, { jobs, subscribed, everyMs: 20, formats: { read, key: (reading) => JSON.stringify(reading), changed: (reading) => told.push(JSON.stringify(reading)) } })
+  const stop = followOtherHosts(open, () => {}, { jobs, subscribed, everyMs: 20, formatsEveryMs: 0, formats: { read, key: (reading) => JSON.stringify(reading), changed: (reading) => told.push(JSON.stringify(reading)) } })
   access.threads = "read"
   for (const deadline = Date.now() + 30_000; reads < 6 && Date.now() < deadline;) await delay(20)
   stop()
