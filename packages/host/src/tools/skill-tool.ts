@@ -1,0 +1,229 @@
+import { createHash } from "node:crypto"
+import { mkdir, readFile, rename } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
+import type { MethodTable } from "../base/methods.js"
+import { publishFile } from "../base/published-files.js"
+import type { AgentCaller } from "../contracts/agents.js"
+import { PROPOSAL_TTL_MS, type ProposalChange } from "../contracts/config-proposals.js"
+import type { SkillRecord, SkillRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
+import { SKILL_HANDOVER_LIMIT, skillDelivery, skillDeliveryOrigin, UNIVERSAL_SKILL_PROVIDER } from "../contracts/skill-reach.js"
+import { SkillNameSchema, type SkillActInput, type SkillActResult, type SkillListed, type SkillProposal, type SkillProposalReading, type SkillToolScope } from "../contracts/skill-tool.js"
+import { diffLines } from "./authoring-text.js"
+import { ConfigProposals, type ConfigProposalsDeps, type ProposalStore } from "../base/config-proposals.js"
+import { CREDENTIAL_TEXT } from "./skill-folder.js"
+import { discoverSkillRecords, skillBody } from "./skill-registry.js"
+import { skillBackupFolder } from "./skill-sync.js"
+
+export interface SkillToolDeps {
+  /** The conversation a Session's agent runs in here. */
+  conversationOf(session: string): string | undefined
+  /** A conversation's checkout, its harness and its Thread's title. */
+  cwdOf(conversation: string): string | undefined
+  harnessOf(conversation: string): string | undefined
+  titleOf?(conversation: string): string | undefined
+  /** The Thread's own data folder, made if it isn't there: where its skills are. */
+  threadFolder(conversation: string): Promise<string | undefined>
+  /** The skills found from a folder (`SkillRegistry.discover`). */
+  discover(cwd: string): Promise<SkillRegistrySnapshot>
+  /** `~/.agents/skills`: the person's skills, which follow the account. */
+  agentsRoot: string
+  /** Mako's skill backups (`skillBackups`): where a removed skill goes. */
+  backups: string
+  /** Whether the person lets agents add skills without asking (`agents.addTools`). */
+  addTools(): boolean
+  /** Copies a new skill of the person's to the harnesses that don't read `~/.agents/skills` (the account follow). */
+  spread(): Promise<void>
+  /** Where proposals are kept, read before the first use (`ProposalFile.load`), and the lifecycle's own deps. */
+  store: ProposalStore<SkillProposal> & { load(): Promise<void> }
+  proposals: ConfigProposalsDeps
+}
+
+/** How many skills `list` names; past it, how many more. */
+const LISTED = 60
+/** An agent's third removal in this long is held for the person, whatever the switch says. */
+const REMOVALS_WINDOW_MS = 10 * 60_000
+const REMOVALS_HELD_AT = 3
+
+const PROPOSED_NEXT = "Go on with your work: the person decides from the Inbox, and you hear the decision as Mako's note. Don't wait or ask again."
+const STALE_NOTE = "The skill changed after this was proposed, so approving it would undo that change. Nothing was applied."
+
+/** SKILL.md as every harness reads one: its name and when to use it, then its instructions. */
+export function skillText(name: string, description: string, body: string): string {
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body.trim()}\n`
+}
+
+function fingerprint(text: string | undefined): string | undefined {
+  return text === undefined ? undefined : createHash("sha256").update(text).digest("hex")
+}
+
+async function manifest(folder: string): Promise<string | undefined> {
+  return readFile(join(folder, "SKILL.md"), "utf8").catch(() => undefined)
+}
+
+/** What its agent hears of a skill proposal's decision. */
+function decisionNote(proposal: SkillProposal): string {
+  const what = `your proposal to ${proposal.change} the ${proposal.scope === "you" ? "person's" : "project's"} skill ${proposal.name} (${proposal.id})`
+  switch (proposal.status) {
+    case "approved":
+      return `Mako: the person approved ${what}. It's in place.`
+    case "declined":
+      return `Mako: the person declined ${what}. Nothing changed.`
+    case "expired":
+      return `Mako: ${what} expired without a decision. Nothing changed; propose it again if it's still wanted.`
+    case "stale":
+      return `Mako: ${what} wasn't applied: ${proposal.note ?? "the skill changed after it was proposed"}.`
+    case "pending":
+      return `Mako: ${what} still waits on the person.`
+  }
+}
+
+/** An agent's look at the skills its Thread reaches, and its changes to them: its own at once, the rest the person's to approve. */
+export class SkillTool {
+  readonly #deps: SkillToolDeps
+  readonly proposals: ConfigProposals<SkillProposal>
+  /** Each conversation's recent removals beyond its own Thread, for the hold on a run of them. */
+  readonly #removals = new Map<string, number[]>()
+
+  constructor(deps: SkillToolDeps) {
+    this.#deps = deps
+    this.proposals = new ConfigProposals<SkillProposal>({
+      name: "skill",
+      current: async (proposal) => fingerprint(await manifest(proposal.folder)),
+      apply: (proposal) => this.#apply(proposal.scope, proposal.folder, proposal.change, proposal.after),
+      note: decisionNote,
+      staleNote: STALE_NOTE,
+      changed: () => deps.store.save(),
+    }, deps.store, deps.proposals)
+  }
+
+  async act(caller: AgentCaller, input: SkillActInput): Promise<SkillActResult> {
+    await this.#deps.store.load()
+    const conversation = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
+    if (!conversation) return { refused: "no-thread", why: "Call it from a Thread's mako tools." }
+    const cwd = this.#deps.cwdOf(conversation)
+    if (input.action === "list") return this.#list(conversation, cwd)
+    const name = SkillNameSchema.safeParse(input.name).data
+    if (!name) return { refused: "invalid", why: "Name the skill: lowercase words joined by hyphens, at most 64 characters." }
+    if (input.action === "read") return this.#read(conversation, cwd, name)
+    const scope = input.scope ?? "thread"
+    const folder = await this.#folder(conversation, cwd, scope, name)
+    if (!folder) return { refused: scope === "project" ? "no-thread" : "unavailable", why: scope === "project" ? "This Thread has no checkout for a project skill." : "This Thread keeps no data folder here." }
+    const before = await manifest(folder)
+    let after: string | undefined
+    if (input.action === "remove") {
+      if (before === undefined) return { refused: "missing", why: `No ${scope} skill is named ${name}.` }
+    } else {
+      if (input.action === "create" && before !== undefined) return { refused: "invalid", why: `${name} exists in ${scope} already: edit it.` }
+      if (input.action === "edit" && before === undefined) return { refused: "missing", why: `No ${scope} skill is named ${name}: create it.` }
+      const description = input.description?.trim()
+      const body = input.body?.trim()
+      if (!description || description.length > 1024 || !body) return { refused: "invalid", why: "Give its description (when to use it, at most 1,024 characters) and its body (its instructions)." }
+      after = skillText(name, description, body)
+      if (after === before) return { refused: "invalid", why: "That changes nothing." }
+      if (CREDENTIAL_TEXT.test(after)) return { refused: "secret", why: "It holds what looks like a key or a token: a skill names a secret, never holds one." }
+    }
+    const change: ProposalChange = input.action === "create" ? "create" : input.action === "edit" ? "update" : "delete"
+    if (scope === "thread" || (this.#deps.addTools() && !(change === "delete" && this.#heldRemoval(conversation)))) {
+      await this.#apply(scope, folder, change, after)
+      return { outcome: "done", action: input.action, name, scope, path: folder, next: scope === "thread" ? "It's this Thread's: read it with skill read; your harness may list it after a restart." : "It's in place." }
+    }
+    return this.#propose(conversation, input, { scope, name, folder, change, before, after })
+  }
+
+  /** Its proposals, read from their file. */
+  async ready(): Promise<ConfigProposals<SkillProposal>> {
+    await this.#deps.store.load()
+    return this.proposals
+  }
+
+  /** Each pending one past its time expires; one whose agent couldn't be told is told again. */
+  async expire(now: number): Promise<void> {
+    await (await this.ready()).expire(now)
+  }
+
+  /** Whether this removal is an agent's third in ten minutes: held for the person, whatever the switch says. */
+  #heldRemoval(conversation: string): boolean {
+    const now = this.#deps.proposals.now()
+    const recent = [...(this.#removals.get(conversation) ?? []).filter((at) => at > now - REMOVALS_WINDOW_MS), now]
+    this.#removals.set(conversation, recent)
+    return recent.length >= REMOVALS_HELD_AT
+  }
+
+  async #propose(conversation: string, input: SkillActInput, change: Pick<SkillProposal, "scope" | "name" | "folder" | "change" | "before" | "after">): Promise<SkillActResult> {
+    const id = this.proposals.id(conversation, input.clientKey)
+    const kept = this.proposals.proposal(id)
+    const now = this.#deps.proposals.now()
+    const title = this.#deps.titleOf?.(conversation)
+    const harness = this.#deps.harnessOf(conversation)
+    const proposal = kept ?? await this.proposals.raise({
+      ...change,
+      id,
+      ...(change.before !== undefined && { base: fingerprint(change.before) }),
+      ...(input.why?.trim() && { why: input.why.trim().slice(0, 2000) }),
+      by: { conversation, ...(title && { title: title.slice(0, 200) }), ...(harness && { harness }) },
+      at: now,
+      expiresAt: now + PROPOSAL_TTL_MS,
+      status: "pending",
+    }, { kind: "proposal", proposal: id, of: "skill", change: change.change, target: change.name, ...(change.scope === "project" && { cwd: dirname(dirname(dirname(change.folder))) }) })
+    return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
+  }
+
+  async #apply(scope: SkillToolScope, folder: string, change: ProposalChange, after: string | undefined): Promise<void> {
+    if (change === "delete") await rename(folder, await skillBackupFolder(this.#deps.backups, dirname(folder), basename(folder)))
+    else {
+      if (after === undefined) throw new Error("A skill's change names what it writes.")
+      await mkdir(folder, { recursive: true })
+      await publishFile(join(folder, "SKILL.md"), after, { mode: 0o644 })
+    }
+    if (scope === "you" && change === "create") await this.#deps.spread()
+  }
+
+  async #folder(conversation: string, cwd: string | undefined, scope: SkillToolScope, name: string): Promise<string | undefined> {
+    if (scope === "you") return join(this.#deps.agentsRoot, name)
+    if (scope === "project") return cwd && join(cwd, ".agents", "skills", name)
+    const thread = await this.#deps.threadFolder(conversation)
+    return thread && join(thread, "skills", name)
+  }
+
+  async #threadSkills(conversation: string): Promise<SkillRecord[]> {
+    const thread = await this.#deps.threadFolder(conversation)
+    return thread ? discoverSkillRecords([{ provider: UNIVERSAL_SKILL_PROVIDER, account: "local", scope: "workspace", root: join(thread, "skills") }]) : []
+  }
+
+  async #list(conversation: string, cwd: string | undefined): Promise<SkillActResult> {
+    const harness = this.#deps.harnessOf(conversation) ?? ""
+    const own = await this.#threadSkills(conversation)
+    const snapshot = cwd ? await this.#deps.discover(cwd) : undefined
+    const listed: SkillListed[] = [
+      ...own.map((skill) => ({ name: skill.name, description: skill.description, scope: "thread" as const, loads: "skill read" as const })),
+      ...(snapshot?.skills ?? []).filter((skill) => !own.some((each) => each.name === skill.name)).map((skill) => {
+        const origin = skillDeliveryOrigin(skill, harness, snapshot!.providers)?.origin
+        const scope = origin?.provider !== UNIVERSAL_SKILL_PROVIDER ? "harness" : origin.scope === "user" ? "you" : "project"
+        return { name: skill.name, description: skill.description, scope, loads: skillDelivery(skill, harness, snapshot!.providers).kind === "native" ? "itself" : "skill read" } satisfies SkillListed
+      }),
+    ]
+    return { outcome: "listed", skills: listed.slice(0, LISTED), ...(listed.length > LISTED && { more: listed.length - LISTED }) }
+  }
+
+  async #read(conversation: string, cwd: string | undefined, name: string): Promise<SkillActResult> {
+    const own = (await this.#threadSkills(conversation)).find((skill) => skill.name === name)
+    const snapshot = own || !cwd ? undefined : await this.#deps.discover(cwd)
+    const record = own ?? snapshot?.skills.find((skill) => skill.name === name)
+    const origin = own ? own.origins[0] : record && snapshot && skillDeliveryOrigin(record, this.#deps.harnessOf(conversation) ?? "", snapshot.providers)?.origin
+    if (!origin) return { refused: "missing", why: `No skill this Thread reaches is named ${name}: list names them.` }
+    const text = await readFile(origin.provenance, "utf8")
+    const body = skillBody(text)
+    const cut = body.length > SKILL_HANDOVER_LIMIT
+    return { outcome: "read", name, path: dirname(origin.provenance), body: cut ? `${body.slice(0, SKILL_HANDOVER_LIMIT)}\n\n[Cut here: read the rest from SKILL.md in its folder.]` : body, ...(cut && { cut: true as const }) }
+  }
+}
+
+/** `mako:skill-act` for agents; the person's reading and deciding of agents' skill proposals, where their change shows. */
+export function declareSkillToolMethods(methods: MethodTable, tool: () => SkillTool | undefined): void {
+  methods.handle("mako:skill-act", (caller: AgentCaller, input: SkillActInput): Promise<SkillActResult> | SkillActResult => tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host keeps no skills." })
+  methods.handle("mako:skill-proposal", async (id: string): Promise<SkillProposalReading | null> => {
+    const proposal = (await tool()?.ready())?.proposal(id)
+    return proposal ? { proposal, lines: diffLines(proposal.before ?? "", proposal.after ?? "") } : null
+  })
+  methods.handle("mako:skill-proposal-decide", async (id: string, approve: boolean): Promise<SkillProposal | null> => (await tool()?.ready())?.decide(id, approve, "view") ?? null)
+}

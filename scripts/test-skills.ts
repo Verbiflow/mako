@@ -8,6 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -28,7 +29,7 @@ const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
 const directory = await mkdtemp(join(tmpdir(), "mako-skills-"))
 const harnesses = toolHarnesses(providerHost)
-const sync = skillSync(harnesses, skillRegistry(harnesses))
+const sync = skillSync(harnesses, skillRegistry(harnesses), join(directory, "backups"))
 
 async function writeSkill(
   root: string,
@@ -159,8 +160,11 @@ try {
   assert.equal(removePreview.action, "remove")
   await sync.apply(snapshot, selected.id, target)
   await assert.rejects(readFile(join(installed, "SKILL.md")), /ENOENT/)
-  const backups = await readdir(join(directory, ".grok", ".mako-skill-backups"))
-  assert.equal(backups.length > 0, true)
+  // The removed copy is in Mako's backups, under its root's hash, never beside the harness's folder.
+  const [kept] = await readdir(join(directory, "backups"))
+  assert.equal(existsSync(join(directory, ".grok", ".mako-skill-backups")), false)
+  assert.ok((await readdir(join(directory, "backups", kept!))).some((name) => name.startsWith("code-review-")))
+  assert.equal((await readFile(join(directory, "backups", kept!, "root.txt"), "utf8")).trim(), join(directory, ".grok", "skills"))
   assert.equal(await hashSkillDirectory(review), selected.hash)
 
   // Looked at from the home itself, as the account follow does: the home's folders stay user roots.

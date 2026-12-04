@@ -147,7 +147,7 @@ export function agentAskLine(want: AgentAskWant): string {
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
-const PROPOSAL_NOUNS = { automation: "automation" } as const satisfies Record<ProposalKind, string>
+const PROPOSAL_NOUNS = { automation: "automation", skill: "skill" } as const satisfies Record<ProposalKind, string>
 
 /** Names in a line: "STRIPE_KEY", "STRIPE_KEY and DATABASE_URL", "A, B and C". */
 export function namesWords(names: readonly string[]): string {
@@ -229,6 +229,18 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
         keep: "Not now",
       }
     case "proposal":
+      if (want.of === "skill")
+        return {
+          title,
+          description: want.cwd ? "in this project's .agents/skills" : "in your skills, on every device",
+          detail: want.change === "delete"
+            ? "It removes this skill; Mako keeps a copy in its backups. Its card shows what it was."
+            : want.cwd
+              ? "Every agent in this project can use it once it's in the project's files. Its card shows what changes."
+              : "Every agent you start, here and on your other devices, can use it. Its card shows what changes.",
+          allow: want.change === "delete" ? "Remove" : "Approve",
+          keep: "Decline",
+        }
       return {
         title,
         description: "in Automations",

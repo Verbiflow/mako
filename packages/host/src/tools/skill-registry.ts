@@ -358,6 +358,7 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           account: account.name,
           available,
           readsUniversalRoot: source.readsUniversalRoot,
+          ...(source.readsUniversalWorkspace !== undefined && { readsUniversalWorkspace: source.readsUniversalWorkspace }),
           readsWorkspace: source.readsWorkspace?.(cwd) ?? true,
         }
       })

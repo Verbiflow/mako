@@ -16,7 +16,7 @@ import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
 
 /** One preference this window keeps in its own prefs and the account keeps for every device. */
 type Followed = {
-  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes"
+  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes" | "agents.addTools"
   read: () => JsonValue
   apply: (values: PreferenceValues) => void
   /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
@@ -48,6 +48,12 @@ const FOLLOWED: Followed[] = [
     read: () => prefsStore.get().railApexes,
     apply: (values) => values["rail.apexes"] !== undefined && setIfChanged("railApexes", values["rail.apexes"]),
     chosen: () => JSON.stringify(prefsStore.get().railApexes) !== JSON.stringify(NO_APEX_PLACES),
+  },
+  {
+    name: "agents.addTools",
+    read: () => prefsStore.get().agentsAddTools,
+    apply: (values) => values["agents.addTools"] !== undefined && setIfChanged("agentsAddTools", values["agents.addTools"]),
+    chosen: () => prefsStore.get().agentsAddTools,
   },
 ]
 

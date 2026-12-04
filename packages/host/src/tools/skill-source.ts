@@ -15,6 +15,11 @@ export interface ProviderSkillSource {
    */
   readsUniversalRoot: boolean
   /**
+   * Whether it loads a project's `.agents/skills` though not the person's (`readsUniversalRoot` when absent), by the
+   * same live check: Antigravity does.
+   */
+  readsUniversalWorkspace?: boolean
+  /**
    * Whether the CLI loads the project's skills in `cwd`, its own folder's
    * and `.agents/skills`; always, when absent. A project skill it won't load
    * there is handed over like one from another provider.

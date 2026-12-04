@@ -4,6 +4,7 @@ import { untilStopped, type HostStopping } from "./base/host-stopping.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { projectKey, trustKey } from "@mako/protocol/account-rules"
+import { SkillProposalSchema } from "./contracts/skill-tool.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
@@ -53,6 +54,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
@@ -90,7 +92,7 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, RulesAccount, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -294,6 +296,7 @@ interface LateParts {
   deviceSlots?: DeviceSlots
   machineTool?: MachineTool
   automationTool?: AutomationTool
+  skillTool?: SkillTool
   agentAsks?: AgentAskGate
   /** The worktrees here of Threads that run in the cloud, following them at each turn's end. */
   cloudFollow?: CloudFollow
@@ -1234,6 +1237,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     trusted: (folder, harness) => machineRules.trusted(folder, harness),
     keep: (folder, harness) => void machineRules.keepTrust(folder, harness).catch((error: Error) => hostWarn("apexes", "the person's trust wasn't kept in the account; this machine keeps it", { harness, error: error.message })),
   }
+  /** One look of the skills' account follow: what a new skill of the person's needs to reach every harness (`SkillTool`). */
+  let followSkills: (() => Promise<void>) | undefined
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
   if (config.machineAgentFd === undefined) {
@@ -1262,7 +1267,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       agentsRoot: join(homedir(), ".agents", "skills"),
       file: join(environment.userRoot, "skill-account.json"),
     })
-    shell.jobs.every("follow the account's skills", 10 * 60_000, async () => void (await skillAccount.follow(await tools.skills.discover(homedir()))), { firstAfterMs: 120_000 })
+    followSkills = async () => void (await skillAccount.follow(await tools.skills.discover(homedir())))
+    shell.jobs.every("follow the account's skills", 10 * 60_000, followSkills, { firstAfterMs: 120_000 })
     // The person's rules and the lessons agents saved follow it too, each project named by its repository.
     const rulesProject = async (folder: string) => {
       const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
@@ -2197,6 +2203,33 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void slots.load().then(() => slots.restore()).catch((error: Error) => hostWarn("device-slots", "the slots didn't start again", { error: error.message }))
     shell.stopping.register("device slots", () => slots.stop())
   }
+  late.skillTool = new SkillTool({
+    conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
+    cwdOf: (id) => live.session(id)?.cwd,
+    harnessOf: (id) => live.session(id)?.harness,
+    titleOf: (id) => live.listedOne(id)?.threadTitle,
+    threadFolder: async (id) => {
+      const thread = threads.store?.journalPlacement(id)?.thread
+      return thread ? workspaces.threadData?.ensure(thread) : undefined
+    },
+    discover: (cwd) => tools.skills.discover(cwd),
+    agentsRoot: join(homedir(), ".agents", "skills"),
+    backups: skillBackups(environment.dataRoot),
+    addTools: () => preferences.value("agents.addTools") === true,
+    spread: async () => followSkills?.(),
+    store: new ProposalFile(join(environment.dataRoot, "proposals", "skill.json"), SkillProposalSchema),
+    proposals: {
+      asks: { raise: (conversation, want) => late.agentAsks!.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id, settle: (conversation, ask) => void live.asks.settle(conversation, ask) },
+      tell: async (conversation, request, text) => {
+        const agents = late.conversations?.agents
+        if (!agents) throw new Error("This host's agents aren't open.")
+        await agents.noteFromMako(conversation, request, text)
+      },
+      uuid: automationUuid,
+      now: () => Date.now(),
+    },
+  })
+  shell.jobs.every("expire agents' skill proposals", 60_000, async () => late.skillTool?.expire(Date.now()))
   late.automationTool = new AutomationTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     tier: (id) => sessionAccessTier(live.session(id)),
@@ -2213,8 +2246,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (id, want, ask) => {
-    if (want.kind === "proposal" && want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
     if (want.kind === "variables") await variableAsks?.declined(id, want, ask)
+    if (want.kind !== "proposal") return
+    if (want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
+    else await (await late.skillTool?.ready())?.decide(want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
@@ -3241,6 +3276,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // every host, answered where it reaches the person's other devices.
   declareMachineThreadsChoice(methods, () => machineThreadsLink && ((device, channel, args) => machineThreadsLink!.call({ kind: "device", device, name: device }, channel, args)))
   declareAutomationToolMethods(methods, () => late.automationTool)
+  declareSkillToolMethods(methods, () => late.skillTool)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {
     live,

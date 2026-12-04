@@ -67,6 +67,8 @@ export interface SkillProviderStatus {
    * in the prompt rather than trusted to find it.
    */
   readsUniversalRoot: boolean
+  /** Whether it loads a project's `.agents/skills` itself; `readsUniversalRoot` when absent. */
+  readsUniversalWorkspace?: boolean
   /** Whether it loads this snapshot's project skills; Grok doesn't in a folder its person hasn't trusted. */
   readsWorkspace: boolean
 }

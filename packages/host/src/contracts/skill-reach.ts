@@ -29,10 +29,8 @@ function isNative(
   provider: SkillProviderStatus | undefined
 ): boolean {
   if (origin.scope === "workspace" && provider?.readsWorkspace === false) return false
-  return (
-    origin.provider === harness ||
-    (provider?.readsUniversalRoot === true && origin.provider === UNIVERSAL_SKILL_PROVIDER)
-  )
+  const readsUniversal = origin.scope === "workspace" ? (provider?.readsUniversalWorkspace ?? provider?.readsUniversalRoot) : provider?.readsUniversalRoot
+  return origin.provider === harness || (readsUniversal === true && origin.provider === UNIVERSAL_SKILL_PROVIDER)
 }
 
 /**
