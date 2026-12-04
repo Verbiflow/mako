@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
+import { homeDigest, type AccountHome, type AccountHomeAnswer } from "@mako/protocol/account-home"
 import { globalInstructionPath, looksSecret } from "@mako/host/contracts/cloud-global-instructions"
 import { CloudGlobalInstructions, placeGlobalInstructions } from "@mako/host/workspaces/cloud-global-instructions"
 import { captureCarry, openCarry } from "@mako/host/workspaces/move-carry"
@@ -76,7 +77,51 @@ try {
   assert.equal(await readFile(join(machine, ".codex", "AGENTS.md"), "utf8"), "Prefer small diffs.\n", "the person's copy is the one the machine's harness reads")
   await assert.rejects(lstat(join(root, "escape.md")))
   await assert.rejects(lstat(join(machine, ".ssh")))
-  console.log("global instructions: off until allowed, every harness's own files with their imports, secrets and links staying by name, carried unnamed and written only under a harness's folder: ok")
+  // The account's copy, for Threads started in the cloud: kept while on, sent only when the set changed, deleted (and
+  // confirmed) when turned off, and a delete that couldn't reach the account tried again until it does.
+  let kept: AccountHome | undefined
+  let puts = 0
+  let reachable = true
+  const answer = (): AccountHomeAnswer => ({ kept: kept ? { at: kept.at, sha256: kept.sha256, files: kept.files.length } : null })
+  const account = {
+    keep: async (home: AccountHome) => {
+      if (!reachable) throw new Error("offline")
+      assert.equal(home.sha256, await homeDigest(home.files), "a set goes with its own digest")
+      puts++
+      kept = home
+      return answer()
+    },
+    drop: async () => {
+      if (!reachable) throw new Error("offline")
+      kept = undefined
+      return answer()
+    },
+  }
+  const synced = new CloudGlobalInstructions({ file: join(root, "data", "cloud", "synced.json"), home, userPaths, account: async () => account })
+  await synced.sync("a cloud Thread started")
+  assert.equal(puts, 0, "nothing goes before the person says so")
+  const on = await synced.decide(true)
+  assert.deepEqual(kept?.files.map((each) => each.path).sort(), going, "turned on, the account keeps them as they stand")
+  assert.equal(on.account?.kept?.files, going.length, "and Settings says so")
+  await synced.sync("a cloud Thread started")
+  assert.equal(puts, 1, "an unchanged set isn't sent again")
+  await write(".codex/AGENTS.md", "Prefer small diffs, and say why.\n")
+  await synced.sync("a cloud Thread started")
+  assert.equal(puts, 2, "a changed one is")
+  assert.ok(kept?.files.some((each) => each.text.includes("say why")))
+  reachable = false
+  const removing = await synced.decide(false)
+  assert.deepEqual(removing.account, { kept: null, removing: true }, "turned off offline: still to be removed, said so")
+  reachable = true
+  await synced.sync("this Mac reached its account")
+  assert.equal(kept, undefined, "the next sync deletes the account's copy")
+  assert.deepEqual((await synced.view()).account, { kept: null })
+  await synced.decide(true)
+  const off = await synced.decide(false)
+  assert.equal(kept, undefined)
+  assert.deepEqual(off.account, { kept: null }, "turned off online: deleted, and confirmed")
+
+  console.log("global instructions: off until allowed, every harness's own files with their imports, secrets and links staying by name, carried unnamed and written only under a harness's folder, the account's copy kept only while on and deleted when off: ok")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
