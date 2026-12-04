@@ -184,7 +184,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -395,8 +395,28 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
   },
 }
 
+export const SKILL_TOOL: ThreadToolDefinition = {
+  channel: "mako:skill-act",
+  replay: "replay",
+  filled: ["conversation"],
+  mcp: {
+    name: "skill",
+    description: "Skills every harness can use. list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it. create, edit, remove: a skill of this Thread (at once), the project's or the person's (the person approves; you hear their decision).",
+    fields: {
+      action: "list, read, create, edit or remove.",
+      name: "The skill's name: lowercase words joined by hyphens.",
+      scope: "thread (default; this Thread only), project (.agents/skills here) or you (the person's, everywhere).",
+      description: "create, edit: when to use it, in a sentence.",
+      body: "create, edit: its instructions.",
+      why: "project, you: your reason, for the person.",
+      clientKey: "Your own key: a repeat is the same action.",
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

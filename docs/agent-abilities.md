@@ -1,8 +1,11 @@
 # Agent abilities
 
-Status: design, 2026-12-03. Nothing here is built yet except the account rules contract
-(`packages/protocol/src/account-rules.ts`). Each part lands as its own PR, in the order of "Order of work", and is
-proven on the harnesses it changes before the next starts.
+Status: design, 2026-12-03, landing part by part in the order of "Order of work", each proven on the harnesses it
+changes before the next starts. Built: the account rules contract (`packages/protocol/src/account-rules.ts`), skills
+made on a device reaching every harness (`SkillAccount`, `npm run harness:skills`), one proposal lifecycle
+(`ConfigProposals`) with automations and skills as its kinds, and the `skill` tool with the person's switch, the hold
+on a run of removals and the Inbox card. Not yet: the `skills` instruction block and Claude's plugin for project and
+Thread skills (until then those reach a harness through `skill read`), and History with Restore.
 
 The person approved three tiers on 2026-12-03. Tier 1 makes skills, MCP servers, rules and memory one store that every
 harness gets, with one way for an agent to change any of them. Tier 2 lets an agent ask the person for what only they
@@ -139,7 +142,7 @@ ConfigProposal = {
 
 Automations are the first kind (landed): their proposals keep their ids and their file (`AutomationStore`), and the
 kinds after them share `<dataRoot>/proposals.json`; a store is the kind's, the lifecycle is one (`ConfigProposals`,
-`workspaces/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
+`base/config-proposals.ts`). Each kind supplies `current` (its target's fingerprint now), `apply` and the note
 its agent hears; the card renders its diff. The lifecycle is the automation one, moved, not copied: the id from
 conversation and client key (a retry is the same proposal), the ask, the TTL tick, `decide` with the stale check,
 telling through `noteFromMako`, and the cloud relay. The ask kind `automation-proposal` became `proposal {proposal,

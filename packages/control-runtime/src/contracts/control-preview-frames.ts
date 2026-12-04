@@ -112,3 +112,13 @@ export function decodeFramePacket(packet: Uint8Array<ArrayBuffer>): PreviewFrame
   if (!Number.isFinite(capturedAt) || !Number.isFinite(publishedAt)) throw new Error("Invalid preview frame packet times")
   return { index: view.getUint32(4), sequence: view.getUint32(8), capturedAt, publishedAt, jpeg: packet.subarray(FRAME_PACKET_HEADER) }
 }
+
+/**
+ * Whether the frame server may reach a browser at `endpoint` with a screencast of its own: a DevTools WebSocket on
+ * this machine's loopback only, as Mako's own connections are (`BrowserConnection.connect`).
+ */
+export function loopbackEndpoint(endpoint: string): boolean {
+  if (!URL.canParse(endpoint)) return false
+  const url = new URL(endpoint)
+  return url.protocol === "ws:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) && !url.username && !url.password
+}

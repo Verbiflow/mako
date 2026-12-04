@@ -3,6 +3,7 @@ import sharp from "sharp"
 import { z } from "zod"
 import {
   BrowserCapture,
+  transportTap,
   type CaptureConnection,
   type BrowserFrame,
 } from "../packages/control-runtime/src/browser-capture.js"
@@ -158,17 +159,18 @@ await stopSmall()
 // back after, so the screenshot's transient frames never reach the sink; a transport that refuses taps changes nothing.
 {
   const sent: string[] = []
-  const tapped = new BrowserCapture({
-    async send(method) {
+  const connection = {
+    async send(method: string) {
       sent.push(method)
       return {}
     },
     onEvent: () => () => {},
     onClose: () => () => {},
-  }, "tap-session")
+  }
+  const tapped = new BrowserCapture(connection, "tap-session")
   const leave = await tapped.subscribe({ frame() {}, ended() {} })
   const sink = { socket: "/frames.sock", stream: "stream-0001", key: "k".repeat(24) }
-  assert.equal(await tapped.tap(sink), true)
+  assert.equal(await tapped.tap(sink.stream, transportTap(connection, "tap-session", sink)), true)
   sent.length = 0
   await tapped.screenshot(async () => ({}))
   assert.deepEqual(sent.filter((method) => method !== "Page.captureScreenshot"), ["Mako.untapScreencast", "Page.stopScreencast", "Page.startScreencast", "Mako.tapScreencast"],
@@ -177,9 +179,44 @@ await stopSmall()
   await leave()
   tapped.end("done")
   assert.ok(sent.includes("Mako.untapScreencast"), "and its end untaps")
-  const refusing = new BrowserCapture({ send: async (method) => { if (method === "Mako.tapScreencast") throw new Error("unknown"); return {} }, onEvent: () => () => {}, onClose: () => () => {} }, "plain")
-  assert.equal(await refusing.tap(sink), false, "a transport that can't tap says so")
+  const refusingConnection = { send: async (method: string) => { if (method === "Mako.tapScreencast") throw new Error("unknown"); return {} }, onEvent: () => () => {}, onClose: () => () => {} }
+  const refusing = new BrowserCapture(refusingConnection, "plain")
+  assert.equal(await refusing.tap(sink.stream, transportTap(refusingConnection, "plain", sink)), false, "a transport that can't tap says so")
+}
+
+// The frame server's own screencast of a directly reached tab: paused around a screenshot, before this side's
+// screencast stops, and started again only after it resumes; ended with the capture; one that won't start is no tap.
+{
+  const steps: string[] = []
+  const connection = {
+    async send(method: string) {
+      steps.push(method)
+      return {}
+    },
+    onEvent: () => () => {},
+    onClose: () => () => {},
+  }
+  const cast = {
+    start: async () => { steps.push("cast start"); return true },
+    pause: async () => { steps.push("cast pause") },
+    end: async () => { steps.push("cast end") },
+  }
+  const capture = new BrowserCapture(connection, "cast-session")
+  const leave = await capture.subscribe({ frame() {}, ended() {} })
+  assert.equal(await capture.tap("stream-0002", cast), true)
+  steps.length = 0
+  await capture.screenshot(async () => { steps.push("screenshot"); return {} })
+  assert.deepEqual(steps.filter((step) => step !== "Page.captureScreenshot"), ["cast pause", "Page.stopScreencast", "screenshot", "Page.startScreencast", "cast start"],
+    "a screenshot pauses the cast first and starts it again once the screencast resumes")
+  steps.length = 0
+  await capture.untap("another-stream")
+  assert.equal(steps.length, 0, "another stream's untap leaves it")
+  await leave()
+  capture.end("done")
+  assert.ok(steps.includes("cast end"), "and the capture's end ends it")
+  const failing = new BrowserCapture(connection, "cast-failing")
+  assert.equal(await failing.tap("stream-0003", { ...cast, start: async () => false }), false, "a cast that won't start is no tap")
 }
 console.log(
-  "Browser capture: shared stream, actual pixels, screenshot isolation, independent consumers, failed-stop cleanup, viewer-sized screencasts and taps passed"
+  "Browser capture: shared stream, actual pixels, screenshot isolation, independent consumers, failed-stop cleanup, viewer-sized screencasts, taps and casts passed"
 )
