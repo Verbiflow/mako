@@ -921,3 +921,42 @@ blocks and scrolling text, 10 s per case, whole-machine CPU:
 | 1280×800 | 80%, 2.2 Mbit/s, 30.5 fps | 116%, 4.4 Mbit/s, 60.3 fps |
 | 1920×1080 | 140%, 4.4 Mbit/s | 147%, 43 fps reached: saturated (stays 30) |
 | 1280×800, page busy 40 ms a frame | 24 fps | 24 fps: the page's own rate |
+
+## December 3: a tab's frames reach the window without the host's thread
+
+Held reads take one turn of the host's thread per frame, so a host busy with
+other work still slows a preview: 22.9 fps on the extension path with the
+thread held 80% of the time. Now, where the tab's transport can, its frames
+skip that thread altogether. The Mako Browser extension's native host, its own
+process, sees every `Page.screencastFrame` first; when the host taps the tab's
+session (`Mako.tapScreencast`, the native host's own command, which a browser
+reached any other way refuses as unknown), it also posts each frame's JPEG to
+the host's frame server (`preview-frames-worker.ts`, a worker thread on a
+socket beside the host's). The preview's read names that stream and its read
+key (`frames`), and the desktop reads frames there (`mako:control-preview-frame`
+in `client-main.ts`), newest first, each read held until a newer one is
+published. The host's thread keeps what decides: it opens and ends the stream,
+and a preview that stops (its turn paused, its grant revoked, its tab
+changed) ends it at once, answering every waiting read and cutting the
+producer off. A screenshot untaps the session around its capture, so its
+transient frames never reach the stream. The host still gets every frame and
+acks it, for recordings and remote viewers. Direct CDP and the desk browser
+refuse the tap and keep held reads. A Windows host, whose pipe namespace any
+account shares, has no frame server.
+
+`audit-control-preview.mjs --shared-host --extension` on Chrome for Testing
+with this checkout's extension and native host under a scratch home (1080p
+animating fixture, one 288×162 viewer, 10 s), the fixture host's thread held
+the given share of the time:
+
+| Host thread busy | Before held reads | Held reads | Frame server |
+| --- | --- | --- | --- |
+| Idle | 55.2 fps | 60.1 fps | 56.4–60.1 fps |
+| 60% | 29.3 fps | 41.4 fps | 59.4–59.8 fps |
+| 80% | 21.0 fps | 22.9 fps | 58.8–59.5 fps |
+
+Two runs of the frame server each. Frame gaps p95 17–22 ms with it under
+every load, against 53–59 ms before; publish to the window's store p95
+1.4–1.8 ms. While a consumer takes full size (a recording, a boxless read),
+the frame server passes the tab's full frames, which the window's decoder
+scales; nothing on the way rescales them.

@@ -153,6 +153,33 @@ box = { width: 2400, height: 1350 }
 await viewer.resized()
 assert.deepEqual([starts().at(-1)!.maxWidth, starts().at(-1)!.maxHeight], [1920, 1080], "a retina viewer never asks past 1080p")
 await stopSmall()
+
+// A tap: the transport sends the tab's frames to a sink too. A screenshot stops it before the screencast and gives it
+// back after, so the screenshot's transient frames never reach the sink; a transport that refuses taps changes nothing.
+{
+  const sent: string[] = []
+  const tapped = new BrowserCapture({
+    async send(method) {
+      sent.push(method)
+      return {}
+    },
+    onEvent: () => () => {},
+    onClose: () => () => {},
+  }, "tap-session")
+  const leave = await tapped.subscribe({ frame() {}, ended() {} })
+  const sink = { socket: "/frames.sock", stream: "stream-0001", key: "k".repeat(24) }
+  assert.equal(await tapped.tap(sink), true)
+  sent.length = 0
+  await tapped.screenshot(async () => ({}))
+  assert.deepEqual(sent.filter((method) => method !== "Page.captureScreenshot"), ["Mako.untapScreencast", "Page.stopScreencast", "Page.startScreencast", "Mako.tapScreencast"],
+    "a screenshot untaps first and taps again once the screencast resumes")
+  sent.length = 0
+  await leave()
+  tapped.end("done")
+  assert.ok(sent.includes("Mako.untapScreencast"), "and its end untaps")
+  const refusing = new BrowserCapture({ send: async (method) => { if (method === "Mako.tapScreencast") throw new Error("unknown"); return {} }, onEvent: () => () => {}, onClose: () => () => {} }, "plain")
+  assert.equal(await refusing.tap(sink), false, "a transport that can't tap says so")
+}
 console.log(
-  "Browser capture: shared stream, actual pixels, screenshot isolation, independent consumers, failed-stop cleanup and viewer-sized screencasts passed"
+  "Browser capture: shared stream, actual pixels, screenshot isolation, independent consumers, failed-stop cleanup, viewer-sized screencasts and taps passed"
 )

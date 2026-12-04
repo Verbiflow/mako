@@ -4,6 +4,11 @@ import type { ControlPreview } from "@mako/control-runtime/contracts"
 
 const visibility = Object.assign(new EventTarget(), { hidden: false })
 const calls: { id: string; watching: boolean; box?: { width: number; height: number }; after?: string }[] = []
+/** The frame server's answers to `controlPreviewFrame`, in order; once they run out a read waits for `framesEnd`. */
+const frameAnswers: Array<Uint8Array<ArrayBuffer> | "none" | "ended"> = []
+const frameReads: Array<{ stream: string; after: number }> = []
+let framesEnd: () => void = () => {}
+const framesEnded = new Promise<void>((resolve) => { framesEnd = resolve })
 /** A host that holds reads (`previewHeld`): a read naming the newest frame waits until this resolves. */
 let streamGate: { promise: Promise<void>; resolve: () => void } | undefined
 const previews = new Map<string, ControlPreview>()
@@ -23,6 +28,13 @@ Object.defineProperty(globalThis, "window", {
     mako: {
       nativeWindowVideo: true,
       controlPreviewSource: async () => "window:42",
+      controlPreviewFrame: async (stream: string, _key: string, after: number) => {
+        frameReads.push({ stream, after })
+        const answer = frameAnswers.shift()
+        if (answer) return answer
+        await framesEnded
+        return "ended"
+      },
       controlPreview: async (id: string, watching: boolean, _watcher: string, box?: { width: number; height: number }, after?: string) => {
         calls.push({ id, watching, box, after })
         if (watching) await requestGate
@@ -224,6 +236,22 @@ try {
   await flush()
   assert.equal(controlPreviewStore.get().previews.stream?.frame?.id, "f2", "The held read brings the next frame")
   assert.deepEqual(streamReads().map((call) => call.after), [undefined, "f1", "f2"], "and the next read holds that one")
+  // A tapped tab: frames come from the frame server, and the host's own reads no longer replace them.
+  const { encodeFramePacket } = await import("@mako/control-runtime/preview-contracts")
+  frameAnswers.push(encodeFramePacket({ index: 7, sequence: 3, capturedAt: Date.now(), publishedAt: Date.now(), jpeg: new Uint8Array([0xff, 0xd8, 9]) }), "none")
+  const framedActivity = { ...live, conversationId: "framed" }
+  previews.set("framed", { activity: framedActivity, frame: streamed("host-frame", 1), frames: { stream: "stream-framed", key: "k".repeat(24) } })
+  receiveControlActivity(framedActivity)
+  cleanups.push(watchControlPreview("framed"))
+  for (let i = 0; i < 6; i++) await flush()
+  assert.equal(controlPreviewStore.get().previews.framed?.frame?.id, "stream-framed#7", "The frame server's frame is shown")
+  assert.deepEqual(frameReads.slice(0, 2), [{ stream: "stream-framed", after: -1 }, { stream: "stream-framed", after: 7 }],
+    "and the next read asks for one newer than it")
+  previews.set("framed", { activity: framedActivity, frame: streamed("host-frame-2", 2), frames: { stream: "stream-framed", key: "k".repeat(24) } })
+  receiveControlActivity({ ...framedActivity, updatedAt: Date.now() + 1 })
+  for (let i = 0; i < 4; i++) await flush()
+  assert.equal(controlPreviewStore.get().previews.framed?.frame?.id, "stream-framed#7", "A host read doesn't put its older frame back")
+  framesEnd()
   // A host from before held reads answers at once with the frame the viewer has: no loop, its events and the timer pace it.
   previews.set("unheld", { activity: { ...live, conversationId: "unheld" }, frame: streamed("u1", 1) })
   receiveControlActivity({ ...live, conversationId: "unheld" })
@@ -244,7 +272,7 @@ try {
     "Hidden documents make zero polling calls"
   )
   console.log(
-    "Preview state: independent tasks, consumer cleanup, idle shutdown, event wakeup, viewer-sized reads, held streaming reads and zero hidden polling passed"
+    "Preview state: independent tasks, consumer cleanup, idle shutdown, event wakeup, viewer-sized reads, held streaming reads, frame server reads and zero hidden polling passed"
   )
 } finally {
   for (const cleanup of cleanups) cleanup()
