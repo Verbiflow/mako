@@ -3,9 +3,8 @@
 Status: design, 2026-12-03, landing part by part in the order of "Order of work", each proven on the harnesses it
 changes before the next starts. Built: the account rules contract (`packages/protocol/src/account-rules.ts`), skills
 made on a device reaching every harness (`SkillAccount`, `npm run harness:skills`), one proposal lifecycle
-(`ConfigProposals`) with automations, skills, MCP servers, rules and hooks as its kinds, one Inbox card for every
-kind but automations', a switch per kind, the hold on a run of removals across kinds, and the `skill` and `hook` tools
-and `memory_save`'s `rule`. Not yet: the `skills` instruction block and Claude's plugin for project and
+(`ConfigProposals`) with automations and skills as its kinds, and the `skill` tool with the person's switch, the hold
+on a run of removals and the Inbox card. Not yet: the `skills` instruction block and Claude's plugin for project and
 Thread skills (until then those reach a harness through `skill read`), and History with Restore.
 
 The person approved three tiers on 2026-12-03. Tier 1 makes skills, MCP servers, rules and memory one store that every
@@ -152,10 +151,9 @@ of, change, target}`; an old ask still reads.
 diff as today, a text diff for skills and rules, the definition for a server.
 
 - **Thread scope applies at once.** It reaches nothing else.
-- **Project and you are proposals**, unless the person switched on that kind's "Agents may …" (account preferences,
-  off by default, each where its kind is set: `agents.addTools` for skills, `agents.addServers` for servers,
-  `agents.editRules` for rules, `agents.editHooks` for hooks). With it on, the change applies at once and is listed in
-  History with Restore.
+- **Project and you are proposals**, unless the person switched on "Agents may add skills and servers" (account
+  preference `agents.addTools`, off by default, Settings › Agents). With it on, the change applies at once and is
+  listed in History with Undo.
 - **History and restore.** Every applied proposal, and every change Settings makes, keeps what it replaced in Mako's
   backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
   there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › History lists
@@ -163,15 +161,12 @@ diff as today, a text diff for skills and rules, the definition for a server.
   with a fresh fingerprint. `newestBackup` and `readBackup`, test-only today, become the reader.
 - **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
   switch says, and the card lists all three.
-- **Which tools.** `skill` and `mcp` write through it from the start. A rule is `memory_save {scope, lesson, rule:
-  true}`: the lesson becomes a line of its scope's layer (`folder` the project's, `you-folder` and `you` the
-  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Memory. Hooks: the
-  `hook` tool lists, adds, edits and removes a harness's hooks through `native-authoring`'s preview, so the proposal
-  carries the previewed diff and its `base` is the file's revision. A server on Mako's list is a project's by its
-  repository's key (`project`), else everyone's. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
+- **Which tools.** `skill` and `mcp` write through it from the start. The folder rule layer gets `memory_save
+  {layer: "folder", text}` as a proposal (the person's own layers stay theirs alone). Hooks: an agent's change to a
+  harness's hooks goes through `native-authoring`'s preview, so the proposal's `after` is the previewed file and its
+  `base` the revision. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only
   with the switch off **and** a recipe the person already published, so a project's first recipe still lands without
-  a card. That keeps today's flow for new projects; the person can tighten it later. Not built yet: a recipe's
-  versions say who saved them only in words (`by`), so "the person published it" needs a field of its own first.
+  a card. That keeps today's flow for new projects; the person can tighten it later.
 
 ### 5. Rules and memory follow the account
 

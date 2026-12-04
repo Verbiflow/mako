@@ -58,7 +58,6 @@ import { RoutingRecords } from "./routing-records.js"
 import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
-import type { RuleProposals } from "./rule-proposals.js"
 import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
@@ -109,7 +108,6 @@ import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
-export { RuleProposals } from "./rule-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
@@ -216,8 +214,6 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
-  /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
-  ruleProposals?(): RuleProposals | undefined
   /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
   journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
@@ -716,7 +712,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       roleRules: (role) => deps.finDefaults?.reading().policy[role] || undefined,
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
-      ...(deps.ruleProposals && { rules: deps.ruleProposals }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])

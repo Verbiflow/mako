@@ -569,7 +569,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
           ...(await readCliDefinitions(cliListings, entry, how(entry.provider))),
         ])
       ),
-      kept.list?.definitions(cwd) ?? [],
+      kept.list?.definitions() ?? [],
       kept.list?.missing().catch(() => undefined),
     ])
     const servers = mergeMcpDefinitions([...groups.flat(), ...listed])

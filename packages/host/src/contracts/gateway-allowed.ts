@@ -180,7 +180,6 @@ const ALLOWED: readonly string[] = [
   "mako:apex-act",
   "mako:memory-save",
   "mako:skill-act",
-  "mako:hook-act",
   // The person's Mac reads a cloud run's agent's proposals from its cloud Thread's host, and says how each went there
   // (`AutomationCloud`): the project's file, and so the decision, is the Mac's.
   "mako:automations-forwarded",

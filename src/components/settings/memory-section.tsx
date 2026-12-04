@@ -14,8 +14,7 @@ import { APEX_WORD, FIN_WORD } from "@mako/host/contracts/agents"
 import { ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { capitalized } from "@mako/host/contracts/children"
 import { localWords } from "@mako/protocol/computer-words"
-import { Action, FIELD, Field, SettingRow, Toggle } from "@/components/ui/kit"
-import { setPref, usePrefs } from "@/state/prefs"
+import { Action, FIELD, Field } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
 import { GlobalInstructionsRow } from "./global-instructions-row"
 import { copyAge } from "@/lib/format"
@@ -70,7 +69,6 @@ interface Group {
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
 export function MemorySection() {
-  const editRules = usePrefs((state) => state.agentsEditRules)
   const changed = useApexes((state) => state.rulesAt)
   const finReading = useFinDefaults((state) => state.reading)
   const [kept, setKept] = useState<Remembered | undefined>()
@@ -99,9 +97,6 @@ export function MemorySection() {
   const lessons = kept ? kept.memories.filter((memory) => !memory.supersededBy).length + kept.notes.reduce((sum, notes) => sum + learnedItems(notes.rules ?? "").length, 0) : 0
   return (
     <div data-memory-section className="flex flex-col gap-8">
-      <SettingRow title="Agents may change rules" description="Off: a rule an agent adds to, or takes out of, this folder's rules or yours waits in the Inbox for your approval. The lessons agents save stay theirs to keep.">
-        <Toggle label="Agents may change rules" on={editRules} onChange={() => setPref("agentsEditRules", !editRules)} />
-      </SettingRow>
       <div className="flex items-end justify-between gap-6">
         <p className="max-w-[34rem] text-label leading-relaxed text-muted-foreground">
           What your agents carry into their work: your rules, the lessons they saved, and each {APEX_WORD}'s notes. Edit

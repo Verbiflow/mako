@@ -147,7 +147,7 @@ export function agentAskLine(want: AgentAskWant): string {
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
-const PROPOSAL_NOUNS = { automation: "automation", skill: "skill", mcp: "MCP server", rule: "rules", hook: "hook" } as const satisfies Record<ProposalKind, string>
+const PROPOSAL_NOUNS = { automation: "automation", skill: "skill" } as const satisfies Record<ProposalKind, string>
 
 /** Names in a line: "STRIPE_KEY", "STRIPE_KEY and DATABASE_URL", "A, B and C". */
 export function namesWords(names: readonly string[]): string {
@@ -238,34 +238,6 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
             : want.cwd
               ? "Every agent in this project can use it once it's in the project's files. Its card shows what changes."
               : "Every agent you start, here and on your other devices, can use it. Its card shows what changes.",
-          allow: want.change === "delete" ? "Remove" : "Approve",
-          keep: "Decline",
-        }
-      if (want.of === "mcp")
-        return {
-          title,
-          description: want.cwd ? "for this project's Threads, on Mako's list" : "for every Thread, on Mako's list",
-          detail: want.change === "delete"
-            ? "No agent gets this server once it's off Mako's list. Its card shows what it was."
-            : "Every harness Mako starts there gets it, through Mako. Values it needs are asked for on their own card. Its card shows what changes.",
-          allow: want.change === "delete" ? "Remove" : "Approve",
-          keep: "Decline",
-        }
-      if (want.of === "rule")
-        return {
-          title,
-          description: want.cwd ? "in this folder's rules" : "in your rules",
-          detail: "Agents read these rules at their next turn. Its card shows what changes.",
-          allow: "Approve",
-          keep: "Decline",
-        }
-      if (want.of === "hook")
-        return {
-          title,
-          description: want.cwd ? "in this project's files" : "in your harness's settings",
-          detail: want.change === "delete"
-            ? "It removes this hook; Mako keeps the file as it was in its backups. Its card shows the change."
-            : "The harness runs it on its own from its next session. Its card shows the change to its file.",
           allow: want.change === "delete" ? "Remove" : "Approve",
           keep: "Decline",
         }

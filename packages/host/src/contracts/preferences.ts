@@ -51,12 +51,6 @@ export const PREFERENCE_SCHEMAS = {
    * is a proposal they approve; a run of removals is held for them either way.
    */
   "agents.addTools": z.boolean(),
-  /** The same for servers on Mako's MCP list, the project's and the person's (Settings › Integrations › MCP servers). */
-  "agents.addServers": z.boolean(),
-  /** The same for the project's and the person's rule layers (Settings › Memory). */
-  "agents.editRules": z.boolean(),
-  /** The same for a harness's hooks, the project's and the person's (Settings › Skills and hooks). */
-  "agents.editHooks": z.boolean(),
   /** The person's harness order, most preferred first: each harness at its first row in Settings › Models (`model-order.ts`). */
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
   /** Settings › Models' list with the rows the person pinned, in their order; none while nothing is pinned (`model-order.ts`). */

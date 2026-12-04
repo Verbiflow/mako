@@ -276,7 +276,7 @@ const REPOSITORY = z
   .min(1)
   .max(512)
   .optional()
-  .describe("In a project folder holding several repositories, the one to act on: its folder there, as worktree_status lists it (such as `api`). Left out: the one this Session's folder is in, or the only one. Leave it out in a single repository.")
+  .describe("In a project folder holding several repositories, the one to act on: its folder there, as worktree_status lists it (such as `api`). Leave it out in a single repository.")
 
 const AS_APP = z
   .literal("app")
@@ -284,7 +284,8 @@ const AS_APP = z
   .describe(`Only after a refusal of the person's own GitHub token, and only when the person has chosen it: go as ${MAKO_GITHUB_APP} this once. Never on your own.`)
 
 /** How every pull request tool picks its repository, said once in each description. */
-const ONE_PER_REPOSITORY = "A project folder of several repositories has one pull request per repository, picked by repository;"
+const ONE_PER_REPOSITORY =
+  "A project folder of several repositories has one pull request per repository: pass repository to pick one; without it, the one this Session's folder is in, or the only one;"
 
 /**
  * The pull request tools on a conversation's `mako` server, for the branch
@@ -326,7 +327,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_open",
     {
       description:
-        `${openWhen} Pushes this Session's branch, never forcing, and opens its pull request, or pushes new commits to the open one, changing its title or body only when you pass them. Commit what belongs in it first: uncommitted files stay behind. The base is this Thread's target (worktree_update base), else the branch its worktree started from, else the default. Refused on the default branch, with nothing to carry, or when origin has commits the branch lacks. ${ONE_PER_REPOSITORY} in a project folder, call it once per repository with work, each body linking the other's pull request when one needs the other. Use this instead of \`gh pr create\`.\n\nWrite the title and body from what the branch does and why, by these rules:\n\n${PULL_REQUEST_WRITING}`,
+        `${openWhen} Pushes this Session's branch, never forcing, and opens its pull request, or pushes new commits to the open one, changing its title or body only when you pass them. Commit what belongs in it first: uncommitted files stay behind. The base is this Thread's target (worktree_update base), else the branch its worktree started from, else the default. Refused on the default branch, with nothing to carry, or when origin has commits the branch lacks. ${ONE_PER_REPOSITORY} in a project folder, call it once per repository with work, each body linking the other's pull request when one needs the other. A cloud Thread whose person opens pull requests as themselves uses their GitHub token, and refuses, pushing nothing, when it can't. Use this instead of \`gh pr create\`.\n\nWrite the title and body from what the branch does and why, by these rules:\n\n${PULL_REQUEST_WRITING}`,
       inputSchema: z.object({
         title: z.string().max(256).optional().describe("Required for a new pull request; for an open one, only to change it."),
         body: z.string().max(60_000).optional().describe("Markdown; for an open one, only to change it."),

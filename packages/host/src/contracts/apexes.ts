@@ -5,7 +5,6 @@ import { askWords, childGroup, childStateOf, finLine, openAsk } from "./children
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
 import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
-import type { ProposedLayer } from "./config-kinds.js"
 
 /**
  * An Apex (AGENTS.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
@@ -1056,23 +1055,12 @@ export interface MemorySaveInput {
   kind?: MemoryKind
   /** The person's own words it comes from, when they said it. */
   quote?: string
-  /** The topic of an older lesson in this scope that this one replaces: that one is no longer read. With `rule`: the rule line it replaces. */
+  /** The topic of an older lesson in this scope that this one replaces: that one is no longer read. */
   replaces?: string
-  /**
-   * The lesson is a rule, a line added to the scope's rule layer instead (`RuleProposals`): `folder` the project's,
-   * `you-folder` and `you` the person's. The person approves it on an Inbox card, unless they let agents change rules.
-   */
-  rule?: boolean
   conversation?: string
   clientKey: string
 }
-/** A lesson kept (`memory_save` without `rule`). */
-export type LessonSaveResult = { outcome: "saved"; id: string; replaced?: true; superseded?: string; scope: MemoryScope; next: string } | ApexRefused
-export type MemorySaveResult =
-  | LessonSaveResult
-  | { outcome: "ruled"; scope: ProposedLayer; chars: number; next: string }
-  | { outcome: "proposed"; proposal: string; status: "pending"; expiresAt: string; next: string }
-  | ApexRefused
+export type MemorySaveResult = { outcome: "saved"; id: string; replaced?: true; superseded?: string; scope: MemoryScope; next: string } | ApexRefused
 
 /** What each answer tells an agent to do next. */
 export const AFTER_APEX = {

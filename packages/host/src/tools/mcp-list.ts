@@ -5,8 +5,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import type { Secrets } from "../base/secrets.js"
-import { McpListServerSchema } from "../contracts/config-kinds.js"
-import { MAKO_LIST_PROVIDER } from "../contracts/mcp-reach.js"
+import { MAKO_COMPUTER_SERVER, MAKO_LIST_PROVIDER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import type { McpListChange, McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry.js"
 
@@ -19,6 +18,22 @@ import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry
  * only this module writes either, so a launch reads nothing more than it did.
  */
 
+/** A server's name: what every harness's config can hold, and a segment of a secret's name. */
+const NAME = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+/** A secret's name: an environment variable's or a header's. */
+const SECRET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const RESERVED = new Set([MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER])
+
+const NameSchema = z.string().regex(NAME, "A name is lowercase letters, digits, `_`, `.` and `-`, up to 64").refine((name) => !RESERVED.has(name), "That name is Mako's own")
+const SecretsSchema = z.array(z.string().regex(SECRET, "A secret's name is letters, digits, `_` and `-`")).max(16)
+  .refine((names) => new Set(names.map((name) => name.toLowerCase())).size === names.length, "Each secret is named once")
+  .default([])
+
+const McpListServerSchema: z.ZodType<McpListServer, unknown> = z.discriminatedUnion("transport", [
+  z.object({ name: NameSchema, enabled: z.boolean(), secrets: SecretsSchema, transport: z.literal("stdio"), command: z.string().trim().min(1).max(1024), args: z.array(z.string().max(4096)).max(64) }).strict(),
+  z.object({ name: NameSchema, enabled: z.boolean(), secrets: SecretsSchema, transport: z.enum(["http", "sse"]), url: z.url({ protocol: /^https?$/ }).max(2048) }).strict(),
+])
+
 /** Where a value is kept: one record of the `mcp-secret` kind per server and name. */
 function secretName(server: string, secret: string): string {
   return `${server}/${secret.toLowerCase()}`
@@ -30,16 +45,9 @@ export function mcpListPath(userRoot: string): string {
   return join(userRoot, "mcp-servers.json")
 }
 
-/** A folder's project as a server's `project` names it: its repository's key, or its own path without a GitHub remote. */
-export type McpProjectOf = (folder: string) => Promise<string | undefined>
-
 export class McpList {
   readonly #file: string
   readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
-  readonly #projectOf: McpProjectOf | undefined
-  /** Each folder's project as last read, for what a launch's grant is handed without waiting: read once a folder. */
-  readonly #projects = new Map<string, Promise<string | undefined>>()
-  readonly #projectsNow = new Map<string, string | undefined>()
   #servers: Promise<McpListServer[]> | undefined
   /** The list as last read, for what a launch's grant is handed without waiting. */
   #current: McpListServer[] = []
@@ -49,33 +57,9 @@ export class McpList {
   /** Writes queue behind each other, each on the list the last one left. */
   #writing: Promise<unknown> = Promise.resolve()
 
-  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">, projectOf?: McpProjectOf) {
+  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">) {
     this.#file = file
     this.#secrets = secrets
-    this.#projectOf = projectOf
-  }
-
-  /** `folder`'s project, read once and kept: a project's servers reach only the Threads there. */
-  project(folder: string): Promise<string | undefined> {
-    let read = this.#projects.get(folder)
-    if (!read) {
-      read = (this.#projectOf?.(folder) ?? Promise.resolve(undefined)).catch(() => undefined).then((key) => {
-        this.#projectsNow.set(folder, key)
-        return key
-      })
-      this.#projects.set(folder, read)
-    }
-    return read
-  }
-
-  /** Whether a server reaches Threads in `folder`: every server without a project, and a project's own there. */
-  #reaches(server: McpListServer, project: string | undefined): boolean {
-    return server.project === undefined || server.project === project
-  }
-
-  /** The server named `name`, as last read. */
-  async server(name: string): Promise<McpListServer | undefined> {
-    return (await this.servers()).find((server) => server.name === name)
   }
 
   /**
@@ -90,13 +74,9 @@ export class McpList {
     return this.#servers
   }
 
-  /**
-   * The servers a launch in `cwd` reaches through Mako's endpoint: on, naming secrets, none of them known to be missing,
-   * and for that folder's project where a server names one (as its discovery last read the folder's project).
-   */
-  served(cwd?: string): McpListServer[] {
-    const project = cwd === undefined ? undefined : this.#projectsNow.get(cwd)
-    return this.#current.filter((server) => server.enabled && server.secrets.length > 0 && this.#missingNow(server).length === 0 && this.#reaches(server, project))
+  /** The servers a launch reaches through Mako's endpoint: on, naming secrets, and none of them known to be missing. */
+  served(): McpListServer[] {
+    return this.#current.filter((server) => server.enabled && server.secrets.length > 0 && this.#missingNow(server).length === 0)
   }
 
   /**
@@ -142,14 +122,13 @@ export class McpList {
     return this.#saved
   }
 
-  /** Each server a Thread in `cwd` reaches, as the registry reads a harness's own, with this file as its origin. */
-  async definitions(cwd?: string): Promise<McpDiscoveredDefinition[]> {
+  /** Each server as the registry reads a harness's own, with this file as its origin. */
+  async definitions(): Promise<McpDiscoveredDefinition[]> {
     const servers = await this.servers().catch((error: Error) => {
       hostWarn("tools", "Mako's MCP server list wasn't read", { problem: errorMessage({ error }).slice(0, 200) })
       return []
     })
-    const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
-    return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({
+    return servers.map((server) => ({
       definition: {
         name: server.name,
         transport: server.transport,

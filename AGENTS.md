@@ -5070,26 +5070,6 @@ once, but an agent's third removal in ten minutes still waits for the person.
 A skill whose text looks like a key is refused; a removed one goes to Mako's
 backups (`<dataRoot>/backups/skills`, where skill sync's replaced copies go
 too, never beside a harness's folder). `scripts/test-skill-tool.ts` covers it.
-An agent proposes the rest of the person's config the same way, each a kind of
-`ConfigProposals` kept in `<dataRoot>/proposals/<kind>.json`: a server on Mako's
-MCP list (`McpProposals`, kind `mcp`), a rule (`memory_save` with `rule: true`,
-`RuleProposals`, kind `rule`: the lesson becomes a line of its scope's layer, a
-`folder` one the project's, `you` and `you-folder` the person's, or replaces the
-line `replaces` names) and a hook (the `hook` tool, `HookTool`, kind `hook`:
-list, add, edit and remove a harness's hooks, each change previewed through
-native authoring as Settings previews it, its `base` the file's revision, and
-applied only while the file is still that revision). A server on Mako's list may
-be a project's (`McpListServer.project`: its GitHub repository's key, else its
-repository's common folder here, `folderProject`), which reaches only Threads
-there. One Inbox card shows every kind but automations' (`ConfigProposalCard`,
-`mako:config-proposal`, `ProposalCards`): where it applies, the agent's reason,
-the change line by line, and a server's values by name only. Each kind has its
-own "Agents may …" switch at its point of use (`agents.addServers` in MCP
-servers, `agents.editRules` in Memory, `agents.editHooks` in Hooks and commands,
-beside `agents.addTools` in Skills), off by default and following the account;
-a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
-person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
-`test:automations-ui` their cards.
 Settings › History (`history-section.tsx`, `BackupHistory` in
 `tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
 those backups and native config's (`<dataRoot>/backups/native-config`,

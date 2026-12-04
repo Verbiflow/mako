@@ -5,8 +5,6 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { projectKey, trustKey } from "@mako/protocol/account-rules"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
-import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
-import { ProposalCards, RemovalHold, type ConfigProposalsDeps } from "./base/config-proposals.js"
 import { skillsBlock, unloadedSkills } from "./contracts/skill-reach.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -94,8 +92,8 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -302,10 +300,6 @@ interface LateParts {
   machineTool?: MachineTool
   automationTool?: AutomationTool
   skillTool?: SkillTool
-  mcpProposals?: McpProposals
-  ruleProposals?: RuleProposals
-  hookTool?: HookTool
-  proposalCards?: ProposalCards
   agentAsks?: AgentAskGate
   /** The worktrees here of Threads that run in the cloud, following them at each turn's end. */
   cloudFollow?: CloudFollow
@@ -684,7 +678,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Every host's record of the agents it starts, found through the session ledger, this host's own root always.
   const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
   const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, makoProcesses, foreground: shell.foreground })
-  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, (folder) => folderProject(git, folder))
+  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets)
   const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
   if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)
   late.pinnedBuilds = pinnedBuilds
@@ -1683,7 +1677,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
-    ruleProposals: () => late.ruleProposals,
     heldRedaction: () => variableValues.redaction(),
     harnessProcesses: () => children.processes(),
     history: () => late.history,
@@ -2255,19 +2248,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void slots.load().then(() => slots.restore()).catch((error: Error) => hostWarn("device-slots", "the slots didn't start again", { error: error.message }))
     shell.stopping.register("device slots", () => slots.stop())
   }
-  // Agents' config proposals of every kind but automations': one lifecycle's deps, one run of removals, one Inbox card.
-  const proposalDeps: ConfigProposalsDeps = {
-    asks: { raise: (conversation, want) => late.agentAsks!.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id, settle: (conversation, ask) => void live.asks.settle(conversation, ask) },
-    tell: async (conversation, request, text) => {
-      const agents = late.conversations?.agents
-      if (!agents) throw new Error("This host's agents aren't open.")
-      await agents.noteFromMako(conversation, request, text)
-    },
-    uuid: automationUuid,
-    now: () => Date.now(),
-  }
-  const removals = new RemovalHold(() => Date.now())
-  const proposalCards = new ProposalCards()
   late.skillTool = new SkillTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     cwdOf: (id) => live.session(id)?.cwd,
@@ -2287,53 +2267,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       void live.skillsChanged(conversation).catch((error: Error) => hostWarn("skills", "a running session didn't take a skill written for it; its next launch does", { conversation, error: error.message }))
     },
     store: new ProposalFile(join(environment.dataRoot, "proposals", "skill.json"), SkillProposalSchema),
-    proposals: proposalDeps,
-    removals,
-  })
-  const skillTool = late.skillTool
-  proposalCards.add("skill", { ready: () => skillTool.ready(), view: (proposal) => skillTool.view(proposal) })
-  const mcpList = tools.mcpList
-  if (mcpList) {
-    const servers = new McpProposals({
-      list: mcpList,
-      store: new ProposalFile(join(environment.dataRoot, "proposals", "mcp.json"), McpProposalSchema),
-      proposals: proposalDeps,
-    })
-    late.mcpProposals = servers
-    proposalCards.add("mcp", { ready: () => servers.ready(), view: (proposal) => servers.view(proposal) })
-  }
-  const ruleProposals = new RuleProposals({
-    read: (layer, folder) => {
-      const layers = late.conversations?.apexes?.personLayers(folder)
-      return layer === "you" ? layers?.you ?? "" : layer === "you-folder" ? layers?.youFolder ?? "" : layers?.folder ?? ""
+    proposals: {
+      asks: { raise: (conversation, want) => late.agentAsks!.ask(conversation, want, (open) => open.kind === "proposal" && want.kind === "proposal" && open.proposal === want.proposal).id, settle: (conversation, ask) => void live.asks.settle(conversation, ask) },
+      tell: async (conversation, request, text) => {
+        const agents = late.conversations?.agents
+        if (!agents) throw new Error("This host's agents aren't open.")
+        await agents.noteFromMako(conversation, request, text)
+      },
+      uuid: automationUuid,
+      now: () => Date.now(),
     },
-    write: (layer, text, folder) => late.conversations?.apexes?.saveRule(layer, text, folder ? { folder } : {}) ?? { refused: "unavailable", why: "This host's Apexes aren't open." },
-    editRules: () => preferences.value("agents.editRules") === true,
-    titleOf: (id) => live.listedOne(id)?.threadTitle,
-    harnessOf: (id) => live.session(id)?.harness,
-    secret: (text) => CREDENTIAL_TEXT.test(text),
-    diff: diffLines,
-    store: new ProposalFile(join(environment.dataRoot, "proposals", "rule.json"), RuleProposalSchema),
-    proposals: proposalDeps,
   })
-  late.ruleProposals = ruleProposals
-  proposalCards.add("rule", { ready: () => ruleProposals.ready(), view: (proposal) => ruleProposals.view(proposal) })
-  const hookTool = new HookTool({
-    conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
-    cwdOf: (id) => live.session(id)?.cwd,
-    harnessOf: (id) => live.session(id)?.harness,
-    titleOf: (id) => live.listedOne(id)?.threadTitle,
-    label: (harness) => harnesses.tools.label(harness),
-    authoring: tools.authoring,
-    editHooks: () => preferences.value("agents.editHooks") === true,
-    removals,
-    store: new ProposalFile(join(environment.dataRoot, "proposals", "hook.json"), HookProposalSchema),
-    proposals: proposalDeps,
-  })
-  late.hookTool = hookTool
-  proposalCards.add("hook", { ready: () => hookTool.ready(), view: (proposal) => hookTool.view(proposal) })
-  late.proposalCards = proposalCards
-  shell.jobs.every("expire agents' config proposals", 60_000, async () => proposalCards.expire(Date.now()))
+  shell.jobs.every("expire agents' skill proposals", 60_000, async () => late.skillTool?.expire(Date.now()))
   late.automationTool = new AutomationTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     tier: (id) => sessionAccessTier(live.session(id)),
@@ -2353,7 +2298,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (want.kind === "variables") await variableAsks?.declined(id, want, ask)
     if (want.kind !== "proposal") return
     if (want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
-    else await proposalCards.decide(want.of, want.proposal, false, "ask")
+    else await (await late.skillTool?.ready())?.decide(want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
@@ -3388,8 +3333,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareMachineThreadsChoice(methods, () => machineThreadsLink && ((device, channel, args) => machineThreadsLink!.call({ kind: "device", device, name: device }, channel, args)))
   declareAutomationToolMethods(methods, () => late.automationTool)
   declareSkillToolMethods(methods, () => late.skillTool)
-  declareHookToolMethods(methods, () => late.hookTool)
-  declareConfigProposalMethods(methods, () => late.proposalCards)
   declareAgentAskMethods(methods, () => late.agentAsks)
   const application: Application = declareApplicationMethods(methods, {
     live,
@@ -3912,14 +3855,4 @@ const InstalledHarnessesSchema = z.record(z.string(), z.object({ installed: z.st
 /** The slot's folder from the agent's word: where the clone is, and the folder moves name for it, when it said one. */
 function slotFolderOf(made: { path: string; asked?: string } | undefined): SlotFolder | undefined {
   return made?.asked === undefined ? undefined : { asked: made.asked, path: made.path }
-}
-
-/**
- * A folder's project as Mako's MCP list names a project's servers: its GitHub repository's key, so another checkout or
- * device reads the same, else the repository's common folder here, the same for each of its worktrees.
- */
-async function folderProject(git: Pick<ReturnType<typeof hostGit>, "output">, folder: string): Promise<string> {
-  const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
-  const key = url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
-  return key ?? commonDirOf(resolve(folder))
 }

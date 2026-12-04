@@ -3,7 +3,7 @@ import { CheckIcon, CornerDownLeftIcon, KeyRoundIcon, RotateCcwIcon, XIcon } fro
 import { approvalWords, childStateOf } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
-import { ConfigProposalCard } from "@/components/inbox/config-proposal"
+import { SkillProposalCard } from "@/components/inbox/skill-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
@@ -338,11 +338,11 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
  */
 function ProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
   const ask = item.ask.want.kind === "proposal" ? item.ask.want : undefined
-  if (ask && ask.of !== "automation") {
+  if (ask?.of === "skill") {
     const fallback = <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
     return (
       <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7" onClick={(event) => event.stopPropagation()}>
-        <ConfigProposalCard of={ask.of} proposal={ask.proposal} fallback={fallback} actions={<OpenHint onOpen={() => openInboxItem(item)} />} />
+        <SkillProposalCard proposal={ask.proposal} fallback={fallback} actions={<OpenHint onOpen={() => openInboxItem(item)} />} />
       </div>
     )
   }

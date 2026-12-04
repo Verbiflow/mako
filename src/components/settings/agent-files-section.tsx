@@ -9,7 +9,6 @@ import { setPref, usePrefs } from "@/state/prefs"
  */
 export function AgentFilesSection() {
   const addTools = usePrefs((state) => state.agentsAddTools)
-  const editHooks = usePrefs((state) => state.agentsEditHooks)
   return (
     <div className="flex flex-col gap-10">
       <section className="flex flex-col gap-3" aria-label="Skills">
@@ -21,9 +20,6 @@ export function AgentFilesSection() {
       </section>
       <section id="hooks-and-commands" className="flex scroll-mt-9 flex-col gap-3" aria-label="Hooks and commands">
         <h3 className="text-ui font-medium">Hooks and commands</h3>
-        <SettingRow title="Agents may change hooks" description="Off: an agent's new, changed or removed hook in this project's files or your settings waits in the Inbox, with the change to the file, for your approval. A run of removals always waits for you.">
-          <Toggle label="Agents may change hooks" on={editHooks} onChange={() => setPref("agentsEditHooks", !editHooks)} />
-        </SettingRow>
         <NativeAuthoringSection />
       </section>
     </div>

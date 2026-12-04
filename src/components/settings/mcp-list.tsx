@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
-import { Action, Eyebrow, Field, IconAction, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
-import { setPref, usePrefs } from "@/state/prefs"
+import { Action, Eyebrow, Field, IconAction, Segmented, Toggle } from "@/components/ui/kit"
 import type { McpListServer, McpServerRecord } from "@/lib/types"
 import { mcp } from "@/state/mcp"
 
@@ -12,12 +11,8 @@ import { mcp } from "@/state/mcp"
  */
 export function MakoServers({ servers, busy }: { servers: McpServerRecord[]; busy: boolean }) {
   const [adding, setAdding] = useState(false)
-  const addServers = usePrefs((state) => state.agentsAddServers)
   return (
     <section aria-label="Mako's servers" className="pt-2 pb-4">
-      <SettingRow title="Agents may add servers" description="Off: a server an agent adds, changes or removes here, for this project or for you, waits in the Inbox for your approval. A Thread's own never asks, and a run of removals always waits for you.">
-        <Toggle label="Agents may add servers" on={addServers} onChange={() => setPref("agentsAddServers", !addServers)} />
-      </SettingRow>
       <div className="flex items-center justify-between pb-1">
         <Eyebrow className="px-0">Every harness</Eyebrow>
         {adding ? null : (

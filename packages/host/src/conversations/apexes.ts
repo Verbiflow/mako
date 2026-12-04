@@ -83,7 +83,6 @@ import {
   type KeptNotes,
   type MemorySaveInput,
   type MemorySaveResult,
-  type LessonSaveResult,
   type RuleLayer,
   type RuleReading,
   type Remembered,
@@ -101,7 +100,6 @@ import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
-import type { RuleProposals } from "./rule-proposals.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -157,8 +155,6 @@ export interface ApexesDeps {
   accountApexes?(): readonly AccountApex[]
   /** The automations an Apex owns (`to: apex:<its handle>`) that are paused, and why: its turn's note says so. */
   pausedAutomations?(apex: Pick<ApexEntry, "thread" | "handle" | "name">): readonly { name: string; why: string }[]
-  /** An agent's change to a rule layer (`memory_save` with `layer`): applied or proposed as the person's switch says. */
-  rules?(): RuleProposals | undefined
   now?(): number
 }
 
@@ -1742,15 +1738,7 @@ export class Apexes {
     return "refused" in saved ? saved : { outcome: "written", layer: input.layer, chars: saved.chars, next: AFTER_APEX.rulesWritten }
   }
 
-  /** `memory_save` with `rule`: the lesson as a line of its scope's rule layer, applied or proposed (`RuleProposals`). */
-  async ruleAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
-    const own = this.callerThread(caller, input.conversation)
-    if ("refused" in own) return own
-    const rules = this.deps.rules?.()
-    return rules ? rules.act(own.conversation, this.folderOf(own.conversation), input) : { refused: "unavailable", why: "This host keeps no rule layers for agents to change." }
-  }
-
-  memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {
+  memoryAct(caller: AgentCaller, input: MemorySaveInput): MemorySaveResult {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
     const folder = this.folderOf(own.conversation)
