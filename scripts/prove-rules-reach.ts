@@ -147,6 +147,8 @@ interface Evidence {
   harness: string
   version: string
   executable: string
+  /** What the harness's processes ran from, as `ps` saw them under this proof: Mako's copy, or the proof fails. */
+  ran: string[]
   first: { you: boolean; youInProject: boolean; shared: boolean; lesson: boolean }
   /** `historyResent`: the request carried the first turn too, as Anthropic's and Gemini's wires do. */
   next: { sharedAfter: boolean; lessonNotSaidAgain: boolean; historyResent: boolean }
@@ -165,8 +167,9 @@ for (const harness of harnesses) {
   }
   const model = harness === "devin" ? await scriptedWindsurf({ reply, allowsMcp: true }) : await scriptedModel({ reply, answers: SCRIPTED_GETS, aside: "Rules proof" })
   const build = pinned.builds[harness]!
-  const row: Evidence = { harness, version: build.version, executable: build.executable, first: { you: false, youInProject: false, shared: false, lesson: false }, next: { sharedAfter: false, lessonNotSaidAgain: false, historyResent: false }, ok: false }
+  const row: Evidence = { harness, version: build.version, executable: build.executable, ran: [], first: { you: false, youInProject: false, shared: false, lesson: false }, next: { sharedAfter: false, lessonNotSaidAgain: false, historyResent: false }, ok: false }
   let host: ReturnType<typeof startBenchHost> | undefined
+  const watch = pinned.watch()
   try {
     const home = seedScratchHome(folder, {})
     Object.assign(home.env, { PATH: process.env.PATH, ...pinned.env })
@@ -225,11 +228,13 @@ for (const harness of harnesses) {
     const after = next.lastIndexOf(`RR-TURN-1-${harness}`)
     const thisTurn = after === -1 ? next : next.slice(after)
     row.next = { sharedAfter: thisTurn.includes(token(SAID.sharedAfter)), lessonNotSaidAgain: !thisTurn.includes(token(SAID.lesson)), historyResent: after !== -1 }
-    row.ok = Object.values(row.first).every(Boolean) && row.next.sharedAfter && row.next.lessonNotSaidAgain
     await call("mako:live-close", conversationId).catch(() => undefined)
+    row.ran = pinned.assertRanPinned(harness, await watch.stop())
+    row.ok = Object.values(row.first).every(Boolean) && row.next.sharedAfter && row.next.lessonNotSaidAgain
   } catch (error) {
     row.error = error instanceof Error ? error.message : String(error)
   } finally {
+    await watch.stop()
     if (host) {
       host.child.kill("SIGTERM")
       await pause(1_500)
@@ -246,6 +251,6 @@ const report = { proof: "rules and a lesson from the account reach each harness'
 mkdirSync(resolve(out, ".."), { recursive: true })
 writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
 for (const row of evidence)
-  console.log(`${row.ok ? "PASS" : "FAIL"} ${row.harness} ${row.version}: first ${JSON.stringify(row.first)} next ${JSON.stringify(row.next)}${row.error ? ` error ${row.error}` : ""}`)
+  console.log(`${row.ok ? "PASS" : "FAIL"} ${row.harness} ${row.version} ran ${row.ran.join(", ") || "nothing seen"}: first ${JSON.stringify(row.first)} next ${JSON.stringify(row.next)}${row.error ? ` error ${row.error}` : ""}`)
 if (!values.keep) await pinned.remove()
 process.exit(evidence.length === harnesses.length && evidence.every((row) => row.ok) ? 0 : 1)

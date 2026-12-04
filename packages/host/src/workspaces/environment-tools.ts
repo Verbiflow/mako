@@ -128,6 +128,8 @@ const CHECK_TARGETS = {
   quick: { ms: 60_000, words: "about a minute" },
   full: { ms: 5 * 60_000, words: "a few minutes at most" },
 } satisfies Record<CheckTier, { ms: number; words: string }>
+/** Every tier of check a recipe has. */
+const CHECK_TIERS = ["quick", "full"] as const satisfies readonly CheckTier[]
 
 /** The recipe's carry entries named like credentials, and the one rule for them. */
 function credentialsSummary(recipe: Recipe): string | undefined {
@@ -218,6 +220,8 @@ export interface EnvironmentTools {
    * went), from the run's own exit; false when none is, which a wait on it could never outlast.
    */
   watchCheck(conversationId: string, tier: CheckTier, onEnd: (words: string) => void): Promise<boolean>
+  /** This Thread's app checks running or waiting for a build slot, each with when it began; none for a Thread with no app here. */
+  checksUnderWay(conversationId: string): Promise<{ tier: CheckTier; since: number }[]>
   port(conversationId: string, port: number): Promise<string>
   /** Saves the recipe as a draft only this Thread runs. */
   save(conversationId: string, recipe: Recipe, reason?: string): Promise<string>
@@ -1044,6 +1048,8 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   /** A check run from its first call until it has started (`pendingChecks`): who's owed its result, and its start. */
   interface PendingCheck {
     slot: string
+    /** When its first call asked for it. */
+    at: number
     callers: Set<string>
     /** Its slot is its own: what a call waits for within its window, the run's start after it. */
     granted: Promise<void>
@@ -1098,7 +1104,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const pendingCheck = (slot: string): PendingCheck => {
     let grant!: () => void
     const granted = new Promise<void>((resolve) => (grant = resolve))
-    return { slot, callers: new Set<string>(), granted, grant, started: Promise.resolve(false) }
+    return { slot, at: Date.now(), callers: new Set<string>(), granted, grant, started: Promise.resolve(false) }
   }
   /** A check's run: its slot taken, then started once it's granted, each caller owed its result. True when it joined a run under way. */
   const startCheck = async (current: Ready, tier: CheckTier, plan: CheckPlan, conversation: string | undefined, pending: PendingCheck): Promise<boolean> => {
@@ -1985,6 +1991,18 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     },
     async check(conversationId, tier, target, steps) {
       return checkIn(await withRecipe(conversationId), tier, again(conversationId), conversationId, target, steps)
+    },
+    async checksUnderWay(conversationId) {
+      const cwd = deps.cwd(conversationId)
+      const environment = cwd ? await deps.environment(conversationId, cwd).catch(() => undefined) : undefined
+      if (!environment) return []
+      const runs = await deps.processes.status(environment.app)
+      return CHECK_TIERS.flatMap((tier) => {
+        const status = runs.find((entry) => entry.kind === "check" && entry.name === tier)
+        if (status?.state.kind === "running" || status?.state.kind === "starting") return [{ tier, since: status.startedAt ?? 0 }]
+        const waiting = pendingChecks.get(slotKey(environment.app, tier))
+        return waiting ? [{ tier, since: waiting.at }] : []
+      })
     },
     async watchCheck(conversationId, tier, onEnd) {
       const { app } = (await context(conversationId)).environment

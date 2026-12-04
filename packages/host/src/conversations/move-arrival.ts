@@ -6,6 +6,7 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { fetch as fetchWith } from "undici"
 import { z } from "zod"
+import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
 import { CORRELATION_HEADER, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import type { ThreadFileHistory } from "@mako/protocol"
@@ -17,7 +18,7 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -149,6 +150,8 @@ export type MoveArrivalDeps = {
   carryTree?(tree: MoveTree): number
   /** This machine takes the Thread's notes files, and the profile of the Apex it is, that came with it (`Apexes.adoptNotes`). */
   carryNotes?(thread: string, notes: CarriedNotes): void
+  /** This machine writes the person's own instruction files that came with it under its home (`placeGlobalInstructions`). */
+  carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
   /** Clones a repository at `path` as the agent clones the Thread's: its blobs fetched as read, whole or not at all. */
   clone?(repository: { path: string; url: string; branch?: string }): Promise<void>
   /**
@@ -418,7 +421,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "clone">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -535,6 +538,13 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
     await applyRepositories(deps, link, carry.repositories.slice(1), scratch)
     const placed = await placeOutside(opened)
     if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
+    // A project folder's own instruction files, beside its repositories, where the folder is.
+    if (opened.project) {
+      const project = await placeProjectFiles(carry.folder, opened.project)
+      hostLog("moves", "a project folder's instruction files came with it", { move: input.move, placed: project.placed.length, ...project.failed.length && { failed: project.failed.join(", ") } })
+    }
+    // The person's own instruction files, which they said go to cloud machines: under this machine's home.
+    if (opened.home) await deps.carryHome?.(opened.home)
     const history = opened.history ? (await deps.carryHistory?.(opened.history)) ?? false : false
     if (opened.history && !history) hostWarn("moves", "the Thread's file history came, and this machine's journal couldn't take it", { move: input.move })
     // The Apex's Fins that report through the account: kept here, so their reports, which the account brings here now, are taken.
