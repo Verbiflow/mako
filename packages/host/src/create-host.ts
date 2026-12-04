@@ -504,6 +504,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     devBuild: config.development?.build,
     methods: socketCalls(hostChannels),
     previewSizing: true,
+    previewHeld: true,
   }
   if (config.fixtureDesk) runtime.fixture = true
   const web = await startWebHost(

@@ -3,7 +3,9 @@ import { mock } from "node:test"
 import type { ControlPreview } from "@mako/control-runtime/contracts"
 
 const visibility = Object.assign(new EventTarget(), { hidden: false })
-const calls: { id: string; watching: boolean; box?: { width: number; height: number } }[] = []
+const calls: { id: string; watching: boolean; box?: { width: number; height: number }; after?: string }[] = []
+/** A host that holds reads (`previewHeld`): a read naming the newest frame waits until this resolves. */
+let streamGate: { promise: Promise<void>; resolve: () => void } | undefined
 const previews = new Map<string, ControlPreview>()
 let requestGate: Promise<void> | undefined
 let streamStarts = 0, streamStops = 0
@@ -21,9 +23,10 @@ Object.defineProperty(globalThis, "window", {
     mako: {
       nativeWindowVideo: true,
       controlPreviewSource: async () => "window:42",
-      controlPreview: async (id: string, watching: boolean, _watcher: string, box?: { width: number; height: number }) => {
-        calls.push({ id, watching, box })
+      controlPreview: async (id: string, watching: boolean, _watcher: string, box?: { width: number; height: number }, after?: string) => {
+        calls.push({ id, watching, box, after })
         if (watching) await requestGate
+        if (watching && id === "stream" && after !== undefined && after === previews.get(id)?.frame?.id) await streamGate?.promise
         const preview = previews.get(id)
         return preview
           ? {
@@ -193,6 +196,42 @@ try {
   mock.timers.tick(1_000)
   await flush()
   assert.ok(pausedReads() >= paused + 2, "The agent acting again resumes it, and a live browser preview keeps reading")
+  // A streaming preview: each read names the frame it holds, and the next goes out as soon as one answers.
+  const streamed = (id: string, sequence: number) => ({
+    id, capturedAt: Date.now(), publishedAt: Date.now(), sequence,
+    image: { mimeType: "image/jpeg" as const, bytes: new Uint8Array([0xff, 0xd8]) },
+  })
+  const live = { ...between, conversationId: "stream", status: "running" as const, updatedAt: Date.now() }
+  const gate = () => {
+    let resolve = () => {}
+    const promise = new Promise<void>((done) => { resolve = done })
+    streamGate = { promise, resolve }
+    return streamGate
+  }
+  let open = gate()
+  previews.set("stream", { activity: live, frame: streamed("f1", 1) })
+  receiveControlActivity(live)
+  cleanups.push(watchControlPreview("stream"))
+  await flush()
+  await flush()
+  const streamReads = () => calls.filter((call) => call.id === "stream" && call.watching)
+  assert.deepEqual(streamReads().map((call) => call.after), [undefined, "f1"],
+    "A streamed frame's viewer reads again at once, naming the frame it holds")
+  previews.set("stream", { activity: live, frame: streamed("f2", 2) })
+  open.resolve()
+  open = gate()
+  await flush()
+  await flush()
+  assert.equal(controlPreviewStore.get().previews.stream?.frame?.id, "f2", "The held read brings the next frame")
+  assert.deepEqual(streamReads().map((call) => call.after), [undefined, "f1", "f2"], "and the next read holds that one")
+  // A host from before held reads answers at once with the frame the viewer has: no loop, its events and the timer pace it.
+  previews.set("unheld", { activity: { ...live, conversationId: "unheld" }, frame: streamed("u1", 1) })
+  receiveControlActivity({ ...live, conversationId: "unheld" })
+  cleanups.push(watchControlPreview("unheld"))
+  for (let i = 0; i < 5; i++) await flush()
+  const unheld = calls.filter((call) => call.id === "unheld" && call.watching).length
+  assert.equal(unheld, 2, "An unchanged frame answered at once is not read again in a loop")
+  open.resolve()
   visibility.hidden = true
   visibility.dispatchEvent(new Event("visibilitychange"))
   await flush()
@@ -205,7 +244,7 @@ try {
     "Hidden documents make zero polling calls"
   )
   console.log(
-    "Preview state: independent tasks, consumer cleanup, idle shutdown, event wakeup, viewer-sized reads and zero hidden polling passed"
+    "Preview state: independent tasks, consumer cleanup, idle shutdown, event wakeup, viewer-sized reads, held streaming reads and zero hidden polling passed"
   )
 } finally {
   for (const cleanup of cleanups) cleanup()
