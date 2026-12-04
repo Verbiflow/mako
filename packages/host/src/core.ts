@@ -927,7 +927,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const asked = headsAsked.get(project)
     if (asked === undefined || Date.now() - asked > HEAD_ASK_AGAIN_MS) {
       headsAsked.set(project, Date.now())
-      void workspaces.checkoutHeads.read([project]).then(() => late.sessions?.changed(), () => undefined)
+      void workspaces.checkoutHeads.read([project]).then(() => late.sessions?.projectsMoved([project]), () => undefined)
     }
     return undefined
   }
@@ -1664,8 +1664,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     lent: () => lent.count(),
     builds: () => buildSlots.reading(),
     invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
-    // A new conversation is on the account's list before its harness has started.
-    opened: () => late.sessions?.showsChanged(),
+    // A new conversation is on the account's list before its harness has started: its row alone is made.
+    opened: (id) => late.sessions?.conversationMoved(id),
     // Back from away, a conversation begun before then runs nothing until the account says its Session is still this
     // Mac's; one whose continue this Mac joins runs nothing until the join ends.
     ownerCheck: ownerHold({ account: () => cloudConversations, moves: () => late.cloudMoves, session: (conversationId) => threads.store?.journalPlacement(conversationId)?.session, away: (session) => late.awayNotes?.holds(session) }),

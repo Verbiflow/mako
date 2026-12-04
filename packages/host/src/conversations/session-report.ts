@@ -889,6 +889,11 @@ export class SessionPublisher {
    */
   changed(): void {
     this.#dirty = true
+    this.#soon()
+  }
+
+  /** A report `SOON_MS` from now, on the link the host serves then; one already asked for stands. */
+  #soon(): void {
     const reportNow = this.#reportNow
     if (this.#soonAsked || !reportNow || !this.#current) return
     this.#soonAsked = true
@@ -899,8 +904,27 @@ export class SessionPublisher {
   }
 
   /**
-   * A conversation of this host moved as a list shows it with no batch of its own (its work started, settled or ended):
-   * its row alone is worked out again, on the next turn of the event loop.
+   * Projects whose checkout was read again (a branch, a rebase): the rows beside them alone are worked out again, soon,
+   * as `changed` reports. Read as each project was first listed, each read had the whole list worked out again: 11
+   * times in a person-scale bench's five minutes. A row of a native session is worked out by its path.
+   */
+  projectsMoved(folders: Iterable<string>): void {
+    const listed = this.#listed
+    if (!listed || this.#dirty) return this.changed()
+    const moved = new Set(folders)
+    let touched = false
+    for (const row of listed) {
+      if (!row.project || !moved.has(row.project.folder)) continue
+      if (row.capture) this.#touchedNative.add(row.capture.path)
+      else this.#touched.add(row.conversation)
+      touched = true
+    }
+    if (touched) this.#soon()
+  }
+
+  /**
+   * A conversation of this host moved as a list shows it with no batch of its own (its work started, settled or ended,
+   * or it was just opened): its row alone is worked out again, on the next turn of the event loop.
    */
   conversationMoved(conversation: string): void {
     this.#touched.add(conversation)
@@ -914,13 +938,7 @@ export class SessionPublisher {
   nativeChanged(path: string): void {
     if (!this.#rowsOfNative) return this.changed()
     this.#touchedNative.add(path)
-    const reportNow = this.#reportNow
-    if (this.#soonAsked || !reportNow || !this.#current) return
-    this.#soonAsked = true
-    this.#schedule(() => {
-      this.#soonAsked = false
-      this.#publish()
-    }, SOON_MS)
+    this.#soon()
   }
 
   /**
@@ -1226,7 +1244,7 @@ export class SessionPublisher {
     // is the one that counts, and no batch says either.
     if (event.type === "thread-archives" || event.type === "thread-titles" || event.type === "thread-marks") return this.showsChanged()
     // A project's checkout moved to another branch, or a rebase began or ended: its rows say so beside the project.
-    if (event.type === "checkout-heads") return this.changed()
+    if (event.type === "checkout-heads") return this.projectsMoved(Object.keys(event.heads))
     // A deliberate Apex was made, renamed, read or let go, or its plan changed: its row says it whole, so every device
     // shows it as it stands, its owner off or not.
     if (event.type === "apexes" || event.type === "apex-plan") return this.changed()
