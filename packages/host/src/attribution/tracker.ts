@@ -1667,7 +1667,7 @@ export class LaptopTracker implements AttributionTracker {
    */
   private wakeAround(folder: string | undefined): void {
     if (!folder) return
-    for (const { root, asleep } of [...this.states.values()]) {
+    for (const { root, asleep } of this.states.values()) {
       if (!asleep || !(within(root.path, folder) || folderOf(root.path) === folder)) continue
       this.track({ id: root.id, path: root.path, kind: root.kind, ...(root.carry && { carry: root.carry }) }).catch((error: Error) =>
         this.log("a root could not be woken", { root: root.path, error: error.message }))

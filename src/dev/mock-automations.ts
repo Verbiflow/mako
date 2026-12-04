@@ -463,7 +463,7 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       automationRunOf: async (conversation: string): Promise<AutomationRunOf | null> => {
         const found = Object.values(runs).flat().find((each) => each.thread?.conversation === conversation)
         if (!found) return null
-        const name = [...Object.values(definitions)].flat().find((each) => each.id === found.automation)?.name ?? found.automation
+        const name = Object.values(definitions).flat().find((each) => each.id === found.automation)?.name ?? found.automation
         return { project: found.project, id: found.automation, occurrence: found.occurrence, name }
       },
       automationHook: async (name: string, provider: AutomationHook["provider"] = "webhook", rotate = false): Promise<AutomationHook> => {
