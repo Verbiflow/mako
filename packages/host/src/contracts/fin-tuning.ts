@@ -314,7 +314,7 @@ export function resolveFinTuning(input: FinTuningInput): FinTuning {
     const layers: [FinTuningSource, SessionSettings | undefined, string][] = [
       ["rule", input.rule?.settings, input.rule?.who ?? "Your rule"],
       ["fins", input.chosen, `Your Fins default for ${label}`],
-      ["apex", input.apex, "Your Apex's model"],
+      ["apex", input.apex, "The model of the Thread that started it"],
       ["used", input.used, `Your last model on ${label}`],
       ["mako", input.recommended, `Mako's pick for ${label}`],
     ]

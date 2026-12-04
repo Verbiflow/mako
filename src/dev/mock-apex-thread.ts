@@ -165,7 +165,7 @@ const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out,
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
 // The host's words for the tree's notice (`limitNoticeWords`), as its row reads it.
 const LIMIT_RAN = `Cursor is out until ${LIMIT_UNTIL}`
-const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for their Apex"
+const LIMIT_DID = LIMIT_WAITS ? "2 Fins wait" : "you continued 3 Fins on Claude Code · 1 Fin has nowhere to go · 7 reports wait for the Threads that started them"
 /** Sunday's midnight, three days on: the reset the waiting Fins go on at by themselves. */
 const LIMIT_RESET = Date.now() + 3 * 24 * 60 * 60_000
 const LIMIT_NOTICE = { id: "limit:cursor::1793923200000", harness: "cursor", line: `${LIMIT_RAN} · ${LIMIT_DID}`, waiting: { count: 2, at: LIMIT_RESET, resets: true, version: "1ead1ead-7a00-4000-8000-000000000001" } }
