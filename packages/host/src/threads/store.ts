@@ -146,6 +146,12 @@ export function rewritesEdgeRecord(text: string): boolean {
   // An UPDATE that sets `child_thread` moves an edge to another child: that one's Sessions are read again.
   return TABLE_WRITE.exec(text)?.[1] === "thread_parents" && /^\s*UPDATE\b/i.test(text) && !/\bchild_thread\s*=/i.test(text.split(/\bWHERE\b/i)[0] ?? "")
 }
+/**
+ * A native session claimed, or a source found, on this device: one row more for the edges' child Sessions, added to
+ * what was read (`nativeAdded`) rather than the join read again.
+ */
+const CLAIM_NATIVE = "INSERT INTO native_claims (device_id, harness, native_id, session_id) VALUES (?, ?, ?, ?)"
+const ADD_SOURCE = "INSERT INTO sources (device_id, harness, key, session_id, first_seen_at) VALUES (?, ?, ?, ?, ?)"
 /** The tables the edges' child Sessions are read from (`childNatives`), but the edges themselves. */
 const CHILD_NATIVE_READS = new Set(["native_claims", "memberships", "sources"])
 /**
@@ -1066,6 +1072,12 @@ export class ThreadStore {
    */
   private nativeEpoch = 0
   private nativeKept: { epoch: number; native: Set<string> } | undefined
+  /**
+   * Native sessions this device claimed or found since the child Sessions were read (`CLAIM_NATIVE`, `ADD_SOURCE`), each
+   * with its Session: whichever is a child Thread's joins them at the next read. Each Codex turn of a Fin claims one,
+   * and read again whole for each, the join took 1.0 s of a person-scale bench's thread (2026-12-04).
+   */
+  private nativeAdded: { harness: string; nativeId: string; session: string }[] = []
   private asksSeen: { revision: number; stamp: string } | undefined
   private queuedSeen: { revision: number; spawns: QueuedSpawn[] } | undefined
   private childSessionsSeen: { epoch: number; children: ReadonlyMap<string, { harness: string; nativeId: string }[]> } | undefined
@@ -1295,6 +1307,13 @@ export class ThreadStore {
    * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
    * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
    */
+  /** Of native sessions claimed or found since the child Sessions were read, those of a child Thread's, by `runKey`. */
+  private childNativesOf(added: readonly { harness: string; nativeId: string; session: string }[]): string[] {
+    if (!added.length) return []
+    const child = this.sql("SELECT 1 AS found FROM memberships WHERE session_id = ? AND thread_id IN (SELECT child_thread FROM thread_parents)")
+    return added.flatMap(({ harness, nativeId, session }) => child.get(session) ? [runKey(harness, nativeId)] : [])
+  }
+
   /** The harness Sessions of every child Thread's, by `runKey`, as this device claimed or found them. */
   private childNatives(any: boolean): Set<string> {
     const nativeRows = any ? this.sql(`SELECT c.harness, c.native_id FROM native_claims c JOIN memberships m ON m.session_id = c.session_id
@@ -1311,8 +1330,15 @@ export class ThreadStore {
     const epoch = this.edgesEpoch
     const records = this.sql("SELECT record FROM thread_parents ORDER BY created_at, child_thread").all().map((row) => RecordRowSchema.parse(row).record)
     const kept = this.nativeKept
-    const native = kept && kept.epoch === this.nativeEpoch && this.depth === 0 ? kept.native : this.childNatives(records.length > 0)
-    if (this.depth === 0) this.nativeKept = { epoch: this.nativeEpoch, native }
+    let native: Set<string>
+    if (kept && kept.epoch === this.nativeEpoch && this.depth === 0) {
+      const added = this.childNativesOf(this.nativeAdded)
+      native = added.length ? new Set([...kept.native, ...added]) : kept.native
+    } else native = this.childNatives(records.length > 0)
+    if (this.depth === 0) {
+      this.nativeKept = { epoch: this.nativeEpoch, native }
+      this.nativeAdded = []
+    }
     const same = this.edgesKept && this.edgesKept.records.length === records.length && this.edgesKept.records.every((record, index) => record === records[index]) &&
       this.edgesKept.native.size === native.size && [...native].every((key) => this.edgesKept!.native.has(key))
     if (same) {
@@ -3933,7 +3959,8 @@ export class ThreadStore {
       if (binding.path || !binding.nativeId) continue
       const found = this.nativeClaim(binding.provider, binding.nativeId)
       if (!found) {
-        this.sql("INSERT INTO native_claims (device_id, harness, native_id, session_id) VALUES (?, ?, ?, ?)").run(this.deviceId, binding.provider, binding.nativeId, current)
+        this.sql(CLAIM_NATIVE).run(this.deviceId, binding.provider, binding.nativeId, current)
+        this.nativeAdded.push({ harness: binding.provider, nativeId: binding.nativeId, session: current })
         continue
       }
       if (found !== current)
@@ -3972,8 +3999,10 @@ export class ThreadStore {
         session = this.reconcile(session, other, `${ref.harness} catalog row's path, identity and native claims name different Sessions`, actor)
     if (session) this.adoptFork(session, ref, actor)
     session ??= this.mintImported(ref, actor)
-    if (!bySource)
-      this.sql("INSERT INTO sources (device_id, harness, key, session_id, first_seen_at) VALUES (?, ?, ?, ?, ?)").run(this.deviceId, ref.harness, key, session, this.now())
+    if (!bySource) {
+      this.sql(ADD_SOURCE).run(this.deviceId, ref.harness, key, session, this.now())
+      this.nativeAdded.push({ harness: ref.harness, nativeId: key, session })
+    }
     if (!located)
       this.sql("INSERT INTO locators (device_id, path, harness, native_id, session_id, origin) VALUES (?, ?, ?, ?, ?, 'catalog')")
         .run(this.deviceId, ref.path, ref.harness, ref.nativeId, session)
@@ -4547,7 +4576,8 @@ export class ThreadStore {
     // Asked for to be run: what the edges are read from is about to change.
     if (this.edgeWrites.has(text)) {
       this.edgesEpoch += 1
-      if (changesChildNatives(text)) this.nativeEpoch += 1
+      // A claim or a source of this device's is added where it's written (`nativeAdded`); anything else reads them again.
+      if (text !== CLAIM_NATIVE && text !== ADD_SOURCE && changesChildNatives(text)) this.nativeEpoch += 1
     }
     if (this.threadWrites.has(text)) this.threadsTouched = true
     if (this.executionWrites.has(text)) this.executionsTouched = true
