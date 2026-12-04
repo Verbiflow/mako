@@ -34,14 +34,17 @@ RUN gcc -O2 -Wall -Werror -o /build/mako-video /build/mako-video.c \
 # Mako's computer-use driver for Linux: Cua's driver at the commit vendor/cua-driver pins, with Mako's reviewed patch,
 # built as scripts/package-control-driver-linux.mjs builds its release, on the same Debian. The host starts it only on
 # a desktop (`linuxDesktop()`): a cloud machine whose Thread asked for one, whose agent starts its display.
-# Cua is MIT; every crate it links has its notices beside it, written from the same lockfile.
+# Cua is MIT; every crate it links has its notices beside it, written from the same lockfile. Cargo's sources and its
+# build are dropped by the step that made them, never kept in cache mounts, which hold them on the builder's disk until
+# the build ends: on a CI runner with the cloud's image build, the harnesses' install after them ran out of disk (53 MB
+# left; Cursor's failed four times), and with them dropped it kept 752 MB at its lowest (2026-12-04).
 FROM rust:1.93.1-bookworm AS driver
 RUN apt-get update && apt-get install -y --no-install-recommends clang pkg-config libdbus-1-dev libxkbcommon-dev libx11-dev \
       libxi-dev libxtst-dev libxext-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY driver/ /mako/
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/target set -e \
+RUN set -e \
     && base=$(node -p 'require("/mako/vendor/cua-driver/release.json").base') \
     && version=$(node -p 'require("/mako/vendor/cua-driver/release.json").version') \
     && git init -q /cua && git -C /cua fetch -q --depth=1 https://github.com/trycua/cua.git "$base" \
@@ -54,7 +57,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     && install -D -m 644 /cua/LICENSE.md /out/doc/LICENSE-Cua.md \
     && node /mako/scripts/driver-third-party-notices.mjs /cua /out/doc/THIRD-PARTY-NOTICES-cua-driver.txt \
          --target=x86_64-unknown-linux-gnu --features=cua-driver/portal-input \
-    && rm -rf /cua
+    && rm -rf /cua /target /usr/local/cargo/registry
 
 # The host's production install, built once: the host below runs it as it is,
 # and a device's copy carries only what its harnesses need (keep-harnesses.mjs).
