@@ -4401,20 +4401,30 @@ the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/
 the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
 panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws them, `--phone` as the web app does.
 
-A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git,
-pull requests and drafted commit messages go to its machine through the conversation's route (`ELSEWHERE_CALLS`), and
-its Pull requests tab's board too when it asks of that folder alone. Its shells run on the machine
+A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git
+and pull requests go to its machine through the conversation's route (`ELSEWHERE_CALLS`), its Pull requests tab's
+board when it asks of that folder alone, and a pull request opened from that board when the board named its
+repository (`ElsewhereBoards`). A commit message is drafted by this Mac's model, since machines hold none of the
+person's model connections: the machine reads the changes' evidence (`mako:git-draft-evidence`) and keeps the written
+draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit commits exactly what the message says
+(`GitDrafting.commitMessageFrom`; `readCommitEvidence` and `writeCommitMessage` in `@mako/git`, `draftCommit` made of
+both). Its shells run on the machine
 (`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
 `cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
 to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
 `terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
-flow control; reads are passive and never wake a sleeping machine, typing and a resize do, and a shell typed in or
-writing within a minute is the machine's work, so it doesn't pause under the person. These calls reach a host through
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do. A shell typed in or writing
+within a minute is the machine's work, and so is one running a command, silent or not: the daemon lists each running
+shell's foreground program when it isn't the shell (`TerminalSession.foreground`, from the PTY), the machine reads that
+every 10 s (`TerminalReads.watchForeground`), names it in its work ("Running npm in a shell") and the tab says it
+keeps the machine awake. A new host lists the machine's running shells for the cloud Thread in front, without waking
+it, and a new shell asked at a folder where one still runs is that one, so a restart never leaves shells unseen. These calls reach a host through
 the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
 a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
-with one of this Mac's shells in its place. Open in editor opens this Mac's copy of a Thread moved from here (its
-followed worktree) and says so; with none it offers Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
-end to end on the real daemon, and `scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+with one of this Mac's shells in its place. Open in editor and Reveal in Finder open this Mac's copy of a Thread moved
+from here (its followed worktree) and say so; with none they offer Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, `scripts/test-commit-draft-elsewhere.ts` a draft, and `scripts/test-cloud-desk-ui.mjs`
+(`?mock&app=cloud-thread`) the desk.
 
 ## Git
 

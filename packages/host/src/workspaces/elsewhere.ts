@@ -1,4 +1,5 @@
-import type { EncodedValue } from "../contracts/runtime-value.js"
+import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
+import { repositoryKey } from "../contracts/project-pulls.js"
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -48,7 +49,8 @@ export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
   "mako:git-restore-discarded",
   "mako:git-commit",
   "mako:git-push",
-  // Its pull requests and a drafted commit message, from its machine's own GitHub access and models.
+  // Its pull requests, from its machine's own GitHub access. A commit message is drafted here, by this Mac's model, from
+  // what the machine reads of its changes (`GitDrafting.commitMessageFrom`).
   "mako:github-status",
   "mako:pull-request",
   "mako:pull-requests",
@@ -57,8 +59,6 @@ export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
   "mako:create-pull",
   "mako:merge-pull",
   "mako:rerun-checks",
-  "mako:git-generate-message",
-  "mako:git-cancel-generation",
 ])
 
 /** A folder's app, run where the folder is: each names the folder as its first argument. */
@@ -92,6 +92,30 @@ function boardOf(channel: string, args: readonly unknown[], folder: string): boo
 
 /** A board's request, as `mako:project-board`'s schema took it: the folders it reads. */
 const BoardArgsSchema = z.tuple([z.looseObject({ folders: z.array(z.string()) })])
+/** A board as its machine answered it: its repositories, by key (`repositoryKey`). */
+const BoardAnswerSchema = z.looseObject({ repositories: z.record(z.string(), z.unknown()) })
+/** One pull request opened from a board, as `mako:board-pull`'s schema took it. */
+const BoardPullArgsSchema = z.tuple([z.looseObject({ repository: z.string() })])
+
+/**
+ * The repositories each cloud folder's board named, as its machine answered it, so a pull request opened from that
+ * board is read on the machine too, with its GitHub access, and one of any other repository stays this Mac's.
+ */
+export class ElsewhereBoards {
+  readonly #repositories = new Map<string, ReadonlySet<string>>()
+
+  /** `folder`'s board, answered by its machine (`mako:project-board`). */
+  heard(folder: string, value: EncodedValue): void {
+    const board = BoardAnswerSchema.safeParse(decodeRuntimeValue(value))
+    if (board.success) this.#repositories.set(folder, new Set(Object.keys(board.data.repositories)))
+  }
+
+  /** Whether `mako:board-pull`'s `args` open a pull request of a repository `folder`'s board named. */
+  opens(args: readonly unknown[], folder: string): boolean {
+    const request = BoardPullArgsSchema.safeParse(args)
+    return request.success && Boolean(this.#repositories.get(folder)?.has(repositoryKey(request.data[0].repository)))
+  }
+}
 
 /**
  * Why a folder elsewhere doesn't open in an editor or Finder here: this Mac keeps no copy of it (a Thread started in

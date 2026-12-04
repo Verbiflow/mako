@@ -65,6 +65,11 @@ export class ModelSession {
     return Math.min(1_048_576, Math.max(4_096, (this.options.model.contextTokens - this.outputTokens - 2_048) * 4))
   }
 
+  /** The most evidence a draft reads: what its calls could carry. */
+  get evidenceBytes(): number {
+    return MAX_CALLS * this.chunkBytes
+  }
+
   remaining(): number {
     return MAX_CALLS - this.calls
   }
