@@ -1266,7 +1266,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       write: async (servers) => void (await preferences.set("mcp.servers", servers)),
       file: join(environment.userRoot, "mcp-account.json"),
     })
-    shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount.follow(await tools.mcp.discover(homedir()))), { firstAfterMs: 90_000 })
+    // Each look reads Codex's and Grok's servers as kept, running their CLIs only when a file declaring servers changed:
+    // an idle host ran both on every look, and on its first with none of them there (2026-12-04).
+    shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount.follow(await tools.mcp.discoverKept(homedir()))), { firstAfterMs: 90_000 })
     // The skills that carry no secret follow the account the same way, their files kept once by their SHA-256.
     const skillAccount = new SkillAccount({
       store: {

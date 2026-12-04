@@ -31,6 +31,12 @@ export interface CliListingCache<T> {
    * such, the CLI is waited for, as `read` waits.
    */
   peek(key: string, inputs: readonly string[], list: () => Promise<T>, sibling?: (other: string) => boolean): Promise<T>
+  /**
+   * What is kept while every input is as it was when listed, however old: the CLI runs only for a change, or with
+   * nothing kept, and never for age. For work nobody waits on and an idle host does (the account's follow every ten
+   * minutes): `read`'s refresh for age ran each CLI on every follow, while nothing it reads had changed.
+   */
+  unchanged(key: string, inputs: readonly string[], list: () => Promise<T>): Promise<T>
   clear(): void
 }
 
@@ -200,6 +206,14 @@ export function cliListingCache<T>({
         })
       }
       return borrowed.listing
+    },
+    async unchanged(key, inputs, list) {
+      await loaded
+      const stamp = await stampOf(inputs)
+      const entry = entries.get(key)
+      if (!entry || entry.stamp !== stamp) return run(key, stamp, list).listing
+      keep(key, entry)
+      return entry.listing
     },
     clear() {
       entries.clear()

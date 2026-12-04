@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { probeRuntime } from "@mako/host/transport/connection"
@@ -21,6 +21,12 @@ import { processStarts, recordProcessStarts, startsFile } from "./lib/process-st
  * too brief for a listing to catch included: signed out of Mako, it ran `security` every minute to read a harness's
  * sign-in from the Keychain, with nowhere to send it. Every start is written as it happens by a preload
  * (`process-starts-preload.cjs`), over a watch longer than that minute.
+ *
+ * The host has Codex and Grok, whose CLIs list their MCP servers: the account's follow, 90 s after a start and every ten
+ * minutes, ran both while nothing either reads had changed (2026-12-04), which a runner with neither installed never
+ * saw. Outside Windows the host's `PATH` holds a stand-in for each (answering a version and an empty listing) and no
+ * install of the person's, and its home is a scratch one where neither declares a server. With `--pinned` it runs
+ * Mako's own pinned builds of the two instead (`scripts/lib/pinned-proof.ts`), which every start of them must be.
  */
 const windows = process.platform === "win32"
 const scratch = await mkdtemp(join(tmpdir(), "mako-idle-helpers-"))
@@ -32,6 +38,12 @@ const starts = startsFile(scratch)
 Object.assign(env, recordProcessStarts(starts))
 // Windows draws a pipe for each start and publishes it; elsewhere the socket is named here, in a folder of its own.
 if (!windows) Object.assign(env, { HOME: scratch, MAKO_WEB_SOCKET: join(scratch, "run", "h.sock") })
+/** The harnesses the host finds, which it must leave alone while idle. */
+const HARNESSES = ["codex", "grok"]
+const pinned = !windows && process.argv.includes("--pinned") ? await import("./lib/pinned-proof.ts").then(({ pinnedProof }) => pinnedProof(HARNESSES)) : undefined
+if (pinned) Object.assign(env, { PATH: process.env.PATH }, pinned.env)
+else if (!windows) Object.assign(env, { PATH: await standInPath(join(scratch, "harnesses")) })
+for (const key of ["NVM_BIN", "NVM_DIR", "NVM_INC", "CODEX_EXECUTABLE", "CODEX_HOME", "GROK_HOME"]) if (!windows) delete env[key]
 const host = spawn(process.execPath, [hostCli], { env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true })
 let said = ""
 host.stderr.on("data", (data) => { said = (said + data).slice(-4000) })
@@ -64,7 +76,13 @@ try {
     assert.deepEqual(await helpers(), [], "and starts none while it idles")
   const started = await processStarts(starts, idleFrom)
   assert.deepEqual(started, [], `An idle host with no window starts no process, but in ${IDLE_WATCH_MS / 1000} s it started ${started.length}`)
-  console.log(`idle helpers: a host with no window and no project runs no watcher child and no Git helper, and starts no process in ${IDLE_WATCH_MS / 1000} s (${process.platform})`)
+  if (pinned) {
+    // What it ran of the two before it idled (a version read) was Mako's copy, so the host had them.
+    const ran = (await rawStarts(starts)).filter((start) => HARNESSES.includes(basename(start.file)))
+    for (const start of ran) assert.ok(start.file.startsWith(pinned.folder), `The host ran ${start.file}, not Mako's copy in ${pinned.folder}`)
+    console.log(`on Mako's pinned ${Object.entries(pinned.builds).map(([name, build]) => `${name} ${build.version}`).join(" and ")}; before it idled it ran ${ran.map((start) => `${basename(start.file)} ${start.args.join(" ")}`).join(", ") || "neither"}`)
+  }
+  console.log(`idle helpers: a host with no window and no project runs no watcher child and no Git helper, and starts no process in ${IDLE_WATCH_MS / 1000} s, with Codex and Grok there (${process.platform})`)
 } finally {
   if (windows) {
     // No signal ends a Windows host gracefully: it is asked to stop, and ended with its tree if that fails.
@@ -80,4 +98,22 @@ try {
     host.kill("SIGKILL")
   }
   await rm(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }).catch(() => undefined)
+  await pinned?.remove()
+}
+
+/**
+ * A `PATH` with a stand-in `codex` and `grok` and none of the person's installs: a folder holding the two and a link to
+ * this Node, then the system's folders. Each answers a version, and an empty `mcp list --json`.
+ */
+async function standInPath(folder) {
+  await mkdir(folder, { recursive: true })
+  for (const name of HARNESSES)
+    await writeFile(join(folder, name), `#!/bin/sh\ncase "$*" in\n  "mcp list --json") echo "[]" ;;\n  *version*) echo "${name} 0.0.0" ;;\nesac\n`, { mode: 0o755 })
+  await symlink(process.execPath, join(folder, "node"))
+  return [folder, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":")
+}
+
+/** Every start the preload wrote, as it wrote it. */
+async function rawStarts(file) {
+  return (await readFile(file, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line))
 }

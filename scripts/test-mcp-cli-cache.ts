@@ -22,11 +22,12 @@ try {
   await rules()
   await waitsForIdle()
   await throughDiscovery()
+  await followRunsForChangesAlone()
   await keptBetweenHosts()
   await startWaitsForItsOwnHarness()
   await scopedByTheirFiles()
   console.log(
-    "MCP CLI listings: scoped by the file that declares each server (the person's own, a project's, or neither), reused until an input or the CLI changes, shared while in flight, failures not kept, refreshed in the background when old, once no start waits; kept on disk between hosts with their stamps, in a file other builds share; a start has another harness's servers as kept for its folder or for a sibling worktree that reads the same, and waits for that CLI only with neither"
+    "MCP CLI listings: scoped by the file that declares each server (the person's own, a project's, or neither), reused until an input or the CLI changes, shared while in flight, failures not kept, refreshed in the background when old, once no start waits, but never for the account's follow, which runs a CLI only for a change to a file it reads and not at all with none there; kept on disk between hosts with their stamps, in a file other builds share; a start has another harness's servers as kept for its folder or for a sibling worktree that reads the same, and waits for that CLI only with neither"
   )
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -76,6 +77,18 @@ async function rules() {
   const before = runs
   await cache.read("a", [config, created], list)
   assert.equal(runs, before + 1, "The least recently read listing goes first past the limit")
+
+  // Work nobody waits on (the account's follow) runs the CLI for a change alone, never for age.
+  const follow = cliListingCache<string>({ refreshAfterMs: 1_000, limit: 2, now: () => clock })
+  runs = 20
+  assert.equal(await follow.unchanged("f", [config], list), "listing 21", "With nothing kept, the CLI runs")
+  clock += 60 * 60_000
+  assert.equal(await follow.unchanged("f", [config], list), "listing 21", "A listing an hour old whose inputs are as they were is served")
+  await new Promise((done) => setTimeout(done, 20))
+  assert.equal(runs, 21, "with no run, in the background or otherwise")
+  await writeFile(config, "three")
+  assert.equal(await follow.unchanged("f", [config], list), "listing 22", "A changed input runs the CLI before answering")
+  assert.equal(await follow.read("f", [config], list), "listing 22", "and what it listed is what a read has")
 }
 
 /** A start holds the host's foreground; a listing read again only for its age waits for it, and a change doesn't. */
@@ -147,6 +160,61 @@ process.stdout.write(readFileSync(${JSON.stringify(config)}, "utf8"))
     await writeFile(cli, `${await readFile(cli, "utf8")}// updated\n`)
     await names()
     assert.equal(await runs(), 3, "Updating the CLI runs it again")
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH
+    else process.env.PATH = previousPath
+  }
+}
+
+/**
+ * The account's follow every ten minutes (`discoverKept`) runs on an idle host: it runs a harness's CLI only when a file
+ * that CLI reads its servers from has changed since the listing it keeps, never for the listing's age, and not at all
+ * where none of those files is there. A restarted host's follow takes the listing the last one kept, however old, while
+ * Tools (`discover`) reads an old one again.
+ */
+async function followRunsForChangesAlone() {
+  const userRoot = join(root, "follow-root")
+  const config = join(root, "follow-config.json")
+  const count = join(root, "follow-runs.log")
+  await fixtureCli("follow-cli", config, count)
+  const source = fixtureSource("follow-fixture", "follow-cli", config)
+  const harnesses = { ...toolHarnesses(providerHost), mcpSources: { get: (provider: string) => provider === source.provider ? source : undefined, list: () => [source] } }
+  const open = () => mcpRegistry(harnesses, undefined, { listings: mcpListingsPath(userRoot) })
+  const names = (snapshot: { servers: { name: string }[] }) => snapshot.servers.map((server) => server.name)
+  const file = mcpListingsPath(userRoot)
+  const previousPath = process.env.PATH
+  process.env.PATH = `${root}${delimiter}${previousPath ?? ""}`
+  try {
+    const host = open()
+    assert.deepEqual(names(await host.discoverKept(root)), [], "No file declares a server: the follow lists none")
+    assert.equal(await ranTimes(count), 0, "and runs no CLI")
+    await writeFile(config, JSON.stringify({ mcpServers: { followed: { url: "http://127.0.0.1:9/mcp" } } }))
+    assert.deepEqual(names(await host.discoverKept(root)), ["followed"], "A file declaring one appears: the follow runs the CLI")
+    assert.equal(await ranTimes(count), 1)
+    assert.deepEqual(names(await host.discoverKept(root)), ["followed"])
+    assert.equal(await ranTimes(count), 1, "The next look with nothing changed runs nothing")
+
+    // A host started a day later: its follow takes the kept listing, however old.
+    for (let waited = 0; waited < 5_000 && !(await readFile(file, "utf8").catch(() => "")).includes("followed"); waited += 20) await new Promise((done) => setTimeout(done, 20))
+    const kept = JSON.parse(await readFile(file, "utf8"))
+    for (const entry of Object.values<{ listedAt: number }>(kept.listings)) entry.listedAt -= 24 * 60 * 60_000
+    await writeFile(file, JSON.stringify(kept))
+    const restarted = open()
+    assert.deepEqual(names(await restarted.discoverKept(root)), ["followed"], "A restarted host's follow has the kept listing")
+    await new Promise((done) => setTimeout(done, 200))
+    assert.equal(await ranTimes(count), 1, "without running the CLI for its age")
+
+    await writeFile(config, JSON.stringify({ mcpServers: { edited: { url: "http://127.0.0.1:9/mcp" } } }))
+    assert.deepEqual(names(await restarted.discoverKept(root)), ["edited"], "An edit to the declaring file is read at the next look")
+    assert.equal(await ranTimes(count), 2)
+
+    // Tools reads an old listing again behind its answer, as before.
+    const opened = JSON.parse(await readFile(file, "utf8"))
+    for (const entry of Object.values<{ listedAt: number }>(opened.listings)) entry.listedAt -= 24 * 60 * 60_000
+    await writeFile(file, JSON.stringify(opened))
+    assert.deepEqual(names(await open().discover(root)), ["edited"])
+    for (let waited = 0; waited < 5_000 && await ranTimes(count) < 3; waited += 20) await new Promise((done) => setTimeout(done, 20))
+    assert.equal(await ranTimes(count), 3, "Tools refreshes an old listing behind its answer")
   } finally {
     if (previousPath === undefined) delete process.env.PATH
     else process.env.PATH = previousPath
