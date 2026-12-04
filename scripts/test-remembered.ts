@@ -209,11 +209,18 @@ try {
     try {
       // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
       const { port } = server.address() as AddressInfo
-      const link = { gatewayUrl: `http://127.0.0.1:${port}`, machine: "m-0000000000000001", credential: "mmc_test" }
+      const linkUp = { gatewayUrl: `http://127.0.0.1:${port}`, machine: "m-0000000000000001", credential: "mmc_test" }
+      // A machine's workspace opens before its link is up (staging, 2026-12-03): that read asks nothing and keeps
+      // nothing, and the link coming up reads it.
+      let link: typeof linkUp | null = null
       const rules = new MachineRules({ link: () => link, projectOf: async (at) => (at === folder ? project : undefined) })
+      assert.equal(await rules.read(folder), undefined, "before the link, a read asks nothing")
+      assert.deepEqual(asked, [], "and asks the account nothing")
+      link = linkUp
+      rules.linked()
+      for (const deadline = Date.now() + 5_000; !rules.of(folder) && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.ok(rules.of(folder), "linked, the folder asked about before is read at once, not after a minute of none")
       assert.equal(await rules.read(other), undefined, "a folder that's no GitHub project reads none, asking nothing")
-      assert.equal(rules.of(folder), undefined, "nothing until its first read")
-      await rules.read(folder)
       assert.deepEqual(asked, [`${machineRulesPath("m-0000000000000001", project)} Bearer mmc_test`], "one read of its project, on the machine's credential")
       const machineRoot = join(root, "machine-user")
       mkdirSync(machineRoot)
