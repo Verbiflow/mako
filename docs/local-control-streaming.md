@@ -1053,6 +1053,29 @@ share of the time. Before is the same build with pages off
 Two runs each. After, the window read the host 9 or 10 times a run against
 about 600, and the idle host used 0.011–0.012 cores against 0.095: no frame of
 the page reached it once the window painted. The painted page matches the page
-itself, each scaled down the same way, at 47 dB. The audit judges it against
-`capturePage` of the page rather than against the host's frames: a screencast
-started again on the still hidden window handed back an older surface.
+itself, each scaled down the same way, at 47 dB, judged at first against
+`capturePage`: the host's own full frame was older (see the next section).
+
+## December 4: a preview that starts again shows the page now
+
+When a preview's stream stopped (every watcher left, or they all painted the
+desk page themselves), the host kept its last frame, and when a preview started
+again it answered at once with that frame, as if current. The restarted
+screencast's first frame, the page now, came some 40 ms later, after the
+answer: on a still page nothing newer followed, so a card could open on a
+picture from long before (in the desk audit, from the run's first second, 13 s
+earlier). Chromium wasn't at fault: on a hidden 1080p window, with and without
+a tab capture running, a screencast started again and a tab capture started
+afresh each sent the page as it is now, first.
+
+Now a stream that starts marks what's shown as not yet current, and a live read
+(`ControlPreviews.look`, which the host's handler uses) waits, at most 500 ms,
+for that stream's first frame rather than answer with the kept one; a paused
+preview's last view still answers at once. A window's first read of a preview
+waits the same way, so a card no longer opens empty until its next read.
+
+The desk audit's fidelity check now judges the painted page against the
+host's own full frame again, read after the fixture stopped: 47.1 dB, mean
+difference 0.76, in each of three runs, where the frame kept from before scored
+22.5 dB. The rate is unchanged: 59.2 and 59.1 fps idle (gaps p95 21 and 20 ms),
+59.1 fps with the host's thread held 80% of the time (gaps p95 23 ms).

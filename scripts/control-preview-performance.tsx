@@ -125,7 +125,8 @@ Object.assign(window, {
         }
       }
       // A desk page the window paints from its own capture: its picture now, as displayed, against `capture`, the
-      // page as it is now (the retained frame is older: the host sent none while the window painted).
+      // host's full frame read after the fixture stopped (the retained frame is older: the host sent none while the
+      // window painted).
       const painted = Array.from(document.querySelectorAll("video"), (video) => {
         const box = video.getBoundingClientRect()
         const scale = Math.min((box.width * devicePixelRatio) / video.videoWidth, (box.height * devicePixelRatio) / video.videoHeight, 1)

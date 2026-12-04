@@ -54,6 +54,14 @@ interface PreviewEntry {
   waiters: Set<() => void>
   /** Reads waiting only for the activity to change or the preview to stop: their viewers take frames elsewhere. */
   quiet: Set<() => void>
+  /**
+   * The stream started and hasn't sent a frame yet: what's shown, if anything, was kept from a stream that stopped
+   * (every watcher left, or they all painted the desk page themselves), so it can be well behind the page. A live read
+   * waits for the stream's first frame (`look`).
+   */
+  stale?: boolean
+  /** Reads waiting for a restarted stream's first frame. */
+  fresh: Set<() => void>
   /** Watchers that paint the desk page (`page`) from their desktop's own capture, by the page each paints. */
   painting: Map<string, string>
   /** The frame server's stream the tab's transport sends its frames to, which windows read instead of the host. */
@@ -69,6 +77,8 @@ type Thumbnail = (image: ControlImage) => Promise<ControlImage | null>
 
 /** The longest a held read waits for a newer frame before it answers with the one its viewer has. */
 const HELD_READ_MS = 1_000
+/** The longest a live read waits for a restarted stream's first frame before it answers with the frame kept from before. */
+const FRESH_READ_MS = 500
 
 /**
  * Where a preview's pictures can be captured and encoded beside them (`desktop-video.ts`): a tab of Mako's own
@@ -171,6 +181,7 @@ export class ControlPreviews {
         snapshots: 0,
         held: new Set(),
         waiters: new Set(),
+        fresh: new Set(),
         quiet: new Set(),
         painting: new Map(),
       }
@@ -473,6 +484,38 @@ export class ControlPreviews {
   private wake(entry: PreviewEntry) {
     for (const done of entry.waiters) done()
     for (const done of entry.quiet) done()
+    for (const done of entry.fresh) done()
+  }
+
+  /**
+   * `read`, except that a live preview whose stream is starting never answers with the frame kept from before it
+   * stopped, or with none: a still page could have changed since, and the window would show the old picture as current.
+   * It waits, at most `waitMs`, for the stream's first frame, which comes as soon as the screencast starts.
+   */
+  async look(
+    conversationId: string,
+    watching: boolean,
+    watcher = "panel",
+    client = "local",
+    box?: PreviewBox,
+    held = false,
+    paints?: string,
+    waitMs = FRESH_READ_MS
+  ): Promise<ControlPreview | null> {
+    const first = this.read(conversationId, watching, watcher, client, box, held, paints)
+    const entry = this.entries.get(conversationId)
+    if (!watching || !first || first.paused || !entry?.stale || !(entry.starting || entry.stopStream)) return first
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        entry.fresh.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, waitMs)
+      timer.unref()
+      entry.fresh.add(done)
+    })
+    return this.read(conversationId, watching, watcher, client, box, held, paints)
   }
 
   /** Who keeps a task's live capture running: `client`'s own viewers, other
@@ -576,6 +619,8 @@ export class ControlPreviews {
     entry.oversized = pixels.bytes.byteLength > 2 * 1024 * 1024
     if (entry.oversized) return
     entry.preview.frame = { id: randomUUID(), image: pixels, capturedAt, publishedAt: Date.now(), sequence }
+    entry.stale = false
+    for (const done of entry.fresh) done()
     // Only reads waiting for frames: the rest (a tapped tab's, a painted desk page's) wait for its activity.
     if (!entry.tap) for (const done of entry.waiters) done()
   }
@@ -628,6 +673,8 @@ export class ControlPreviews {
     )
       return
     const generation = entry.generation
+    // Whatever is shown now (if anything) is from before this stream: live reads wait for its first frame (`look`).
+    entry.stale = true
     entry.starting = this.browser
       .previewStream(
         entry.owner ?? entry.preview.activity.conversationId,
