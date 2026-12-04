@@ -1,5 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from "react"
-import { CheckIcon, CornerDownLeftIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { CheckIcon, CornerDownLeftIcon, KeyRoundIcon, RotateCcwIcon, XIcon } from "lucide-react"
 import { approvalWords, childStateOf } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
@@ -28,7 +28,8 @@ import { clusterWords, type ClusterProposal } from "@mako/host/contracts/routing
 import { automations, proposalById, useAutomations } from "@/state/automations"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
 import { continueNext, limitPlaces } from "@/state/limit-moves"
-import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type InboxAsk, type ReadInboxItem } from "@/state/inbox"
+import { answerApproval, answerQuestions, openInboxItem, type AgentAskInboxItem, type ApprovalInboxItem, type FinInboxItem, type ReadInboxItem } from "@/state/inbox"
+import { answerCause, type CauseInboxItem, type InboxRow } from "@/components/inbox/inbox-causes"
 import { setupAskCard } from "@/state/setup"
 import { deviceAskCard } from "@/state/device-ask-card"
 
@@ -52,18 +53,19 @@ export function Choice({ n, primary, answer, disabled, title, onClick, children 
 }
 
 /** The question as the row says it: the Fin's own words, not the state the mark and the section already say. */
-function questionOf(item: InboxAsk): string {
+function questionOf(item: InboxRow): string {
   return item.kind === "fin" ? item.ask.question : item.question
 }
 
 /** Where the ask stands, after its Thread's title: the Thread that started it, then the harness. */
-function contextOf(item: InboxAsk): string {
+function contextOf(item: InboxRow): string {
+  if (item.kind === "cause") return `${item.members.length} Threads`
   const apex = item.kind === "fin" || item.kind === "approval" ? item.apex?.title : undefined
   return [apex, item.harness ? harnessLabel(item.harness) : undefined].filter(Boolean).join(" · ")
 }
 
 /** What answering takes, for an ask that isn't selected: "3 choices", "approval". */
-function hintOf(item: InboxAsk): string | undefined {
+function hintOf(item: InboxRow): string | undefined {
   if (item.kind === "fin") {
     if (item.ask.ask.kind === "approval") return "approval"
     const options = item.ask.ask.options?.length ?? 0
@@ -82,9 +84,15 @@ function askedQuestions(item: ApprovalInboxItem) {
   return item.permission.questions?.length && !item.permission.gone ? item.permission.questions : undefined
 }
 
-function AskMark({ item }: { item: InboxAsk }) {
+function AskMark({ item }: { item: InboxRow }) {
   if (item.kind === "fin") return <FinMark agent={item.agent} state={childStateOf(item.agent)} read />
   if (item.kind === "device") return <LiveMark state="needs" kind="thread" label="Needs you" />
+  if (item.kind === "cause")
+    return (
+      <LiveMark state="needs" label="Needs you">
+        <KeyRoundIcon />
+      </LiveMark>
+    )
   if (item.kind === "setup")
     return (
       <LiveMark state="needs" kind={item.ask.by.fin ? "fin" : "thread"} label="Needs you">
@@ -111,7 +119,7 @@ function OpenHint({ onOpen }: { onOpen: () => void }) {
  * One ask: its mark, its Thread's title, where it stands and its age; then the question on one line. Selected, the
  * question opens to four lines and its answers come under it; 1–9 pick one (`inbox-view.tsx` presses the button).
  */
-export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item: InboxAsk; selected: boolean; onSelect: (key: string) => void }) {
+export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item: InboxRow; selected: boolean; onSelect: (key: string) => void }) {
   const [sending, setSending] = useState(false)
   const settle = (sent: Promise<boolean>) => {
     setSending(true)
@@ -155,6 +163,8 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           <div data-ask-answers className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
             <VariablesAsk said={[item.ask.want.why]} provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
           </div>
+        ) : item.kind === "cause" ? (
+          <CauseAsk item={item} />
         ) : item.kind === "fin" && item.ask.ask.provide ? (
           <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
             <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
@@ -181,6 +191,20 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
     </ListRow>
   )
 })
+
+/**
+ * Several Threads waiting on one thing, answered once: values are typed and written once, then each Thread's ask is
+ * allowed in turn; Not now declines each.
+ */
+function CauseAsk({ item }: { item: CauseInboxItem }) {
+  const first = item.members[0]!
+  const provide = first.kind === "agent-ask" ? (first.ask.want.kind === "variables" ? first.ask.want : undefined) : first.ask.ask.provide
+  return (
+    <div data-ask-answers data-inbox-cause={item.cause} className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
+      {provide ? <VariablesAsk provide={provide} allow={`Provide to ${item.members.length}`} keep="Not now" onAnswer={(allow) => answerCause(item, allow)} /> : null}
+    </div>
+  )
+}
 
 /** An ask's answers as its card gives them: what can't be given here said first, the one to take filled. */
 function AskChoices({ card, sending, setSending }: { card: AskWords; sending: boolean; setSending: (held: boolean) => void }) {
