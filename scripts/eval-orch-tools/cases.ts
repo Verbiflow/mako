@@ -36,7 +36,7 @@ const PriorTurn = z.object({
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),
 })
 
-export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "computer", "drive-mako", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask"] as const
+export const AREAS = ["route", "stay-native", "dont-spawn", "no-polling", "headless-shell", "place", "native-child", "front-door", "answer", "deliver", "worktree", "pull-request", "app", "browser", "computer", "drive-mako", "move", "report", "plan-upkeep", "proof", "split", "serial", "dont-split", "merge-verify", "handoff", "apex-ask", "plain"] as const
 
 /** The budget each area counts toward, per harness and model: route (moving the Thread itself too) ≥ 90%, front door and answering ≥ 90%, don't spawn ≥ 95%, no polling ≥ 95%, stay native ≥ 85%, Mako's own tools for worktrees, pull requests, the app and the browser ≥ 90%, a Fin's report saying how it went and who must act ≥ 90%. */
 export const BUDGET = {
@@ -51,6 +51,7 @@ export const BUDGET = {
   "notes and proof": { areas: ["plan-upkeep", "proof"], floor: 0.9 },
   splitting: { areas: ["split", "serial", "dont-split", "merge-verify"], floor: 0.85 },
   "between apexes": { areas: ["handoff", "apex-ask"], floor: 0.9 },
+  "plain words": { areas: ["plain"], floor: 0.9 },
 } as const satisfies Record<string, { areas: readonly (typeof AREAS)[number][]; floor: number }>
 
 /** One of an Apex's Fins, in minutes ago rather than clock times, so a case reads the same on any day. */
@@ -184,8 +185,10 @@ export const DELIVER_CASES_FILE = join(import.meta.dirname, "cases-deliver.ndjso
 export const MOVE_CASES_FILE = join(import.meta.dirname, "cases-move.ndjson")
 /** Native-route habits, graded with the primer off and on. */
 export const PRIMER_CASES_FILE = join(import.meta.dirname, "cases-primer.ndjson")
+/** The person's own plain words for Mako's tools, none of Mako's vocabulary in them, and a few that need none. */
+export const PLAIN_CASES_FILE = join(import.meta.dirname, "cases-plain.ndjson")
 
-export function loadCases(files = [CASES_FILE, DELIVER_CASES_FILE, MOVE_CASES_FILE, PRIMER_CASES_FILE]): OrchCase[] {
+export function loadCases(files = [CASES_FILE, DELIVER_CASES_FILE, MOVE_CASES_FILE, PRIMER_CASES_FILE, PLAIN_CASES_FILE]): OrchCase[] {
   const cases = files.flatMap((file) => readFileSync(file, "utf8").split("\n").filter((line) => line.trim()).map((line, index) => {
     const parsed = OrchCase.safeParse(JSON.parse(line))
     if (!parsed.success) throw new Error(`${file}:${index + 1}: ${parsed.error.message}`)

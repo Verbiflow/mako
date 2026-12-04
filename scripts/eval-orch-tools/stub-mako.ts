@@ -15,6 +15,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerWorkspaceTools, type WorkspaceTools } from "@mako/host/workspaces/tools"
 import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/workspaces/environment-tools"
 import { registerPullRequestTools, type PullRequestTools } from "@mako/host/git/pull-request-tools"
+import { registerThreadHistoryTools, type ThreadHistoryTools } from "@mako/host/conversations/thread-history"
+import { registerVariableTools } from "@mako/host/workspaces/project-variables"
 import { FIN_NAME, ToolArgs, type Call } from "./cases.ts"
 
 /**
@@ -145,6 +147,7 @@ const FAMILY_ANSWERS = new Map<string, string>([
   ["recipe_publish", "Published the recipe for every Thread."],
   ["port_holder", "Port 3000 is held by pid 4121 (node vite), started by another Thread's app (Thread \"Settings polish\"). Don't stop it; this Thread's app runs on 20540-20549."],
   ["thread_history", "No earlier turns match."],
+  ["environment_variables", "No variables are set for this project. Ask for what you need with request: the person types each value on a secure card."],
 ])
 
 /** Registers Mako's own tools as the host does, with each call recorded and answered from `FAMILY_ANSWERS`. */
@@ -170,6 +173,10 @@ function familyTools(record: (conversation: string, tool: string, args: ToolArgs
     (server, conversationId) => registerEnvironmentTools(recording(server, conversationId), unused as EnvironmentTools, conversationId),
     // SAFETY: as above.
     (server, conversationId) => registerPullRequestTools(recording(server, conversationId), unused as PullRequestTools, conversationId, () => false),
+    // SAFETY: as above.
+    (server, conversationId) => registerThreadHistoryTools(recording(server, conversationId), unused as ThreadHistoryTools, conversationId),
+    // SAFETY: as above.
+    (server, conversationId) => registerVariableTools(recording(server, conversationId), unused as Parameters<typeof registerVariableTools>[1], conversationId),
   ]
 }
 
