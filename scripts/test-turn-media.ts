@@ -25,7 +25,7 @@ import { exchangeMedia, responseSections, toExchanges } from "../src/lib/exchang
 import { changedMedia, placeMadeMedia, proseMediaSpellings, shelfMedia } from "../src/lib/media-shelf.ts"
 import { TURN_CHANGES_VERSION, type TurnChanges } from "@mako/host/contracts/turn-changes"
 import { createHash } from "node:crypto"
-import { turnFolds } from "../src/lib/turn-fold.ts"
+import { turnFolds } from "./lib/turn-folds.ts"
 import { foldTools } from "../src/lib/tools.ts"
 
 /**

@@ -513,7 +513,7 @@ export const MAIN_ONLY = [
   /scripts\/test-(orch-crash|wake-queue|delivery-retry|limit-or-cut|question-skips-budget|fin-fallback|background-agents|orch-answer|orch-deliver)\.ts\b/,
   /scripts\/test-(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet)\.ts\b/,
   /^(?:\w+=\S+ )*npm run (?:-s )?test:(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet|orch-deliver|background-agents)$/,
-  /scripts\/test-(idle-helpers|recipe-proof|thread-moves|cloud-app-asleep-ui|stop-provider-checks|roster-invariant|tree-watcher-fallback|source-retention|internal-native-agents|native-failures)\.(ts|mjs)\b/,
+  /scripts\/test-(idle-helpers|recipe-proof|thread-moves|stop-provider-checks|roster-invariant|tree-watcher-fallback|source-retention|internal-native-agents|native-failures)\.(ts|mjs)\b/,
   /scripts\/test-(host-socket-folder|cloud-returns|fin-pull-wake-crash|machine-runtime|git-helper|fin-pull-waits|record-reads|element-pick|recipe-authority|update-local-cli|on-demand-catalog)\.(ts|mjs)\b/,
   /scripts\/test-(stop-outside-work|attribution-regressions|fin-decision-window|cloud-handoffs|fin-obligations|tree-poll|host-lifecycle|control-on-demand|recipe-places|person-rules)\.(ts|mjs)\b/,
   /\btest\/observation-lifecycle\.mjs\b/,

@@ -10,7 +10,7 @@ import { HarnessContext, TranscriptSourceContext, TurnRunningContext } from "../
 import { callEntryId, entriesToMessages } from "../src/lib/entry-messages"
 import { responseSections, toExchanges, type Exchange as ExchangeData } from "../src/lib/exchanges"
 import { argumentsSoFar, entryToolIdentity, pairTools, relativeTo } from "../src/lib/tools"
-import { turnFolds } from "../src/lib/turn-fold"
+import { turnFolds } from "./lib/turn-folds"
 import { liveVerb } from "../src/state/agent-activity"
 import { stoppedWorkWords } from "../src/state/prompt-delivery"
 import { setTurnFoldOpen, turnFoldKey } from "../src/state/turn-folds"
