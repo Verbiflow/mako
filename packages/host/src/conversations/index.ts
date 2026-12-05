@@ -246,8 +246,6 @@ export interface ConversationsDeps {
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
   /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
   deviceWork?(conversation: string): readonly { key: string; words: string }[]
-  /** Optional pre-wake deterministic `quick` check runner wired from the host's recipe runner. */
-  runQuickCheck?(conversation: string, cwd: string): Promise<{ ok: boolean; summary?: string } | undefined>
   telemetry: HostTelemetry
   /** This host's start on its data root, which its epoch carries (`takeHostStart`). */
   start?: import("../base/host-start.js").HostStart
@@ -686,7 +684,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           .filter(Boolean)
           .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
       },
-      ...(deps.runQuickCheck && { runQuickCheck: deps.runQuickCheck }),
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.

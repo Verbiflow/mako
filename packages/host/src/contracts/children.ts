@@ -215,14 +215,6 @@ export function scopeDriftLine(drift: { with: string; files: readonly string[]; 
   return `edited files outside its touches that belong to ${drift.with}: ${drift.files.join(", ")}${drift.more ? ` and ${drift.more} more` : ""}.`
 }
 
-/** Formats a lead-owned contract version update banner (`v1 → v2`) prepended to a targeted `agents_send`. */
-export function formatContractUpdate(version: number, previous: number | undefined, changes: string | undefined, text: string): string {
-  const from = previous !== undefined && previous !== version ? ` (was v${previous})` : ""
-  const delta = changes?.trim() ? ` — ${changes.trim()}` : ""
-  const header = `[Contract v${version} update${from}${delta}]`
-  return text.trim() ? `${header}\n\n${text}` : header
-}
-
 /**
  * Merges a parent Fin's Decision Packet into a child's brief packet so children inherit the parent's Goal, Decisions,
  * Rejected Alternatives, Reference Patterns, and Source Ref verbatim without dropping constraints across hops.
@@ -266,7 +258,7 @@ export const APEX_DECIDE = `Before acting on a task, decide who does it. Another
 /** How an Apex answers its Fins' reports: the person hears what needs them, together, and nothing else. */
 export const APEX_QUIET = "On a report that changes nothing for the person, end your turn without a word; tell them what needs them in one message."
 /** Beneath a lead Fin's brief, for it alone: it leads Fins of its own and owns its mission contract. */
-export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. Your Decision Packet (brief.packet) is inherited verbatim by every ${FIN_WORD} you start. If a worker discovers a better direction mid-flight, version the contract (agents_send with contractVersion and contractChanges) only to the affected ${FIN_WORD}s — never broadcast to unrelated peers — and agents_stop any obsolete ${FIN_WORD}. ${SPLIT_WORK} ${APEX_QUIET}`
+export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. Your Decision Packet (brief.packet) is inherited verbatim by every ${FIN_WORD} you start. ${SPLIT_WORK} ${APEX_QUIET}`
 /** `LEAD_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
 const EARLIER_LEAD_BRIEFS: ReadonlySet<string> = new Set([
   `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`,
@@ -307,7 +299,6 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
     "",
     brief.objective,
   ]
-  if (brief.contractVersion !== undefined) lines.push("", `Contract version: v${brief.contractVersion}`)
   if (brief.packet) {
     const packetLines: string[] = []
     if (brief.packet.goal) packetLines.push(`Goal: ${brief.packet.goal}`)

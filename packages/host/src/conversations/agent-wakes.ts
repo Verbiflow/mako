@@ -11,8 +11,6 @@ export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS
 
 /** A result the Apex waited for goes after this: the Apex asked for it, so only what settles with it joins it. */
 export const RESULT_COALESCE_MS = 250
-/** How long a digest parked behind an open person question stays held until the person answers. */
-export const PERSON_BARRIER_MS = 24 * 60 * 60_000
 /** The most of a waited-for result its wake carries; `agents_read` gives the rest. */
 const RESULT_CHARS = 8_000
 /** What a decision's report says beside its question, at most: the rest is `agents_read`'s. */
@@ -48,11 +46,6 @@ export interface AgentWakesDeps {
   onNews?(conversation: string): boolean
   /** Whether a wait its Apex armed names this notice's Fin (a turn wait): its result is what that wait is for. */
   waitedFor?(notice: Notice): boolean
-  /**
-   * Whether the Apex's conversation currently waits on a structured decision from the person (harness permission,
-   * native question tool, or Mako MCP ask — never plain-text heuristics). Routine completions stay parked until cleared.
-   */
-  awaitingPerson?(conversation: string): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
   unsent(conversation: string): OpenDigest[]
   /** Whether a digest in the Apex's queue, sent or not, carries this notice: its receipt, read again after a crash. */
@@ -151,8 +144,6 @@ export class AgentWakes {
   private readonly focusing = new Set<string>()
   /** Notices of reports a previous host left unheard, until this host first queues them (`leftOver`). */
   private readonly leftOvers = new Set<string>()
-  /** Conversations with a routine digest parked behind an open structured person question (`awaitingPerson`). */
-  private readonly personBarrier = new Set<string>()
   private stopped = false
 
   constructor(deps: AgentWakesDeps) {
@@ -182,10 +173,10 @@ export class AgentWakes {
     if (ready === "steer" && !notice.settledOnly && !notice.wake) {
       if (asksApex(notice)) {
         // What was held for the others waits no longer: it goes at this turn's end, or with the ask if the turn refuses it.
-        if (!this.deps.awaitingPerson?.(conversation)) this.release(conversation, "a Fin asks")
+        this.release(conversation, "a Fin asks")
         return this.steerIn(conversation, notice)
       }
-      if (!this.blockedOnPerson(conversation, notice)) this.armFocus(conversation)
+      this.armFocus(conversation)
     }
     const open = this.open(conversation)
     if (open) return this.join(conversation, open, notice)
@@ -212,20 +203,8 @@ export class AgentWakes {
       this.narrow(conversation, open, rest)
       hostLog("agents", "stale end not reported", { conversation, reports: open.notices.filter((notice) => !rest.includes(notice)).map((notice) => notice.report.id).join(" ") })
     }
-    // Routine completions parked behind an open structured person question release once the person answers.
-    if (held && !this.deps.awaitingPerson?.(conversation)) {
-      if (this.personBarrier.delete(conversation)) {
-        this.release(conversation, "the person answered")
-      } else if (!this.deps.working?.(conversation)) {
-        // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
-        this.release(conversation, "none of its Fins is at work")
-      }
-    }
-  }
-
-  /** Whether a routine completion should stay parked because the Apex is waiting on a structured person question/approval. */
-  private blockedOnPerson(conversation: string, notice: Notice): boolean {
-    return asksNothing(notice) && this.deps.awaitingPerson?.(conversation) === true
+    // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
+    if (held && !this.deps.working?.(conversation)) this.release(conversation, "none of its Fins is at work")
   }
 
   /**
@@ -266,7 +245,7 @@ export class AgentWakes {
    */
   settled(conversation: string, own = false): void {
     this.refresh(conversation)
-    if (own && !this.deps.awaitingPerson?.(conversation)) this.release(conversation, "a turn of its own ended")
+    if (own) this.release(conversation, "a turn of its own ended")
   }
 
   /** Takes back a notice its Apex heard another way (a `wait` start that answers its result), from whichever unsent digest has it; false when none does. */
@@ -332,7 +311,6 @@ export class AgentWakes {
     for (const timer of this.focus.values()) clearTimeout(timer)
     this.focus.clear()
     this.leftOvers.clear()
-    this.personBarrier.clear()
   }
 
   private now(): number {
@@ -344,8 +322,9 @@ export class AgentWakes {
    * digest, the store's claim, its receipt) are each idempotent and read again on recovery (`carried`).
    */
   private join(conversation: string, open: OpenDigest, notice: Notice): void {
-    // A digest held for the Fins still at work or an open person question stays held while what joins it is routine too.
-    const free = open.held !== undefined && !this.waitsForOthers(conversation, notice) && !this.blockedOnPerson(conversation, notice)
+    // A digest held for the Fins still at work stays held only while what joins it waits for them too: a failure, a
+    // question, a waited-for result or the last Fin's result frees it, and they go together.
+    const free = open.held !== undefined && !this.waitsForOthers(conversation, notice)
     // A digest carries at most `FIN_REPORTS_MAX`; past that the notice starts the next one, held with it or going behind it.
     if (open.notices.length >= FIN_REPORTS_MAX) {
       if (free) this.release(conversation, "a report that isn't held")
@@ -397,21 +376,11 @@ export class AgentWakes {
     // within `HOLD_RESULTS_MS`, a result that asks nothing is held for the Fins still at work, while it's idle or in a
     // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
-    const forPerson = notices.every((notice) => this.blockedOnPerson(conversation, notice))
     // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    const since = heldSince ?? (forPerson ? now : (last !== undefined && now - last < bound && notices.every(asksNothing) &&
+    const since = heldSince ?? (last !== undefined && now - last < bound && notices.every(asksNothing) &&
       (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
-      notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined))
-    const hold = ready === "paused"
-      ? "paused"
-      : forPerson && since !== undefined
-        ? { at: since + PERSON_BARRIER_MS, since }
-        : since !== undefined
-          ? { at: since + bound, since }
-          : ready === "idle" && due > now
-            ? { at: due }
-            : undefined
-    if (forPerson && since !== undefined && ready !== "paused") this.personBarrier.add(conversation)
+      notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
+    const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
     const lines = this.deps.takeLines?.(conversation) ?? []
     try {
       if (!notices[0]!.wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
@@ -733,9 +702,6 @@ function auditLines(lines: string[], report: Report): void {
     const shown = report.outsideTouches.slice(0, 5).join(", ")
     const more = report.outsideTouches.length - 5
     lines.push(`    also edited ${report.outsideTouches.length} ${report.outsideTouches.length === 1 ? "file" : "files"} outside touches: ${shown}${more > 0 ? ` and ${more} more` : ""}`)
-  }
-  if (report.checkSummary) {
-    lines.push(`    quick check still failing: ${report.checkSummary}`)
   }
 }
 

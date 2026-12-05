@@ -219,8 +219,6 @@ export interface AgentStrip {
   waiting?: string
   /** Its Apex's questions it still owes an answer past their reminder, which its Apex was told of (`Agents.owedOf`). */
   owes?: number
-  /** Its worktree's branch, when it has one, or the contract version its lead assigned (`Brief.contractVersion` / `AgentsSendInput.contractVersion`). */
-  contractVersion?: number
   /** Seconds since its last activity, while it isn't working (`idleFor`). */
   idleFor?: number
   /** Its open pull requests, from what the host holds (`finPullRequests`). */
@@ -456,10 +454,6 @@ export interface AgentsSendInput {
   reply?: "none"
   /** A question it owes an answer to, not only a result: progress settles it only when it names it in `answers`. */
   expects?: "answer"
-  /** Lead-owned contract version update (e.g. 2 for v2): defaults `deliver` to `steer` and records the Fin's contract version. */
-  contractVersion?: number
-  /** Concise delta explaining what changed in this contract version (paired with `contractVersion`). */
-  contractChanges?: string
   /** Threads this message refers to, each attached as a person's chip attaches one. */
   context?: AgentContextInput[]
   /** A repeat with the same key is the same message. */
@@ -957,7 +951,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef — inherited verbatim by sub-Fins), contractVersion (v1, v2… for lead-managed contracts).",
+        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own Fins).",
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
@@ -1154,8 +1148,6 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         why: `steer to an ${APEX_WORD} or a thread:: what in its current work breaks yours.`,
         reply: "none: needs no reply; failures and questions still reach you.",
         expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
-        contractVersion: `Lead-owned contract version (e.g. 2 for v2): propagates a mid-flight pivot to this affected ${FIN_WORD} alone and defaults deliver to steer.`,
-        contractChanges: "Concise delta explaining what changed in this contract version (paired with contractVersion).",
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
         clientKey: "Your key for this message: a repeat sends it once.",
       },

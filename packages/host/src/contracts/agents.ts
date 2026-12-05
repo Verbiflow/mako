@@ -187,8 +187,6 @@ export const BriefSchema = z.lazy(() => z.object({
   output: z.string().max(2_000).optional(),
   /** Structured Decision Packet from the parent conversation; inherited verbatim by sub-Fins unless replaced. */
   packet: DecisionPacketSchema.optional(),
-  /** Contract version when a lead versions a mission contract (v1, v2…). */
-  contractVersion: z.number().int().positive().max(999).optional(),
 }))
 export type Brief = z.infer<typeof BriefSchema>
 
@@ -760,8 +758,6 @@ export const ReportSchema = z.lazy(() => z.object({
   awaits: z.literal(true).optional(),
   /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */
   outsideTouches: z.array(z.string().max(1_024)).max(64).optional(),
-  /** Host-owned audit: concise quick-check failure summary when a report passed after exhausting auto-bounces. */
-  checkSummary: z.string().max(2_000).optional(),
   /** The child owner's generation when it was written: a report from a stale owner is refused. */
   ownerGeneration: z.number().int().positive(),
   at: z.number(),
@@ -1562,8 +1558,6 @@ export type AgentRefusalReason =
   | "unsupported"
   /** It would edit files another of the caller's Fins at work edits, or the caller changed (`AgentsStartInput.touches`). */
   | "overlap"
-  /** Pre-wake deterministic `quick` check failed before waking the lead: the Fin fixes and reports again. */
-  | "check-failed"
 export interface AgentRefused {
   refused: AgentRefusalReason
   why: string

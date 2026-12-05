@@ -804,7 +804,6 @@ const inputs = {
             .optional(),
           awaits: z.literal(true).optional(),
           outsideTouches: z.array(z.string()).optional(),
-          checkSummary: z.string().optional(),
         }),
         standing: z
           .object({
@@ -852,7 +851,6 @@ const inputs = {
               sourceRef: z.string().optional(),
             })
             .optional(),
-          contractVersion: z.number().optional(),
         }),
         name: z.string(),
         title: z.string().optional(),
@@ -1407,8 +1405,6 @@ const inputs = {
         why: z.string().optional(),
         reply: z.literal("none").optional(),
         expects: z.literal("answer").optional(),
-        contractVersion: z.number().optional(),
-        contractChanges: z.string().optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
         clientKey: z.string(),
       }),
@@ -1467,7 +1463,6 @@ const inputs = {
               sourceRef: z.string().optional(),
             })
             .optional(),
-          contractVersion: z.number().optional(),
         }),
         name: z.string().optional(),
         harness: z.string().optional(),
@@ -3493,7 +3488,6 @@ const inputs = {
                     sourceRef: z.string().optional(),
                   })
                   .optional(),
-                contractVersion: z.number().optional(),
               }),
               harness: z.string().optional(),
               model: z.string().optional(),
@@ -3792,7 +3786,6 @@ const inputs = {
                 source: z.union([
                   z.literal("apex"),
                   z.literal("harness"),
-                  z.literal("role"),
                   z.literal("rule"),
                   z.literal("fins"),
                   z.literal("mako"),
