@@ -3774,7 +3774,16 @@ on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
 runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
-(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
+(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
+cloud machine serves the account's list read-only (`McpList.followed`,
+`followedServers`, from `mcp.list` as its preferences route reads it), beside
+any server its own file holds, which wins a name: a server with no value reaches
+every harness's launch there as on a Mac. Values and sign-ins never come to a
+machine, so one that needs either waits, no card asks for it there, and the
+agent and its harness hear that it lives on the person's own device
+(`ON_THE_DEVICE`, `McpTool.onMachine`, `McpProxy.onMachine`;
+`test-mcp-machine.ts`). Carrying a value or a token to a machine is the
+person's to decide, separately.
 
 A remote server Mako serves that answers 401 to an unauthenticated
 `initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when

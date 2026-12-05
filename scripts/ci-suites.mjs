@@ -1,14 +1,17 @@
 import { runSuite } from "./lib/run-suite.mjs"
 import { appendFile } from "node:fs/promises"
+import { readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
 
 /**
- * The npm test scripts that draw a window, on a Mac, where the tests' Electron runs: every suite in turn however the
- * last went, so one run shows all that fail, each once, with no second try. The ones that need no window run in the
- * pull request gate on Linux (`ci-gate.mjs`); these run on every push to main and on a pull request that touches what
- * they draw (`ci-changes.mjs`). The job's three
- * shards take one suite in three. A script that needs a person's sign-in, a window or a real harness isn't here:
- * `test:shared-runtime` reads the Devin CLI, `test:opencode-native-forms` runs a real OpenCode, and
- * `test:simulators-ui` draws with Chrome, none of which works on this runner.
+ * The npm test scripts that draw a window: every suite in turn however the last went, so one run shows all that fail,
+ * each once, with no second try. The ones that need no window run in the pull request gate on Linux (`ci-gate.mjs`);
+ * these run on every push to main and on a pull request that touches what they draw (`ci-changes.mjs`). A script that
+ * needs a person's sign-in, a window or a real harness isn't here: `test:shared-runtime` reads the Devin CLI,
+ * `test:opencode-native-forms` runs a real OpenCode, and `test:simulators-ui` draws with Chrome, none of which works
+ * on this runner.
  *
  * Left out though they pass: `test:acp-registry`, `test:cursor-fork`, `test:model-connections-live`,
  * `test:native-authoring-live` and `test:native-routing-cursor` skip their real part without a sign-in or a local
@@ -16,89 +19,196 @@ import { appendFile } from "node:fs/promises"
  * `test:grok-modes-live` and `test:native-routing-live` skip theirs here, with no harness CLIs on this runner.
  * `test:control-api-e2e` and `test:cloud-archive-ui` each failed one run in four.
  *
- * This runner's screen is 1024×768 and it asks for reduced motion; a UI test sizes its window and turns motion on
+ * The Mac runner's screen is 1024×768 and it asks for reduced motion; a UI test sizes its window and turns motion on
  * itself (`lib/test-window.mjs`), or its window is cut to the screen and its marks stand still. Not here yet, each
  * for a reason of its own: `test:orch-ui` reads the Agents panel's groups from the rows drawn, and the runner's
  * panel leaves its last group undrawn; `test:live-refresh`'s page fails as Vite bundles its dependencies again
  * while it loads; `test:terminal-live-ui` timed out waiting for both terminals' output in one run of six.
  *
- *   node scripts/ci-suites.mjs <shard> <shards>     what CI runs, shards counted from 1
+ * Each suite is `[seconds, script, where]`: its median on a macos-15 runner (CI's runs of 2026-11-20 to 12-04), which
+ * sizes the shards, longest first onto the lightest; and where it runs.
+ * - `MAC`: on a Mac, for every pull request that reaches the UI and on main.
+ * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787) and
+ *   again in #1792, in about the time a Mac takes. The rest fail there on what a Mac does otherwise (⌘ rather than
+ *   Ctrl, "this Mac", a frame's timing in software GL, a touch), or pass four to eight times slower (shiver-card-ui
+ *   317 s against 70, transcript-send-ui 285 against 39). A Linux runner starts in seconds and there are hundreds; the
+ *   org's Macs are 50.
+ * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
+ *   20 s or more; main still runs it after every merge.
+ * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
+ *   never skipped silently. Each is tracked until it's fixed and moved back.
+ * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
+ * long chain spreads over shards and fails part by part.
+ *
+ *   node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>    what CI runs, shards counted from 1
+ *   node scripts/ci-suites.mjs [--linux] [--pr] --plan <shards> [--commands]   each shard's parts and estimated seconds
  */
+const MAC = "mac"
+const LINUX = "linux"
+const MAIN = "main"
+const QUARANTINED = "quarantined"
 const SUITES = [
-  "test:approval-answer-ui",
-  "test:grok-trust-ui",
-  "test:checkpoints-ui",
-  "test:authoring-ui",
-  "test:background-work-ui",
-  "test:fin-pips-ui",
-  "test:apex-folders-ui",
-  "test:apex-adopt-ui",
-  "test:placed-fin-ui",
-  "test:model-connections-ui",
-  "test:model-picker-ui",
-  "test:settings-rows-ui",
-  "test:compact-tools-ui",
-  "test:search-keys-ui",
-  "test:provider-ui",
-  "test:side-rail-ui",
-  "test:rail-ui",
-  "test:open-project-ui",
-  "test:lazy-pieces-ui",
-  "test:mend-ui",
-  "test:prose-settle-ui",
-  "test:fin-transitions-ui",
-  "test:terminal-ui",
-  "test:follow-ui",
-  "test:phone-scroll-ui",
-  "test:account-devices-ui",
-  "test:account-threads-ui",
-  "test:run-out-ui",
-  "test:animations-ui",
-  "test:workspace-ui",
-  "test:appshot-ui",
-  "test:carried-files-ui",
-  "test:cloud-turn-on-ui",
-  "test:cloud-machine-ui",
-  "test:cloud-start-ui",
-  "test:shiver-card-ui",
-  "test:fin-counts-ui",
-  "test:fin-decision-ui",
-  "test:fin-view-keeps-ui",
-  "test:fins-fresh-on-return-ui",
-  "test:inbox-ui",
-  "test:changes-steps-ui",
-  "test:moves-ui",
-  "test:opening-send-ui",
-  "test:sync-status-ui",
-  "test:tool-rows-ui",
-  "test:composer-edges-ui",
-  "test:browser-settings-ui",
-  "test:agent-ask-ui",
-  "test:ask-steps-ui",
-  "test:question-card-ui",
-  "test:internal-review-ui",
+  // Caught a change on two or more pull requests that the gate passed.
+  [263, "test:transcript-rows-ui", MAC],
+  [211, "test:limit-notice-ui", MAC],
+  [195, "test:follow-ui", MAC],
+  [170, "test:rail-ui", MAC],
+  [142, "test:lazy-pieces-ui", MAC],
+  [91, "test:account-devices-ui", MAC],
+  [84, "test:agent-ask-ui", MAC],
+  [75, "test:cloud-turn-on-ui", MAC],
+  [70, "test:phone-scroll-ui", MAC],
+  [57, "test:inbox-ui", MAC],
+  [55, "test:fin-transitions-ui", MAC],
+  [35, "test:workspace-ui", MAC],
+  [34, "test:side-rail-ui", MAC],
+  [28, "test:account-threads-ui", MAC],
+  [25, "test:apex-folders-ui", MAC],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
-  "test:desk-browser-electron",
+  [20, "test:desk-browser-electron", MAC],
+  [70, "test:shiver-card-ui", MAC],
+  [39, "test:transcript-send-ui", MAC],
+  [22, "test:composer-edges-ui", LINUX],
+  [14, "test:fin-counts-ui", LINUX],
+  [14, "test:authoring-ui", LINUX],
+  // Under 20 s, or too new to have a record, so they stay at review.
+  [20, "test:background-work-ui", MAC],
+  [19, "test:search-keys-ui", MAC],
+  [18, "test:mend-ui", MAC],
+  [18, "test:fin-view-keeps-ui", MAC],
+  [18, "test:ask-steps-ui", MAC],
+  [10, "test:model-connections-ui", MAC],
+  [8, "test:terminal-ui", MAC],
+  [8, "test:fins-fresh-on-return-ui", MAC],
+  [35, "test:cloud-start-ui", MAC],
+  [30, "test:question-card-ui", LINUX],
+  [21, "test:history-ui", LINUX],
+  [18, "test:fin-pips-ui", LINUX],
+  [16, "test:agent-load-ui", LINUX],
+  [15, "test:animations-ui", MAC],
+  [14, "test:fin-decision-ui", LINUX],
+  [14, "test:show-versions-ui", LINUX],
+  [12, "test:opening-send-ui", LINUX],
+  [12, "test:browser-settings-ui", LINUX],
+  [10, "test:changes-steps-ui", LINUX],
+  [9, "test:internal-review-ui", LINUX],
+  [8, "test:grok-trust-ui", LINUX],
+  [7, "test:sent-attachment-ui", LINUX],
+  [3, "test:highlight-pool-ui", LINUX],
+  // No failure on a pull request in four weeks, or one, at 20 s or more.
+  [150, "test:moves-ui", MAIN],
+  [41, "test:placed-fin-ui", MAIN],
+  [40, "test:tool-rows-ui", MAIN],
+  [39, "test:settings-rows-ui", MAIN],
+  [36, "test:open-project-ui", MAIN],
+  [31, "test:carried-files-ui", MAIN],
+  [30, "test:approval-answer-ui", MAIN],
+  [30, "test:model-picker-ui", MAIN],
+  [29, "test:sync-status-ui", MAIN],
+  [25, "test:run-out-ui", MAIN],
+  [23, "test:appshot-ui", MAIN],
+  [23, "test:cloud-machine-ui", MAIN],
+  [23, "test:compact-tools-ui", MAIN],
+  [22, "test:provider-ui", MAIN],
+  // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
+  // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
+  [76, "test:page-fit-ui", QUARANTINED],
+  // checkpoints-ui: 8 main commits failed, no pull request; it passed both Linux runs.
+  [46, "test:checkpoints-ui", QUARANTINED],
+  // prose-settle-ui: 2 main commits, 1 pull request; a block added restyles the whole answer.
+  [45, "test:prose-settle-ui", QUARANTINED],
+  // apex-adopt-ui: 4 main commits, 2 pull requests.
+  [10, "test:apex-adopt-ui", QUARANTINED],
 ]
 /** Past this a suite has hung: the slowest here takes about 4 minutes on a Mac at load 15. */
 const SUITE_MS = 20 * 60_000
 /** So has one that says nothing for this long, which needn't wait out the rest. */
 const QUIET_MS = 5 * 60_000
 
-const [shard, shards] = process.argv.slice(2).map(Number)
-if (!Number.isInteger(shard) || !Number.isInteger(shards) || shard < 1 || shard > shards) {
-  console.error("Use: node scripts/ci-suites.mjs <shard> <shards>")
+const args = process.argv.slice(2)
+const linux = args.includes("--linux")
+const pr = args.includes("--pr")
+const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan")
+const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
+
+/** What this job runs: on a pull request the Mac's or Linux's share, on main every suite on the Mac. */
+const where = (place) => (pr ? place === (linux ? LINUX : MAC) : !linux)
+const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts
+
+/** Each part of a chained suite as a Mac measured it (#1792's run), where it isn't its suite's share. */
+const PART_SECONDS = {
+  "test:limit-notice-ui: node_modules/.tmp/test-shiver-limit-ui.mjs": 1,
+  "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": 210,
+  "test:rail-ui: scripts/test-rail-ui.mjs": 30,
+  "test:rail-ui: scripts/test-rail-calm-ui.mjs": 34,
+  "test:rail-ui: scripts/test-rail-stable-ui.mjs": 54,
+  "test:rail-ui: scripts/test-kept-session-ui.mjs": 17,
+  "test:rail-ui: scripts/test-versions-ui.mjs": 40,
+  "test:rail-ui: scripts/test-store-formats-ui.mjs": 25,
+  "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 56,
+  "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 45,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs": 84,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs --warm-server": 62,
+  "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 52,
+}
+
+/** Suites run as several, each part with the variable it reads: the transcript's rows took 263 s whole. */
+const SPLITS = {
+  "test:transcript-rows-ui": [[120, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [175, "MAKO_TRANSCRIPT_ROWS=crossings"]],
+}
+
+/** A suite as the parts its npm script chains, each run as npm would; a build or bundle stays with the run after it. */
+function parts([seconds, suite]) {
+  const body = scripts[suite]
+  if (SPLITS[suite]) return SPLITS[suite].map(([part, env]) => ({ seconds: part, name: `${suite}: ${env}`, command: ["bash", ["-c", `${env} npm run -s ${suite}`]] }))
+  if (!body?.includes(" && ")) return [{ seconds, name: suite, command: ["npm", ["run", "-s", suite]] }]
+  const units = []
+  let bundle = ""
+  for (const part of body.split(" && ")) {
+    // A build or bundle goes with the part after it, which can land in another shard: desk-browser-electron's test ran
+    // in one shard and its `build:electron` in another.
+    if (/^(esbuild |npm run (-s )?build[\w:-]*$|tsgo )/.test(part)) bundle += `${part} && `
+    else {
+      units.push({ name: `${suite}: ${part.replace(/^node (?:--\S+ )*/, "")}`, command: ["bash", ["-c", `export PATH="$PWD/node_modules/.bin:$PATH" && ${bundle}${part}`]] })
+      bundle = ""
+    }
+  }
+  return units.map((unit) => ({ ...unit, seconds: PART_SECONDS[unit.name] ?? Math.max(1, Math.round(seconds / units.length)) }))
+}
+
+/** `units` in `count` shards, longest first onto the lightest, each shard in the units' own order. */
+function shards(units, count) {
+  const load = Array.from({ length: count }, () => ({ seconds: 0, picked: [] }))
+  units.map((unit, index) => ({ unit, index })).sort((a, b) => b.unit.seconds - a.unit.seconds || a.index - b.index).forEach(({ unit, index }) => {
+    const lightest = load.reduce((best, each) => (each.seconds < best.seconds ? each : best))
+    lightest.seconds += unit.seconds
+    lightest.picked.push(index)
+  })
+  return load.map(({ seconds, picked }) => ({ seconds, units: picked.sort((a, b) => a - b).map((index) => units[index]) }))
+}
+
+const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts)
+if (mode === "--plan") {
+  shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
+  process.exit(0)
+}
+const [shard, count] = numbers
+if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count) {
+  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>, or [--linux] [--pr] --plan <shards>")
   process.exit(2)
 }
 
-const run = (suite) => runSuite("npm", ["run", "-s", suite], { limitMs: SUITE_MS, quietMs: QUIET_MS })
+// On Linux every Electron a suite starts composites in software from the start, as the gate's do (`electron-software-gl.mjs`).
+if (process.platform === "linux") process.env.ELECTRON_OVERRIDE_DIST_PATH = softwareGlElectron(join(process.env.RUNNER_TEMP ?? tmpdir(), "mako-electron-software-gl"))
+const run = ({ command: [file, rest] }) => runSuite(file, rest, { limitMs: SUITE_MS, quietMs: QUIET_MS })
 
 const results = []
-for (const suite of SUITES.filter((_, index) => index % shards === shard - 1)) {
+for (const unit of shards(units, count)[shard - 1].units) {
+  const suite = unit.name
   console.log(`::group::${suite}`)
   const began = Date.now()
-  const code = await run(suite)
+  const code = await run(unit)
   console.log("::endgroup::")
   const seconds = Math.round((Date.now() - began) / 1000)
   console.log(`${code === 0 ? "passed" : "FAILED"}: ${suite} in ${seconds} s`)
@@ -107,7 +217,7 @@ for (const suite of SUITES.filter((_, index) => index % shards === shard - 1)) {
 
 const failed = results.filter(({ code }) => code !== 0)
 const lines = [
-  `### suites, shard ${shard} of ${shards}: ${failed.length ? `${failed.length} failed` : "passed"}`,
+  `### suites${linux ? " on Linux" : ""}, shard ${shard} of ${count}: ${failed.length ? `${failed.length} failed` : "passed"}`,
   "",
   "| suite | exit | seconds |",
   "|---|---|---|",

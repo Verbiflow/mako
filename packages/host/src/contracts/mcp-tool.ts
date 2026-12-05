@@ -37,7 +37,7 @@ export interface McpListed {
 }
 
 export type McpActResult =
-  | { outcome: "listed"; servers: McpListed[]; more?: number }
+  | { outcome: "listed"; servers: McpListed[]; more?: number; note?: string }
   | { outcome: "done"; action: "add" | "edit" | "remove"; name: string; scope: McpToolScope; next: string }
   | { outcome: "proposed"; proposal: string; status: "pending"; expiresAt: string; next: string }
   | { refused: "unavailable" | "no-thread" | "invalid" | "missing" | "secret"; why: string }

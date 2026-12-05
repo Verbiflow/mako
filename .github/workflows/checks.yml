@@ -296,17 +296,23 @@ jobs:
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
 
-  # A long Apex Thread on the desk, the web app and the phone opens at its end with no blank room, and a message sent
-  # there, between turns and in one, overlaps no row in any frame it paints (`test:transcript-send-ui`). Geometry
-  # only, read where each frame paints; no timing passes or fails it. Its rows stand apart through Fin reports with
-  # the virtualizer's observer working and with the rows taken from it, and only the second logs (`test:transcript-rows-ui`).
-  # Then the highlight pool's workers end once no view holds them, an abandoned render's too (`test:highlight-pool-ui`).
-  # On a Mac, where the tests' Electron runs.
-  transcript-ui:
+  # Every npm test script that draws a window (`ci-suites.mjs`, which says where each runs and why): each suite runs
+  # however the last went, so one run names all that fail, and none gets a second try. On a pull request that reaches
+  # the UI the Mac takes what passes only on a Mac and Linux the rest (`suites-linux`), each shard sized by the
+  # suites' measured seconds; on main the Mac runs every one, those kept off pull requests too. Among them: a long
+  # Apex Thread opens at its end with no blank room and a message sent there overlaps no row in any frame it paints
+  # (`test:transcript-send-ui`, `test:transcript-rows-ui`), and a limit's one notice reads the same in the Inbox, on
+  # the phone and in the laptop's browser (`test:limit-notice-ui`).
+  suites:
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
+    # Ten Macs for a pull request, each about 200 s of suites; eight on main, which runs them all.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -336,52 +342,28 @@ jobs:
           exit 1
       # The shard's first Electron start and page load, once and timed, before any suite pays for it.
       - run: node scripts/ci-ui-warm.mjs
-      # Each check is bounded on its own, so one that hangs fails its step and leaves its log and evidence, where a
-      # job cut at its own limit ends cancelled with neither (#635, transcript-rows-ui).
-      - run: npm run test:transcript-send-ui
-        timeout-minutes: 4
+      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 10 || 8 }}
         env:
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/transcript-send
-      - run: npm run test:transcript-rows-ui
-        timeout-minutes: 9
-        env:
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/transcript-send
-      - run: npm run test:highlight-pool-ui
-        timeout-minutes: 4
-      # A sent text file draws once in the person's bubble, though the host keeps it under another path (`test:sent-attachment-ui`).
-      - run: npm run test:sent-attachment-ui
-        timeout-minutes: 4
-      # A limit's one notice, in the Inbox, on the phone and in the laptop's browser, and a move on every list.
-      - run: npm run test:limit-notice-ui
-        timeout-minutes: 4
-      # A page an agent wrote settles inline at one height, whether its layout follows its viewport or its content.
-      - run: npm run test:page-fit-ui
-        timeout-minutes: 4
-      # What `show` showed again under one name: each card says its version, and the earlier ones jump to the newest.
-      - run: npm run test:show-versions-ui
-        timeout-minutes: 4
-      # The + menu's "What this agent loads": Mako's words, the person's rules, skills and servers, each with its size.
-      - run: npm run test:agent-load-ui
-        timeout-minutes: 4
-      # Settings › History: what Mako replaced or removed, newest first, and Restore, which keeps what was there.
-      - run: npm run test:history-ui
-        timeout-minutes: 4
+          MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
+      # What a failed suite kept to say why (a host's logs when it didn't quit, the transcript's frames).
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: transcript-send
-          path: ${{ runner.temp }}/transcript-send
+          name: suites-${{ matrix.shard }}-evidence
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
 
-  # Every npm test script no other job runs, on a Mac, where the tests' Electron runs (`ci-suites.mjs`): each suite runs
-  # however the last went, so one run names all that fail, and none gets a second try.
-  suites:
+  # A pull request's UI suites that pass on Linux as on a Mac (`ci-suites.mjs`'s `LINUX`), under Xvfb with Electron
+  # compositing in software, as the gate's windows do. On main the Mac runs them with the rest.
+  suites-linux:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -398,18 +380,10 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - uses: ./.github/actions/install-dependencies
-      # The recording checks decode their files with FFmpeg, which the Mac runner doesn't have; Mako ships none.
-      - run: brew install ffmpeg
-        env:
-          # Homebrew's own update and cleanup, not ffmpeg, were most of this step (29 s to 105 s).
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
       - uses: ./.github/actions/build-control-runtime
-      # Recordings encode with the video helper (ScreenCaptureKit and VideoToolbox), built from its Swift source.
-      - run: node scripts/build-video-helper.mjs --require
-      # One Vite dev server for the job's checks and one for those that reload by hand (#662's `ui-vite-server.mjs`), at
-      # the addresses the job's env gives them, where each check started a server of its own and compiled every page it
-      # opened cold. A check needing anything else of a dev server still starts its own.
+      # Electron's sandbox helper must be root's and setuid on Linux, and Chrome's sandbox needs user namespaces (as the gate).
+      - run: sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: |
           nohup node scripts/ui-vite-server.mjs --port 5310 > "$RUNNER_TEMP/ui-vite.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/ui-vite.pids"
@@ -421,19 +395,17 @@ jobs:
           done
           cat "$RUNNER_TEMP/ui-vite.log" "$RUNNER_TEMP/ui-vite-manual.log"
           exit 1
-      # The shard's first Electron start and page load, once and timed, before any suite pays for it.
-      - run: node scripts/ci-ui-warm.mjs
-      - run: node scripts/ci-suites.mjs ${{ matrix.shard }} 3
+      # No XDG_CONFIG_HOME: the runner points it at its own home, which a scratch-home test rightly refuses to write outside.
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-suites.mjs --linux --pr ${{ matrix.shard }} 3
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-      # The job's Vite servers end with it, whatever the checks did.
+          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
-      # What a failed suite kept to say why (a host's logs when it didn't quit).
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: suites-${{ matrix.shard }}-evidence
+          name: suites-linux-${{ matrix.shard }}-evidence
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
 
@@ -628,7 +600,7 @@ jobs:
   # Every job's verdict: on main, the whole of CI after a merge.
   ci:
     if: always()
-    needs: [changes, checks, install-cold, gate, mac-host, mac-package, file-search, performance, update-checks, transcript-ui, suites, sync-bench, steer-latency, host-load, codex-sandbox, grok-live]
+    needs: [changes, checks, install-cold, gate, mac-host, mac-package, file-search, performance, update-checks, suites, sync-bench, steer-latency, host-load, codex-sandbox, grok-live]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

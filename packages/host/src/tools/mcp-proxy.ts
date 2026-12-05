@@ -26,7 +26,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "servers" | "served" | "values" | "signInKey">
+export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey">
 
 export interface McpProxyDeps {
   list: ServedList
@@ -38,6 +38,8 @@ export interface McpProxyDeps {
   /** The sign-ins of servers that ask for one (`McpOAuth`), and the person's card when one isn't there (`McpTool.askSignIn`). */
   oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback">
   signInNeeded?(conversationId: string, server: string, thread: boolean): void
+  /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
+  onMachine?: boolean
 }
 
 /** One grant's running stdio server, and the requests it hasn't answered yet. */
@@ -73,7 +75,7 @@ export class McpProxy {
   /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
   async #find(conversationId: string, name: string): Promise<{ server: McpListServer; list: ServedList } | undefined> {
     for (const list of [this.#deps.threadList?.(conversationId), this.#deps.list]) {
-      const server = list && (await list.servers()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || throughMako(each)))
+      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || throughMako(each)))
       if (list && server) return { server, list }
     }
     return undefined
@@ -112,7 +114,7 @@ export class McpProxy {
   async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     const values = await list.values(server, leaseOf(grant, conversationId, server))
     if ("missing" in values) {
-      answerMissing(response, message, server.name, values.missing)
+      answerMissing(response, message, server.name, values.missing, this.#deps.onMachine)
       return
     }
     const headers = new Headers()
@@ -158,7 +160,7 @@ export class McpProxy {
   #needsSignIn(conversationId: string, server: string, own: boolean, response: ServerResponse, message: JSONRPCMessage | undefined): void {
     this.#deps.signInNeeded?.(conversationId, server, own)
     const id = message && "id" in message && "method" in message ? message.id : undefined
-    const text = `${server} needs the person to sign in: Mako asked them on a card.`
+    const text = this.#deps.onMachine ? `${server} needs the person's sign-in, which lives on their own device: a cloud machine doesn't hold its token.` : `${server} needs the person to sign in: Mako asked them on a card.`
     if (id === undefined) response.writeHead(202).end()
     else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
   }
@@ -192,7 +194,7 @@ export class McpProxy {
       running = await this.#start(grant, conversationId, server, list)
     } catch (error) {
       if (error instanceof MissingValues) {
-        answerMissing(response, message, server.name, error.missing)
+        answerMissing(response, message, server.name, error.missing, this.#deps.onMachine)
         return
       }
       throw error
@@ -266,9 +268,12 @@ class MissingValues extends Error {
 }
 
 /** A JSON-RPC error naming what the person hasn't given yet, for the request it answers. */
-function answerMissing(response: ServerResponse, message: JSONRPCMessage | undefined, server: string, missing: string[]): void {
+function answerMissing(response: ServerResponse, message: JSONRPCMessage | undefined, server: string, missing: string[], onMachine = false): void {
   const id = message && "id" in message && "method" in message ? message.id : undefined
-  const text = `${server} needs ${missing.join(", ")}: the person gives ${missing.length === 1 ? "it" : "them"} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
+  const them = missing.length === 1 ? "it" : "them"
+  const text = onMachine
+    ? `${server} needs ${missing.join(", ")}, which ${missing.length === 1 ? "lives" : "live"} on the person's own device: a cloud machine doesn't get ${them}.`
+    : `${server} needs ${missing.join(", ")}: the person gives ${them} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
   if (id === undefined) response.writeHead(202).end()
   else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
 }
