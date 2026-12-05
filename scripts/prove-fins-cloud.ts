@@ -34,7 +34,7 @@ import { scriptedModel } from "./scripted-model.ts"
  * - `digests`: the Apex's requests that carried its Fins' news, with their notices. `DIGESTS [...]`.
  * - `log <pattern>`: the host log's lines matching it. `LOG [...]`.
  * - `restart`: the host stopped and started again on the same data root, signed in as it was. `RESTARTED {ms}`.
- * - `dirty` / `clean`: an uncommitted file in the project, or none. `DIRTY`, `CLEAN`.
+ * - `dirty` / `clean`: an uncommitted file in the project, or none. `DIRTY`, `CLEAN`. With `--other`, in that repository.
  * - `quit`: everything stopped and signed out; the scratch home goes unless `--keep`.
  *
  * It runs against a staging gateway only, fenced twice before anything is made: `--cloud` must be one of the exact
@@ -46,13 +46,18 @@ import { scriptedModel } from "./scripted-model.ts"
  * group, then SIGKILL after `HOST_STOP_MS`), the model closed and the scratch home gone, so nothing stays enrolled.
  *
  *   MAKO_PROOF_CLOUDS=<staging origin> npx tsx --tsconfig tsconfig.scripts.json scripts/prove-fins-cloud.ts --root <empty folder> --cloud <staging origin>
- *     [--repository https://github.com/octocat/Hello-World] [--opencode <version>] [--keep]
+ *     [--repository https://github.com/octocat/Hello-World] [--other <repository>] [--opencode <version>] [--keep]
+ *
+ * `--other`: the project is a folder of two repositories, a clone of each at its default branch's tip side by side, and
+ * the Apex works in that folder, which is no repository itself: a cloud Fin starts from both (`CommittedFinSource.project`).
+ * Its folder is made at the same path on the Fin's machine, so `--root` must be under /Users or /home.
  */
 const { values } = parseArgs({
   options: {
     root: { type: "string" },
     cloud: { type: "string" },
     repository: { type: "string", default: "https://github.com/octocat/Hello-World" },
+    other: { type: "string" },
     opencode: { type: "string" },
     keep: { type: "boolean", default: false },
   },
@@ -142,12 +147,17 @@ try {
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
   await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "cloud-fins-proof" } } } }, null, 2))
 
-  // The project: a clone of the repository at its default branch's tip, committed and pushed as it stands.
-  const project = join(home, "projects", new URL(values.repository).pathname.split("/").at(-1) ?? "project")
+  // The project: a clone of the repository at its default branch's tip, committed and pushed as it stands; with
+  // `--other`, a folder holding a clone of each, by its name.
+  const named = (repository: string) => new URL(repository).pathname.split("/").at(-1) ?? "project"
+  const project = join(home, "projects", values.other ? "workspace" : named(values.repository))
   await mkdir(join(home, "projects"), { recursive: true })
-  await run("git", ["clone", "-q", values.repository, project], { env: scratch.env })
-  const commit = (await run("git", ["-C", project, "rev-parse", "HEAD"])).stdout.trim()
+  const clones = values.other ? [values.repository, values.other].map((repository) => ({ repository, at: join(project, named(repository)) })) : [{ repository: values.repository, at: project }]
+  for (const clone of clones) await run("git", ["clone", "-q", clone.repository, clone.at], { env: scratch.env })
+  const commits = Object.fromEntries(await Promise.all(clones.map(async (clone) => [clone.repository, (await run("git", ["-C", clone.at, "rev-parse", "HEAD"])).stdout.trim()] as const)))
+  const commit = commits[values.repository]!
   const DIRTY_FILE = "cloud-fins-proof-uncommitted.md"
+  const dirtyAt = clones.at(-1)!.at
 
   const opencodeBin = values.opencode ? join(root, "opencode", "bin") : undefined
   if (opencodeBin) {
@@ -214,7 +224,7 @@ try {
   const apex = await snapshot(conversation)
   if (!apex.sessionId || !apex.threadId) throw new Error("the Apex's conversation has no Thread")
   const caller = { kind: "agent", session: apex.sessionId }
-  say("READY", { gateway: cloud.origin, dataRoot, project, repository: values.repository, commit, apex: { conversation, session: apex.sessionId, thread: apex.threadId } })
+  say("READY", { gateway: cloud.origin, dataRoot, project, repository: values.repository, commit, commits, apex: { conversation, session: apex.sessionId, thread: apex.threadId } })
 
   /** The Apex's device's store, read only: its placings and its Fins' edges as they stand. */
   function readStore<Row>(sql: string): Row[] {
@@ -250,10 +260,10 @@ try {
         await signedIn(60_000)
         say("RESTARTED", { ms: Date.now() - began })
       } else if (word === "dirty") {
-        await writeFile(join(project, DIRTY_FILE), "not committed\n")
+        await writeFile(join(dirtyAt, DIRTY_FILE), "not committed\n")
         say("DIRTY", { file: DIRTY_FILE })
       } else if (word === "clean") {
-        await rm(join(project, DIRTY_FILE), { force: true })
+        await rm(join(dirtyAt, DIRTY_FILE), { force: true })
         say("CLEAN")
       } else say("UNKNOWN", { line })
     } catch (error) {

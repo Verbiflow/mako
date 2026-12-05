@@ -213,7 +213,7 @@ import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contract
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
 import { checkedFinSource } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
-import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
+import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
@@ -428,8 +428,12 @@ export interface CloudFins {
   cancel(start: CloudFinStart): Promise<CloudFinAnswer>
 }
 
-/** A cloud start's own record, kept on its row before anything leaves: the start, what its machine clones, its source. */
-export type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; folder?: string }
+/**
+ * A cloud start's own record, kept on its row before anything leaves: the start, what its machine clones, its source.
+ * `at`: a project folder's, the folder its first repository has here, which its machine clones it at, the others
+ * beside it (`CloudFinPlace.folder`); `folder`, where the account said the machine made it.
+ */
+export type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; at?: string; folder?: string }
 
 export interface AgentsDeps {
   /** Which reads of the agents tools repeat the caller's last answer (`PollAnswers`); one of its own when absent. */
@@ -769,7 +773,7 @@ const QueuedStartSchema = z.object({
   after: z.array(z.object({ name: z.string(), child: z.string().optional(), op: z.string().optional() })).optional(),
   refused: z.string().optional(),
   wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, folder: z.string().optional() }).optional() }).optional(),
+  away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
 /** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
 function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
@@ -778,6 +782,12 @@ function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined 
 }
 
 /** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
+/** What lets a Fin from a project folder start in the cloud anyway: its cwd naming one of the folder's repositories. */
+function oneRepository(source: CommittedFinSource): string {
+  const paths = source.project ? [source.project.path, ...source.project.others.map((other) => other.path)] : []
+  return `Pass cwd naming one of its repositories (${paths.join(", ")}) to start it in that one alone.`
+}
+
 function cloudRefusal(reason: string): AgentRefused["refused"] {
   return reason === "slots" || reason === "spend" ? "budget" : reason === "conflict" || reason === "cancelled" || reason === "missing" || reason === "generation" || reason === "thread" ? "conflict" : "place-unavailable"
 }
@@ -2435,7 +2445,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!tier) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
-    if (!remote)
+    // A cloud start's checkout is its source's, read below: a project folder of several repositories has no origin of its own.
+    if (!remote && !cloud)
       return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and ${cwd ? `${cwd} has none (no origin)` : "this Thread has no folder"}. Push the project to a remote, or leave place out to start it here.`)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
@@ -2468,7 +2479,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       if ("refused" in made) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, or leave place out to start it here.`)
       cloudAway = made
     }
-    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, remote, ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
+    const origin = remote ?? cloudAway?.repository.url
+    if (!origin) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and this Thread's folder has none.`)
+    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, remote: origin, ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
     // Recorded before anything goes to the other device: a host that dies with the call on its way finds the start
     // here and asks again under the same op, so a Fin started there is never left without its Apex's record of it.
     this.changeQueue((held) => held.queueSpawn({ op, tree, record: JSON.stringify(record), at: this.now(), away: true }))
@@ -2591,13 +2604,19 @@ export class Agents implements AgentOperations, ConversationChildren {
       return lost("reservation", errorMessage({ error }))
     }
     if (!reserved.ok) return this.refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
+    // A cloud from before project folders makes nothing for one: its reservation is given back, and the start refused.
+    if (away.at && !reserved.limits.folders) {
+      await cloud.cancel(away.start).catch((error) => hostWarn("agents", "a cloud start's reservation wasn't given back; it ends with its lease", { op, error: errorMessage({ error }) }))
+      return this.refuse(op, "place-unavailable", `Mako's cloud doesn't start a ${FIN_WORD} from a folder of several repositories yet. ${oneRepository(away.source)}`)
+    }
     let made: CloudFinPlaced
     try {
-      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }) })
+      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }), ...(away.at && { folder: away.at }) })
     } catch (error) {
       return lost("start", errorMessage({ error }))
     }
     if (!made.ok) return this.refuse(op, cloudRefusal(made.reason), made.detail)
+    if (away.at && made.folder !== away.at) return this.refuse(op, "unavailable", `The cloud made its machine's checkout at ${made.folder}, not at ${away.at}, so its project's repositories can't be placed beside it.`)
     const folder = made.folder
     this.keepAway(op, (kept) => (kept.cloud ? { ...kept, cloud: { ...kept.cloud, folder } } : kept))
     return { folder }
@@ -2648,6 +2667,12 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private async cloudAway(op: string, apex: Apex, input: AgentsStartInput, tier: AccessTier, harness: string, thread: string, folder: string): Promise<CloudAway> {
     const source = await this.deps.cloudFins!.capture(folder)
+    // A project folder's: its machine makes this folder's own path, with each repository at its place in it.
+    let base = folder
+    while (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1)
+    const at = source.project ? `${base}/${source.project.path}` : undefined
+    if (at && !CloudFinFolderSchema.safeParse(at).success)
+      throw new Error(`a cloud machine makes a folder of several repositories at its own path, which must be under /Users or /home. ${oneRepository(source)}`)
     const inputSha256 = await cloudFinInputSha256({
       version: ORCHESTRATION_VERSION,
       op,
@@ -2664,8 +2689,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       source: source.sha256,
+      ...(at && { folder: at }),
     })
-    return { start: CloudFinStartSchema.parse({ op, inputSha256, thread }), repository: source.repository, source }
+    return { start: CloudFinStartSchema.parse({ op, inputSha256, thread }), repository: source.repository, source, ...(at && { at }) }
   }
 
   /** A start queued for another place, by its op, as its row stands now. */
@@ -5076,7 +5102,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const limit = this.placeLimit(HERE)
     const of = limit.place === "device" ? limit.atOnce : FIN_LIMIT
     const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(this.deps.verifySource && { committedSource: 1 as const }) }
+    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }) }
   }
 
   /**

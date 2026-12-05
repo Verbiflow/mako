@@ -212,6 +212,77 @@ try {
     }
   }
 
+  // A project folder of several repositories: its machine makes the folder's own path, the first repository at its
+  // place and the others cloned beside it, under one op and digest; a cloud from before folders gives back its reservation.
+  {
+    const PROJECT = "/home/user/project"
+    const project = sealFinSource({ version: 1, repository: { url: REMOTE, branch: "main" }, commit: "a".repeat(40), cwd: ".", project: { path: "app", others: [{ path: "web", repository: { url: "https://github.com/acme/web", branch: "main" }, commit: "b".repeat(40) }] } })
+    for (const folders of [false, true]) {
+      const cloud = account()
+      cloud.fins.capture = async () => project
+      const placedAt: (string | undefined)[] = []
+      const reserve = cloud.fins.reserve
+      cloud.fins.reserve = async (start) => {
+        const answer = await reserve(start)
+        return answer.ok && folders ? { ...answer, limits: { ...answer.limits, folders: true } } : answer
+      }
+      cloud.fins.start = async (place) => {
+        cloud.calls.push(`start ${place.op} ${place.repository.url} ${place.harness}`)
+        placedAt.push(place.folder)
+        const kept = cloud.reservations.get(place.op)!
+        cloud.reservations.set(place.op, { ...kept, phase: "running", generation: 1 })
+        return { ok: true, thread: place.thread, machine: "m-0123456789abcdef", folder: place.folder ?? FOLDER, reservation: cloud.reservations.get(place.op)! }
+      }
+      const link: [string, Json | undefined][] = []
+      const host = new AgentsWorld({ root: join(root, `project-${folders}`), script: () => "Noted.", noRoomWatch: true, remoteOf: async () => undefined, cloudFins: cloud.fins, away: {
+        self: async () => "00000000-0000-4000-8000-0000000000aa",
+        devices: async () => [],
+        call: async (_target, channel, args): Promise<Json> => {
+          link.push([channel, args[0]])
+          if (channel === "mako:agents-capabilities") return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used: 0, of: 1 }, harnesses: ["codex", "claude"], committedSource: 1, projectSource: 1 }
+          if (channel === "mako:move-ready") return { folder: `${PROJECT}/app` }
+          // SAFETY: `mako:agents-place` carries one AgentsPlaceInput, which the sender parsed against its contract before the call.
+          const input = args[0] as { name: string; harness: string; workspace: { folder?: string; source?: { sha256: string } } }
+          assert.deepEqual([input.workspace.folder, input.workspace.source?.sha256], [`${PROJECT}/app`, project.sha256], "it's placed at its first repository's folder, with the project's source")
+          return { child: randomUUID(), name: input.name, harness: input.harness, access: "auto", state: "working", sourceSha256: project.sha256 }
+        },
+      } })
+      try {
+        const apex = await host.apex("claude")
+        const answer = await host.agents.start(apex.caller, { ...START, cwd: PROJECT })
+        if (!folders) {
+          assert.ok("refused" in answer && answer.why.includes("folder of several repositories") && answer.why.includes("(app, web)"), JSON.stringify(answer))
+          assert.equal([...cloud.reservations.values()][0]?.phase, "cancelled", "its reservation is given back")
+          assert.deepEqual(link, [], "and nothing is made or placed")
+          continue
+        }
+        started(answer)
+        assert.deepEqual(placedAt, [`${PROJECT}/app`], "the account makes its machine at the first repository's own folder")
+        assert.deepEqual(link.map(([channel]) => channel), ["mako:agents-capabilities", "mako:move-ready", "mako:agents-place"])
+        assert.deepEqual(link[1]![1], { folder: `${PROJECT}/app`, repositories: [{ path: `${PROJECT}/web`, url: "https://github.com/acme/web", branch: "main" }], harnesses: ["codex"] })
+        const edge = host.store.edges().all.find((each) => each.placed)
+        assert.ok(edge, "placed")
+      } finally {
+        await host.close()
+      }
+    }
+    // A folder its machine can't make (not under /Users or /home) is refused before anything leaves.
+    {
+      const cloud = account()
+      cloud.fins.capture = async () => project
+      const host = await world("project-elsewhere", cloud.fins)
+      try {
+        const apex = await host.apex("claude")
+        const answer = refused(await host.agents.start(apex.caller, { ...START, cwd: "/srv/project" }))
+        assert.match(answer.why, /under \/Users or \/home.*\(app, web\)/)
+        assert.deepEqual(cloud.calls, [])
+      } finally {
+        await host.close()
+      }
+    }
+    console.log("project folder: its machine makes the folder's own path with each repository at its place, or the start is refused with what lets it start")
+  }
+
   // A stop before the start was made: the account's cancel settles it, and nothing is placed.
   {
     const cloud = account()
