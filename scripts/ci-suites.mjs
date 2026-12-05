@@ -170,7 +170,7 @@ function parts([seconds, suite]) {
     // in one shard and its `build:electron` in another.
     if (/^(esbuild |npm run (-s )?build[\w:-]*$|tsgo )/.test(part)) bundle += `${part} && `
     else {
-      units.push({ name: `${suite}: ${part.replace(/^node (?:--\S+ )*/, "")}`, command: ["bash", ["-c", `PATH="$PWD/node_modules/.bin:$PATH" ${bundle}${part}`]] })
+      units.push({ name: `${suite}: ${part.replace(/^node (?:--\S+ )*/, "")}`, command: ["bash", ["-c", `export PATH="$PWD/node_modules/.bin:$PATH" && ${bundle}${part}`]] })
       bundle = ""
     }
   }
