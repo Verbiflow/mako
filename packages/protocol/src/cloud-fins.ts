@@ -11,6 +11,14 @@ const Digest = z.string().regex(/^[0-9a-f]{64}$/)
 /** A cloud Fin's Thread, as the account knows it: `t-` and 16 hex (`cloudFinThread`). */
 const CloudThreadId = z.string().regex(/^t-[0-9a-f]{16}$/)
 
+/**
+ * Where a cloud Fin from a project folder of several repositories works on its machine: the folder its first repository
+ * has on the placing device, which the machine makes at the same path, as a project folder's move does, with the
+ * others beside it. One in a person's folder there, `/Users/<name>/…` or `/home/<name>/…`, never the machine's own
+ * user's home, with no empty, `.` or `..` part: the machine makes no other.
+ */
+export const CloudFinFolderSchema = z.string().max(1024).regex(/^\/(Users|home)(\/(?!\.{1,2}(\/|$))[^/\0]+)(?<!^\/home\/node)(\/(?!\.{1,2}(\/|$))[^/\0]+)+$/, "expected a folder under /Users/<name>/ or /home/<name>/")
+
 /** All devices use the same operation and immutable launch digest, including after a lost reply. */
 export const CloudFinStartSchema = z.object({
   op: z.string().startsWith("start:").min(7).max(256),
@@ -49,6 +57,8 @@ export const CloudFinStatusSchema = z.lazy(() => z.object({
   revision: Count.optional(),
   /** This cloud takes a placement's Apex (`CloudFinPlace.apex`); absent from one from before, which refuses it. */
   apexes: z.literal(true).optional(),
+  /** This cloud takes a placement's folder (`CloudFinPlace.folder`); absent from one from before, which refuses it. */
+  folders: z.literal(true).optional(),
 }).refine((status) => status.unavailable !== undefined || (status.planSandboxes !== undefined && status.sandboxCentsPerHour !== undefined && status.dailySpendCents !== undefined && status.spentTodayCents !== undefined), "An available reading includes plan, price and usage"))
 export type CloudFinStatus = z.infer<typeof CloudFinStatusSchema>
 
@@ -75,6 +85,12 @@ export const CloudFinPlaceSchema = CloudFinStartSchema.extend({
    * one whose answer to its reservation said it does (`CloudFinStatus.apexes`).
    */
   apex: z.string().min(1).max(200).optional(),
+  /**
+   * A Fin from a project folder of several repositories: where its machine clones its first one
+   * (`CloudFinFolderSchema`), the others then cloned beside it. Without it, the repository's usual folder there. Sent
+   * only to a cloud whose answer to its reservation said it takes one (`CloudFinStatus.folders`).
+   */
+  folder: CloudFinFolderSchema.optional(),
 }).strict()
 export type CloudFinPlace = z.infer<typeof CloudFinPlaceSchema>
 
@@ -111,6 +127,8 @@ export type CloudFinLaunch = {
   wake?: string
   /** The committed source's own digest. */
   source: string
+  /** Where its machine clones its first repository (`CloudFinPlace.folder`), when it's a project folder's. */
+  folder?: string
 }
 
 /**

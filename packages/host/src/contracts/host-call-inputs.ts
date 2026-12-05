@@ -881,6 +881,21 @@ const inputs = {
               commit: z.string(),
               cwd: z.string(),
               sha256: z.string(),
+              project: z
+                .object({
+                  path: z.string(),
+                  others: z.array(
+                    z.object({
+                      path: z.string(),
+                      repository: z.object({
+                        url: z.string(),
+                        branch: z.string().optional(),
+                      }),
+                      commit: z.string(),
+                    })
+                  ),
+                })
+                .optional(),
             })
             .optional(),
         }),
@@ -2583,7 +2598,7 @@ const inputs = {
           z.literal("remove"),
         ]),
         harness: z.string().optional(),
-        scope: z.union([z.literal("you"), z.literal("project")]).optional(),
+        scope: z.union([z.literal("project"), z.literal("you")]).optional(),
         event: z.string().optional(),
         matcher: z.string().optional(),
         command: z.string().optional(),
@@ -3159,6 +3174,21 @@ const inputs = {
                 commit: z.string(),
                 cwd: z.string(),
                 sha256: z.string(),
+                project: z
+                  .object({
+                    path: z.string(),
+                    others: z.array(
+                      z.object({
+                        path: z.string(),
+                        repository: z.object({
+                          url: z.string(),
+                          branch: z.string().optional(),
+                        }),
+                        commit: z.string(),
+                      })
+                    ),
+                  })
+                  .optional(),
               })
               .optional(),
             tuned: z
@@ -3451,7 +3481,7 @@ const inputs = {
         ]),
         name: z.string().optional(),
         scope: z
-          .union([z.literal("thread"), z.literal("you"), z.literal("project")])
+          .union([z.literal("thread"), z.literal("project"), z.literal("you")])
           .optional(),
         command: z.string().optional(),
         args: z.array(z.string()).optional(),
@@ -4280,7 +4310,7 @@ const inputs = {
         ]),
         name: z.string().optional(),
         scope: z
-          .union([z.literal("thread"), z.literal("you"), z.literal("project")])
+          .union([z.literal("thread"), z.literal("project"), z.literal("you")])
           .optional(),
         description: z.string().optional(),
         body: z.string().optional(),

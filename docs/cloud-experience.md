@@ -164,6 +164,8 @@ checkpoint's words; an unpushed commit that holds a secret keeps everything here
 choice on this Mac with the reason on the chip; there is no Move it after starting here until the cloud takes
 whole-history bundles. A machine image with this Mako is needed before Bring them works in a cloud.
 
+**Cloud Fins from a project folder of several repositories** start from every repository in it, each at its committed, pushed tip (`CommittedFinSource.project`): the machine makes the folder at its own path, clones each repository at its place as a project folder's move does (`mako:move-ready`), verifies every one, and the Fin works in the folder; uncommitted or unpushed work in any of them refuses the start, naming which, and nothing uncommitted is carried. A `cwd` inside one repository starts it in that one alone.
+
 ## 3. A cloud Thread on the desk does what a local one does
 
 **Today.** Files, Changes and Git are routed to the machine (`ELSEWHERE_CALLS`). The Terminal panel opens a shell on

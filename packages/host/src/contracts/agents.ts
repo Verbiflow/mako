@@ -1311,6 +1311,11 @@ export interface AgentsCapabilities {
   orchestration: { version: number }
   /** This host verifies a committed source on an already prepared private checkout before placement. */
   committedSource?: 1
+  /**
+   * This host verifies a project folder's committed source too (`CommittedFinSource.project`): every repository of it,
+   * each prepared beside the first, which the caller has it clone first (`mako:move-ready`'s `repositories`).
+   */
+  projectSource?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
