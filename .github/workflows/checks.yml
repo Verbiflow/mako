@@ -26,7 +26,8 @@ concurrency:
 
 jobs:
   # `npm run lint` and the typecheck, in three parts at once: ESLint alone took most of the job's three minutes, one
-  # after another with the repository's own rules and the typecheck.
+  # after another with the repository's own rules and the typecheck. ESLint lints on every core (`--concurrency auto`,
+  # 38 s to 13 on a Mac) and the rules run several at once (`lint-rules.mjs`, 91 s one after another on this runner).
   checks:
     needs: changes
     if: needs.changes.outputs.code != 'false'
@@ -37,7 +38,7 @@ jobs:
       matrix:
         include:
           - part: eslint
-            run: npx eslint .
+            run: npx eslint . --concurrency auto
           - part: rules
             run: npm run -s lint:rules
           - part: types
