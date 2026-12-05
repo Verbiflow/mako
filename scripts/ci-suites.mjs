@@ -81,6 +81,8 @@ const SUITES = [
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
   [8, "test:fins-fresh-on-return-ui", MAC],
+  // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
+  [10, "test:apex-adopt-ui", MAC],
   [35, "test:cloud-start-ui", MAC],
   [30, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
@@ -111,15 +113,14 @@ const SUITES = [
   [23, "test:cloud-machine-ui", MAIN],
   [23, "test:compact-tools-ui", MAIN],
   [22, "test:provider-ui", MAIN],
+  // 2 main commits and 1 pull request failed it, none since 2026-11-20.
+  [45, "test:prose-settle-ui", MAIN],
   // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
   // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
   [76, "test:page-fit-ui", QUARANTINED],
-  // checkpoints-ui: 8 main commits failed, no pull request; it passed both Linux runs.
+  // checkpoints-ui: no flake but red on main since #1754 (b09e7caa51, 2026-12-04), "the project's switch is offered",
+  // every run; until that is fixed, at review it would fail every pull request that reaches the UI.
   [46, "test:checkpoints-ui", QUARANTINED],
-  // prose-settle-ui: 2 main commits, 1 pull request; a block added restyles the whole answer.
-  [45, "test:prose-settle-ui", QUARANTINED],
-  // apex-adopt-ui: 4 main commits, 2 pull requests.
-  [10, "test:apex-adopt-ui", QUARANTINED],
 ]
 /** Past this a suite has hung: the slowest here takes about 4 minutes on a Mac at load 15. */
 const SUITE_MS = 20 * 60_000

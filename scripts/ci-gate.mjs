@@ -516,9 +516,9 @@ export const MAIN_ONLY = [
   /\btest\/observation-lifecycle\.mjs\b/,
   // The Mac's: the same rule.
   /scripts\/test-(thread-worktrees|computer-tools|claude-sdk-startup|fixture-desk|app-probe)\.(ts|mjs)\b/,
-  // Quarantined flakes, failing on main more than at review, until each is fixed and moved back:
-  // test-git-marker-rearm failed 12 main commits and 5 pull requests (gate and Mac); test-role-rules-window 8 and 8.
-  /scripts\/test-(git-marker-rearm|role-rules-window)\.(ts|mjs)\b/,
+  // Quarantined flakes, failing on main as often as at review, until each is fixed and moved back: test-role-rules-window
+  // failed 8 main commits and 8 pull requests to 2026-12-03, after its last fix too.
+  /scripts\/test-role-rules-window\.mjs\b/,
 ]
 
 /**
