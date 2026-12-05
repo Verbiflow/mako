@@ -34,7 +34,62 @@ export type GatewayHostOptions = {
   ssh?: RuntimeOptions["ssh"]
   /** What this device lends under borrowing's leases (`RuntimeOptions.lending`); without it, it lends nothing. */
   lending?: RuntimeOptions["lending"]
+  /**
+   * Operations a cloud machine's agent handed the host as it woke (`CarriedOperations`): one the link delivers too joins
+   * that run, or takes its answer, rather than running again. Without it, every operation runs as it comes.
+   */
+  carried?: CarriedOperations
 }
+
+/**
+ * The operations a woken cloud machine's Thread handed its host through the machine's agent before its link to the
+ * gateway came back (`carried`, machine agent protocol 16): each runs once, by its operation id, whichever way it came
+ * first. Only these are kept: an operation that came by the link alone runs as it always has. Each is kept for
+ * `CARRIED_KEEP_MS` after it settles, at most `CARRIED_KEEP_MAX`, so the link's repeat of one the agent's answer was
+ * lost for finds it.
+ */
+/** A carried operation's run: its answer, and when it settled. */
+type CarriedRun = { reply: Promise<Reply>; settledAt?: number }
+
+export class CarriedOperations {
+  readonly #kept = new Map<string, CarriedRun>()
+  readonly #now: () => number
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now
+  }
+
+  /** Runs a carried operation, or joins the run of one with its id already under way or settled. */
+  run(operation: Operation, handle: (operation: Operation) => Promise<Reply>): Promise<Reply> {
+    this.#forgetOld()
+    const kept = this.#kept.get(operation.id)
+    if (kept) return kept.reply
+    const entry: CarriedRun = { reply: handle(operation) }
+    this.#kept.set(operation.id, entry)
+    void entry.reply.finally(() => (entry.settledAt = this.#now()))
+    return entry.reply
+  }
+
+  /** The link's delivery of an operation: the carried run's answer when one ran or runs, else undefined. */
+  joined(operation: Operation): Promise<Reply> | undefined {
+    this.#forgetOld()
+    return this.#kept.get(operation.id)?.reply
+  }
+
+  #forgetOld(): void {
+    const now = this.#now()
+    for (const [id, kept] of this.#kept) if (kept.settledAt !== undefined && now - kept.settledAt > CARRIED_KEEP_MS) this.#kept.delete(id)
+    while (this.#kept.size > CARRIED_KEEP_MAX) {
+      const oldest = this.#kept.keys().next().value
+      if (oldest === undefined) break
+      this.#kept.delete(oldest)
+    }
+  }
+}
+
+/** How long a carried operation's answer is kept after it settles, for the link's delivery of the same operation. */
+export const CARRIED_KEEP_MS = 10 * 60_000
+const CARRIED_KEEP_MAX = 500
 
 /**
  * Who a remote caller is to the host: an owner key for its terminals, drafts and previews, apart
@@ -45,14 +100,34 @@ export function gatewayClientId(actor: Actor): string {
 }
 
 /**
- * Serves this host's calls to a gateway as a runtime. Each operation runs through the same
- * `invoke` as the socket, so its arguments are checked by the same schemas, a fixture desk refuses
- * the same calls, and every line the host logs while running it carries its correlation ID. The
- * reply carries the value as `invoke` encoded it, unread.
+ * Serves this host's calls to a gateway as a runtime, each through `hostOperationHandler`; one a machine's agent carried
+ * already (`carried`) runs once.
  */
 export function serveHostThroughGateway(link: RuntimeLink, options: GatewayHostOptions): Promise<ServedRuntime> {
+  const run = hostOperationHandler(options)
+  const carried = options.carried
+  const handle = (operation: Operation): Promise<Reply> => carried?.joined(operation) ?? run(operation)
+  const runtime: RuntimeOptions = { runtimeId: options.runtimeId, build: options.build, handle }
+  if (options.credential) runtime.credential = options.credential
+  if (options.threads) runtime.threads = options.threads
+  if (options.onFrame) runtime.onFrame = options.onFrame
+  if (options.media) runtime.media = options.media
+  if (options.watch) runtime.watch = options.watch
+  if (options.ports) runtime.ports = options.ports
+  if (options.ssh) runtime.ssh = options.ssh
+  if (options.lending) runtime.lending = options.lending
+  return serveRuntime(link, runtime)
+}
+
+/**
+ * How the host runs an operation the gateway sent it, by the link or carried by a machine's agent: through the same
+ * `invoke` as the socket, so its arguments are checked by the same schemas, a fixture desk refuses the same calls, and
+ * every line the host logs while running it carries its correlation ID. The reply carries the value as `invoke`
+ * encoded it, unread.
+ */
+export function hostOperationHandler(options: Pick<GatewayHostOptions, "invoke" | "trace">): (operation: Operation) => Promise<Reply> {
   const trace = options.trace ?? process.env.MAKO_GATEWAY_TRACE === "1"
-  const handle = async (operation: Operation): Promise<Reply> => {
+  return async (operation: Operation): Promise<Reply> => {
     const started = Date.now()
     const request = fromHostOperation(operation)
     if (request.kind === "refused") {
@@ -91,16 +166,6 @@ export function serveHostThroughGateway(link: RuntimeLink, options: GatewayHostO
     else if (trace || replay !== "read" || operation.attempt > 1 || ms >= SLOW_MS) hostLog("gateway", "operation", fields)
     return reply
   }
-  const runtime: RuntimeOptions = { runtimeId: options.runtimeId, build: options.build, handle }
-  if (options.credential) runtime.credential = options.credential
-  if (options.threads) runtime.threads = options.threads
-  if (options.onFrame) runtime.onFrame = options.onFrame
-  if (options.media) runtime.media = options.media
-  if (options.watch) runtime.watch = options.watch
-  if (options.ports) runtime.ports = options.ports
-  if (options.ssh) runtime.ssh = options.ssh
-  if (options.lending) runtime.lending = options.lending
-  return serveRuntime(link, runtime)
 }
 
 const LiveBatchIdentity = z.object({ batch: z.object({ id: z.string(), revision: z.number(), epoch: z.string().optional() }) })

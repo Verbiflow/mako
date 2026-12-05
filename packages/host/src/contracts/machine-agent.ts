@@ -24,9 +24,11 @@ import { GitHubPersonSchema } from "./github-person.js"
  * sign-in by name, or that no device sent it yet. 15: and takes `desktop`, how the machine's desktop stands, which the agent
  * sends once after `hello` and again for each `desktop-start` (`answers`): the host asks for one as its agents first
  * use the computer, and the agent starts it unless its Thread turned Desktop off, or its image has none.
+ * 16: and takes `carried`, an operation its Thread handed the machine's agent as the machine woke, answering
+ * `carried-reply`: run as one the link delivers, under the same generation, and once whichever way it came first.
  * An agent sends only what the host's `hello` says it takes.
  */
-export const MACHINE_AGENT_PROTOCOL = 15
+export const MACHINE_AGENT_PROTOCOL = 16
 
 /**
  * Set by the agent as it starts the host: the folder in memory that holds the machine's GitHub access, an hour-long
@@ -177,6 +179,20 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
   // The machine's desktop (protocol 15): `running` with its display and session bus; `none` yet, one starts at its agents'
   // first computer use; `off` while its Thread's Desktop switch is off; `unavailable` on an image with none; `failed`
   // with why. `answers` the `desktop-start` it answers, with `ms` when it started the desktop for it.
+  /**
+   * An operation the machine's Thread handed the agent as it woke, before the host's link to the gateway is back
+   * (protocol 16): the operation as the gateway encodes it (`encodeOperation`), for `threadId` under `generation`. The
+   * host runs it as it would one from the link, refused as fenced unless it runs the Thread under that generation, and
+   * answers `carried-reply` with this `id`. Only an operation whose repeat reaches the same end is carried, and the
+   * link's delivery of the same one joins this run (`CarriedOperations`).
+   */
+  z.object({
+    type: z.literal("carried"),
+    id: z.string().min(1).max(100),
+    threadId: z.string().min(1).max(200),
+    generation: z.number().int().positive(),
+    operation: z.string().min(2).max(4 * 1024 * 1024),
+  }).strict(),
   z.object({
     type: z.literal("desktop"),
     answers: z.string().min(1).max(100).optional(),
@@ -295,6 +311,8 @@ export type HostMessage =
    * whether Desktop is on, starts the desktop if it is, and answers `desktop` for this `id` (protocol 15).
    */
   | { type: "desktop-start"; id: string }
+  /** A `carried` operation's answer, as the gateway decodes a runtime's reply (`encodeReply`), for that `id` (protocol 16). */
+  | { type: "carried-reply"; id: string; reply: string }
   /**
    * What the machine's Thread borrows changed, as the gateway said on the link (`borrow` frames): the agent, which
    * places what the Thread borrows, acts on it, and asks for the pushes from its last `seq` when it sees a gap.
