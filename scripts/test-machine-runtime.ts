@@ -18,7 +18,7 @@ import { duplexPair } from "node:stream"
 import { after, test } from "node:test"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
-import { LIVE_FORM, PING, PONG, SUBPROTOCOL, WHOLE_LIVE_FORM, decodeRuntimeFrame, encodeGatewayFrame, offeredCredential, sessionStream, threadStream, type Actor, type GatewayFrame, type LiveForm, type MediaHandler, type Subscription } from "@mako/protocol"
+import { LIVE_FORM, PING, PONG, SUBPROTOCOL, WHOLE_LIVE_FORM, decodeReply, decodeRuntimeFrame, encodeGatewayFrame, encodeOperation, offeredCredential, sessionStream, threadStream, type Actor, type GatewayFrame, type LiveForm, type MediaHandler, type Subscription } from "@mako/protocol"
 import { createFakeGateway, type FakeGatewayOptions, type GatewayLogLine } from "@mako/protocol/fake-gateway"
 import { compactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -633,6 +633,54 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   assert.ok(waits.includes(1_500), `the probe that ran out was its 1.5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
   assert.equal(cloud.upgrades(), before + 1, "by the successor opened at the wake, with no connection opened after the probe")
   await agent.until("the agent told the link is back", () => agent.state()?.lastWake?.how === "replaced")
+})
+
+test("an operation carried by the agent as the machine woke runs as the link's would, fenced by generation, and once when the link brings it too", async () => {
+  const cloud = await machineGateway()
+  const agent = machineAgent({ dataRoot: join(scratch, "carried-operations") })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
+  const hello = agent.messages.find((message) => message.type === "hello")
+  assert.ok(hello?.type === "hello" && hello.protocol >= 16, "the host says it takes carried operations")
+  const [, known] = [...hostOperations].find(([, call]) => call.replay === "replay")!
+  const operation = toHostOperation(known.channel, hostCallInput(["carried"], false), { id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-1" }, actor: desktop, correlationId: "corr-carried", attempt: 1 })
+  const carriedReply = async (id: string) => {
+    await agent.until(`the carried reply to ${id}`, () => agent.messages.some((message) => message.type === "carried-reply" && message.id === id))
+    const said = agent.messages.find((message) => message.type === "carried-reply" && message.id === id)
+    assert.ok(said?.type === "carried-reply")
+    return decodeReply(said.reply)
+  }
+  // Before its first link the host runs no Thread: refused as not applied, and the link brings it.
+  agent.tell({ type: "carried", id: "early", threadId: "th-1", generation: 1, operation: encodeOperation(operation) })
+  const early = await carriedReply("early")
+  assert.ok(!early.ok && early.problem.outcome === "not-applied" && early.problem.type.endsWith("fenced"))
+  assert.equal(agent.calls.length, 0)
+
+  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: RUNTIME, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 1 })
+  await agent.until("enrolled", () => agent.state()?.link === "connected")
+  const generation = await cloud.gateway.assign("th-1", RUNTIME)
+  agent.tell({ type: "inspect" })
+  await agent.until("running the Thread", () => agent.state()?.threads[0]?.generation === generation)
+
+  // Another generation is fenced, as the link's would be.
+  agent.tell({ type: "carried", id: "stale", threadId: "th-1", generation: generation + 1, operation: encodeOperation(operation) })
+  const stale = await carriedReply("stale")
+  assert.ok(!stale.ok && stale.problem.outcome === "not-applied")
+  assert.equal(agent.calls.length, 0, "a fenced operation never reaches the dispatcher")
+
+  // Its own generation runs through the dispatcher, answered on the agent's channel.
+  agent.tell({ type: "carried", id: "woke", threadId: "th-1", generation, operation: encodeOperation(operation) })
+  const ran = await carriedReply("woke")
+  assert.ok(ran.ok, "ran")
+  assert.deepEqual(agent.calls, [known.channel])
+  // The link brings the same operation (its carried answer was lost): it takes that answer, and runs nothing again.
+  const session = await cloud.gateway.connectClient(desktop)
+  const linked = await session.call(operation)
+  assert.equal(hostReplyValue(linked), hostReplyValue(ran), "the link's answer is the carried run's")
+  assert.deepEqual(agent.calls, [known.channel], "run once")
+  // An operation the link brings that no agent carried runs as it always has.
+  const other = toHostOperation(known.channel, hostCallInput(["other"], false), { id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-1" }, actor: desktop, correlationId: "corr-other", attempt: 1 })
+  assert.ok((await session.call(other)).ok)
+  assert.deepEqual(agent.calls, [known.channel, known.channel])
 })
 
 test("a credential the agent renewed keeps the connection, and the next connection and the records carry it", async () => {

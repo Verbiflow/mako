@@ -6,8 +6,11 @@ import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import {
   Payload,
+  PROTOCOL_VERSION,
   RuntimeRefusedError,
   RuntimeThreads,
+  decodeOperation,
+  encodeReply,
   problem,
   problemType,
   runtimeLinkOverSocket,
@@ -16,6 +19,7 @@ import {
   type LocalSeqStore,
   type MediaHandler,
   type Problem,
+  type Reply,
   type RuntimeLink,
   type ServedRuntime,
 } from "@mako/protocol"
@@ -28,7 +32,7 @@ import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAc
 import type { GitHubPerson } from "../contracts/github-person.js"
 import { AgentMessageSchema, DESKTOP_AGENT_OLDER, DESKTOP_OFF, MACHINE_AGENT_PROTOCOL, type AgentMessage, type MachineDesktopAnswer, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { gatewayCompactLine, gatewayEventLine, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
+import { CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
@@ -197,6 +201,8 @@ export class MachineRuntime {
   readonly #numbers: FileNumbers
   #link: Link | undefined
   #threads: RuntimeThreads | undefined
+  /** The operations the agent carried as the machine woke, each run once whichever way it came (`#carriedOperation`). */
+  readonly #carriedOperations = new CarriedOperations()
   #cloud: CloudLink | undefined
   #served: ServedRuntime | undefined
   #state: MachineRuntimeState
@@ -406,6 +412,8 @@ export class MachineRuntime {
         return void this.#prefetch(message.harness)
       case "carried-files":
         return this.#carried(message)
+      case "carried":
+        return void this.#carriedOperation(message)
       case "github-person": {
         const answer = this.#personAsked.get(message.answers)
         this.#personAsked.delete(message.answers)
@@ -424,6 +432,33 @@ export class MachineRuntime {
         return answer?.(message)
       }
     }
+  }
+
+  /**
+   * An operation the Thread handed the agent as the machine woke, ahead of the link (protocol 16): run as the link runs
+   * one, refused as fenced unless this runtime runs the Thread under that generation, and once, by its id, whichever of
+   * the agent and the link brings it first (`CarriedOperations`). A host with no Thread yet (before its first link)
+   * refuses it as not applied, and the link brings it.
+   */
+  async #carriedOperation(message: Extract<AgentMessage, { type: "carried" }>): Promise<void> {
+    let reply: Reply
+    let operationId = message.id
+    try {
+      const operation = decodeOperation(message.operation)
+      operationId = operation.id
+      const current = this.#threads?.generation(message.threadId)
+      if (operation.target.kind !== "thread" || operation.target.threadId !== message.threadId || current !== message.generation)
+        reply = { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("fenced", "This runtime doesn't run the Thread under that generation", operation.correlationId, "not-applied", { status: 409, generation: current ?? 0 }) }
+      else {
+        const began = this.#now()
+        reply = await this.#carriedOperations.run(operation, hostOperationHandler({ invoke: this.#options.invoke }))
+        hostLog("machine", "ran an operation carried as the machine woke", { op: operation.op, correlationId: operation.correlationId, ok: reply.ok, ms: this.#now() - began })
+      }
+    } catch (error) {
+      hostWarn("machine", "a carried operation couldn't be read", { error: errorMessage({ error }) })
+      reply = { v: PROTOCOL_VERSION, id: operationId, ok: false, problem: problem("bad-request", "The carried operation couldn't be read", operationId, "not-applied", { status: 400 }) }
+    }
+    this.#send({ type: "carried-reply", id: message.id, reply: encodeReply(reply) })
   }
 
   async #prefetch(harness: string): Promise<void> {
@@ -725,7 +760,7 @@ export class MachineRuntime {
     }
     // A phone reaches this machine's Threads' apps and signed files through the same link, as it does a Mac's.
     const ports = new PortRelay({ allowed: () => appPorts(this.#options.invoke), signedFiles: this.#options.signedFiles })
-    serveHostThroughGateway(runtimeLink, { runtimeId: link.runtimeId, build: this.#options.build, threads, invoke: this.#options.invoke, media: this.#media, ports, ssh: this.#ssh, onFrame, watch: (conversations, after, forms) => this.#options.sessions?.watch(runtimeLink, conversations, after, forms) }).then(
+    serveHostThroughGateway(runtimeLink, { runtimeId: link.runtimeId, build: this.#options.build, threads, invoke: this.#options.invoke, carried: this.#carriedOperations, media: this.#media, ports, ssh: this.#ssh, onFrame, watch: (conversations, after, forms) => this.#options.sessions?.watch(runtimeLink, conversations, after, forms) }).then(
       (served) => {
         if (closed) return served.close()
         serving = served
