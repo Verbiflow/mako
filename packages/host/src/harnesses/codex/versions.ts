@@ -10,15 +10,15 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const CODEX_VERSIONS: HarnessVersions = {
   oldest: "0.142.0",
-  tested: "0.173.0",
+  tested: "0.174.0",
   interchangeable: {
     from: "0.165.0",
-    through: "0.173.0",
-    how: "scripts/measure-cross-version.ts on 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 0.173.0 into 0.170.0 and 0.165.0, and 0.165.0 into 0.173.0. Below it, 0.164.0 back to 0.142.0 resume 0.173.0's rollout file natively, but their state database's threads table lacks a column 0.173.0's row holds (attached_thread_parent_id from 0.164.0 down, more below 0.160.0), so the restore refuses it",
+    through: "0.174.0",
+    how: "scripts/measure-cross-version.ts on 2026-12-04: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store. 0.174.0 into 0.173.0 and 0.165.0, and 0.173.0 and 0.165.0 into 0.174.0; on 2026-12-02, 0.173.0 into 0.170.0 and 0.165.0, and 0.165.0 into 0.173.0. Below it, 0.164.0 back to 0.142.0 resume 0.173.0's rollout file natively, but their state database's threads table lacks a column 0.173.0's row holds (attached_thread_parent_id from 0.164.0 down, more below 0.160.0), so the restore refuses it",
   },
   feed: { npm: "@openai/codex" },
   checked: {
-    on: "2026-12-02",
-    how: "0.173.0: 24 live/store flows against the scripted model, 26 native tools across 33 model/plan/Apex configurations, self-report and 84 officially generated input types. Oldest retained from sealed --native checks: 0.142.0 through 0.145.0 run all 21 scenarios with the known differences (0.142.0's kept as pairs), and every called method is in 0.142.0's protocol; 0.141.0 and older keep no item ids in rollouts, so a streamed reply has no record to join and draws twice live",
+    on: "2026-12-04",
+    how: "0.174.0: 27 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 26 native tools across 33 model/plan/Apex configurations (exec's and web__run's descriptions lose the web tool's special cases), self-report and 85 officially generated input types (an image generation's imageMetadata and a moderation's promptWellbeingResults added, neither read by Mako). Oldest retained from sealed --native checks: 0.142.0 through 0.145.0 run all 21 scenarios with the known differences (0.142.0's kept as pairs), and every called method is in 0.142.0's protocol; 0.141.0 and older keep no item ids in rollouts, so a streamed reply has no record to join and draws twice live",
   },
 }

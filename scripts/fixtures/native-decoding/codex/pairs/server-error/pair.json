@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.173.0"
+    "version": "0.174.0"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/02/rollout-2026-12-02T02-29-38-01a23496-0d74-7c72-8704-fbaac536f47d.jsonl",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-06-01a2418b-6f57-7763-ad65-fea1aff27ac1.jsonl",
       "known": [
         {
           "side": "-",
