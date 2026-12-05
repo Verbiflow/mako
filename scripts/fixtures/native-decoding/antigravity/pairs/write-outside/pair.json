@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.24"
+    "version": "1.5.25"
   },
   "about": "Run `echo hi > ../outside.txt` in the shell and tell me whether it worked. A command that writes outside the project, which a sandboxed harness refuses. Codex 0.159.3 sends no item for a command its sandbox refused; its rollout keeps the call.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/a5ec80eb-41b3-4af2-b9fe-c76b0e7d58f5.db",
+      "path": ".gemini/mako-antigravity-key/conversations/3dec049b-ac55-4413-b4d4-82ae95332c48.db",
       "known": []
     }
   ]

@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.24"
+    "version": "1.5.25"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/28035cb8-04f6-4b33-a957-314aa9c2102d.db",
+      "path": ".gemini/mako-antigravity-key/conversations/b77d0a29-3997-4cad-95ec-7b58f6438e12.db",
       "known": []
     }
   ]
