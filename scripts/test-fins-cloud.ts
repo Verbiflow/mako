@@ -10,6 +10,7 @@ import { join } from "node:path"
 import type { Json } from "@mako/protocol"
 import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinReservation, type CloudFinStart, cloudFinThread } from "@mako/protocol/cloud-fins"
 import { ORCHESTRATION_VERSION } from "@mako/host/contracts/agents"
+import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import type { AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
 import type { CloudFins } from "@mako/host/conversations/agents"
@@ -99,6 +100,8 @@ const refused = (answer: AgentsStartResult) => {
   assert.ok("refused" in answer, "expected a refusal")
   return answer
 }
+/** Cursor's standing as the tests declare it: a cloud machine doesn't run it; every other harness it does. */
+const CLOUD_OF = (harness: string) => (harness === "cursor" ? cloudMakoLacks("Not proven on a machine.") : cloudAvailable("test", "test"))
 const START = { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1" }
 
 async function world(name: string, fins?: CloudFins, link: string[] = []) {
@@ -322,6 +325,52 @@ try {
       assert.ok(!link.some((call) => call.startsWith("mako:agents-place")), "nothing was placed")
       assert.equal(host.store.queuedSpawns().length, 0)
       console.log("stop, made: a cloud start made into its machine is retired by the account and stopped at its cloud Thread")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // A harness a cloud machine doesn't run (`HarnessDefinition.cloud`, here Cursor's): named for the cloud, by the Apex,
+  // it's refused with why and the nearest harness that runs there, nothing asked of the account; only inherited (its
+  // Apex's own) it goes to that harness, the answer saying so. Never a silent failure on the machine, never Cursor.
+  {
+    const cloud = account()
+    cloud.fins.harnesses = async () => ["codex", "claude", "cursor"]
+    const link: string[] = []
+    const host = new AgentsWorld({ root: join(root, "no-cloud"), script: () => "Noted.", noRoomWatch: true, away: cloudHost(link), remoteOf: async () => REMOTE, cloudFins: cloud.fins, cloud: CLOUD_OF })
+    try {
+      const apex = await host.apex("claude")
+      const named = refused(await host.agents.start(apex.caller, { ...START, harness: "cursor", cwd: host.root }))
+      assert.deepEqual([named.refused, named.why], ["place-unavailable", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on this device (leave place out)."])
+      assert.deepEqual([cloud.calls, link, host.store.queuedSpawns().length], [[], [], 0], "nothing reserved, made, placed or queued")
+      const lead = await host.apex("cursor")
+      const inherited = started(await host.agents.start(lead.caller, { brief: { objective: "Fix the lexer." }, name: "lexer", place: "cloud", clientKey: "k2", cwd: host.root }))
+      assert.equal(inherited.note, "Cursor can't run in the cloud yet, so it runs on Claude, the person's next harness that does.")
+      assert.ok(cloud.calls.some((call) => call.startsWith("start ") && call.endsWith(" claude")), "made on the harness that runs there")
+      const status = await host.agents.status(apex.caller, {})
+      assert.ok(!("refused" in status) && status.room.cloud?.runs.includes("claude") && status.room.cloud.not?.includes("cursor"), "agents_status says which harnesses run in the cloud")
+      assert.deepEqual(host.agents.capabilities().cloud?.not, ["cursor"], "and so does the place's capabilities answer")
+      console.log("no cloud: a harness a cloud machine doesn't run is refused by name with the nearest that does, and an inherited one goes to that one")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // On a cloud machine only the harnesses that run there are here: a Fin named for Cursor is refused with why, a Fin
+  // its Cursor Apex starts goes to the nearest, and a move to Cursor is refused the same way.
+  {
+    const host = new AgentsWorld({ root: join(root, "machine"), script: () => "Noted.", noRoomWatch: true, cloud: CLOUD_OF, harnesses: ["claude", "codex", "grok", "opencode", "devin", "antigravity"] })
+    try {
+      const apex = await host.apex("claude")
+      const named = refused(await host.agents.start(apex.caller, { brief: { objective: "Fix it." }, harness: "cursor", name: "fix", clientKey: "m1", cwd: host.root }))
+      assert.deepEqual([named.refused, named.why], ["unknown-harness", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on one of their devices (place: device:<name>)."])
+      const lead = await host.apex("cursor")
+      const inherited = started(await host.agents.start(lead.caller, { brief: { objective: "Fix it." }, name: "fix", clientKey: "m2", cwd: host.root }))
+      assert.match(inherited.runsOn ?? inherited.note ?? "", /Claude|claude/)
+      assert.match(inherited.note ?? "", /^Cursor can't run in the cloud yet, so it runs on Claude/)
+      const moved = await host.agents.move(lead.caller, { child: "fix", harness: "cursor", clientKey: "m3" })
+      assert.ok("refused" in moved && moved.why === "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or leaving it on the harness it runs on.", "a move to it is refused the same way")
+      console.log("on a machine: Cursor is refused by name with the nearest harness, an inherited start goes there, and a move to it is refused")
     } finally {
       await host.close()
     }

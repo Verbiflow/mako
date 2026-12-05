@@ -110,7 +110,7 @@ export const CONTINUE_WAIT_MS = 20_000
  * device's Mako is from before continues, or the account's plan has no cloud (the gateway's word alone); or the
  * continue would cut a tree of agents (`treeCut`): it leads Fins that haven't ended (`open-fins`), or it's a Fin (`fin`).
  */
-export const ContinueRefusalSchema = z.enum(["reachable", "working", "waiting", "moving", "continuing", "not-mako", "no-worktree", "no-repository", "older-device", "cloud", "no-cloud", "open-fins", "fin"])
+export const ContinueRefusalSchema = z.enum(["reachable", "working", "waiting", "moving", "continuing", "not-mako", "no-worktree", "no-repository", "older-device", "cloud", "no-cloud", "open-fins", "fin", "harness"])
 export type ContinueRefusal = z.infer<typeof ContinueRefusalSchema>
 
 /** `GET /v1/sessions/:session/continue`: whether its Thread may continue in the cloud now, and what from. */
@@ -134,7 +134,7 @@ export const ContinueOfferSchema = z.lazy(() => z.discriminatedUnion("offer", [
 export type ContinueOffer = z.infer<typeof ContinueOfferSchema>
 
 /** A row a continue may take: its owner's Session, on a device. */
-type OfferRow = Pick<ListedSession, "session" | "thread" | "state" | "runsOn" | "move" | "capture" | "nativeId" | "worktree" | "folder" | "repository" | "continued" | "conversation"> & Pick<Partial<ListedSession>, "fins" | "threadTitle" | "title" | "checkpoint">
+type OfferRow = Pick<ListedSession, "session" | "thread" | "harness" | "state" | "runsOn" | "move" | "capture" | "nativeId" | "worktree" | "folder" | "repository" | "continued" | "conversation"> & Pick<Partial<ListedSession>, "fins" | "threadTitle" | "title" | "checkpoint">
 
 /**
  * The tree a continue of `row`'s Thread would cut (`treeCut`), read from the account's list alone: its own rows say
@@ -164,7 +164,7 @@ export function continueTreeCut(row: OfferRow, rows: readonly OfferRow[]): TreeC
  * branch the remote lacks goes on over a clone of the remote's default, its unpushed commits in the bundle. Its
  * repository's remote is still needed: there's nothing to clone without one.
  */
-export function continueRefusal(row: OfferRow, rows: readonly OfferRow[], quiet: readonly QuietDevice[]): ContinueRefusal | undefined {
+export function continueRefusal(row: OfferRow, rows: readonly OfferRow[], quiet: readonly QuietDevice[], runsInCloud?: (harness: string) => boolean): ContinueRefusal | undefined {
   if (row.runsOn.kind === "cloud") return "cloud"
   const device = row.runsOn.deviceId
   const away = quiet.find((each) => each.deviceId === device)
@@ -181,6 +181,9 @@ export function continueRefusal(row: OfferRow, rows: readonly OfferRow[], quiet:
   if (thread.some((each) => each.capture || !each.nativeId || !z.uuid().safeParse(each.conversation).success)) return "not-mako"
   if (thread.some((each) => !each.folder || (!checkpoint && !each.worktree))) return "no-worktree"
   if (thread.some((each) => (checkpoint ? !each.repository?.url : !each.repository?.branch))) return "no-repository"
+  // Every Session goes on on a cloud machine, so each one's harness must run there, as its declaration says
+  // (`HarnessDefinition.cloud`, handed in by a client that holds the harnesses' declarations).
+  if (runsInCloud && thread.some((each) => !runsInCloud(each.harness))) return "harness"
   if (!away.continues) return "older-device"
   return undefined
 }
@@ -199,6 +202,7 @@ export function continueRefusalText(why: ContinueRefusal, device: string, cut?: 
     case "older-device": return `${device} hasn't connected on a Mako that takes Continue in the cloud. Once it has, its Threads can continue here while it's off.`
     case "cloud": return "It runs in the cloud already."
     case "no-cloud": return "This account's plan doesn't include the cloud."
+    case "harness": return `Its harness can't run in the cloud yet, so it continues only on ${device}.`
     case "open-fins": return cut?.kind === "open-fins" && cut.open === 1
       ? `It leads a Fin that hasn't ended, and its reports reach it only on ${device}. It can continue in the cloud once that Fin finishes or is stopped.`
       : `It leads ${cut?.kind === "open-fins" ? `${cut.open} ` : ""}Fins that haven't ended, and their reports reach it only on ${device}. It can continue in the cloud once they finish or are stopped.`

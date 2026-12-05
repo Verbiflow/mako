@@ -1,3 +1,4 @@
+import { cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
@@ -105,6 +106,7 @@ const seventh: HarnessDefinition = {
   unique: [
     { name: "Dreams", native: "`/dream`, between turns", mako: makoLacks("Seven dreams between turns; Mako doesn't show it yet.") },
   ],
+  cloud: cloudMakoLacks("No machine image carries Seven; it runs on this Mac only."),
 }
 
 const detached = detachedHarnessContext(nativeStores)

@@ -74,7 +74,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
+import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -1572,6 +1572,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ? undefined
     : new CloudConversations({
         account: () => late.cloud,
+        harnessCloud: {
+          of: (harness) => harnessCloud(providerHost, harness),
+          label: (harness) => harnessLabel(providerHost, harness),
+          order: () => providerHost.harnesses.list().map((harness) => harness.provider),
+        },
         readings: syncReadings,
         liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
@@ -2023,6 +2028,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
   }
   const cloudMoves = cloudConversations && new CloudMoves({
+    harnessCloud: {
+      of: (harness) => harnessCloud(providerHost, harness),
+      label: (harness) => harnessLabel(providerHost, harness),
+      order: () => providerHost.harnesses.list().map((harness) => harness.provider),
+    },
     fileHistory: () => late.fileHistory,
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
@@ -2827,7 +2837,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** A cloud run's start on this machine's host (`mako:automations-cloud-start`): the same mapping as a run on the person's Mac. */
   const startCloudRun = async (asked: CloudRunStart): Promise<{ harness: string; modeId: string }> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
-    const planned = await planAutomationStart(automationStartPorts, {
+    const planned = await planAutomationStart({ ...automationStartPorts, cloud: (harness) => harnessCloud(providerHost, harness) }, {
       cwd: asked.cwd,
       start: { access: asked.access, ...(asked.harness && { harness: asked.harness }), ...(asked.model && { model: asked.model }), ...(asked.reasoning && { reasoning: asked.reasoning }), ...(asked.rule !== undefined && { rule: asked.rule }) },
       ...(asked.ruled && { ruled: FinTargetSchema.parse(asked.ruled) }),

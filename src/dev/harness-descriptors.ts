@@ -2,7 +2,7 @@
 import type { HarnessDescriptor } from "@/lib/types"
 
 /** Every harness in Mako's order, as the host describes it on any Mac. */
-export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayName" | "presentation" | "defaults" | "resumable" | "capabilities" | "usage" | "artifacts" | "features" | "unique">[] = [
+export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayName" | "presentation" | "defaults" | "resumable" | "capabilities" | "usage" | "artifacts" | "features" | "unique" | "cloud">[] = [
   {
     "provider": "claude",
     "displayName": "Claude Code",
@@ -323,7 +323,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         }
       }
     },
-    "unique": []
+    "unique": [],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build is in the machine image, and the person's Claude sign-in reaches the machine, refresh token withheld (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."
+    }
   },
   {
     "provider": "codex",
@@ -658,7 +663,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         }
       }
     },
-    "unique": []
+    "unique": [],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build is in the machine image, and the person's ChatGPT sign-in reaches the machine, refresh token withheld (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."
+    }
   },
   {
     "provider": "cursor",
@@ -959,7 +969,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
           ]
         }
       }
-    ]
+    ],
+    "cloud": {
+      "kind": "unavailable",
+      "lacks": "mako",
+      "reason": "Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in."
+    }
   },
   {
     "provider": "opencode",
@@ -1254,7 +1269,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         }
       }
     },
-    "unique": []
+    "unique": [],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build is in the machine image, and the person's OpenCode providers' keys reach the machine (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."
+    }
   },
   {
     "provider": "grok",
@@ -1590,7 +1610,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
           "reason": "They're xAI's product news for Grok's own pager, so Mako ignores them."
         }
       }
-    ]
+    ],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build is in the machine image, and the person's Grok sign-in reaches the machine (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."
+    }
   },
   {
     "provider": "devin",
@@ -1894,7 +1919,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         }
       }
     },
-    "unique": []
+    "unique": [],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build is in the machine image, and the person's Devin credentials reach the machine (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."
+    }
   },
   {
     "provider": "antigravity",
@@ -2167,6 +2197,11 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         }
       }
     },
-    "unique": []
+    "unique": [],
+    "cloud": {
+      "kind": "available",
+      "via": "Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`).",
+      "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."
+    }
   }
 ]

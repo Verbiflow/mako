@@ -9,6 +9,7 @@ import { Welcome } from "@/components/transcript/transcript"
 import { modelByIdentity } from "@mako/sessions/settings"
 import { startFailure } from "@mako/host/contracts/cloud-threads"
 import { errorMessage } from "@mako/host/contracts/error-message"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { Spinner } from "@/components/ui/spinner"
 import { copyAge, formatRelative } from "@/lib/format"
@@ -471,6 +472,8 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
   const [tapped, setTapped] = useState<string | undefined>(undefined)
   const shown = tapped ?? harness
   const current = offered.find((each) => each.harness === shown)
+  // A harness the cloud can't take offers the nearest that it can, never a dead end.
+  const instead = current && !current.available ? current.instead : undefined
   const close = () => {
     setTapped(undefined)
     onDismiss()
@@ -484,7 +487,7 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
       <h3 className="web-sheet-title">Harness and model</h3>
       <div className="web-scroll web-fade-x flex shrink-0 gap-1.5 overflow-x-auto px-4 pb-3" role="tablist" aria-label="Harness">
         {offered.map((each) => (
-          <button key={each.harness} type="button" role="tab" aria-selected={each.harness === shown} disabled={!each.available && !each.pending} onClick={() => (each.models.length ? setTapped(each.harness) : pick(each.harness, undefined))} className="web-chip web-chip-tab">
+          <button key={each.harness} type="button" role="tab" aria-selected={each.harness === shown} disabled={!each.available && !each.pending && !each.instead} onClick={() => (each.models.length || !each.available ? setTapped(each.harness) : pick(each.harness, undefined))} className="web-chip web-chip-tab">
             <WebHarnessIcon harness={each.harness} className="size-4" />
             {webHarnessLabel(each.harness)}
           </button>
@@ -492,6 +495,11 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
       </div>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
         {current && !current.available ? <p className="px-3 py-2 text-ui text-muted-foreground">{current.pending ? "Still checking this harness there…" : (current.error ?? "Not signed in there.")}</p> : null}
+        {instead ? (
+          <Choice chosen={false} onClick={() => pick(instead, undefined)}>
+            <span className="truncate">{cloudSwitchLabel(webHarnessLabel(instead))}</span>
+          </Choice>
+        ) : null}
         {current?.available
           ? current.models.map((each) => (
               <Choice key={each.id} chosen={current.harness === harness && (model ?? current.defaultModel) === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>

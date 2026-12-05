@@ -1,3 +1,4 @@
+import { cloudUnavailableLine, runsInCloud, type CloudStanding } from "../contracts/cloud-placement.js"
 import { childMode } from "../contracts/agents.js"
 import type { AutomationStart } from "../contracts/automations.js"
 import type { FinChoicesReading, FinTarget } from "../contracts/fin-tuning.js"
@@ -25,6 +26,11 @@ export interface AutomationStartPorts {
   /** The person's Fin choices here: their rules, defaults and last-used settings. */
   reading(): FinChoicesReading
   label(harness: string): string
+  /**
+   * Set for a run on a cloud machine: whether a cloud machine runs a harness (`HarnessDefinition.cloud`). Only one that
+   * does is chosen, and one named that doesn't is refused with why.
+   */
+  cloud?(harness: string): CloudStanding
 }
 
 export interface AutomationStartInput {
@@ -44,8 +50,10 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
   const reading = ports.reading()
   const target = start.rule === undefined ? undefined : (input.ruled ?? reading.policy?.rules[start.rule - 1]?.target)
   if (start.rule !== undefined && !target) throw new AutomationNotStartedError(`The person has no rule ${start.rule} for Fins now.`)
-  const runs = ports.harnesses()
+  const runs = ports.harnesses().filter((each) => !ports.cloud || runsInCloud(ports.cloud(each)))
   let harness = start.harness ?? target?.harness
+  const standing = harness ? ports.cloud?.(harness) : undefined
+  if (harness && standing?.kind === "unavailable") throw new AutomationNotStartedError(`${cloudUnavailableLine(ports.label(harness))}: ${standing.reason} Name a harness that does for this automation, or run it on a device.`)
   if (!harness) {
     for (const candidate of runs) {
       if ((await ports.profile(candidate, cwd).catch(() => undefined))?.available) {

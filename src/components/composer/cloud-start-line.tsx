@@ -10,6 +10,12 @@ import { readEnvironmentSetup, rebuildSetup, useEnvironmentSetup } from "@/state
 import { startProjectSetup } from "@/state/project-setup"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
 import { useSession } from "@/state/session"
+import { useThreads } from "@/state/thread-store"
+import { useHarnessOrder } from "@/state/harness-order"
+import { cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness"
+import { setComposerHarness } from "@/state/thread-tuning"
+import { harnessLabel } from "@/lib/harness-label"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 
 /**
  * Local or Cloud for a new Thread in `folder`, and beside Cloud what its start starts from and leaves here
@@ -17,8 +23,13 @@ import { useSession } from "@/state/session"
  * says why on the chip, with nothing to press. `Toggle` is the chip itself (`RunPlaceToggle`), handed in rather than
  * imported so this code shares no module with the composer's that would split the desk's first paint.
  */
-export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: ComponentType<{ cloud: boolean; away?: string }> }) {
+export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: ComponentType<{ cloud: boolean; away?: string; blocked?: string }> }) {
   const cloud = useRunPlace((state) => state.cloud)
+  // The composer's harness as the host declares it for the cloud: one a machine doesn't run is said beside Cloud.
+  const harness = useThreads((state) => state.composerHarness)
+  const descriptors = useThreads((state) => state.descriptors)
+  const order = useHarnessOrder()
+  const block = cloudHarnessBlock(descriptors, harness, order, harnessLabel)
   const away = useCloudStart((state) => {
     const plan = state.byFolder[folder]
     return plan?.kind === "away" ? awayWords(plan) : undefined
@@ -29,14 +40,38 @@ export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: 
   }, [away])
   return (
     <>
-      <Toggle cloud={cloud} {...away && { away }} />
-      {cloud && !away ? <CloudStartLine folder={folder} /> : null}
+      <Toggle cloud={cloud} {...away && { away }} {...block && { blocked: `${block.line}: ${block.reason}` }} />
+      {cloud && !away ? block ? <CloudHarnessLine block={block} /> : <CloudStartLine folder={folder} /> : null}
     </>
   )
 }
 
 const lineClass = "flex h-7 min-w-0 items-center gap-1.5 px-1 text-ui text-faint"
 const actClass = "shrink-0 px-1.5 text-muted-foreground hover:text-foreground"
+
+/**
+ * Cloud with a harness a cloud machine doesn't run (`HarnessDescriptor.cloud`): one quiet line, its reason on hover,
+ * and the one switch that fixes it, to the person's nearest harness that runs there, or else back to this Mac.
+ */
+export function CloudHarnessLine({ block }: { block: CloudHarnessBlock }) {
+  const { instead } = block
+  return (
+    <span data-cloud-start="harness" data-cloud-harness={block.harness} className={lineClass}>
+      <span data-collapse="2" className="truncate" title={block.reason}>
+        {block.line}
+      </span>
+      {instead ? (
+        <Action size="xs" className={actClass} data-cloud-start-act="use" title={block.reason} onClick={() => setComposerHarness(instead)}>
+          {cloudSwitchLabel(harnessLabel(instead))}
+        </Action>
+      ) : (
+        <Action size="xs" className={actClass} data-cloud-start-act="run-here" onClick={() => runPlaceStore.set({ cloud: false, bring: false })}>
+          {localWords("Run on this Mac")}
+        </Action>
+      )}
+    </span>
+  )
+}
 
 /**
  * What a cloud start of the composer's folder starts from and what stays here, beside the Cloud choice, said before

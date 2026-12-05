@@ -10,6 +10,7 @@ import { SnapshotSettlementReader } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, type LimitWaitUntil } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
+import { runsInCloud } from "../contracts/cloud-placement.js"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
@@ -44,7 +45,7 @@ import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-h
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
 import { priceEstimate } from "../usage/index.js"
-import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
+import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -612,7 +613,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       startLive: async (harness, cwd, options) => {
         await deps.invoke("mako:live-start", [harness, cwd, options])
       },
-      harnesses: () => host.liveDrivers.list().map((driver) => driver.provider),
+      // On a cloud machine a Fin runs only on a harness that runs in the cloud: its fallback, a move and a start there alike.
+      harnesses: () => host.liveDrivers.list().map((driver) => driver.provider).filter((harness) => !deps.unattended || runsInCloud(harnessCloud(host, harness))),
+      cloud: (harness) => harnessCloud(host, harness),
       runs: (harness) => host.nativeRunners.get(harness) !== undefined,
       harnessLabel: (harness) => harnessLabel(host, harness),
       modes: (harness) => host.liveDrivers.get(harness)?.modes,

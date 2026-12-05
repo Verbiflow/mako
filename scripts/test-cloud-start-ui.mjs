@@ -16,7 +16,8 @@ import { atSize, withMotion } from "./lib/test-window.mjs"
  * account can't read offers Run on this Mac; a folder whose remote isn't on GitHub keeps the choice on this Mac and
  * says why on the chip, with nothing to press; and a project the cloud has no setup for, or whose last build failed,
  * offers Let an agent set it up, which starts the setup Thread at once, while a snapshot behind its published version
- * is built again. Each state is photographed dark and light.
+ * is built again; and a harness a cloud machine doesn't run (Cursor) says so beside Cloud with the switch to the nearest
+ * that does, and a send on it is refused before anything starts. Each state is photographed dark and light.
  *
  *   node scripts/test-cloud-start-ui.mjs [--shots <dir>]
  */
@@ -233,6 +234,26 @@ async function checkWindow() {
   await until(`Boolean(document.querySelector('[data-cloud-setup="behind"]'))`, "a snapshot behind")
   assert.equal(await text('[data-cloud-setup="behind"]'), "Build setup v5")
   await both("cloud-start-11-setup-behind")
+
+  // 7. A harness a cloud machine doesn't run (its declaration, `HarnessDescriptor.cloud`): Cloud says so in one quiet
+  // line, its reason on hover and on the chip, with the switch to the nearest harness that runs there; the switch
+  // takes, and the line is the clone's again. A send that came anyway is refused with the same switch, never started.
+  await open("&cloud-start=clean")
+  const setHarness = (harness) => evaluate(`import('/src/state/thread-tuning.ts').then(({ setComposerHarness }) => setComposerHarness(${JSON.stringify(harness)})).then(() => true)`)
+  await setHarness("cursor")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'harness'`, "Cursor's line")
+  assert.equal(await text("[data-cloud-start]"), "Cursor can't run in the cloud yet Use Claude Code")
+  assert.match(await evaluate(`document.querySelector('[data-cloud-start] [title]').title`), /^Mako hasn't proven it on a cloud machine: /, "its reason on hover")
+  assert.match(await evaluate(`document.querySelector('[data-run-place]').title`), /^Cursor can't run in the cloud yet: Mako hasn't proven it/, "and on the chip")
+  await both("cloud-start-12-harness")
+  await click('[data-cloud-start-act="use"]')
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'clean'`, "switched: the clone's line again")
+  assert.equal(await evaluate(`import('/src/state/thread-store.ts').then(({ threadsStore }) => threadsStore.get().composerHarness)`), "claude")
+  await setHarness("cursor")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'harness'`, "Cursor's line again")
+  const sent = await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('cursor', '/Users/you/mako', 'look into the flaky login test', []))`)
+  assert.equal(sent, false, "a cloud send on Cursor is refused before anything starts")
+  assert.deepEqual(await runPlace(), { cloud: true, bring: false }, "and Cloud stays chosen, the message kept")
 
   clearTimeout(watchdog)
   console.log(`Cloud start UI passed. Screenshots: ${shots}`)

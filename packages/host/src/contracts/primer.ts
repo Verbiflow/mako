@@ -81,7 +81,7 @@ export const MAKO_SERVER_INSTRUCTIONS = [
   "wait: to wait on your Fins, a pull request, an app check or a time, call wait and end your turn; Mako wakes you. Never poll or sleep.",
   ORCHESTRATION_INSTRUCTIONS,
   `Mako refuses git worktree add, a new branch in the main checkout, gh pr merge, agent CLIs and waiting by sleeping or gh --watch, naming the call to make; ${NATIVE_OVERRIDE} before one runs it anyway when that call failed or can't do what was asked, or the person asked for that very command, but an agent CLI only once agents_start refused the work, and never a worktree or a wait. Other native routes run with a note naming the better tool. Commit, push, diff and log stay plain Git.`,
-  "thread_move: this Thread itself to the cloud, when the person asks. That's this Thread going on elsewhere, not new work for a Fin.",
+  "thread_move: this Thread itself to the cloud, when the person asks. That's this Thread going on elsewhere, not new work for a Fin. Only a harness that runs in the cloud goes there (agents_status room.cloud).",
   "Their words:",
   "- main checkout: the project's own folder, the user's.",
   "- worktree: a Git worktree Mako made for one Thread, on its own branch; worktree_* choose which checkout you edit in.",
