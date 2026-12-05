@@ -74,6 +74,12 @@ const OFFLINE_AFTER_MS = 15_000
 
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; answered: boolean; probe?: NodeJS.Timeout }
 
+/**
+ * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
+ * beside it (`spare`), which is taken up only once the probed one is known gone, so it never replaces one that survived.
+ */
+type Waking = { open: Open; asked: number; done: (how: WokenLink) => void; spare?: Open }
+
 /** How a wake's link came back (`reconnect`): its connection answered, a new one opened, or neither. */
 export type WokenLink = "kept" | "replaced" | "down"
 
@@ -96,8 +102,8 @@ export class CloudLink {
   #waitingTimer: NodeJS.Timeout | undefined
   /** Those waiting on `reach`: told whether the next connection opened. */
   readonly #reaching: Array<(opened: boolean) => void> = []
-  /** The connection a wake's probe asks (`reconnect`), and who waits to hear how the link came back. */
-  #waking: { open: Open; asked: number; done: (how: WokenLink) => void } | undefined
+  /** The connection a wake's probe asks (`reconnect`), who waits to hear how the link came back, and its spare. */
+  #waking: Waking | undefined
 
   constructor(options: CloudLinkOptions) {
     this.#options = options
@@ -187,6 +193,12 @@ export class CloudLink {
    * failed on three harnesses of six); one that doesn't answer is replaced as before. One the far end reset, which the
    * ping finds in a round trip, is replaced at once rather than after the backoff's first step: a woken prompt waits on
    * it. Answers how the link came back, once it has: what waits for the link (the wake's chores) goes on then.
+   *
+   * Its successor is opened beside the probe, not after it: opening a connection to the cloud is most of a woken
+   * prompt's wait (on staging, 2026-12-04, 440 to 600 ms after the old one's reset, about 200 ms of it the edge's own
+   * for any upgrade), and the probe's answer took 40 to 140 ms more before it began. The spare only opens: nothing runs
+   * on it until the probed connection is known gone, so a connection that survived is never replaced, and a spare not
+   * needed closes unused, which the cloud takes as nothing.
    */
   reconnect(): Promise<WokenLink> {
     if (!this.#running) return Promise.resolve("down")
@@ -200,17 +212,61 @@ export class CloudLink {
     const asked = Date.now()
     this.#clearProbe(open)
     return new Promise<WokenLink>((done) => {
-      this.#waking = { open, asked, done }
+      const waking: Waking = { open, asked, done }
+      this.#waking = waking
       open.socket.send(PING)
+      this.#openSpare(waking)
       this.#after(RESUME_PROBE_MS, () => {
-        if (this.#waking?.open !== open) return
+        if (this.#waking !== waking) return
         this.#waking = undefined
         this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs: RESUME_PROBE_MS })
-        this.#attempt = 0
-        this.#reconnect(0)
-        void this.#nextOpen().then(done)
+        this.#replaceWoken(waking)
       })
     })
+  }
+
+  /** A wake's successor, opened while its probe waits: it stays unattached until `#replaceWoken` takes it up. */
+  #openSpare(waking: Waking): void {
+    this.#options.token().then(
+      (token) => {
+        if (!this.#running || this.#waking !== waking) return
+        waking.spare = this.#dial(token)
+      },
+      // The replacement asks for a token again if it needs one, and says what came of it.
+      () => undefined
+    )
+  }
+
+  /**
+   * The probed connection is gone: the wake's spare becomes the link's connection (attached now if it's open, as it
+   * opens if not), or, with none, a connection opens now. Who waits on the wake hears of whichever opens.
+   */
+  #replaceWoken(waking: Waking): void {
+    this.#attempt = 0
+    if (this.#open) this.#drop(1000)
+    const spare = waking.spare
+    waking.spare = undefined
+    void this.#nextOpen().then(waking.done)
+    if (!spare || !this.#running || spare.socket.readyState === WebSocket.CLOSING || spare.socket.readyState === WebSocket.CLOSED) {
+      this.#reconnect(0)
+      // The wake's own try isn't a failure the backoff counts. Right after a resume the machine's network may not be up
+      // for a moment (staging, 2026-12-05: a woken link's first try failed 33 ms in, and its next waited the backoff's
+      // second step, a whole second), so one that fails tries again at the first step.
+      this.#attempt = 0
+      return
+    }
+    clearTimeout(this.#reconnectTimer)
+    this.#open = spare
+    this.#options.log?.(`cloud ${this.#options.name}: its connection after the pause was opened beside the probe`, { opened: spare.opened, sinceAskedMs: Date.now() - waking.asked })
+    if (spare.opened) this.#opened(spare)
+  }
+
+  /** A wake's spare that won't be needed: the connection it was opened beside answered, or the wake ended otherwise. */
+  #closeSpare(waking: Waking | undefined): void {
+    const spare = waking?.spare
+    if (!waking || !spare) return
+    waking.spare = undefined
+    if (spare.socket.readyState === WebSocket.OPEN || spare.socket.readyState === WebSocket.CONNECTING) spare.socket.close(1000)
   }
 
   /** The next connection's opening, as a wake's link coming back: `replaced`, or `down` when its try failed. */
@@ -222,6 +278,7 @@ export class CloudLink {
   #wokeDone(how: WokenLink): void {
     const waking = this.#waking
     this.#waking = undefined
+    this.#closeSpare(waking)
     waking?.done(how)
   }
 
@@ -278,23 +335,7 @@ export class CloudLink {
     this.#options.token().then(
       (token) => {
         if (!this.#running || this.#open) return
-        const url = new URL(this.#options.url)
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-        const socket = new WebSocket(url, subprotocols(token))
-        const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, answered: false }
-        this.#open = open
-        socket.addEventListener("open", () => this.#opened(open))
-        socket.addEventListener("message", () => {
-          if (open !== this.#open) return
-          open.lastHeard = Date.now()
-          open.answered = true
-          const waking = this.#waking
-          if (waking?.open !== open) return
-          this.#waking = undefined
-          this.#options.log?.(`cloud ${this.#options.name}: its connection survived the pause; kept`, { answeredMs: open.lastHeard - waking.asked })
-          waking.done("kept")
-        })
-        socket.addEventListener("close", (event) => this.#closed(open, event.code))
+        this.#open = this.#dial(token)
       },
       (error) => {
         if (!this.#options.signedIn()) return
@@ -304,6 +345,40 @@ export class CloudLink {
         this.#reconnect()
       }
     )
+  }
+
+  /**
+   * A connection, opened with `token`: the link's own once `#open` is it, or a wake's spare until it's taken up. A spare
+   * that opens first only notes it; one that closes before it's taken up is forgotten.
+   */
+  #dial(token: string): Open {
+    const url = new URL(this.#options.url)
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+    const socket = new WebSocket(url, subprotocols(token))
+    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, answered: false }
+    socket.addEventListener("open", () => {
+      if (open === this.#open) return this.#opened(open)
+      if (this.#waking?.spare !== open) return
+      open.opened = true
+      open.openedAt = Date.now()
+    })
+    socket.addEventListener("message", () => {
+      if (open !== this.#open) return
+      open.lastHeard = Date.now()
+      open.answered = true
+      const waking = this.#waking
+      if (waking?.open !== open) return
+      this.#waking = undefined
+      this.#closeSpare(waking)
+      this.#options.log?.(`cloud ${this.#options.name}: its connection survived the pause; kept`, { answeredMs: open.lastHeard - waking.asked })
+      waking.done("kept")
+    })
+    socket.addEventListener("close", (event) => {
+      if (open === this.#open) return this.#closed(open, event.code)
+      const waking = this.#waking
+      if (waking?.spare === open) waking.spare = undefined
+    })
+    return open
   }
 
   #opened(open: Open): void {
@@ -334,6 +409,8 @@ export class CloudLink {
     open.detach?.close()
     if (open.socket.readyState === WebSocket.OPEN || open.socket.readyState === WebSocket.CONNECTING) open.socket.close(1000)
     if (!open.opened) this.#reached(false)
+    // A spare opened for a link that has stopped, or with the token the cloud just refused, is no use to what follows.
+    if (!this.#running || code === CLOSE_CODES.credentialRevoked || code === CLOSE_CODES.credentialExpired) this.#closeSpare(waking)
     if (!this.#running) return waking?.done("down")
     if (why !== "unanswered" && open.answered && open.opened && Date.now() - open.openedAt >= STABLE_MS) this.#attempt = 0
     if (code === CLOSE_CODES.credentialRevoked) {
@@ -355,10 +432,8 @@ export class CloudLink {
     this.#options.log?.(`cloud ${this.#options.name}: connection closed`, { code, opened: open.opened, attempt: this.#attempt, ...(waking && { wakeProbeMs: Date.now() - waking.asked }) })
     this.#down()
     if (!waking) return this.#reconnect()
-    // Reset under a wake's probe: the pause ended it, and a woken prompt waits on its successor.
-    this.#attempt = 0
-    this.#reconnect(0)
-    void this.#nextOpen().then(waking.done)
+    // Reset under a wake's probe: the pause ended it, and a woken prompt waits on its successor, opened already.
+    this.#replaceWoken(waking)
   }
 
   #reconnect(delay: number = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)] ?? 30_000): void {
@@ -441,6 +516,7 @@ export class CloudLink {
     const waking = this.#waking
     if (waking && waking.open === open) {
       this.#waking = undefined
+      this.#closeSpare(waking)
       void this.#nextOpen().then(waking.done)
     }
     open?.detach?.close()

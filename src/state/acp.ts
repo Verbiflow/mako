@@ -507,7 +507,7 @@ export const acp = {
     const options: AcpStartOptions = title ? { title, placeholderTitle: true } : {}
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
-    if (cloud) options.cloud = {}
+    if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
@@ -539,7 +539,12 @@ export const acp = {
    * choice for new Threads, started where the person chose if they did.
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
-    if (runPlaceStore.get().cloud) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
+    if (runPlaceStore.get().cloud) {
+      const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
+      // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
+      if (sent) runPlaceStore.set({ bring: false })
+      return sent
+    }
     const own = prefsStore.get().newThreadsInWorktree
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)

@@ -272,8 +272,14 @@ const reads = [
   "mako:cloud-access-test",
   /** Who the account's cloud commits and pull requests are authored as, read from the cloud. */
   "mako:github-authorship",
+  /** Who the account's cloud Threads are on GitHub, read from the cloud. */
+  "mako:github-account",
+  /** How a Connect GitHub stands: the account asks GitHub no more often than it said, however often this is asked. */
+  "mako:github-device-poll",
   /** Whether a cloud machine could clone a repository, read from the cloud; never a token. */
   "mako:github-access",
+  /** What a cloud start of a folder starts from and leaves here: Git read locally, access read from the cloud. */
+  "mako:cloud-start-plan",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",
@@ -519,6 +525,9 @@ const replays = [
   "mako:project-variables-here",
   /** Asking for the snapshot to be made again while one is made is the same build. */
   "mako:environment-setup-rebuild",
+  /** Connecting GitHub again with the same sign-in links the same GitHub user; a flow cancelled twice is gone. */
+  "mako:github-connect",
+  "mako:github-device-cancel",
   /** The same token saved twice is kept once; removing it twice leaves it off. */
   "mako:github-token-save",
   "mako:github-token-remove",

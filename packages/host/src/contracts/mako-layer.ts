@@ -186,7 +186,8 @@ export interface LayerCapabilities {
   /**
    * The harness offers its model only as much of its MCP servers' tool listings as fits about `bytes`, smallest tools
    * first, and silently leaves out the rest: Mako lists its `mako` tools to it without their fields' descriptions
-   * (`withoutFieldWords`), so every one fits.
+   * (`withoutFieldWords`), so every one fits, and hands it only those of the person's servers that fit beside them; the
+   * rest it reaches through `mako`'s `more_tools` and `call_tool` (`tools/tool-overflow.ts`).
    */
   toolBudget?: { bytes: number; reason: string }
 }

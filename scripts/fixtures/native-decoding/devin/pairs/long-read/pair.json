@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.11"
+    "version": "3000.16.16"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#cliff-savory",
+      "path": ".local/share/devin/cli/sessions.db#fork-town",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/d691508d-c35c-4b47-858b-4b41881de838.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/7fce53af-9668-4f62-bc41-5a25205f60ea.db",
       "known": [
         {
           "side": "-",

@@ -1,5 +1,6 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
+import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -537,6 +538,22 @@ try {
     assert.equal((await s.moves.harnessCheck(s.conversation)).kind, "known", "the window's check reads the same weighing without refusing")
     const behind = setup("harness-behind", { harnesses: harnesses(false) })
     assert.equal((await behind.moves.move(behind.conversation, move())).kind, "moved", "a harness here older than the cloud's lets it go: the way back says what it needs")
+  }
+
+  // A Session on a harness a cloud machine doesn't run (its declaration, `HarnessDefinition.cloud`): refused before
+  // anything is made, naming why and the nearest harness that runs there; the window's check says the same.
+  {
+    const harnessCloud: NonNullable<CloudMovesOptions["harnessCloud"]> = {
+      of: (harness) => harness === "codex" ? cloudMakoLacks("Not proven on a machine.") : cloudAvailable("test", "test"),
+      label: (harness) => ({ codex: "Codex", claude: "Claude Code" })[harness] ?? harness,
+      order: () => ["codex", "claude"],
+    }
+    const s = setup("harness-no-cloud", { make: (base) => ({ ...base, harnessCloud }) })
+    const words = "Codex can't run in the cloud yet, so this Thread stays on this Mac: Not proven on a machine. Switch it to Claude Code to move it."
+    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: words })
+    assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length], [0, 0], "no cloud Thread made, nothing sent")
+    assert.deepEqual(await s.moves.harnessCheck(s.conversation), { kind: "harness", harness: "codex", refusal: words, instead: "claude" }, "the popover's check says it, with the switch")
+    assert.equal(await s.moves.refusal(s.conversation), words, "a quit or a sleep wouldn't hand it off either")
   }
 
   // Busy only by the release (a turn started after the move asked): the release refuses, nothing released, the Thread runs here.

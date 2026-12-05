@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.11"
+    "version": "3000.16.16"
   },
   "about": "Run exactly one subagent in the background (do not wait for it) whose whole task is to reply with a marker, then end your turn at once. A subagent left running in the background reports after the turn that started it; the harness runs a turn of its own on the report, or takes it into the turn still running.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#tested-burn",
+      "path": ".local/share/devin/cli/sessions.db#carpal-decision",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/c30a95f6-3a72-459d-85c0-c09619851c4f.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/a08cfe9f-7418-44b8-a585-c133286a9e22.db",
       "known": [
         {
           "side": "-",

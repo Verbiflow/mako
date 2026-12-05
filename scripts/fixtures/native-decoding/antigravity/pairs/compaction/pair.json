@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.22"
+    "version": "1.5.24"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / Without reading anything, which day did notes.md name? A turn, a manual compaction, then a turn that leans on the summary.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/dc93b228-a279-4279-a4b0-fce6443ed03c.db",
+      "path": ".gemini/mako-antigravity-key/conversations/0d464739-8218-47c8-b08c-4abdd0d22a7c.db",
       "known": []
     }
   ]

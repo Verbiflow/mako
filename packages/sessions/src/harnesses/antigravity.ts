@@ -7,7 +7,7 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.22", on: "2026-12-02", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.22.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums), session/new response and saved conversation (the text-reply pair), first read on 1.5.15." }
+const checked = { version: "1.5.24", on: "2026-12-04", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.24.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums; 1.5.24 rewords run_command's description, 499 to 502 characters, with the same parameters), session/new response and saved conversations (its 25 decode pairs, recorded on 1.5.24, whose steps and usage read as 1.5.22's), first read on 1.5.15." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
   unknownByName: "agy's arguments are its own (`DurationSeconds`, `TaskId`, `Action`), so the first of them says nothing of a tool Mako doesn't know.",

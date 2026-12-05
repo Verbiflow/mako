@@ -15,9 +15,9 @@ const MAKO_COMPUTER = "Mako's own computer tool, which Codex records by its bare
 export const CODEX_VOCABULARY = defineVocabulary({
   harness: "codex",
   checked: {
-    version: "0.173.0",
-    on: "2026-12-02",
-    against: "the sealed model requests of 0.173.0's app-server: 26 tools across 33 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.173.0.json); 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
+    version: "0.174.0",
+    on: "2026-12-04",
+    against: "the sealed model requests of 0.174.0's app-server: 26 tools across 33 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.174.0.json); 0.174.0 drops the web tool's special cases (OpenAI products and primary sources) from exec's and web__run's descriptions, with the same parameters; 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
   },
   mcp: ["s.t", "s: t"],
   tools: {
@@ -69,9 +69,9 @@ export const CODEX_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "0.173.0",
-      on: "2026-12-02",
-      against: "0.173.0's generated app-server types and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
+      version: "0.174.0",
+      on: "2026-12-04",
+      against: "0.174.0's generated app-server types (it adds an image generation's imageMetadata and a moderation's promptWellbeingResults, neither read by Mako) and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
     },
     instructions: {
       files: ["AGENTS.override.md", "AGENTS.md"],

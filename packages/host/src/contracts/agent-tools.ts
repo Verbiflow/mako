@@ -620,6 +620,15 @@ export interface StatusHarness {
   working: number
 }
 
+/**
+ * The harnesses here a cloud machine runs (`runs`) and those it doesn't (`not`), from each harness's declaration
+ * (`HarnessDefinition.cloud`): only one in `runs` can be placed in the cloud.
+ */
+export interface CloudHarnessStanding {
+  runs: string[]
+  not?: string[]
+}
+
 export interface AgentsStatus {
   /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
   fins: Rollup
@@ -629,7 +638,7 @@ export interface AgentsStatus {
    * This tree's Fins at work of its running budget, the person's Fins at work on this device of how many run at once,
    * and, once Fins may start in the cloud, the account's machines running of how many its plan and spend ceiling allow.
    */
-  room: { tree: { running: number; of: number }; here?: { working: number; of: number }; machines?: { running: number; of: number } }
+  room: { tree: { running: number; of: number }; here?: { working: number; of: number }; machines?: { running: number; of: number }; cloud?: CloudHarnessStanding }
   /** The Fins named: compact names those that need someone, work, wait or failed; `detail`, every one. */
   list: StatusFin[]
   /** Fins left out of `list`: idle and done ones, and past `STATUS_LISTED`. */
@@ -957,7 +966,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
-        place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"). Absent: where there's room, said in the answer.",
+        place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"; only on a harness that runs there: agents_status room.cloud). Absent: where there's room, said in the answer.",
         workspace: "Its own worktree on branch, made from base if new. Absent: your folder and branch, for reading or one writer.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,

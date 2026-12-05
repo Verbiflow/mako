@@ -4,6 +4,7 @@ import { approvalRoot, type ProviderModule } from "../host.js"
 import { stagedAttachmentsFolder } from "../../base/host-environment.js"
 import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
+import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { openCodeAccountCapability } from "./accounts.js"
 import { openCodeDecoderSource } from "./decoder-source.js"
 import { createOpenCodeDriver } from "./live-driver.js"
@@ -82,6 +83,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       },
     },
     unique: [],
+    cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's OpenCode providers' keys reach the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
     hooks: createOpenCodePlugins(),
     commands: createOpenCodeCommands(),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

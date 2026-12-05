@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
-import { CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
+import { ArrowRightLeftIcon, CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { conversationRoster, conversationWork } from "@/state/acp-state"
@@ -17,11 +17,15 @@ import { CodePiece } from "@/components/ui/code-piece"
 import { cloudMachineCode } from "@/desk/pieces"
 import { HarnessesBehind } from "./harnesses-behind"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
+import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
 import { useSession } from "@/state/session"
 import { useOnScreen } from "@/state/thread-sessions"
 import { useWorktrees } from "@/state/worktrees"
 import { localWords } from "@mako/protocol/computer-words"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
+import { harnessLabel } from "@/lib/harness-label"
+import { setComposerHarness } from "@/state/thread-tuning"
 import type { TreePlace } from "@mako/protocol/moves"
 
 const triggerClass = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-ui text-faint hover:bg-fill-hover hover:text-foreground aria-pressed:text-foreground"
@@ -33,8 +37,7 @@ const triggerClass = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-
  */
 export function RunPlaceChoice() {
   const here = useOnScreen()
-  const cloud = useRunPlace((state) => state.cloud)
-  const inRepository = useSession((state) => Boolean(state.git?.root))
+  const folder = useSession((state) => (state.git?.root ? state.meta?.cwd ?? "" : ""))
   const invited = useCloudAccount((state) => state.account?.state.status === "signed-in" && state.account.state.account.entitlements.includes("cloud"))
   // On another of the account's devices: its kind and name, as one line so the chip wakes only when either changes.
   const device = useAcp((state) => {
@@ -43,21 +46,48 @@ export function RunPlaceChoice() {
   })
   if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
-  if (here.thread || here.draft || here.cwd || !inRepository || !invited) return null
-  const describe = cloud ? "Runs in the cloud, in a clone of this project's GitHub repository" : localWords("Runs on this Mac")
+  if (here.thread || here.draft || here.cwd || !folder || !invited) return null
+  return <NewThreadChoice folder={folder} />
+}
+
+/**
+ * Local or Cloud for a new Thread in `folder`. What a cloud start of it starts from and leaves here is its own code
+ * (`cloudStartCode`), read as the choice first shows: until it's here, the choice is the plain toggle it draws as.
+ */
+function NewThreadChoice({ folder }: { folder: string }) {
+  const cloud = useRunPlace((state) => state.cloud)
+  const code = cloudStartCode.use()
+  if (code) return <code.NewThreadRunPlace folder={folder} Toggle={RunPlaceToggle} />
+  void cloudStartCode.read().catch(() => undefined)
+  return <RunPlaceToggle cloud={cloud} />
+}
+
+/**
+ * The Local/Cloud toggle itself. `away`: why no machine can clone the folder, said on the chip in place of the choice,
+ * which then stays on this Mac and presses to nothing.
+ */
+export function RunPlaceToggle({ cloud, away, blocked }: { cloud: boolean; away?: string; blocked?: string }) {
+  const inCloud = cloud && !away
+  // `blocked`: the composer's harness doesn't run in the cloud, why, said beside Cloud with the switch that fixes it.
+  const describe = away ?? blocked ?? (inCloud ? "Runs in the cloud, in a clone of this project's GitHub repository" : localWords("Runs on this Mac"))
   return (
     <button
       type="button"
-      data-run-place={cloud ? "cloud" : "local"}
-      aria-pressed={cloud}
-      aria-label={`${describe}. Switch to ${cloud ? localWords("this Mac") : "the cloud"}`}
+      data-run-place={inCloud ? "cloud" : "local"}
+      data-run-place-away={away ? "" : undefined}
+      data-run-place-blocked={blocked ? "" : undefined}
+      aria-pressed={inCloud}
+      aria-disabled={away ? true : undefined}
+      aria-label={away ? `${localWords("Runs on this Mac")}. ${away}` : `${describe}. Switch to ${inCloud ? localWords("this Mac") : "the cloud"}`}
       title={describe}
-      onClick={() => runPlaceStore.set({ cloud: !cloud })}
-      className={triggerClass}
+      onClick={() => {
+        if (!away) runPlaceStore.set({ cloud: !inCloud, bring: false })
+      }}
+      className={cn(triggerClass, away && "cursor-default hover:bg-transparent hover:text-faint")}
     >
-      {cloud ? <CloudIcon className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
+      {inCloud ? <CloudIcon className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
       <span data-collapse="1" className="truncate">
-        {cloud ? "Cloud" : "Local"}
+        {inCloud ? "Cloud" : "Local"}
       </span>
     </button>
   )
@@ -181,8 +211,12 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   // A Fin, or an Apex with Fins that haven't ended, stays with its tree: said in place of the offer, never after a press.
   const place: TreePlace = { fins: finKinds.split(" ").filter(Boolean).map((kind) => ({ state: { kind } })), ...apex !== undefined && { apex: { ...apex && { title: apex } } } }
   const kept = treeKept(place, check)
+  // A Session on a harness a cloud machine doesn't run keeps the Thread here (`HarnessDefinition.cloud`): said in place
+  // of the offer, with the switch to the nearest harness that runs there, taken by the next message.
+  const harnessKept = check?.kind === "harness" ? check : undefined
+  const instead = harnessKept?.instead
   // The cloud can't resume a Session a newer harness here wrote: said here, before anything is made (`ThreadHarnessCheck`).
-  const blocked = kept ?? (!live.started
+  const blocked = kept ?? harnessKept?.refusal ?? (!live.started
     ? "Send a first message before it moves."
     : !inWorktree && (live.running || live.background)
       ? localWords("It works in the project folder, so it goes onto its own branch first, once this turn ends. Move it then; the project folder stays on this Mac.")
@@ -246,6 +280,18 @@ function ThreadRunPlace({ thread }: { thread: string }) {
           disabled={blocked !== undefined}
           onClick={behind.length ? undefined : () => start(false)}
         />
+        {instead ? (
+          <OfferRow
+            data={{ "data-thread-move-switch": true }}
+            icon={<ArrowRightLeftIcon className="mt-0.5 size-3 shrink-0" />}
+            title={cloudSwitchLabel(harnessLabel(instead))}
+            detail={`Your next message here goes on on ${harnessLabel(instead)}, which runs in the cloud. Then it can move.`}
+            onClick={() => {
+              setOpen(false)
+              setComposerHarness(instead)
+            }}
+          />
+        ) : null}
         {behind.length ? (
           <HarnessesBehind behind={behind} way="move" handOff={handOff} onUpdate={() => start(true)} onAnyway={() => start(false)} onCheckAgain={() => void checkHarnesses(live.key)} />
         ) : null}

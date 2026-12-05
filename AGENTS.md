@@ -370,6 +370,23 @@ the order to build in, every entry with the field that declares it and what
 proves it, and where each harness stands; `npm run harness:doctor -- <harness>`
 prints each entry's words.
 
+Whether a cloud machine runs a harness is one required field of its definition, `cloud`
+(`contracts/cloud-placement.ts`): `cloudAvailable(via, verified)` once its build is in the machine
+image, its sign-in reaches a machine and a session there was proven (`installHarness` refuses
+available without a tested build and `cloudSignIn`), else `cloudMakoLacks`/`cloudHarnessLacks` with
+why. The contract's `cloud` entry reads it, and the checklist counts unavailable as a gap whoever
+lacks it. Every cloud place reads that field and nothing else: a Fin placed there (`admitAway`,
+`placeByFacts`; one named is refused with why and the nearest harness that runs there, one only
+inherited goes to that harness), every Fin on a cloud machine (its `harnesses()` are those that run
+there, so a start, a move and a fallback there alike), a cloud start, prepare, new tab and harness
+switch (`CloudConversations.#cloudTakes`), a move (`HarnessKeepsError`, `ThreadHarnessCheck` kind
+`harness` with `instead`), a continue (`continueRefusal`'s `harness`, from the clients that hold the
+declarations), an automation's cloud run (`AutomationStartPorts.cloud`), `agents_status`'s and
+`mako:agents-capabilities`' `cloud`, the composer's Cloud line and harness picker
+(`cloudHarnessBlock`), and the web client's cloud catalog (generated `src/dev/harness-cloud.ts`).
+Cursor says unavailable: its model runs behind Cursor's own service, so no sealed run proves it on a
+machine. `npm run test:cloud-placement`.
+
 Whether a harness is installed is what its driver's `available` says:
 `npx tsx scripts/harnesses-installed.ts`. Never `which`: Devin's CLI ships
 inside `Devin.app` and isn't on PATH, and Cursor runs through its SDK package.
@@ -3774,7 +3791,16 @@ on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
 runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
-(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
+(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
+cloud machine serves the account's list read-only (`McpList.followed`,
+`followedServers`, from `mcp.list` as its preferences route reads it), beside
+any server its own file holds, which wins a name: a server with no value reaches
+every harness's launch there as on a Mac. Values and sign-ins never come to a
+machine, so one that needs either waits, no card asks for it there, and the
+agent and its harness hear that it lives on the person's own device
+(`ON_THE_DEVICE`, `McpTool.onMachine`, `McpProxy.onMachine`;
+`test-mcp-machine.ts`). Carrying a value or a token to a machine is the
+person's to decide, separately.
 
 A remote server Mako serves that answers 401 to an unauthenticated
 `initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when
@@ -5293,6 +5319,22 @@ goes, like every recipe change, to a new Thread as a request with the recipe att
 writes `.mako/*` from Settings. What every project shares goes above the list (`PROJECTS_DEFAULTS`). Open settings
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
+
+A new Thread's Cloud choice says before the send what its start starts from and what stays here
+(`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
+commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
+per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a cloud checkpoint takes
+it (`CloudStartPlans.capture`, `captureLeaving`: ignored files, secrets, dependency and build folders and files over
+8 MB stay here, said in the checkpoint's words; an unpushed commit holding a secret brings nothing, Can't bring them),
+goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage` with no sessions, before the harness
+starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
+lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's
+GitHub App, or Run on this Mac where the person's own GitHub account can't read it), its access kept ten minutes once
+open and a few seconds once refused; a folder whose remote isn't on GitHub keeps the choice on this Mac and says why
+on the chip. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
+set it up (`startProjectSetup`); the account builds the snapshot again as soon as a version is published, so no second
+press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
+captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.
 
 Settings finds one setting, not only its section. Each section lists its settings in the order drawn
 (`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached

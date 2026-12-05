@@ -1,4 +1,5 @@
 import type { HarnessPresentation } from "../contracts/harness-presentation.js"
+import type { CloudPlacement } from "../contracts/cloud-placement.js"
 import { capabilityText, implemented, LIVE_CAPABILITY_LABELS, type Capability } from "../contracts/harness-capabilities.js"
 import { HARNESS_USAGE_KEYS, HARNESS_USAGE_LABELS, type HarnessUsage, type UsageDeclaration } from "../contracts/harness-usage.js"
 import type { ProviderAuthoringCapability, ProviderEditingCapability, ProviderMcpEditing, ProviderMcpSource, ProviderSkillSource } from "../tools/index.js"
@@ -78,6 +79,12 @@ export interface HarnessDefinition {
   features: FeatureDeclarations
   /** What only this harness has, with its tool rows or why nothing shows it. */
   unique: readonly UniqueCapability[]
+  /**
+   * Whether a Mako Cloud machine runs it (`cloudAvailable(via, verified)`), or why not (`cloudMakoLacks`,
+   * `cloudHarnessLacks`). Every place that puts work in the cloud reads this and nothing else; `available` is the
+   * expectation, and `unavailable` a gap the checklist names until it's closed.
+   */
+  cloud: CloudPlacement
   hooks: ProviderAuthoringCapability | Absent
   commands: ProviderAuthoringCapability | Absent
   toolEditing: ProviderAuthoringCapability | Absent
@@ -98,7 +105,7 @@ export interface HarnessDefinition {
   artifactPreview: ProviderArtifactPreview | Absent
 }
 
-export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "severalAccounts" | "features" | "unique">
+export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "severalAccounts" | "features" | "unique" | "cloud">
 
 /** What each family is, in the words the new-harness checklist (`npm run harness:checklist`) shows. */
 export const HARNESS_FAMILIES = {
@@ -133,6 +140,8 @@ export interface HarnessRecord {
   artifacts: ArtifactCapability
   features: HarnessFeatures
   unique: readonly UniqueCapability[]
+  /** Whether a cloud machine runs it, as its definition declares (`HarnessDefinition.cloud`). */
+  cloud: CloudPlacement
   /** Its standing on every entry of the harness contract, read from the definition. */
   contract: HarnessContract
 }
@@ -283,6 +292,19 @@ function severalAccountsProblem(severalAccounts: SeveralAccountsDeclaration | un
   return undefined
 }
 
+/**
+ * Why a cloud declaration can't be installed: one left without words, or `available` where the definition gives a
+ * machine nothing to run (no tested build for the image) or no sign-in to run it as.
+ */
+function cloudProblem(cloud: CloudPlacement | undefined, { accounts, updates }: Pick<HarnessDefinition, "accounts" | "updates">): string | undefined {
+  if (!cloud) return "doesn't say whether a cloud machine runs it"
+  if (cloud.kind === "unavailable") return cloud.reason.trim() ? undefined : "must say why a cloud machine doesn't run it"
+  if (!cloud.via.trim() || !cloud.verified.trim()) return "must say how a cloud machine runs it and where that was proven"
+  if (isAbsent(updates) || !updates.versions) return "says a cloud machine runs it, but names no tested build for the machine image"
+  if (isAbsent(accounts) || !accounts.cloudSignIn) return "says a cloud machine runs it, but its sign-in doesn't reach one (`accounts.cloudSignIn`)"
+  return undefined
+}
+
 export function isAbsent<T extends ProviderCapability>(value: T | Absent): value is Absent {
   return "absent" in value && "reason" in value
 }
@@ -294,9 +316,11 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   // Validate every family before registering anything: an incomplete adapter
   // must not leave half of its capabilities installed.
   if (harness.diagnostics.runsInSdk && !harness.diagnostics.sdk) throw new Error(`${harness.provider} runs in an SDK it does not name`)
-  const { provider, presentation, diagnostics, usage, rendering, models, severalAccounts, features: declaredFeatures, unique, ...declarations } = harness
+  const { provider, presentation, diagnostics, usage, rendering, models, severalAccounts, features: declaredFeatures, unique, cloud, ...declarations } = harness
   const several = severalAccountsProblem(severalAccounts, harness)
   if (several) throw new Error(`${provider} ${several}`)
+  const cloudRefusal = cloudProblem(cloud, harness)
+  if (cloudRefusal) throw new Error(`${provider} ${cloudRefusal}`)
   if (!usage) throw new Error(`${provider} has no usage declaration`)
   if (!rendering) throw new Error(`${provider} doesn't say what its sessions show as a turn streams`)
   if (!models) throw new Error(`${provider} doesn't say what its model catalog offers beside the models`)
@@ -380,5 +404,5 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   install(host.updateSources, "updates", harness.updates)
   install(host.usageHistories, "usageHistory", harness.usageHistory)
   install(host.artifactPreviews, "artifactPreview", harness.artifactPreview)
-  host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique, contract })
+  host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique, cloud, contract })
 }

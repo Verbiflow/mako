@@ -37,6 +37,9 @@ import { useApexList } from "@/state/apexes"
 import { automationsBack, goAutomations, type AutomationsRoute } from "@/state/automations-view"
 import { confirmAction } from "@/state/confirm"
 import { useHarnessOrder } from "@/state/harness-order"
+import { useThreads } from "@/state/thread-store"
+import { descriptorFor } from "@/state/descriptors"
+import { cloudSwitchLabel, cloudUnavailableLine, nearestCloudHarness } from "@mako/host/contracts/cloud-placement"
 import { providers, useProviders } from "@/state/providers"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -173,8 +176,17 @@ function definitionOf(draft: Draft) {
 }
 
 /** Problems by field: `name`, `id`, `objective`, `trigger:<n>`, `triggers`, `device`, `gate`, `limits.<key>`, … */
-function problemsOf(draft: Draft, taken: ReadonlySet<string>): ReadonlyMap<string, string> {
+/** Whether a run of `draft` may go to the cloud: it runs there, or a cloud trigger sends it there while this Mac is off. */
+function goesToCloud(draft: Draft): boolean {
+  return draft.place === "cloud" || (draft.whenAway === "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)))
+}
+const CLOUD_TRIGGERS: ReadonlySet<string> = new Set(["github", "slack", "linear", "sentry", "webhook"])
+
+function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harness: string) => string | undefined): ReadonlyMap<string, string> {
   const problems = new Map<string, string>()
+  // A harness a cloud machine doesn't run (its declaration) is never named for a run that goes there.
+  const cloudless = draft.harness && goesToCloud(draft) ? notInCloud(draft.harness) : undefined
+  if (cloudless) problems.set("harness", cloudless)
   const parsed = AutomationDefinitionSchema.safeParse(definitionOf(draft))
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
@@ -228,7 +240,11 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
   const [tried, setTried] = useState(false)
   const [saving, setSaving] = useState(false)
   const taken = useMemo(() => takenIds(draft.project, route.id), [draft.project, route.id])
-  const problems = useMemo(() => problemsOf(draft, taken), [draft, taken])
+  const descriptors = useThreads((state) => state.descriptors)
+  const problems = useMemo(() => problemsOf(draft, taken, (harness) => {
+    const cloud = descriptors.find((descriptor) => descriptor.provider === harness)?.cloud
+    return cloud?.kind === "unavailable" ? `${cloudUnavailableLine(harnessLabel(harness))}: ${cloud.reason}` : undefined
+  }), [draft, taken, descriptors])
   const shownProblem = (key: string) => (tried || touched[key] ? problems.get(key) : undefined)
   const dirty = JSON.stringify(draft) !== baseline
   // The project's Apexes, which an automation can go to; and the one it goes to, by name, for the Thread choice's words.
@@ -407,7 +423,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           </Block>
 
           <Block title="What it starts" help="The harness, model and access its Thread starts with, and where.">
-            <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} />
+            <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} cloudless={problems.get("harness")} />
           </Block>
 
           <Block title="Goes to" help="Who owns its runs. An Apex hears each run's outcome; a failure wakes it.">
@@ -547,8 +563,10 @@ function lowerFirstWord(sentence: string): string {
   return sentence.replace(/^(Every|When|On|Only)\b/, (word) => word.toLowerCase())
 }
 
-function StartFields({ now, draft, set, problem }: { now: number; draft: Draft; set: <K extends keyof Draft>(key: K, value: Draft[K]) => void; problem?: string }) {
+function StartFields({ now, draft, set, problem, cloudless }: { now: number; draft: Draft; set: <K extends keyof Draft>(key: K, value: Draft[K]) => void; problem?: string; cloudless?: string }) {
   const order = useHarnessOrder()
+  // Said as soon as the cloud and the harness meet, with the switch to the nearest harness that runs there.
+  const instead = useThreads((state) => (cloudless ? nearestCloudHarness(order, (harness) => descriptorFor(state, harness)?.cloud, draft.harness) : undefined))
   const models = useProviders((state) => (draft.harness ? state.profiles[draft.harness]?.models : undefined))
   const branchPreview = useMemo(() => {
     if (!draft.branch.trim()) return undefined
@@ -568,6 +586,16 @@ function StartFields({ now, draft, set, problem }: { now: number; draft: Draft; 
               </option>
             ))}
           </select>
+          {cloudless ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Problem field="harness" text={cloudless} />
+              {instead ? (
+                <button type="button" data-start-harness-switch={instead} className="text-label text-muted-foreground hover:text-foreground" onClick={() => { set("harness", instead); set("model", "") }}>
+                  {cloudSwitchLabel(harnessLabel(instead))}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </Labeled>
         <Labeled label="Model">
           <select aria-label="Model" data-start-model className={cn(FIELD, "w-full")} value={draft.model} disabled={!draft.harness} onChange={(event) => set("model", event.target.value)}>
@@ -620,7 +648,7 @@ function StartFields({ now, draft, set, problem }: { now: number; draft: Draft; 
         </div>
         <Problem field="device" text={problem} />
       </Labeled>
-      {draft.place !== "cloud" && draft.triggers.some((trigger) => ["github", "slack", "linear", "sentry", "webhook"].includes(trigger.kind)) ? (
+      {draft.place !== "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)) ? (
         <Labeled label={localWords("If this Mac is off when a cloud trigger fires")} hint={localWords("Schedules and commits fire on this Mac; GitHub, Slack, Linear, Sentry and webhooks fire in your cloud account.")}>
           <Segmented
             label={localWords("If this Mac is off")}

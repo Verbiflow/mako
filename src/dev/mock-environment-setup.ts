@@ -4,7 +4,8 @@ import type { SetupBuild, SetupStatus } from "@mako/protocol/setup-builds"
 /**
  * A project's setup in Settings › Projects › Environment, for `?mock`: a recipe with two setup steps and a refresh, its
  * snapshot built with version 4, an earlier failed test and a passing one. `setup=building` shows a build under way,
- * `setup=behind` a snapshot built with an older version than the one published, `setup=off` an account without the cloud.
+ * `setup=behind` a snapshot built with an older version than the one published, `setup=failed` a last build that failed,
+ * `setup=none` a project with no recipe, `setup=off` an account without the cloud.
  */
 export function mockEnvironmentSetup() {
   const params = new URLSearchParams(globalThis.location?.search)
@@ -22,7 +23,9 @@ export function mockEnvironmentSetup() {
     { id: "t6", kind: "test", ref: "move-schema", commit: "c41d09e2f3", startedAt: minutesAgo(60 * 20 + 4), finishedAt: minutesAgo(60 * 20), ms: 151_000, ok: false, setup: { source: "account", version: 4, ok: false, ms: 39_800 }, steps: [{ name: "setup 1", ok: true, code: 0, ms: 38_200 }, { name: "setup 2", ok: false, code: 1, ms: 1_600 }] },
     { id: "t5", kind: "test", ref: "main", commit: "77ab2d0c91", startedAt: minutesAgo(60 * 26 + 3), finishedAt: minutesAgo(60 * 26), ms: 162_000, ok: true, setup: { source: "account", version: 3, ok: true, ms: 46_000 }, steps: [{ name: "setup 1", ok: true, code: 0, ms: 40_000 }, { name: "setup 2", ok: true, code: 0, ms: 6_000 }] },
   ]
+  const failedBuild: SetupBuild = { id: "b8", kind: "base", ref: "main", commit: "a1b2c3d4e5", startedAt: minutesAgo(30), finishedAt: minutesAgo(27), ms: 160_000, ok: false, setup: { source: "account", version: 4, ok: false, ms: 39_000 }, steps: [{ name: "setup 1", ok: true, code: 0, ms: 38_000 }, { name: "setup 2", ok: false, code: 1, ms: 1_000 }], failed: "setup 2 exited with 1" }
   const status: SetupStatus = { state: "ready", current: { madeAt: minutesAgo(121), commit: "9f2c4e1a7b", setup: { source: "account", version: 4, ok: true } }, builds }
+  const failedStatus: SetupStatus = { ...status, builds: [failedBuild, ...builds] }
   const view = (folder: string): EnvironmentSetupView => {
     const project = folder.split("/").filter(Boolean).at(-1) ?? "shop"
     return {
@@ -34,7 +37,7 @@ export function mockEnvironmentSetup() {
       app: {
         project,
         root: folder,
-        recipe: {
+        recipe: scene === "none" ? { kind: "none" } : {
           kind: "ready",
           source: "mako",
           file: `/fixture/recipes/${project}.json`,
@@ -56,7 +59,7 @@ export function mockEnvironmentSetup() {
           },
         },
       },
-      cloud: scene === "off" ? { off: "no-cloud" } : { status: scene === "building" ? { ...status, state: "building", building: { kind: "base", since: minutesAgo(1.5) } } : status },
+      cloud: scene === "off" ? { off: "no-cloud" } : { status: scene === "building" ? { ...status, state: "building", building: { kind: "base", since: minutesAgo(1.5) } } : scene === "failed" ? failedStatus : status },
     }
   }
   const later = async <T>(value: () => T) => {

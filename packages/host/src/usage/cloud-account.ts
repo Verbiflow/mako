@@ -118,6 +118,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
@@ -413,6 +414,7 @@ const SkillListSchema = z.object({ skills: z.array(z.object({ name: z.string(), 
 
 /** The person's GitHub token as a desktop takes it (`POST …/github-token/take`). */
 const TakenGitHubTokenSchema = z.object({ token: z.string().min(1), login: z.string().min(1) })
+
 
 const TakenKeySchema = z.object({
   payload: z.union([
@@ -1222,6 +1224,37 @@ export class CloudAccounts {
   async saveGitHubToken(token: string, repository?: string): Promise<GitHubTokenListing> {
     const response = await this.#call("github-token.save", "PUT", `${this.#accountPath()}/github-token`, { token, ...repository && { repository } })
     return GitHubTokenListingSchema.parse(await response.json())
+  }
+
+  /**
+   * Connect GitHub for the cloud: a gh sign-in's token, sent once, which the account checks with GitHub and keeps only
+   * whose it is (`GitHubCloudAccount`), so Mako's GitHub App gives cloud Threads what that GitHub user can read.
+   */
+  async connectGitHub(token: string): Promise<GitHubCloudAccount> {
+    const response = await this.#call("github-account.connect", "PUT", `${this.#accountPath()}/github-account`, { token })
+    const github = GitHubCloudAccountAnswerSchema.parse(await response.json()).github
+    if (!github) throw new Error(localWords("Mako Cloud didn't link a GitHub account"))
+    return github
+  }
+
+  /** Who the account's cloud Threads are on GitHub; null when Mako knows no GitHub account of the person's. */
+  async githubAccount(): Promise<GitHubCloudAccount | null> {
+    const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404])
+    return response.status === 404 ? null : GitHubCloudAccountAnswerSchema.parse(await response.json()).github
+  }
+
+  /** Begins Connect GitHub through Mako's GitHub App's device flow: the code the person enters on GitHub. */
+  async githubDeviceStart(): Promise<GitHubDeviceStart> {
+    return GitHubDeviceStartSchema.parse(await (await this.#call("github-account.device", "POST", `${this.#accountPath()}/github-account/device`)).json())
+  }
+
+  /** How a device flow stands; the account asks GitHub no more often than GitHub said. */
+  async githubDevicePoll(flow: string): Promise<GitHubDevicePoll> {
+    return GitHubDevicePollSchema.parse(await (await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)).json())
+  }
+
+  async githubDeviceCancel(flow: string): Promise<void> {
+    await this.#call("github-account.device-cancel", "DELETE", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)
   }
 
   /** Turns it off: the account removes the token, and each cloud machine its copy before its next pull request. */

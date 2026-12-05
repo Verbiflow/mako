@@ -41,7 +41,7 @@ interface Step {
   what: string
   enforcedBy: string
   /** Where one harness stands: done, a reason it declares instead, or what is missing. Absent when only the enforcing test can tell. */
-  check?(harness: string): { done: true; reason?: string } | { done: false; missing: string }
+  check?(harness: string): { done: true; reason?: string; gap?: true } | { done: false; missing: string }
 }
 
 const done = { done: true } as const
@@ -158,6 +158,16 @@ export const BUILD_STEPS: readonly Step[] = [
     },
   },
   {
+    title: "Runs in the cloud",
+    what: "`cloud` on the definition: `cloudAvailable(via, verified)` once its build is in the machine image (the step before), its sign-in reaches a machine, and a session there was proven, naming the run; else `cloudMakoLacks(reason)` (or `cloudHarnessLacks`) with what's missing. Every cloud place reads it and nothing else: a cloud start, a move or continue, Bring them, a Fin placed or moved there, a fallback and an automation's cloud run take only a harness that says available, and refuse one that doesn't with its reason and the nearest harness that does. The expectation is available: unavailable is a gap to close, listed below until it is.",
+    enforcedBy: "the types, `installHarness` (available needs a tested build and `cloudSignIn`), `test-harness-definitions.ts`, `test-cloud-placement.ts`",
+    check: (harness) => {
+      const cloud = providerHost.harnesses.get(harness)?.cloud
+      if (!cloud) return missing("no cloud declaration")
+      return cloud.kind === "available" ? done : { done: true, gap: true, reason: `gap to close: ${cloud.reason}` }
+    },
+  },
+  {
     title: "Headless CLI from a shell",
     what: "Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop.",
     enforcedBy: "`test-native-calls.ts`, `test-harness-definitions.ts` (this step)",
@@ -231,7 +241,7 @@ export function featureCell({ native, mako }: HarnessFeature): string {
 function stepCell(step: Step, harness: string): string {
   const result = step.check?.(harness)
   if (!result) return "–"
-  return result.done ? (result.reason ? "declared" : "yes") : `**missing**: ${result.missing}`
+  return result.done ? (result.gap ? "**gap**" : result.reason ? "declared" : "yes") : `**missing**: ${result.missing}`
 }
 
 /** Every checked step a harness misses. */
@@ -248,7 +258,10 @@ export async function renderHarnessChecklist(): Promise<string> {
   const proofs = new Map(await Promise.all(harnesses.map(async (harness) => [harness, await contractProofs(harness, providerHost)] as const)))
   const contract = (key: ContractKey, harness: string) => {
     const record = providerHost.harnesses.get(harness)
-    return record ? contractCell(record.contract[key], proofs.get(harness)?.[key]) : "?"
+    if (!record) return "?"
+    // A harness the cloud doesn't take is a gap whoever lacks it: every harness is expected to run there.
+    const standing = record.contract[key]
+    return key === "cloud" && standing.state === "absent" ? "**gap**" : contractCell(standing, proofs.get(harness)?.[key])
   }
   // SAFETY: HARNESS_FAMILIES satisfies a record over exactly the HarnessFamily keys.
   const families = Object.keys(HARNESS_FAMILIES) as HarnessFamily[]

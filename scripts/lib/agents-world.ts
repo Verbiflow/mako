@@ -289,6 +289,10 @@ export interface WorldOptions {
   cloudFins?: AgentsDeps["cloudFins"]
   /** The cloud's bounds as the account's last reading says them (`AgentsDeps.cloudLimits`). */
   cloudLimits?: AgentsDeps["cloudLimits"]
+  /** Whether a cloud machine runs each harness (`AgentsDeps.cloud`): absent, nothing is held back. */
+  cloud?: AgentsDeps["cloud"]
+  /** The harnesses a Fin can start on here, in place of every one (a cloud machine's, those that run in the cloud). */
+  harnesses?: readonly string[]
   verifySource?: AgentsDeps["verifySource"]
   /** The instruction files a Fin's worktree lacks of the checkout it's made from (`AgentsDeps.instructionEdits`). */
   instructionEdits?: AgentsDeps["instructionEdits"]
@@ -442,7 +446,7 @@ export class AgentsWorld {
         await live.start(...this.inputs.of("mako:live-start").parse([harness, cwd, options]))
         await this.options.replying?.(options)
       },
-      harnesses: () => STARTABLE,
+      harnesses: () => this.options.harnesses ?? STARTABLE,
       runs: () => this.options.catalog !== undefined,
       harnessLabel: (harness) => harness[0]!.toUpperCase() + harness.slice(1),
       modes: (harness) => drivers.get(harness)?.modes,
@@ -511,6 +515,7 @@ export class AgentsWorld {
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
       ...(this.options.cloudLimits && { cloudLimits: this.options.cloudLimits }),
+      ...(this.options.cloud && { cloud: this.options.cloud }),
       ...(this.options.verifySource && { verifySource: this.options.verifySource }),
       ...(this.options.instructionEdits && { instructionEdits: this.options.instructionEdits }),
       ...(this.options.placedCeiling && { placedCeiling: this.options.placedCeiling }),

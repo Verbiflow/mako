@@ -3,6 +3,12 @@
 # install from the checkout's lockfile, no Electron, and the tools the host
 # itself starts. Built only from the directory scripts/linux-host/prepare.mjs
 # writes, never the checkout.
+#
+# `--build-arg DRIVER=driver-prebuilt` takes the computer-use driver from the context's `driver-prebuilt/` (its `bin/`
+# and `doc/`, what the driver stage leaves in /out) rather than building it, which is most of the build:
+# `test-host-linux.mjs --driver` keeps one built from the same pin, patch and Dockerfile.
+ARG DRIVER=driver-build
+
 FROM debian:bookworm-slim AS node
 # Node publishes its pointer-compressed build from its unofficial-builds
 # farm, for x64 only. Every native module the host loads is Node-API, which
@@ -38,7 +44,7 @@ RUN gcc -O2 -Wall -Werror -o /build/mako-video /build/mako-video.c \
 # build are dropped by the step that made them, never kept in cache mounts, which hold them on the builder's disk until
 # the build ends: on a CI runner with the cloud's image build, the harnesses' install after them ran out of disk (53 MB
 # left; Cursor's failed four times), and with them dropped it kept 752 MB at its lowest (2026-12-04).
-FROM rust:1.93.1-bookworm AS driver
+FROM rust:1.93.1-bookworm AS driver-build
 RUN apt-get update && apt-get install -y --no-install-recommends clang pkg-config libdbus-1-dev libxkbcommon-dev libx11-dev \
       libxi-dev libxtst-dev libxext-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -58,6 +64,12 @@ RUN set -e \
     && node /mako/scripts/driver-third-party-notices.mjs /cua /out/doc/THIRD-PARTY-NOTICES-cua-driver.txt \
          --target=x86_64-unknown-linux-gnu --features=cua-driver/portal-input \
     && rm -rf /cua /target /usr/local/cargo/registry
+
+# The driver a build before made from the same inputs, in place of the stage above (`DRIVER`).
+FROM scratch AS driver-prebuilt
+COPY driver-prebuilt/ /out/
+
+FROM ${DRIVER} AS driver
 
 # The host's production install, built once: the host below runs it as it is,
 # and a device's copy carries only what its harnesses need (keep-harnesses.mjs).

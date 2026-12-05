@@ -14,6 +14,8 @@ import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
 import { GitHubOnThisMac } from "./github-sign-in"
+import { GitHubForCloud } from "./github-for-cloud"
+import { desktopGitHubCloud } from "@/state/github-cloud"
 
 /** Settings › Git: GitHub on this Mac, what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
@@ -24,6 +26,7 @@ export function GitSection() {
       <GitHubOnThisMac />
       <CommitMessages />
       <AgentCommits />
+      <GitHubForCloud client={desktopGitHubCloud} />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />
       <section className="flex flex-col gap-3">
         <h3 className="text-ui font-medium">Worktrees</h3>

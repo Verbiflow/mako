@@ -3,7 +3,8 @@ import { identifyTool } from "@mako/sessions/tool-identity"
 import type { Entry } from "@mako/sessions/entries"
 import { entriesToMessages } from "../src/lib/entry-messages.ts"
 import { responseSections } from "../src/lib/exchanges.ts"
-import { stillDrawn, turnFolds } from "../src/lib/turn-fold.ts"
+import { stillDrawn } from "../src/lib/turn-rows.ts"
+import { turnFolds } from "./lib/turn-folds.ts"
 import type { Block, ChatMessage } from "../src/lib/types.ts"
 
 /**

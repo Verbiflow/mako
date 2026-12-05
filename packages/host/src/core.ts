@@ -22,9 +22,9 @@ import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
 import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
-import { stat, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
-import { homedir, userInfo } from "node:os"
+import { homedir, tmpdir, userInfo } from "node:os"
 import { projectKey as accountProjectKey } from "@mako/protocol/account-rules"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
 import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
@@ -74,7 +74,7 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
-import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
+import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import type { GitHubPerson } from "./contracts/github-person.js"
@@ -94,8 +94,8 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -1268,6 +1268,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   let followSkills: (() => Promise<void>) | undefined
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
+  // A cloud machine serves the servers on its person's account list as a Mac does, read-only: definitions only, their
+  // values and sign-ins staying on the person's devices.
+  if (config.machineAgentFd !== undefined && tools.mcpList) tools.mcpList.followed = () => followedServers(preferences.value("mcp.list"))
   if (config.machineAgentFd === undefined) {
     const mcpAccount = new McpAccount({
       sync: tools.mcpSync,
@@ -1560,6 +1563,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     lastRefresh: (checkout) => workspaces.refresh.last(checkout),
   }))
+  // What a cloud start of a folder starts from and leaves here, read as Cloud is chosen beside the composer.
+  const cloudStartPlans = new CloudStartPlans({ git, access: async (url) => late.cloud?.githubAccess?.(url) })
   /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
   let accountArchived: { account: string; archived: ReadonlyMap<string, ArchivedThread> } | undefined
   // A cloud machine runs its conversations itself; only a person's own Mac starts them on one.
@@ -1567,6 +1572,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ? undefined
     : new CloudConversations({
         account: () => late.cloud,
+        harnessCloud: {
+          of: (harness) => harnessCloud(providerHost, harness),
+          label: (harness) => harnessLabel(providerHost, harness),
+          order: () => providerHost.harnesses.list().map((harness) => harness.provider),
+        },
         readings: syncReadings,
         liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
@@ -1574,6 +1584,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (!shell.closing()) web()?.conversationEvent(event)
         },
         repositoryOf: (cwd) => folderRepository(git, cwd),
+        startPlan: (folder) => cloudStartPlans.plan(folder),
+        capture: async (folder) => {
+          const scratch = await mkdtemp(join(tmpdir(), "mako-bring-"))
+          const done = () => rm(scratch, { recursive: true, force: true })
+          try {
+            const { checkpoint, file } = await cloudStartPlans.capture(folder, scratch)
+            return { checkpoint, file, done }
+          } catch (error) {
+            await done()
+            throw error
+          }
+        },
         carried: async (folder, why) => void (await Promise.all([carriedFiles?.sync(folder, why), globalInstructions?.sync(why)])),
         // Every tab showing that conversation's folder reads its Git again, on the machine.
         changed: (conversationId) => {
@@ -2006,6 +2028,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
   }
   const cloudMoves = cloudConversations && new CloudMoves({
+    harnessCloud: {
+      of: (harness) => harnessCloud(providerHost, harness),
+      label: (harness) => harnessLabel(providerHost, harness),
+      order: () => providerHost.harnesses.list().map((harness) => harness.provider),
+    },
     fileHistory: () => late.fileHistory,
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
@@ -2357,6 +2384,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       threads: late.threadServers,
       list: mcpList,
       oauth,
+      onMachine: config.machineAgentFd !== undefined,
       proposals: servers,
       discover: (cwd) => tools.mcp.discoverKept(cwd),
       addServers: () => preferences.value("agents.addServers") === true,
@@ -2809,7 +2837,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** A cloud run's start on this machine's host (`mako:automations-cloud-start`): the same mapping as a run on the person's Mac. */
   const startCloudRun = async (asked: CloudRunStart): Promise<{ harness: string; modeId: string }> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
-    const planned = await planAutomationStart(automationStartPorts, {
+    const planned = await planAutomationStart({ ...automationStartPorts, cloud: (harness) => harnessCloud(providerHost, harness) }, {
       cwd: asked.cwd,
       start: { access: asked.access, ...(asked.harness && { harness: asked.harness }), ...(asked.model && { model: asked.model }), ...(asked.reasoning && { reasoning: asked.reasoning }), ...(asked.rule !== undefined && { rule: asked.rule }) },
       ...(asked.ruled && { ruled: FinTargetSchema.parse(asked.ruled) }),
@@ -2964,6 +2992,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ...(late.mcpOAuth && { oauth: late.mcpOAuth }),
     signInNeeded: (conversationId, server, own) => late.mcpTool?.signInNeeded(conversationId, server, own),
+    onMachine: config.machineAgentFd !== undefined,
   })
   late.mcpProxy = mcpProxy
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
@@ -3123,6 +3152,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     recordHelperRun: helperRuns.record,
     person: shell.machineGitHubPerson,
     accountGitHub: async () => (await late.cloud?.githubTokenForDevice?.()) ?? null,
+    connectAccountGitHub: async (token) => {
+      const connect = late.cloud?.connectGitHub
+      if (!connect) throw new Error(localWords("This Mac isn't signed in to Mako Cloud"))
+      return connect(token)
+    },
     harnessOrder: {
       read: () => preferences.value("harnessOrder"),
       has: () => preferences.has("harnessOrder"),

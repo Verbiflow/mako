@@ -6,6 +6,11 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { HarnessDescriptor, PromptAttachment } from "@/lib/types"
 import { descriptorFor } from "@/state/descriptors"
 import { installHarness } from "@/state/harness-install"
+import { cloudBlockWords, cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness"
+import { currentHarnessOrder } from "@/state/harness-order"
+import { runPlaceStore } from "@/state/run-place"
+import { setComposerHarness } from "@/state/thread-tuning"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
 
 /** The one notice a send to a harness that can't start here leaves, and the one action that fixes it. */
@@ -28,9 +33,29 @@ export async function currentDescriptor(harness: string): Promise<HarnessDescrip
   return descriptorFor(threadsStore.get(), harness)
 }
 
+/**
+ * The one notice a cloud start on a harness a cloud machine doesn't run leaves: why, and the switch to the nearest
+ * harness that runs there. The composer's line says it before the send; this is for a send that came anyway.
+ */
+function sayNotInCloud(block: CloudHarnessBlock): void {
+  const { instead } = block
+  toast.error(`${cloudBlockWords(block, harnessLabel)} Your message is kept.`, {
+    id: `new-thread-cloud:${block.harness}`,
+    duration: ACTION_TOAST_MS,
+    ...(instead && { action: { label: cloudSwitchLabel(harnessLabel(instead)), onClick: () => setComposerHarness(instead) } }),
+  })
+}
+
 /** A new Thread from the composer, routed by what the host says now. */
 export async function startNewThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[]): Promise<boolean> {
-  const route = newThreadRoute(await currentDescriptor(harness), harness)
+  const descriptor = await currentDescriptor(harness)
+  // The cloud takes only a harness that runs there, by its declaration: never started there to fail on its machine.
+  const block = runPlaceStore.get().cloud ? cloudHarnessBlock(threadsStore.get().descriptors, harness, currentHarnessOrder(), harnessLabel) : undefined
+  if (block) {
+    sayNotInCloud(block)
+    return false
+  }
+  const route = newThreadRoute(descriptor, harness)
   if (route.kind === "unavailable") {
     sayUnavailable(route.harness)
     return false

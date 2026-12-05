@@ -1,5 +1,6 @@
 import { ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
 import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
+import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
@@ -215,7 +216,7 @@ import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contract
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
 import { checkedFinSource } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
-import { CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
+import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
@@ -423,6 +424,11 @@ type Live = Pick<
   "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
 > & Partial<Pick<LiveConversations, "waitChanged" | "expect">>
 
+/** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
+interface StartNote {
+  note?: string
+}
+
 /** What starting a Fin in the cloud asks of the account and this device (`AgentsDeps.cloudFins`). */
 export interface CloudFins {
   /** The harnesses the cloud's machines run, as the cloud says. */
@@ -434,8 +440,12 @@ export interface CloudFins {
   cancel(start: CloudFinStart): Promise<CloudFinAnswer>
 }
 
-/** A cloud start's own record, kept on its row before anything leaves: the start, what its machine clones, its source. */
-export type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; folder?: string }
+/**
+ * A cloud start's own record, kept on its row before anything leaves: the start, what its machine clones, its source.
+ * `at`: a project folder's, the folder its first repository has here, which its machine clones it at, the others
+ * beside it (`CloudFinPlace.folder`); `folder`, where the account said the machine made it.
+ */
+export type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; at?: string; folder?: string }
 
 export interface AgentsDeps {
   /** Which reads of the agents tools repeat the caller's last answer (`PollAnswers`); one of its own when absent. */
@@ -452,8 +462,14 @@ export interface AgentsDeps {
   references?: Pick<ThreadCatalog, "list" | "transcriptArtifact">
   /** Starts a conversation as `mako:live-start` does: its worktree, its profile and its mode. */
   startLive(harness: string, cwd: string, options: LiveStartOptions): Promise<void>
-  /** The harnesses a Fin can run on: those with a live driver here. */
+  /** The harnesses a Fin can run on: those with a live driver here (on a cloud machine, those that run in the cloud). */
   harnesses(): readonly string[]
+  /**
+   * Whether a cloud machine runs `harness` (`HarnessDefinition.cloud`): the one declaration every cloud placement here
+   * reads. A harness without it is never chosen for the cloud; named for it, it's refused with why and the nearest that
+   * runs there. Absent (a test's world), nothing is held back.
+   */
+  cloud?(harness: string): CloudPlacement
   /** Whether `harness` has a CLI a Thread's shell can run, so a Session of it can be one started there. */
   runs(harness: string): boolean
   harnessLabel(harness: string): string
@@ -780,7 +796,7 @@ const QueuedStartSchema = z.object({
   after: z.array(z.object({ name: z.string(), child: z.string().optional(), op: z.string().optional() })).optional(),
   refused: z.string().optional(),
   wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, folder: z.string().optional() }).optional() }).optional(),
+  away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
 /** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
 function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
@@ -789,6 +805,12 @@ function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined 
 }
 
 /** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
+/** What lets a Fin from a project folder start in the cloud anyway: its cwd naming one of the folder's repositories. */
+function oneRepository(source: CommittedFinSource): string {
+  const paths = source.project ? [source.project.path, ...source.project.others.map((other) => other.path)] : []
+  return `Pass cwd naming one of its repositories (${paths.join(", ")}) to start it in that one alone.`
+}
+
 function cloudRefusal(reason: string): AgentRefused["refused"] {
   return reason === "slots" || reason === "spend" ? "budget" : reason === "conflict" || reason === "cancelled" || reason === "missing" || reason === "generation" || reason === "thread" ? "conflict" : "place-unavailable"
 }
@@ -2407,7 +2429,17 @@ export class Agents implements AgentOperations, ConversationChildren {
       : byRole
         ? { target: byRole.rule.target, who: byRole.n ? `Your rule ${byRole.n}` : `Your rule for ${input.role} Fins`, rule: { ...(byRole.n && { n: byRole.n }), when: byRole.rule.when } }
         : otherwise ? { target: otherwise, who: "Your choice for work no rule fits", rule: { when: "No rule fit" } } : undefined
-    const asked = input.harness ?? ruled?.target.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+    let asked = input.harness ?? ruled?.target.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+    // On a cloud machine only a harness that runs in the cloud is here (`harnesses`): one named is refused with why, and
+    // one only inherited (its Apex's own) goes to the nearest that runs here.
+    const keeps = asked && !this.deps.harnesses().includes(asked) ? this.cloudKept(asked) : undefined
+    let cloudNote: string | undefined
+    if (keeps && asked) {
+      const nearest = await this.nearestCloud(asked)
+      if (input.harness !== undefined || followed || byRole || !nearest) return this.refuse(op, "unknown-harness", this.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
+      cloudNote = `${cloudUnavailableLine(this.deps.harnessLabel(asked))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
+      asked = nearest
+    }
     if (!asked || !this.deps.harnesses().includes(asked))
       return this.refuse(op, "unknown-harness", `No harness named ${asked ?? "(none)"} runs here: ${this.deps.harnesses().join(", ")}.`)
     const own = this.tierOf(apex)
@@ -2425,7 +2457,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const tier = mode.tier
     const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled)
     if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
-    const note = [fitted.note, held, decided.note].filter(Boolean).join(" ")
+    const note = [cloudNote, fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,
       ...(note && { note }),
@@ -2482,6 +2514,12 @@ export class Agents implements AgentOperations, ConversationChildren {
    * only what its Apex asked, and the most it may have, go with it.
    */
   private async admitAway(apex: Apex, input: AgentsStartInput, start: StartRecord, place: string): Promise<AgentsStartResult> {
+    const noted: StartNote = {}
+    const answer = await this.admitAwayNoted(apex, input, start, place, noted)
+    return noted.note && !("refused" in answer) ? { ...answer, note: [answer.note, noted.note].filter(Boolean).join(" ") } : answer
+  }
+
+  private async admitAwayNoted(apex: Apex, input: AgentsStartInput, start: StartRecord, place: string, noted: StartNote): Promise<AgentsStartResult> {
     const store = this.store()!
     const op = `start:${apex.session}:${input.clientKey}`
     const kept = store.edges().byOp(op)
@@ -2518,7 +2556,18 @@ export class Agents implements AgentOperations, ConversationChildren {
     const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
     const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
     const ruled = followed?.target ?? byRole?.rule.target ?? otherwise
-    const harness = input.harness ?? ruled?.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+    const wanted = input.harness ?? ruled?.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+    let harness = wanted
+    // The cloud takes only a harness that runs there (`HarnessDefinition.cloud`): one named for it, by the Apex or the
+    // person's rule, is refused with why and the nearest that runs there; one the start only inherited goes to that one.
+    const keeps = target.kind === "cloud" && wanted ? this.cloudKept(wanted) : undefined
+    if (keeps && wanted) {
+      const nearest = await this.nearestCloud(wanted, offers.harnesses)
+      if (input.harness !== undefined || followed || byRole || !nearest) return this.refuse(op, "place-unavailable", this.cloudWords(wanted, keeps, nearest))
+      harness = nearest
+      noted.note = `${cloudUnavailableLine(this.deps.harnessLabel(wanted))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
+      hostLog("agents", "a cloud Fin's harness doesn't run in the cloud; it starts on the next that does", { op, from: wanted, to: nearest })
+    }
     if (!harness || !offers.harnesses.includes(harness))
       return this.refuse(op, "unknown-harness", `${name} runs no harness named ${harness ?? "(none)"}: it has ${offers.harnesses.join(", ") || "none"}.`)
     const own = this.tierOf(apex)
@@ -2526,7 +2575,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!tier) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
-    if (!remote)
+    // A cloud start's checkout is its source's, read below: a project folder of several repositories has no origin of its own.
+    if (!remote && !cloud)
       return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and ${cwd ? `${cwd} has none (no origin)` : "this Thread has no folder"}. Push the project to a remote, or leave place out to start it here.`)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
@@ -2559,6 +2609,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.reasoning === undefined && reasoningWord && harness === ruled?.harness && { reasoning: reasoningWord }),
       ...(input.fast === undefined && (ruledFast === true || ruledFast === "true") && harness === ruled?.harness && { fast: true }),
     }
+    // A harness switched for the cloud keeps no model of the one it left.
+    if (harness !== wanted) delete asked.model
     // A cloud start launches its folder's committed, pushed source, under one launch digest its every repeat sends.
     let cloudAway: CloudAway | undefined
     if (cloud && target.kind === "cloud") {
@@ -2569,7 +2621,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       if ("refused" in made) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, or leave place out to start it here.`)
       cloudAway = made
     }
-    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, remote, ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
+    const origin = remote ?? cloudAway?.repository.url
+    if (!origin) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and this Thread's folder has none.`)
+    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, remote: origin, ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
     // Recorded before anything goes to the other device: a host that dies with the call on its way finds the start
     // here and asks again under the same op, so a Fin started there is never left without its Apex's record of it.
     this.changeQueue((held) => held.queueSpawn({ op, tree, record: JSON.stringify(record), at: this.now(), away: true }))
@@ -2693,13 +2747,19 @@ export class Agents implements AgentOperations, ConversationChildren {
       return lost("reservation", errorMessage({ error }))
     }
     if (!reserved.ok) return this.refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
+    // A cloud from before project folders makes nothing for one: its reservation is given back, and the start refused.
+    if (away.at && !reserved.limits.folders) {
+      await cloud.cancel(away.start).catch((error) => hostWarn("agents", "a cloud start's reservation wasn't given back; it ends with its lease", { op, error: errorMessage({ error }) }))
+      return this.refuse(op, "place-unavailable", `Mako's cloud doesn't start a ${FIN_WORD} from a folder of several repositories yet. ${oneRepository(away.source)}`)
+    }
     let made: CloudFinPlaced
     try {
-      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }) })
+      made = await cloud.start({ ...away.start, repository: away.repository, harness, ...(reserved.limits.apexes && { apex }), ...(away.at && { folder: away.at }) })
     } catch (error) {
       return lost("start", errorMessage({ error }))
     }
     if (!made.ok) return this.refuse(op, cloudRefusal(made.reason), made.detail)
+    if (away.at && made.folder !== away.at) return this.refuse(op, "unavailable", `The cloud made its machine's checkout at ${made.folder}, not at ${away.at}, so its project's repositories can't be placed beside it.`)
     const folder = made.folder
     this.keepAway(op, (kept) => (kept.cloud ? { ...kept, cloud: { ...kept.cloud, folder } } : kept))
     return { folder }
@@ -2750,6 +2810,12 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private async cloudAway(op: string, apex: Apex, input: AgentsStartInput, tier: AccessTier, harness: string, thread: string, folder: string): Promise<CloudAway> {
     const source = await this.deps.cloudFins!.capture(folder)
+    // A project folder's: its machine makes this folder's own path, with each repository at its place in it.
+    let base = folder
+    while (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1)
+    const at = source.project ? `${base}/${source.project.path}` : undefined
+    if (at && !CloudFinFolderSchema.safeParse(at).success)
+      throw new Error(`a cloud machine makes a folder of several repositories at its own path, which must be under /Users or /home. ${oneRepository(source)}`)
     const inputSha256 = await cloudFinInputSha256({
       version: ORCHESTRATION_VERSION,
       op,
@@ -2767,8 +2833,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       source: source.sha256,
+      ...(at && { folder: at }),
     })
-    return { start: CloudFinStartSchema.parse({ op, inputSha256, thread }), repository: source.repository, source }
+    return { start: CloudFinStartSchema.parse({ op, inputSha256, thread }), repository: source.repository, source, ...(at && { at }) }
   }
 
   /** A start queued for another place, by its op, as its row stands now. */
@@ -3371,12 +3438,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The cloud's machines as the account's last reading says them: no read of its own.
     const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
     const machines = cloud && !cloud.unavailable && cloud.atOnce !== undefined ? { running: cloud.running ?? 0, of: cloud.atOnce } : undefined
+    // Which of its harnesses a cloud Fin can run on, from their declarations: what it reads before naming place: cloud.
+    const cloudStanding = this.cloudStanding()
     const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
     // What its Apex must answer: reading on is then what it should do, not ending its turn.
     const asks = fins.some((fin) => (fin.state.kind === "blocked" && fin.state.on !== "person") || (fin.state.kind === "ended" && fin.state.decision?.on === "lead"))
     return statusAnswer({
       fins,
-      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }), ...(machines && { machines }) },
+      room: { tree: { running: tree.running, of: this.budget.running }, ...(limit.place === "device" && { here: { working: this.working(HERE), of: limit.atOnce } }), ...(machines && { machines }), ...(cloudStanding && { cloud: cloudStanding }) },
       spend: { models: spendOf(spent), byRole: spendByRole(roleBuckets), threads: counted, unread },
       harnesses,
       ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
@@ -5188,7 +5257,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const limit = this.placeLimit(HERE)
     const of = limit.place === "device" ? limit.atOnce : FIN_LIMIT
     const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(this.deps.verifySource && { committedSource: 1 as const }) }
+    const cloud = this.cloudStanding()
+    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }) }
   }
 
   /**
@@ -5678,6 +5748,33 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { harness: asked, tier: wider.tier, note: `${label} runs only on ${offers}, so it runs on ${wider.tier} rather than the ${allowed} it was asked on, within this Thread's own ${own}.` }
     }
     return { refused: `${label} runs on ${offers}, each above ${allowed} and above this Thread's own ${own}, so a ${FIN_WORD} there would have more access than you. Name a harness that runs on ${allowed}, or leave harness out for the person's next one.` }
+  }
+
+  /** Why a cloud machine doesn't run `harness`, as its definition declares; undefined when one does, or nothing declares it. */
+  private cloudKept(harness: string): Extract<CloudPlacement, { kind: "unavailable" }> | undefined {
+    const placement = this.deps.cloud?.(harness)
+    return placement?.kind === "unavailable" ? placement : undefined
+  }
+
+  /** The person's harness nearest `from` that runs in the cloud and is here (and among `offered`, when the cloud says what it runs). */
+  private async nearestCloud(from: string, offered?: readonly string[]): Promise<string | undefined> {
+    const live = this.deps.harnesses()
+    const order = [...((await this.deps.harnessOrder?.().catch(() => undefined)) ?? []), ...live]
+    return nearestCloudHarness(order, (harness) => this.deps.cloud?.(harness), from, (harness) => live.includes(harness) && (!offered || offered.includes(harness)))
+  }
+
+  /** The refusal of `harness` for the cloud: why, then the nearest that runs there, or a device. */
+  private cloudWords(harness: string, keeps: Extract<CloudPlacement, { kind: "unavailable" }>, nearest: string | undefined, device?: string): string {
+    return harnessCloudRefusal(this.deps.harnessLabel(harness), keeps, nearest ? { harness: nearest, label: this.deps.harnessLabel(nearest) } : undefined, device)
+  }
+
+  /** The harnesses here a cloud machine runs, and those it doesn't: what `agents_status` and `mako:agents-capabilities` say. */
+  private cloudStanding(): { runs: string[]; not?: string[] } | undefined {
+    if (!this.deps.cloud) return undefined
+    const live = this.deps.harnesses()
+    const runs = live.filter((harness) => runsInCloud(this.deps.cloud!(harness)))
+    const not = live.filter((harness) => !runs.includes(harness))
+    return { runs, ...(not.length && { not }) }
   }
 
   /** The first harness after `from` in the person's order that a Fin at `tier` can run on now. */
@@ -8841,6 +8938,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async moveAll(apex: Apex, input: AgentsMoveInput, op: string): Promise<AgentsMoveResult> {
     // A Fin placed elsewhere moves there, by that device's harnesses, accounts and rules (`moveAway`).
     const named = input.all ? undefined : this.resolve(apex, input.child!, true)
+    // A Fin in the cloud, or every Fin of a host that is a cloud machine, moves only to a harness that runs there.
+    const keeps = this.cloudKept(input.harness)
+    if (keeps && (named?.placed?.target.kind === "cloud" || !this.deps.harnesses().includes(input.harness))) {
+      const nearest = await this.nearestCloud(input.harness)
+      return this.refuse(op, "unknown-harness", this.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
+    }
     if (named?.placed) {
       const one = await this.moveAway(apex, named, input)
       return "refused" in one ? this.refuse(op, one.refused, one.why) : { moved: [one] }
@@ -9130,9 +9233,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     fits.sort((a, b) => b.free - a.free || a.name.localeCompare(b.name))
     const best = fits[0]
     if (best) return { place: best.place, because: `on ${best.name}: here is full (${full ?? "others wait for room"}), and ${best.name} had room for ${best.free} more` }
-    if (this.deps.cloudFins && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room` }
+    // The cloud only for a harness that runs there: one that doesn't is never sent there by the facts.
+    const keeps = harness ? this.cloudKept(harness) : undefined
+    if (this.deps.cloudFins && !keeps && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room` }
     const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
-    facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
+    facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : keeps && harness ? `cloud: ${cloudUnavailableLine(this.deps.harnessLabel(harness))}` : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
     return { facts: facts.join("; ") }
   }
 

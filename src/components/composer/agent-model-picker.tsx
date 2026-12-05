@@ -62,6 +62,9 @@ import { usePrefs } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providers, useProviders } from "@/state/providers"
 import { shallowEqual } from "@/state/store"
 import { setComposerHarness } from "@/state/threads"
+import { useThreads } from "@/state/thread-store"
+import { descriptorFor } from "@/state/descriptors"
+import { useRunPlace } from "@/state/run-place"
 import { formatTokens } from "@/lib/format"
 import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
@@ -376,6 +379,13 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
   const active = composer.target.harness === harness
   const updates = useProviders((state) => state.runtimeUpdates)
   const missing = missingHarness(updates, harness)
+  // Under Cloud, a new Thread's harness a cloud machine doesn't run says so, its reason on hover (`HarnessDescriptor.cloud`).
+  const inCloud = useRunPlace((state) => state.cloud) && composer.target.kind === "new"
+  const notInCloud = useThreads((state) => {
+    const cloud = descriptorFor(state, harness)?.cloud
+    return cloud?.kind === "unavailable" ? cloud.reason : undefined
+  })
+  const cloudBlocked = inCloud ? notInCloud : undefined
   if (missing?.install) {
     // Not installed: one click picks it and installs it. A new thread's composer takes the harness, so the line
     // above it follows the install through to signing in; a conversation on screen keeps its own, so the outcome is
@@ -429,8 +439,10 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
         <span className={cn("truncate", active ? "font-medium text-foreground" : "text-foreground/90")}>
           {harnessLabel(harness)}
         </span>
-        <span className="min-w-0 flex-1 truncate text-right text-label text-faint">
-          {profileUnread(profile)
+        <span data-harness-cloud-blocked={cloudBlocked ? harness : undefined} title={cloudBlocked} className="min-w-0 flex-1 truncate text-right text-label text-faint">
+          {cloudBlocked
+            ? "Not in the cloud yet"
+            : profileUnread(profile)
             ? "Checking…"
             : [view.modelLabel, currentEffort(view)].filter(Boolean).join(" · ")}
         </span>

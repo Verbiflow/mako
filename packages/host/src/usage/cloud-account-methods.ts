@@ -29,6 +29,7 @@ import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-thr
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
 import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
 import type { CommitAuthor, GitHubAuthorship } from "../contracts/github-authorship.js"
+import type { GitHubCloudAccount } from "../contracts/github-sign-in.js"
 import type { CloudConnectionInput } from "../contracts/cloud-access.js"
 import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
@@ -82,6 +83,8 @@ export interface CloudAccount {
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
+  /** Connect GitHub for the cloud: a gh sign-in's token, checked by the account, which keeps only whose it is. */
+  connectGitHub?(token: string): Promise<GitHubCloudAccount>
   /** Internal control transport; no caller-selected URL or clone authority. */
   sourceProjectControl?(input: SourceProjectCommand): Promise<SourceProjectReceipt>
   /** A cloud machine's GitHub access to a repository, asked before a move boots anything; undefined from a cloud that can't say. */
@@ -607,6 +610,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   // Who cloud commits and pull requests are authored as: the person or Mako's bot, kept by the account.
   methods.handle("mako:github-authorship", () => cloud.githubAuthorship())
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
+  // Connect GitHub for the cloud through Mako's GitHub App: the code the person enters on GitHub, and how it stands.
+  methods.handle("mako:github-account", () => cloud.githubAccount())
+  methods.handle("mako:github-device-start", () => cloud.githubDeviceStart())
+  methods.handle("mako:github-device-poll", (flow: string) => cloud.githubDevicePoll(flow))
+  methods.handle("mako:github-device-cancel", (flow: string) => cloud.githubDeviceCancel(flow))
   methods.handle("mako:github-authorship-save", (as: CommitAuthor) => cloud.saveGitHubAuthorship(as))
 
   sync?.start()
@@ -630,6 +638,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       drop: () => cloud.dropHomeInstructions(),
     },
     githubTokenForDevice: () => cloud.takeGitHubToken(),
+    connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
     gateway: () => cloud.gateway(),

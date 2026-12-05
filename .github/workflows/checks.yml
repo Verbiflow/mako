@@ -26,8 +26,11 @@ concurrency:
 
 jobs:
   # `npm run lint` and the typecheck, in three parts at once: ESLint alone took most of the job's three minutes, one
-  # after another with the repository's own rules and the typecheck.
+  # after another with the repository's own rules and the typecheck. ESLint lints on every core (`--concurrency auto`,
+  # 38 s to 13 on a Mac) and the rules run several at once (`lint-rules.mjs`, 91 s one after another on this runner).
   checks:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -35,7 +38,7 @@ jobs:
       matrix:
         include:
           - part: eslint
-            run: npx eslint .
+            run: npx eslint . --concurrency auto
           - part: rules
             run: npm run -s lint:rules
           - part: types
@@ -71,8 +74,9 @@ jobs:
           cache: "false"
       - run: npm run typecheck
 
-  # Which heavy jobs a pull request's files can affect (`scripts/ci-changes.mjs`). Every push to main runs them all, and
-  # so does a pull request whose file list can't be read.
+  # Which jobs a pull request's files can affect (`scripts/ci-changes.mjs`): none for prose alone, the UI suites and the
+  # Mac's host parts where its paths reach them. Every push to main runs them all, and so does a pull request whose file
+  # list can't be read.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -80,15 +84,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      code: ${{ steps.detect.outputs.code }}
       ui: ${{ steps.detect.outputs.ui }}
-      updates: ${{ steps.detect.outputs.updates }}
-      performance: ${{ steps.detect.outputs.performance }}
-      hostLoad: ${{ steps.detect.outputs.hostLoad }}
-      syncBench: ${{ steps.detect.outputs.syncBench }}
-      steer: ${{ steps.detect.outputs.steer }}
-      codexSandbox: ${{ steps.detect.outputs.codexSandbox }}
-      grokLive: ${{ steps.detect.outputs.grokLive }}
-      fileSearch: ${{ steps.detect.outputs.fileSearch }}
       macHost: ${{ steps.detect.outputs.macHost }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -108,10 +105,12 @@ jobs:
           fi
           node scripts/ci-changes.mjs < "$RUNNER_TEMP/changed"
 
-  # The tests every pull request runs, on Linux, in 45 shards of about a minute and a half each (`scripts/ci-gate.mjs`, which
-  # lists them with what each checks and how long it takes): the protocol and the cloud runtime, the renderer's and the
+  # The tests every pull request runs, on Linux, in 45 shards of about a minute each (`scripts/ci-gate.mjs`, which
+  # lists them with what each checks and how long it takes; a pull request leaves its `MAIN_ONLY` parts to main): the protocol and the cloud runtime, the renderer's and the
   # live state's own suites, orchestration, the decoders and spend, and the npm suites that need no window.
   gate:
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -130,7 +129,7 @@ jobs:
       # which the recording checks decode their files with), with no network: on 2026-11-19 the
       # runners couldn't reach Ubuntu's mirrors, and every such shard hung on `apt-get update` (`install-apt-cached.sh`).
       - id: needs
-        run: echo "needs=$(node scripts/ci-gate.mjs --needs ${{ matrix.shard }} 45)" >> "$GITHUB_OUTPUT"
+        run: echo "needs=$(node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} --needs ${{ matrix.shard }} 45)" >> "$GITHUB_OUTPUT"
       - id: apt-debs
         if: contains(steps.needs.outputs.needs, 'video')
         uses: ./.github/actions/restore-apt-debs
@@ -146,7 +145,7 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # A display for the suites that open Electron, and no XDG_CONFIG_HOME: the runner points it at its own home,
       # which a scratch-home test rightly refuses to write outside.
-      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ matrix.shard }} 45
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 45
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_APT_DEBS: ${{ steps.apt-debs.outputs.path }}
@@ -176,11 +175,11 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.macHost == 'true'
     runs-on: macos-15
     timeout-minutes: 25
-    # Two Macs: one alone was the pull request gate's slowest job (3 min), its two lanes 82 s and 111 s of tests.
+    # Three Macs on main, two on a pull request, which leaves `MAIN_ONLY`'s Mac parts to main (`ci-gate.mjs --pr`).
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -193,7 +192,7 @@ jobs:
       - uses: ./.github/actions/build-control-runtime
         with:
           save: ${{ matrix.shard == 1 }}
-      - run: node scripts/ci-gate.mjs --mac ${{ matrix.shard }} 3
+      - run: node scripts/ci-gate.mjs --mac ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 2 || 3 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
       # A cancelled job (one past its timeout) too: its progress log names the part that was running.
@@ -209,8 +208,7 @@ jobs:
   # against the old way in the same run, on this checkout and 100,000 generated files (`bench-file-search.ts`): every
   # number goes to the job's summary, and it fails only on a gross regression, never on a fixed number of milliseconds.
   file-search:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.fileSearch == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -230,14 +228,16 @@ jobs:
       - run: npx tsx --tsconfig tsconfig.scripts.json scripts/bench-file-search.ts --files 100000
 
   # Every harness's decode, live host, projection, recorder, merge and saved-open paths, measured beside the commit
-  # this change goes onto, in turns on this runner (`perf-reference.ts`): HEAD^1 is a pull request's base in the merge
-  # commit checked out, and main's previous commit on a push. A row more than 25% slower than that code at 95% (every
-  # round of seven over it, or twelve of fifteen) fails here, at review, rather than adding up under its baseline's
-  # budget until an update's `test:performance` meets it; one the rounds can't tell from the runner's noise is printed
-  # as unsure and passes.
+  # this commit went onto, in turns on this runner (`perf-reference.ts`): HEAD^1, main's previous commit. A row more than
+  # 25% slower than that code at 95% (every round of seven over it, or twelve of fifteen) fails here, on the merge that
+  # made it slower, rather than adding up under its baseline's budget until an update's `test:performance` meets it; one
+  # the rounds can't tell from the runner's noise is printed as unsure and passes.
+  #
+  # Main alone, as every bench and long proof below is (`ci-changes.mjs`): in the four weeks to 2026-12-04 performance,
+  # steer-latency, file-search, codex-sandbox and grok-live never failed a pull request the gate and lint passed, and
+  # host-load, sync-bench and update-checks did once or twice, while they made a pull request wait 4 to 24 minutes.
   performance:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.performance == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -266,11 +266,11 @@ jobs:
 
   # The local updater's own checks (`UPDATE_CHECKS`), through the function Settings › Updates runs, on a Mac, in the
   # environment it builds: the variables it sets (its verdict file and gross line for the performance check alone, the
-  # build's identity and source) and none it doesn't. A check that fails only the updater's way fails here, before
-  # merge, rather than on someone's update. Each step's time goes to the job's summary.
+  # build's identity and source) and none it doesn't. A check that fails only the updater's way fails here, on main,
+  # rather than on someone's update: the updater trusts only a main commit whose run this job passed (`readCi`). Each
+  # step's time goes to the job's summary.
   update-checks:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.updates == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -296,17 +296,23 @@ jobs:
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
 
-  # A long Apex Thread on the desk, the web app and the phone opens at its end with no blank room, and a message sent
-  # there, between turns and in one, overlaps no row in any frame it paints (`test:transcript-send-ui`). Geometry
-  # only, read where each frame paints; no timing passes or fails it. Its rows stand apart through Fin reports with
-  # the virtualizer's observer working and with the rows taken from it, and only the second logs (`test:transcript-rows-ui`).
-  # Then the highlight pool's workers end once no view holds them, an abandoned render's too (`test:highlight-pool-ui`).
-  # On a Mac, where the tests' Electron runs.
-  transcript-ui:
+  # Every npm test script that draws a window (`ci-suites.mjs`, which says where each runs and why): each suite runs
+  # however the last went, so one run names all that fail, and none gets a second try. On a pull request that reaches
+  # the UI the Mac takes what passes only on a Mac and Linux the rest (`suites-linux`), each shard sized by the
+  # suites' measured seconds; on main the Mac runs every one, those kept off pull requests too. Among them: a long
+  # Apex Thread opens at its end with no blank room and a message sent there overlaps no row in any frame it paints
+  # (`test:transcript-send-ui`, `test:transcript-rows-ui`), and a limit's one notice reads the same in the Inbox, on
+  # the phone and in the laptop's browser (`test:limit-notice-ui`).
+  suites:
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
+    # Ten Macs for a pull request, each about 200 s of suites; eight on main, which runs them all.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -336,52 +342,28 @@ jobs:
           exit 1
       # The shard's first Electron start and page load, once and timed, before any suite pays for it.
       - run: node scripts/ci-ui-warm.mjs
-      # Each check is bounded on its own, so one that hangs fails its step and leaves its log and evidence, where a
-      # job cut at its own limit ends cancelled with neither (#635, transcript-rows-ui).
-      - run: npm run test:transcript-send-ui
-        timeout-minutes: 4
+      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 10 || 8 }}
         env:
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/transcript-send
-      - run: npm run test:transcript-rows-ui
-        timeout-minutes: 9
-        env:
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/transcript-send
-      - run: npm run test:highlight-pool-ui
-        timeout-minutes: 4
-      # A sent text file draws once in the person's bubble, though the host keeps it under another path (`test:sent-attachment-ui`).
-      - run: npm run test:sent-attachment-ui
-        timeout-minutes: 4
-      # A limit's one notice, in the Inbox, on the phone and in the laptop's browser, and a move on every list.
-      - run: npm run test:limit-notice-ui
-        timeout-minutes: 4
-      # A page an agent wrote settles inline at one height, whether its layout follows its viewport or its content.
-      - run: npm run test:page-fit-ui
-        timeout-minutes: 4
-      # What `show` showed again under one name: each card says its version, and the earlier ones jump to the newest.
-      - run: npm run test:show-versions-ui
-        timeout-minutes: 4
-      # The + menu's "What this agent loads": Mako's words, the person's rules, skills and servers, each with its size.
-      - run: npm run test:agent-load-ui
-        timeout-minutes: 4
-      # Settings › History: what Mako replaced or removed, newest first, and Restore, which keeps what was there.
-      - run: npm run test:history-ui
-        timeout-minutes: 4
+          MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
+      # What a failed suite kept to say why (a host's logs when it didn't quit, the transcript's frames).
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: transcript-send
-          path: ${{ runner.temp }}/transcript-send
+          name: suites-${{ matrix.shard }}-evidence
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
 
-  # Every npm test script no other job runs, on a Mac, where the tests' Electron runs (`ci-suites.mjs`): each suite runs
-  # however the last went, so one run names all that fail, and none gets a second try.
-  suites:
+  # A pull request's UI suites that pass on Linux as on a Mac (`ci-suites.mjs`'s `LINUX`), under Xvfb with Electron
+  # compositing in software, as the gate's windows do. On main the Mac runs them with the rest.
+  suites-linux:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -398,18 +380,10 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - uses: ./.github/actions/install-dependencies
-      # The recording checks decode their files with FFmpeg, which the Mac runner doesn't have; Mako ships none.
-      - run: brew install ffmpeg
-        env:
-          # Homebrew's own update and cleanup, not ffmpeg, were most of this step (29 s to 105 s).
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
       - uses: ./.github/actions/build-control-runtime
-      # Recordings encode with the video helper (ScreenCaptureKit and VideoToolbox), built from its Swift source.
-      - run: node scripts/build-video-helper.mjs --require
-      # One Vite dev server for the job's checks and one for those that reload by hand (#662's `ui-vite-server.mjs`), at
-      # the addresses the job's env gives them, where each check started a server of its own and compiled every page it
-      # opened cold. A check needing anything else of a dev server still starts its own.
+      # Electron's sandbox helper must be root's and setuid on Linux, and Chrome's sandbox needs user namespaces (as the gate).
+      - run: sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: |
           nohup node scripts/ui-vite-server.mjs --port 5310 > "$RUNNER_TEMP/ui-vite.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/ui-vite.pids"
@@ -421,19 +395,17 @@ jobs:
           done
           cat "$RUNNER_TEMP/ui-vite.log" "$RUNNER_TEMP/ui-vite-manual.log"
           exit 1
-      # The shard's first Electron start and page load, once and timed, before any suite pays for it.
-      - run: node scripts/ci-ui-warm.mjs
-      - run: node scripts/ci-suites.mjs ${{ matrix.shard }} 3
+      # No XDG_CONFIG_HOME: the runner points it at its own home, which a scratch-home test rightly refuses to write outside.
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-suites.mjs --linux --pr ${{ matrix.shard }} 3
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-      # The job's Vite servers end with it, whatever the checks did.
+          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
-      # What a failed suite kept to say why (a host's logs when it didn't quit).
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: suites-${{ matrix.shard }}-evidence
+          name: suites-linux-${{ matrix.shard }}-evidence
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
 
@@ -443,8 +415,7 @@ jobs:
   # batches a frame, bytes a token at the plan's cadence) fail at once; a time, read past the owner at the median,
   # fails only when a second run in this job has it over too. Every check goes to the job's summary.
   sync-bench:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.syncBench == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -470,8 +441,7 @@ jobs:
   # once it returns, through Mako's own host, on the real harnesses this runner has (Claude Code from its SDK, Codex
   # at the tested build), each against the probe's stand-in model (`probe-steer-semantics.ts --lands`).
   steer-latency:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.steer == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -499,8 +469,7 @@ jobs:
   # limits are calibrated by a yardstick process timed beside it on this runner; it fails only on a clear regression
   # (a loop held for seconds, or several times the yardstick's waits) and writes every number to the job's summary.
   host-load:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.hostLoad == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -522,8 +491,7 @@ jobs:
   # Codex's own sandbox on the setup the daily harness bump records Codex with, at the tested build: workspace-write
   # writes the workspace and nothing else, read-only writes nothing, and neither reaches the network.
   codex-sandbox:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.codexSandbox == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -547,8 +515,7 @@ jobs:
   # itself where grok isn't installed, which every other runner is, so until this job none of them ran in CI
   # (2026-11-17: plan feedback's and side questions' cleanup failed on main three times in three, unseen).
   grok-live:
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.grokLive == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -612,9 +579,9 @@ jobs:
 
   # The one result to wait on: it passes when every job passed, or was skipped because the change can't reach it.
   # The pull request gate: what a change must pass to merge, in a few minutes. Lint, the typecheck, the Linux gate's
-  # shards and, when the host is touched, its Mac-only parts. The heavy jobs (the UI suites, the updater, performance,
-  # load and latency benches) run on a pull request only when its paths reach them, and always on main after the merge,
-  # under `ci`: a failure there is fixed or reverted, never waited on by an unrelated pull request.
+  # shards and, when the host is touched, its Mac-only parts. The UI suites run on a pull request when its paths reach
+  # them; the benches and long proofs (the updater, performance, load and latency) only on main after the merge, under
+  # `ci`: a failure there is fixed or reverted, never waited on by an unrelated pull request. Prose alone runs nothing.
   pr-gate:
     # A pull request's verdict only: on main, `ci` is the one verdict, after the heavy jobs too.
     if: always() && github.event_name == 'pull_request'
@@ -633,7 +600,7 @@ jobs:
   # Every job's verdict: on main, the whole of CI after a merge.
   ci:
     if: always()
-    needs: [changes, checks, install-cold, gate, mac-host, mac-package, file-search, performance, update-checks, transcript-ui, suites, sync-bench, steer-latency, host-load, codex-sandbox, grok-live]
+    needs: [changes, checks, install-cold, gate, mac-host, mac-package, file-search, performance, update-checks, suites, sync-bench, steer-latency, host-load, codex-sandbox, grok-live]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

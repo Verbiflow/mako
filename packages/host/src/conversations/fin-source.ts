@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Git } from "@mako/git"
-import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
+import { CommittedFinSourceSchema, finProjectFolders, type CommittedFinSource } from "../contracts/fin-source.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import type { InstructionEdits } from "../contracts/children.js"
 import { projectRepositories } from "../git/index.js"
@@ -10,16 +10,22 @@ import { projectRepositories } from "../git/index.js"
 /** Fixed failure categories, never Git output (which may contain an authenticated remote). */
 export class FinSourceError extends Error {
   readonly reason: "unavailable" | "remote" | "dirty" | "unpublished" | "changed" | "digest" | "checkout" | "cwd" | "unsupported"
-  constructor(reason: FinSourceError["reason"]) {
-    super(`The Fin's committed source could not be verified (${reason}).`)
+  /** In a project folder of several repositories: which one, by its place in the folder. */
+  readonly repository: string | undefined
+  constructor(reason: FinSourceError["reason"], repository?: string) {
+    super(`The Fin's committed source could not be verified (${reason}${repository ? ` in ${repository}` : ""}).`)
     this.reason = reason
+    this.repository = repository
   }
 }
 
 /** Canonical field order is independent of JSON member order at either host. This is identity, not authority. */
 export function sealFinSource(source: Omit<CommittedFinSource, "sha256">): CommittedFinSource {
   const checked = CommittedFinSourceSchema.parse({ ...source, sha256: "0".repeat(64) })
-  const body = { version: checked.version, repository: { url: checked.repository.url, ...(checked.repository.branch && { branch: checked.repository.branch }) }, commit: checked.commit, cwd: checked.cwd }
+  const repository = (each: CommittedFinSource["repository"]) => ({ url: each.url, ...(each.branch && { branch: each.branch }) })
+  // A source of one repository seals as it always did: `project` joins the body only when there is one.
+  const project = checked.project && { path: checked.project.path, others: checked.project.others.map(other => ({ path: other.path, repository: repository(other.repository), commit: other.commit })) }
+  const body = { version: checked.version, repository: repository(checked.repository), commit: checked.commit, cwd: checked.cwd, ...(project && { project }) }
   return { ...body, sha256: createHash("sha256").update(JSON.stringify(body)).digest("hex") }
 }
 
@@ -44,40 +50,107 @@ async function clean(git: Git, root: string): Promise<void> {
   if (files.split("\n").some(row => /^[a-zS] /.test(row) || /^\S 160000 /.test(row))) throw new FinSourceError("unsupported")
 }
 
-/** Read the actual Apex checkout. A local-only commit or dirty tree needs a different, explicit source choice. */
-export async function captureFinSource(git: Git, folder: string): Promise<CommittedFinSource> {
-  const cwd = await realpath(folder).catch(() => { throw new FinSourceError("cwd") })
-  const root = await realpath(await read(git, cwd, ["rev-parse", "--show-toplevel"]))
+/** Whether `cwd` is in a Git work tree: a folder that holds repositories without being one is not. */
+async function inRepository(git: Git, cwd: string): Promise<boolean> {
+  try {
+    const result = await git.run({ cwd, args: ["rev-parse", "--is-inside-work-tree"], codes: [0, 128], read: true, timeoutMs: 15_000, maxBytes: 4096, env: { GIT_TERMINAL_PROMPT: "0" } })
+    return result.code === 0 && result.stdout.toString("utf8").trim() === "true"
+  } catch { throw new FinSourceError("unavailable") }
+}
+
+const inside = (root: string, path: string) => {
+  const under = relative(root, path)
+  return !(isAbsolute(under) || under === ".." || under.startsWith(`..${sep}`))
+}
+
+/**
+ * One repository's committed, pushed tip, as a Fin's source names it: its GitHub remote, branch and commit, read with
+ * its checkout clean before and after, and the tip on the remote. Uncommitted work is refused, never carried.
+ */
+async function pinnedTip(git: Git, root: string): Promise<{ repository: CommittedFinSource["repository"]; commit: string }> {
   const commit = await read(git, root, ["rev-parse", "--verify", "HEAD^{commit}"])
   // Keep the logical origin, not a machine-specific url.insteadOf expansion.
   const url = githubRepositoryUrl(await read(git, root, ["config", "--get", "remote.origin.url"]))
   if (!url) throw new FinSourceError("remote")
   await clean(git, root)
   const branch = await read(git, root, ["symbolic-ref", "--quiet", "--short", "HEAD"], [0, 1])
-  const under = relative(root, cwd)
-  if (isAbsolute(under) || under === ".." || under.startsWith(`..${sep}`)) throw new FinSourceError("cwd")
-  const source = sealFinSource({ version: 1, repository: { url, ...(branch && { branch }) }, commit, cwd: under.split(sep).join("/") || "." })
   // Only a published tip is accepted in this first slice. Detached HEAD can match any advertised head/tag.
   const refs = await read(git, root, ["ls-remote", "--heads", "--tags", "origin", ...(branch ? [`refs/heads/${branch}`] : [])])
   if (!refs.split("\n").some(row => row.split(/\s+/)[0] === commit)) throw new FinSourceError("unpublished")
   if (await read(git, root, ["rev-parse", "--verify", "HEAD^{commit}"]) !== commit) throw new FinSourceError("changed")
   if (githubRepositoryUrl(await read(git, root, ["config", "--get", "remote.origin.url"])) !== url) throw new FinSourceError("changed")
   await clean(git, root)
-  return source
+  return { repository: { url, ...(branch && { branch }) }, commit }
 }
 
-/** Normal placement's final source gate. It never switches a shared checkout or silently follows a moved branch. */
+/**
+ * Read the actual Apex checkout. A local-only commit or dirty tree needs a different, explicit source choice. A
+ * folder of several repositories that is none itself (a project folder) is the source of each, every one a committed,
+ * pushed tip: its first by path is the manifest's repository, the others its `project`, by their places in it.
+ */
+export async function captureFinSource(git: Git, folder: string): Promise<CommittedFinSource> {
+  const cwd = await realpath(folder).catch(() => { throw new FinSourceError("cwd") })
+  if (!(await inRepository(git, cwd))) return captureProject(git, cwd)
+  const root = await realpath(await read(git, cwd, ["rev-parse", "--show-toplevel"]))
+  if (!inside(root, cwd)) throw new FinSourceError("cwd")
+  const tip = await pinnedTip(git, root)
+  return sealFinSource({ version: 1, ...tip, cwd: relative(root, cwd).split(sep).join("/") || "." })
+}
+
+async function captureProject(git: Git, cwd: string): Promise<CommittedFinSource> {
+  const found = await projectRepositories(git, cwd).catch(() => undefined)
+  if (!found || !("roots" in found)) throw new FinSourceError("unavailable")
+  const tips: { path: string; repository: CommittedFinSource["repository"]; commit: string }[] = []
+  for (const each of found.roots) {
+    const root = await realpath(each).catch(() => { throw new FinSourceError("cwd") })
+    const path = relative(cwd, root).split(sep).join("/")
+    if (!path || !inside(cwd, root)) throw new FinSourceError("cwd", path || ".")
+    try {
+      if (await realpath(await read(git, root, ["rev-parse", "--show-toplevel"])) !== root) throw new FinSourceError("cwd")
+      tips.push({ path, ...await pinnedTip(git, root) })
+    } catch (error) {
+      throw error instanceof FinSourceError ? new FinSourceError(error.reason, path) : error
+    }
+  }
+  const [first, ...others] = tips
+  if (!first) throw new FinSourceError("unavailable")
+  // The same repository twice (a clone beside its own worktree) is one the machine can't place twice.
+  if (new Set(tips.map(tip => tip.repository.url.toLowerCase())).size !== tips.length) throw new FinSourceError("unsupported")
+  return sealFinSource({ version: 1, repository: first.repository, commit: first.commit, cwd: ".", project: { path: first.path, others } })
+}
+
+/** One prepared checkout at its pinned tip: its own root, the source's remote and commit, and clean. */
+async function verifyCheckout(git: Git, root: string, repository: CommittedFinSource["repository"], commit: string): Promise<void> {
+  if (await realpath(await read(git, root, ["rev-parse", "--show-toplevel"])) !== root) throw new FinSourceError("cwd")
+  const remote = githubRepositoryUrl(await read(git, root, ["config", "--get", "remote.origin.url"]))
+  if (remote !== repository.url || await read(git, root, ["rev-parse", "--verify", "HEAD^{commit}"]) !== commit) throw new FinSourceError("checkout")
+  await clean(git, root)
+}
+
+/**
+ * Normal placement's final source gate. It never switches a shared checkout or silently follows a moved branch. A
+ * project's source is verified at every repository: `folder` is where its first was prepared, the others beside it at
+ * their places, and its `cwd` is within the project folder.
+ */
 export async function verifyFinSource(git: Git, folder: string, input: CommittedFinSource): Promise<string> {
   const source = checkedFinSource(input)
   const root = await realpath(folder).catch(() => { throw new FinSourceError("cwd") })
-  if (await realpath(await read(git, root, ["rev-parse", "--show-toplevel"])) !== root) throw new FinSourceError("cwd")
-  const remote = githubRepositoryUrl(await read(git, root, ["config", "--get", "remote.origin.url"]))
-  if (remote !== source.repository.url || await read(git, root, ["rev-parse", "--verify", "HEAD^{commit}"]) !== source.commit) throw new FinSourceError("checkout")
-  await clean(git, root)
-  const cwd = await realpath(resolve(root, source.cwd)).catch(() => { throw new FinSourceError("cwd") })
+  await verifyCheckout(git, root, source.repository, source.commit)
+  let base = root
+  if (source.project) {
+    const placed = finProjectFolders(root, source)
+    if (!placed) throw new FinSourceError("cwd")
+    base = placed.root
+    for (const other of source.project.others) {
+      const at = await realpath(join(base, other.path)).catch(() => { throw new FinSourceError("cwd", other.path) })
+      if (at !== join(base, other.path) || !inside(base, at)) throw new FinSourceError("cwd", other.path)
+      try { await verifyCheckout(git, at, other.repository, other.commit) }
+      catch (error) { throw error instanceof FinSourceError ? new FinSourceError(error.reason, other.path) : error }
+    }
+  }
+  const cwd = await realpath(resolve(base, source.cwd)).catch(() => { throw new FinSourceError("cwd") })
   if (!(await stat(cwd)).isDirectory()) throw new FinSourceError("cwd")
-  const under = relative(root, cwd)
-  if (isAbsolute(under) || under === ".." || under.startsWith(`..${sep}`)) throw new FinSourceError("cwd")
+  if (!inside(base, cwd)) throw new FinSourceError("cwd")
   return cwd
 }
 

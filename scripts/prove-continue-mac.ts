@@ -64,6 +64,10 @@ import { ACCESS_TIER_NAMES, accessModeId } from "@mako/host/contracts/access"
  *   for. The worktree is on a branch of its own, as Mako makes one, tracking the repository's default branch, which
  *   the project folder has checked out and a cloud machine clones by that name; with `--branch`, on that branch of
  *   the repository's on GitHub, by the same name. `STARTED {conversation, thread, folder, branch, upstream}`
+ * - `start-cloud <bring|plain> <title> <word>`: a cloud Thread of the project folder, as the composer starts one with
+ *   Cloud chosen, its first turn that word, waited for; `bring` as Bring them, the folder's changes laid on the
+ *   machine's clone. The plan the line beside the choice read first comes with it. `STARTED-CLOUD {conversation,
+ *   request, plan, elsewhere, requests, words}`
  * - `say <conversation> <word>`: a turn sent as the composer sends one, not waited for. `SAID {request, at}`
  * - `read <conversation>`: the conversation as this Mac reads it now: each request's status, the words its history says
  *   (its records' and the live blocks after them, as the window shows it), and where its folder is when it isn't here.
@@ -513,6 +517,22 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       const shot = await snapshot(conversationId)
       say("STARTED", JSON.stringify({ conversation: conversationId, thread: shot.threadId, folder: shot.session.cwd ?? "", ...await read(conversationId) }))
+    } else if (command === "start-cloud") {
+      // A cloud Thread of the project folder, as the composer starts one with Cloud chosen; `bring` as the person's
+      // Bring them (#1633): the folder's changes, taken as a cloud checkpoint takes them, laid on the machine's clone.
+      const bring = rest.shift() === "bring"
+      const word = rest.pop()!
+      const title = rest.join(" ")
+      const plan = await call("mako:cloud-start-plan", [project])
+      const conversationId = randomUUID()
+      const request = randomUUID()
+      await call("mako:live-start", ["opencode", project, { conversationId, title, cloud: bring ? { bring: true } : {}, initialRequest: { id: request, text: `Reply with the single word ${word}.`, attachments: [] } }])
+      for (const deadline = Date.now() + 8 * 60_000; ; await new Promise((resolve) => setTimeout(resolve, 1_000))) {
+        const status = (await read(conversationId)).requests.find((entry) => entry.request === request)?.status
+        if (status && !["queued", "held", "dispatching"].includes(status)) break
+        if (Date.now() > deadline) throw new Error(`the cloud Thread's first turn didn't end within eight minutes: ${JSON.stringify(await read(conversationId))}`)
+      }
+      say("STARTED-CLOUD", JSON.stringify({ conversation: conversationId, request, plan, ...await read(conversationId) }))
     } else if (command === "join") {
       const [conversation, folder, word] = rest
       const thread = conversation && (await snapshot(conversation)).threadId
