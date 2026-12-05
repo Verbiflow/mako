@@ -307,10 +307,11 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
     timeout-minutes: 30
+    # Ten Macs for a pull request, each about 200 s of suites; eight on main, which runs them all.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -340,7 +341,7 @@ jobs:
           exit 1
       # The shard's first Electron start and page load, once and timed, before any suite pays for it.
       - run: node scripts/ci-ui-warm.mjs
-      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 8
+      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 10 || 8 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send

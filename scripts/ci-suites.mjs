@@ -28,9 +28,11 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * Each suite is `[seconds, script, where]`: its median on a macos-15 runner (CI's runs of 2026-11-20 to 12-04), which
  * sizes the shards, longest first onto the lightest; and where it runs.
  * - `MAC`: on a Mac, for every pull request that reaches the UI and on main.
- * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787), where
- *   the rest fail on what a Mac does otherwise (⌘ rather than Ctrl, "this Mac", a frame's timing in software GL, a
- *   touch). A Linux runner starts in a few seconds and there are hundreds; the org's Macs are 50.
+ * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787) and
+ *   again in #1792, in about the time a Mac takes. The rest fail there on what a Mac does otherwise (⌘ rather than
+ *   Ctrl, "this Mac", a frame's timing in software GL, a touch), or pass four to eight times slower (shiver-card-ui
+ *   317 s against 70, transcript-send-ui 285 against 39). A Linux runner starts in seconds and there are hundreds; the
+ *   org's Macs are 50.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
  * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
@@ -39,7 +41,7 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * long chain spreads over shards and fails part by part.
  *
  *   node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>    what CI runs, shards counted from 1
- *   node scripts/ci-suites.mjs [--linux] [--pr] --plan <shards>     each shard's parts and estimated seconds
+ *   node scripts/ci-suites.mjs [--linux] [--pr] --plan <shards> [--commands]   each shard's parts and estimated seconds
  */
 const MAC = "mac"
 const LINUX = "linux"
@@ -65,8 +67,8 @@ const SUITES = [
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
   [20, "test:desk-browser-electron", MAC],
-  [70, "test:shiver-card-ui", LINUX],
-  [39, "test:transcript-send-ui", LINUX],
+  [70, "test:shiver-card-ui", MAC],
+  [39, "test:transcript-send-ui", MAC],
   [22, "test:composer-edges-ui", LINUX],
   [14, "test:fin-counts-ui", LINUX],
   [14, "test:authoring-ui", LINUX],
@@ -79,12 +81,12 @@ const SUITES = [
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
   [8, "test:fins-fresh-on-return-ui", MAC],
-  [35, "test:cloud-start-ui", LINUX],
+  [35, "test:cloud-start-ui", MAC],
   [30, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
   [18, "test:fin-pips-ui", LINUX],
   [16, "test:agent-load-ui", LINUX],
-  [15, "test:animations-ui", LINUX],
+  [15, "test:animations-ui", MAC],
   [14, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
   [12, "test:opening-send-ui", LINUX],
@@ -134,20 +136,45 @@ const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
 const where = (place) => (pr ? place === (linux ? LINUX : MAC) : !linux)
 const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts
 
-/** A suite as the parts its npm script chains, each run as npm would; a bundle (`esbuild …`) stays with the run after it. */
+/** Each part of a chained suite as a Mac measured it (#1792's run), where it isn't its suite's share. */
+const PART_SECONDS = {
+  "test:limit-notice-ui: node_modules/.tmp/test-shiver-limit-ui.mjs": 1,
+  "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": 210,
+  "test:rail-ui: scripts/test-rail-ui.mjs": 30,
+  "test:rail-ui: scripts/test-rail-calm-ui.mjs": 34,
+  "test:rail-ui: scripts/test-rail-stable-ui.mjs": 54,
+  "test:rail-ui: scripts/test-kept-session-ui.mjs": 17,
+  "test:rail-ui: scripts/test-versions-ui.mjs": 40,
+  "test:rail-ui: scripts/test-store-formats-ui.mjs": 25,
+  "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 56,
+  "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 45,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs": 84,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs --warm-server": 62,
+  "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 52,
+}
+
+/** Suites run as several, each part with the variable it reads: the transcript's rows took 263 s whole. */
+const SPLITS = {
+  "test:transcript-rows-ui": [[120, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [175, "MAKO_TRANSCRIPT_ROWS=crossings"]],
+}
+
+/** A suite as the parts its npm script chains, each run as npm would; a build or bundle stays with the run after it. */
 function parts([seconds, suite]) {
   const body = scripts[suite]
+  if (SPLITS[suite]) return SPLITS[suite].map(([part, env]) => ({ seconds: part, name: `${suite}: ${env}`, command: ["bash", ["-c", `${env} npm run -s ${suite}`]] }))
   if (!body?.includes(" && ")) return [{ seconds, name: suite, command: ["npm", ["run", "-s", suite]] }]
   const units = []
   let bundle = ""
   for (const part of body.split(" && ")) {
-    if (part.startsWith("esbuild ")) bundle = `${part} && `
+    // A build or bundle goes with the part after it, which can land in another shard: desk-browser-electron's test ran
+    // in one shard and its `build:electron` in another.
+    if (/^(esbuild |npm run (-s )?build[\w:-]*$|tsgo )/.test(part)) bundle += `${part} && `
     else {
       units.push({ name: `${suite}: ${part.replace(/^node (?:--\S+ )*/, "")}`, command: ["bash", ["-c", `PATH="$PWD/node_modules/.bin:$PATH" ${bundle}${part}`]] })
       bundle = ""
     }
   }
-  return units.map((unit) => ({ ...unit, seconds: Math.max(1, Math.round(seconds / units.length)) }))
+  return units.map((unit) => ({ ...unit, seconds: PART_SECONDS[unit.name] ?? Math.max(1, Math.round(seconds / units.length)) }))
 }
 
 /** `units` in `count` shards, longest first onto the lightest, each shard in the units' own order. */
@@ -163,7 +190,7 @@ function shards(units, count) {
 
 const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts)
 if (mode === "--plan") {
-  shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}`).join("\n    ")}`))
+  shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
   process.exit(0)
 }
 const [shard, count] = numbers

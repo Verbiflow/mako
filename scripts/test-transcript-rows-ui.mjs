@@ -315,265 +315,275 @@ async function check() {
   await page.debugger.sendCommand("Page.enable")
   await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: OBSERVER })
 
-  // Released payloads change a measured row's height. Corrections and their scrollend must retain the intended
-  // paragraph, while even a half-pixel external scroll supplies a new anchor. The existing CI entry runs this first.
-  guard.at("released history: painted answer and reading anchor")
-  // CDP's emulated DPR does not set scrollTop quantization. Chromium rounds at the window's native scale × zoom.
-  // Keep this fixture's CSS viewport fixed while explicitly exercising both resolutions; restore the original zoom
-  // before the unrelated desk/phone matrix. Each profile proves its actual DOM readback before any app corrections.
-  const nativeScale = screen.getDisplayMatching(window.getBounds()).scaleFactor
-  const originalZoom = page.getZoomFactor()
-  const inputProfiles = []
-  const inputProfile = async (scale) => {
-    const zoom = scale / nativeScale
-    // Zoom belongs to the origin; applying it on about:blank would be lost on this navigation.
-    await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
-    await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history input profile")
-    page.setZoomFactor(zoom)
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
-      width: Math.round(1600 * zoom), height: Math.round(1000 * zoom), deviceScaleFactor: nativeScale, mobile: false,
-    })
-    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    const readback = await evaluate(`(() => {
-      const frame = document.querySelector('iframe').contentWindow
-      const node = frame.document.createElement('div')
-      node.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:200px;overflow:auto'
-      const child = frame.document.createElement('div')
-      child.style.height = '1000px'
-      node.append(child); frame.document.body.append(node)
-      const writes = [0.5, 80].map(requested => {
-        node.scrollTop = 100
-        const before = node.scrollTop
-        node.scrollTop = before + requested
-        return { requested, before, after: node.scrollTop, movement: node.scrollTop - before }
+  // `MAKO_TRANSCRIPT_ROWS` runs one half, as CI's UI shards do: `history-and-forms`, everything before the crossings,
+  // or `crossings`, the rest. Unset, the whole check runs.
+  const half = process.env.MAKO_TRANSCRIPT_ROWS
+  if (half !== "crossings") {
+    // Released payloads change a measured row's height. Corrections and their scrollend must retain the intended
+    // paragraph, while even a half-pixel external scroll supplies a new anchor. The existing CI entry runs this first.
+    guard.at("released history: painted answer and reading anchor")
+    // CDP's emulated DPR does not set scrollTop quantization. Chromium rounds at the window's native scale × zoom.
+    // Keep this fixture's CSS viewport fixed while explicitly exercising both resolutions; restore the original zoom
+    // before the unrelated desk/phone matrix. Each profile proves its actual DOM readback before any app corrections.
+    const nativeScale = screen.getDisplayMatching(window.getBounds()).scaleFactor
+    const originalZoom = page.getZoomFactor()
+    const inputProfiles = []
+    const inputProfile = async (scale) => {
+      const zoom = scale / nativeScale
+      // Zoom belongs to the origin; applying it on about:blank would be lost on this navigation.
+      await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+      await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history input profile")
+      page.setZoomFactor(zoom)
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+        width: Math.round(1600 * zoom), height: Math.round(1000 * zoom), deviceScaleFactor: nativeScale, mobile: false,
       })
-      node.remove()
-      return { dpr: frame.devicePixelRatio, width: frame.innerWidth, height: frame.innerHeight,
-        syntheticWheelIsTrusted: new frame.WheelEvent('wheel', { deltaY: 0.5 }).isTrusted, writes }
-    })()`)
-    const profile = { scale, nativeScale, zoom: page.getZoomFactor(), versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
-      platform: process.platform, arch: process.arch, input: 'DOM scrollTop assignment and synthetic untrusted events; no native gesture claim', ...readback }
-    inputProfiles.push(profile)
-    await writeFile(join(evidence, "released-history-input-profiles.json"), JSON.stringify(inputProfiles, null, 2))
-    console.log(`Released history input profile: ${JSON.stringify(profile)}`)
-    assert.equal(profile.syntheticWheelIsTrusted, false)
-    assert.equal(profile.zoom, zoom)
-    assert.equal(profile.dpr, scale)
-    assert.equal(profile.width, 1600)
-    assert.equal(profile.height, 1000)
-    assert.equal(profile.writes[0].movement, scale === 1 ? 1 : 0.5, 'isolated DOM proves the profile scroll resolution')
-    assert.equal(profile.writes[1].movement, 80)
-    return profile
-  }
-  await mkdir(evidence, { recursive: true })
-  await inputProfile(2)
-  await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
-  await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history fixture")
-  await mkdir(evidence, { recursive: true })
-  const incident = (expression) => evaluate(`document.querySelector('iframe').contentWindow.incidentCheck.${expression}`)
-  const beforeRelease = await incident("prepare()")
-  assert.equal(beforeRelease.released, true, "default residency really released the measured target")
-  await shot("released history before restoration")
-  try {
-    const restored = await incident("reveal()")
-    assert.equal(restored.released, false)
-    await shot("released history restored")
-    // Compare the painted paragraph, away from the scroller and fixture controls, across writes below the reader.
-    const crop = { x: 40, y: 180, width: 900, height: 500 }
-    const pixels = async () => (await page.capturePage(crop)).toBitmap()
-    const before = await pixels()
-    const duplicate = await incident("duplicateScrollEnd()")
-    const streamed = await incident("stream()")
-    const after = await pixels()
-    assert.equal(before.length, after.length)
-    let changed = 0
-    for (let at = 0; at < before.length; at += 4)
-      if (Math.abs(before[at] - after[at]) + Math.abs(before[at + 1] - after[at + 1]) + Math.abs(before[at + 2] - after[at + 2]) > 48) changed += 1
-    const changedPercent = 100 * changed / (before.length / 4)
-    assert.ok(changedPercent <= 0.5, `restored paragraph's painted pixels moved (${changedPercent.toFixed(3)}%)`)
-    const fractional = await incident("fractionalScroll()")
-    assert.equal(fractional.movement, 0.5, "the test exercised a real half-pixel external movement")
-    const resized = await incident("resize(700, 720)")
-    await shot("released history resized")
-    const bounded = await incident("boundedRows()")
-    assert.equal(bounded.total, 82, "all streamed turns remain in the projection")
-    const result = { restored, duplicate, streamed, changedPercent, fractional, resized, bounded }
-    await writeFile(join(evidence, "released-history.json"), JSON.stringify(result, null, 2))
-    console.log(`Released history: complete 8000-character paragraph painted; ${changedPercent.toFixed(3)}% changed pixels; half-pixel scroll ${fractional.movement}; resize drift ${resized.drift}; ${bounded.mounted}/${bounded.total} mounted turns`)
-  } catch (error) {
-    await shot("released history failed")
-    throw error
-  }
-  const movementCases = []
-  for (const scale of [2, 1]) {
-    const profile = await inputProfile(scale)
-    await incident("prepare()")
-    const reference = await incident("reveal()")
-    for (const timing of ["settledScroll", "overlappingScroll"]) {
-      for (const amount of [0.5, 80]) {
-        guard.at(`released history: scale ${scale} ${timing} ${amount}px`)
-        await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
-        await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "fresh released history fixture")
-        await incident("prepare()")
-        const result = await incident(`${timing}(${amount})`)
-        const error = result.state.top - (reference.top - result.movement)
-        movementCases.push({ scale, timing, amount, expectedMovement: profile.writes.find(write => write.requested === amount).movement, ...result, error })
-        await shot(`released history scale ${scale} ${timing} ${amount}px`)
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+      const readback = await evaluate(`(() => {
+        const frame = document.querySelector('iframe').contentWindow
+        const node = frame.document.createElement('div')
+        node.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:200px;overflow:auto'
+        const child = frame.document.createElement('div')
+        child.style.height = '1000px'
+        node.append(child); frame.document.body.append(node)
+        const writes = [0.5, 80].map(requested => {
+          node.scrollTop = 100
+          const before = node.scrollTop
+          node.scrollTop = before + requested
+          return { requested, before, after: node.scrollTop, movement: node.scrollTop - before }
+        })
+        node.remove()
+        return { dpr: frame.devicePixelRatio, width: frame.innerWidth, height: frame.innerHeight,
+          syntheticWheelIsTrusted: new frame.WheelEvent('wheel', { deltaY: 0.5 }).isTrusted, writes }
+      })()`)
+      const profile = { scale, nativeScale, zoom: page.getZoomFactor(), versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
+        platform: process.platform, arch: process.arch, input: 'DOM scrollTop assignment and synthetic untrusted events; no native gesture claim', ...readback }
+      inputProfiles.push(profile)
+      await writeFile(join(evidence, "released-history-input-profiles.json"), JSON.stringify(inputProfiles, null, 2))
+      console.log(`Released history input profile: ${JSON.stringify(profile)}`)
+      assert.equal(profile.syntheticWheelIsTrusted, false)
+      assert.equal(profile.zoom, zoom)
+      assert.equal(profile.dpr, scale)
+      assert.equal(profile.width, 1600)
+      assert.equal(profile.height, 1000)
+      assert.equal(profile.writes[0].movement, scale === 1 ? 1 : 0.5, 'isolated DOM proves the profile scroll resolution')
+      assert.equal(profile.writes[1].movement, 80)
+      return profile
+    }
+    await mkdir(evidence, { recursive: true })
+    await inputProfile(2)
+    await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+    await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history fixture")
+    await mkdir(evidence, { recursive: true })
+    const incident = (expression) => evaluate(`document.querySelector('iframe').contentWindow.incidentCheck.${expression}`)
+    const beforeRelease = await incident("prepare()")
+    assert.equal(beforeRelease.released, true, "default residency really released the measured target")
+    await shot("released history before restoration")
+    try {
+      const restored = await incident("reveal()")
+      assert.equal(restored.released, false)
+      await shot("released history restored")
+      // Compare the painted paragraph, away from the scroller and fixture controls, across writes below the reader.
+      const crop = { x: 40, y: 180, width: 900, height: 500 }
+      const pixels = async () => (await page.capturePage(crop)).toBitmap()
+      const before = await pixels()
+      const duplicate = await incident("duplicateScrollEnd()")
+      const streamed = await incident("stream()")
+      const after = await pixels()
+      assert.equal(before.length, after.length)
+      let changed = 0
+      for (let at = 0; at < before.length; at += 4)
+        if (Math.abs(before[at] - after[at]) + Math.abs(before[at + 1] - after[at + 1]) + Math.abs(before[at + 2] - after[at + 2]) > 48) changed += 1
+      const changedPercent = 100 * changed / (before.length / 4)
+      assert.ok(changedPercent <= 0.5, `restored paragraph's painted pixels moved (${changedPercent.toFixed(3)}%)`)
+      const fractional = await incident("fractionalScroll()")
+      assert.equal(fractional.movement, 0.5, "the test exercised a real half-pixel external movement")
+      const resized = await incident("resize(700, 720)")
+      await shot("released history resized")
+      const bounded = await incident("boundedRows()")
+      assert.equal(bounded.total, 82, "all streamed turns remain in the projection")
+      const result = { restored, duplicate, streamed, changedPercent, fractional, resized, bounded }
+      await writeFile(join(evidence, "released-history.json"), JSON.stringify(result, null, 2))
+      console.log(`Released history: complete 8000-character paragraph painted; ${changedPercent.toFixed(3)}% changed pixels; half-pixel scroll ${fractional.movement}; resize drift ${resized.drift}; ${bounded.mounted}/${bounded.total} mounted turns`)
+    } catch (error) {
+      await shot("released history failed")
+      throw error
+    }
+    const movementCases = []
+    for (const scale of [2, 1]) {
+      const profile = await inputProfile(scale)
+      await incident("prepare()")
+      const reference = await incident("reveal()")
+      for (const timing of ["settledScroll", "overlappingScroll"]) {
+        for (const amount of [0.5, 80]) {
+          guard.at(`released history: scale ${scale} ${timing} ${amount}px`)
+          await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+          await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "fresh released history fixture")
+          await incident("prepare()")
+          const result = await incident(`${timing}(${amount})`)
+          const error = result.state.top - (reference.top - result.movement)
+          movementCases.push({ scale, timing, amount, expectedMovement: profile.writes.find(write => write.requested === amount).movement, ...result, error })
+          await shot(`released history scale ${scale} ${timing} ${amount}px`)
+        }
       }
     }
-  }
-  await writeFile(join(evidence, "released-history-movement.json"), JSON.stringify(movementCases, null, 2))
-  for (const result of movementCases) {
-    assert.equal(result.injected, true, `${result.timing}: a real correction write was exercised`)
-    assert.equal(result.movement, result.expectedMovement, `${result.timing}: actual movement matches the independently measured profile`)
-    assert.ok(result.state.text?.includes("Finding 2"), `${result.timing} ${result.amount}px: the intended answer stays painted`)
-    assert.ok(Math.abs(result.error) <= 0.1, `${result.timing} ${result.amount}px: reader displacement error ${result.error}px`)
-  }
-  page.setZoomFactor(originalZoom)
-  await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: 2, mobile: false })
-  guard.at("shared history: two reading panes, selection, drag and bookmarks")
-  await window.loadURL(`${base}/scripts/transcript-residency-browser.html`)
-  await until("Boolean(document.querySelector('button'))", "shared history fixture")
-  await evaluate("document.querySelector('button').click(); true")
-  await until("/All history residency checks passed|FAIL/.test(document.querySelector('pre')?.textContent ?? '')", "shared history reading checks")
-  const reading = await evaluate("document.querySelector('pre').textContent")
-  await writeFile(join(evidence, "shared-history-reading.txt"), reading)
-  assert.ok(!reading.includes("FAIL"), reading)
-  assert.ok(reading.includes("All history residency checks passed"), reading)
-  console.log("Shared history: 80/240 turns, both pane anchors, selection/drag holds, released answer and partial-answer bookmarks passed")
-  if (process.env.MAKO_RELEASED_TURN_ONLY === "1") { app.exit(0); return }
+    await writeFile(join(evidence, "released-history-movement.json"), JSON.stringify(movementCases, null, 2))
+    for (const result of movementCases) {
+      assert.equal(result.injected, true, `${result.timing}: a real correction write was exercised`)
+      assert.equal(result.movement, result.expectedMovement, `${result.timing}: actual movement matches the independently measured profile`)
+      assert.ok(result.state.text?.includes("Finding 2"), `${result.timing} ${result.amount}px: the intended answer stays painted`)
+      assert.ok(Math.abs(result.error) <= 0.1, `${result.timing} ${result.amount}px: reader displacement error ${result.error}px`)
+    }
+    page.setZoomFactor(originalZoom)
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: 2, mobile: false })
+    guard.at("shared history: two reading panes, selection, drag and bookmarks")
+    await window.loadURL(`${base}/scripts/transcript-residency-browser.html`)
+    await until("Boolean(document.querySelector('button'))", "shared history fixture")
+    await evaluate("document.querySelector('button').click(); true")
+    await until("/All history residency checks passed|FAIL/.test(document.querySelector('pre')?.textContent ?? '')", "shared history reading checks")
+    const reading = await evaluate("document.querySelector('pre').textContent")
+    await writeFile(join(evidence, "shared-history-reading.txt"), reading)
+    assert.ok(!reading.includes("FAIL"), reading)
+    assert.ok(reading.includes("All history residency checks passed"), reading)
+    console.log("Shared history: 80/240 turns, both pane anchors, selection/drag holds, released answer and partial-answer bookmarks passed")
+    if (process.env.MAKO_RELEASED_TURN_ONLY === "1") { app.exit(0); return }
 
-  for (const { form, path, width, height, mobile, open } of FORMS) {
-    console.log(`=== ${form}`)
-    await window.loadURL("about:blank")
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-    await window.loadURL(`${base}${path}`).catch((error) => {
-      if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
-    })
-    if (open) await until(open, `${form}: its list`)
-    await until(`document.querySelectorAll(${JSON.stringify(ROW)}).length > 2 && Boolean(document.querySelector('[data-shiver]'))`, `${form}: the Apex's rows`)
-    await evaluate(TURNS)
-    await wait(600)
-    await evaluate(WATCH)
-    const faults = async (name) => {
-      const seen = await evaluate("({ frames: window.__frames, overlaps: window.__overlaps.splice(0) })")
-      console.log(`${form}: ${name}: ${seen.frames} frames in all, ${seen.overlaps.length} overlapping, the most ${Math.max(0, ...seen.overlaps.map((fault) => fault.by))} px`)
-      if (seen.overlaps.length) await shot(`${form} ${name}`)
-      assert.deepEqual(seen.overlaps.slice(0, 3), [], `${form}: ${name}: no row over another in any frame`)
-    }
-    const turns = async (count) => {
-      for (let turn = 0; turn < count; turn += 1) await evaluate("window.__turn()")
-    }
-
-    guard.at(`${form}: turns, observer working`)
-    corrected.length = 0
-    await turns(3)
-    await faults("turns with the observer working")
-    assert.deepEqual(corrected, [], `${form}: nothing to correct while the observer hears the rows`)
-
-    if (!mobile) {
-      // Rows come and go in the same frames here: none may read as one the observer missed.
-      guard.at(`${form}: a fast climb, observer working`)
-      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
-      for (let step = 0; step < 90; step += 1) {
-        await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step < 60 ? -700 : 700 })
-        await wait(16)
-      }
-      await wait(300)
-      await faults("a fast climb with the observer working")
-      assert.deepEqual(corrected, [], `${form}: nothing to correct as rows come and go`)
-      await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
-      await wait(400)
-    }
-    if (form === "desk") {
-      // Opened again, its rows are measured fresh and the first of them move the window: those that leave it aren't missed.
-      guard.at(`${form}: another Thread and back, observer working`)
-      for (let round = 0; round < 3; round += 1) {
-        await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Refactor the composer')).click(); true")
-        await wait(500)
-        await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
-        await until(`document.querySelectorAll(${JSON.stringify(ROW)}).length > 2`, `${form}: its rows again`)
-        await wait(500)
-      }
-      // Sizes kept from before stand as measured, so nothing moves its rows when they're replaced: a turn, a wheel, a new width.
-      guard.at(`${form}: opened again, then a turn and a wheel`)
-      await evaluate("window.__lastObserver(); window.__overlaps.length = 0; true")
-      await turns(2)
-      await wait(600)
-      await shot(`${form} opened again, hands off`)
-      await faults("opened again, then a turn, hands off")
-      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
-      for (let step = 0; step < 12; step += 1) {
-        await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -60 })
-        await wait(30)
-      }
-      await wait(600)
-      await faults("opened again, then a wheel")
-      guard.at(`${form}: opened again, then a new width`)
-      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: width - 40, height, deviceScaleFactor: 2, mobile })
-      await wait(600)
-      await turns(1)
-      await wait(300)
-      await shot(`${form} opened again at a new width`)
-      await faults("opened again, then a new width")
+    for (const { form, path, width, height, mobile, open } of FORMS) {
+      console.log(`=== ${form}`)
+      await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-      await wait(400)
-      assert.deepEqual(corrected, [], `${form}: nothing to correct on opening it again`)
-      await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
-      await wait(400)
-      await evaluate("window.__overlaps.length = 0; true")
-    }
-
-    if (form === "desk") {
-      // A row coming in restyles itself, never the page around it: a rule that makes it do so costs every row a frame at
-      // speed. Elements counted, not milliseconds, so no runner's load decides it.
-      guard.at(`${form}: what a row coming in restyles`)
-      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
-      await contentTracing.startRecording({ included_categories: ["devtools.timeline"], excluded_categories: ["*"] })
-      for (let step = 0; step < 60; step += 1) {
-        await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step < 40 ? -300 : 300 })
-        await wait(20)
+      await window.loadURL(`${base}${path}`).catch((error) => {
+        if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+      })
+      if (open) await until(open, `${form}: its list`)
+      await until(`document.querySelectorAll(${JSON.stringify(ROW)}).length > 2 && Boolean(document.querySelector('[data-shiver]'))`, `${form}: the Apex's rows`)
+      await evaluate(TURNS)
+      await wait(600)
+      await evaluate(WATCH)
+      const faults = async (name) => {
+        const seen = await evaluate("({ frames: window.__frames, overlaps: window.__overlaps.splice(0) })")
+        console.log(`${form}: ${name}: ${seen.frames} frames in all, ${seen.overlaps.length} overlapping, the most ${Math.max(0, ...seen.overlaps.map((fault) => fault.by))} px`)
+        if (seen.overlaps.length) await shot(`${form} ${name}`)
+        assert.deepEqual(seen.overlaps.slice(0, 3), [], `${form}: ${name}: no row over another in any frame`)
       }
-      const trace = JSON.parse(await readFile(await contentTracing.stopRecording(join(root, "style.trace.json")), "utf8"))
-      const elements = await evaluate("document.getElementsByTagName('*').length")
-      const restyled = trace.traceEvents.filter((event) => event.name === "UpdateLayoutTree").map((event) => event.args?.elementCount ?? 0)
-      console.log(`${form}: restyles while rows came in: ${restyled.length}, the most ${Math.max(0, ...restyled)} of the page's ${elements} elements`)
-      assert.ok(restyled.length > 10, `${form}: the trace saw the rows come in`)
-      assert.ok(Math.max(...restyled) < elements / 2, `${form}: a row coming in restyles ${Math.max(...restyled)} of ${elements} elements`)
-      await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
-      await wait(400)
-      await evaluate("window.__overlaps.length = 0; true")
-    }
+      const turns = async (count) => {
+        for (let turn = 0; turn < count; turn += 1) await evaluate("window.__turn()")
+      }
 
-    guard.at(`${form}: turns, rows taken from the observer`)
-    await evaluate("window.__deafen(); true")
-    await turns(4)
-    await wait(200)
-    await shot(`${form} rows taken from the observer`)
-    await faults("turns with the rows taken from the observer")
-    assert.ok(corrected.length > 0, `${form}: a correction is logged`)
-    const said = JSON.parse(corrected.at(-1).slice(corrected.at(-1).indexOf("{")))
-    for (const field of ["row", "stale", "real", "heard", "registered", "turns", "scrolling", "following", "visibility"])
-      assert.ok(field in said, `${form}: the log says ${field}: ${corrected.at(-1)}`)
-    assert.equal(said.heard, false, `${form}: the log says the observer didn't report the row`)
-
-    guard.at(`${form}: a row growing with no change to the document`)
-    await evaluate(`(() => { const rows = [...document.querySelectorAll(${JSON.stringify(ROW)})]; rows.at(-1).style.paddingBlockEnd = '180px'; return true })()`)
-    await wait(1_400)
-    const settled = await evaluate(`(() => { const rows = [...document.querySelectorAll(${JSON.stringify(ROW)})].sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top); const last = rows.at(-1).getBoundingClientRect(); const after = document.querySelector('[data-virtual-transcript]').nextElementSibling?.getBoundingClientRect(); return after ? after.top - last.bottom : 0 })()`)
-    assert.ok(settled >= -1, `${form}: a row grown by nothing the document says comes right within the check's second (${settled})`)
-    await evaluate("window.__overlaps.length = 0; true")
-
-    if (!mobile) {
-      guard.at(`${form}: turns under a reader who wheeled up`)
-      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
-      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -240 })
-      await wait(300)
+      guard.at(`${form}: turns, observer working`)
+      corrected.length = 0
       await turns(3)
+      await faults("turns with the observer working")
+      assert.deepEqual(corrected, [], `${form}: nothing to correct while the observer hears the rows`)
+
+      if (!mobile) {
+        // Rows come and go in the same frames here: none may read as one the observer missed.
+        guard.at(`${form}: a fast climb, observer working`)
+        const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
+        for (let step = 0; step < 90; step += 1) {
+          await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step < 60 ? -700 : 700 })
+          await wait(16)
+        }
+        await wait(300)
+        await faults("a fast climb with the observer working")
+        assert.deepEqual(corrected, [], `${form}: nothing to correct as rows come and go`)
+        await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
+        await wait(400)
+      }
+      if (form === "desk") {
+        // Opened again, its rows are measured fresh and the first of them move the window: those that leave it aren't missed.
+        guard.at(`${form}: another Thread and back, observer working`)
+        for (let round = 0; round < 3; round += 1) {
+          await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Refactor the composer')).click(); true")
+          await wait(500)
+          await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+          await until(`document.querySelectorAll(${JSON.stringify(ROW)}).length > 2`, `${form}: its rows again`)
+          await wait(500)
+        }
+        // Sizes kept from before stand as measured, so nothing moves its rows when they're replaced: a turn, a wheel, a new width.
+        guard.at(`${form}: opened again, then a turn and a wheel`)
+        await evaluate("window.__lastObserver(); window.__overlaps.length = 0; true")
+        await turns(2)
+        await wait(600)
+        await shot(`${form} opened again, hands off`)
+        await faults("opened again, then a turn, hands off")
+        const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
+        for (let step = 0; step < 12; step += 1) {
+          await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -60 })
+          await wait(30)
+        }
+        await wait(600)
+        await faults("opened again, then a wheel")
+        guard.at(`${form}: opened again, then a new width`)
+        await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: width - 40, height, deviceScaleFactor: 2, mobile })
+        await wait(600)
+        await turns(1)
+        await wait(300)
+        await shot(`${form} opened again at a new width`)
+        await faults("opened again, then a new width")
+        await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
+        await wait(400)
+        assert.deepEqual(corrected, [], `${form}: nothing to correct on opening it again`)
+        await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
+        await wait(400)
+        await evaluate("window.__overlaps.length = 0; true")
+      }
+
+      if (form === "desk") {
+        // A row coming in restyles itself, never the page around it: a rule that makes it do so costs every row a frame at
+        // speed. Elements counted, not milliseconds, so no runner's load decides it.
+        guard.at(`${form}: what a row coming in restyles`)
+        const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
+        await contentTracing.startRecording({ included_categories: ["devtools.timeline"], excluded_categories: ["*"] })
+        for (let step = 0; step < 60; step += 1) {
+          await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: step < 40 ? -300 : 300 })
+          await wait(20)
+        }
+        const trace = JSON.parse(await readFile(await contentTracing.stopRecording(join(root, "style.trace.json")), "utf8"))
+        const elements = await evaluate("document.getElementsByTagName('*').length")
+        const restyled = trace.traceEvents.filter((event) => event.name === "UpdateLayoutTree").map((event) => event.args?.elementCount ?? 0)
+        console.log(`${form}: restyles while rows came in: ${restyled.length}, the most ${Math.max(0, ...restyled)} of the page's ${elements} elements`)
+        assert.ok(restyled.length > 10, `${form}: the trace saw the rows come in`)
+        assert.ok(Math.max(...restyled) < elements / 2, `${form}: a row coming in restyles ${Math.max(...restyled)} of ${elements} elements`)
+        await evaluate(`import('/src/components/transcript/transcript-end.ts').then(({ TRANSCRIPT_END_EVENT }) => { document.querySelector('[data-transcript-viewport]').dispatchEvent(new Event(TRANSCRIPT_END_EVENT, { bubbles: true })); return true })`)
+        await wait(400)
+        await evaluate("window.__overlaps.length = 0; true")
+      }
+
+      guard.at(`${form}: turns, rows taken from the observer`)
+      await evaluate("window.__deafen(); true")
+      await turns(4)
       await wait(200)
-      await faults("turns under a reader who wheeled up")
+      await shot(`${form} rows taken from the observer`)
+      await faults("turns with the rows taken from the observer")
+      assert.ok(corrected.length > 0, `${form}: a correction is logged`)
+      const said = JSON.parse(corrected.at(-1).slice(corrected.at(-1).indexOf("{")))
+      for (const field of ["row", "stale", "real", "heard", "registered", "turns", "scrolling", "following", "visibility"])
+        assert.ok(field in said, `${form}: the log says ${field}: ${corrected.at(-1)}`)
+      assert.equal(said.heard, false, `${form}: the log says the observer didn't report the row`)
+
+      guard.at(`${form}: a row growing with no change to the document`)
+      await evaluate(`(() => { const rows = [...document.querySelectorAll(${JSON.stringify(ROW)})]; rows.at(-1).style.paddingBlockEnd = '180px'; return true })()`)
+      await wait(1_400)
+      const settled = await evaluate(`(() => { const rows = [...document.querySelectorAll(${JSON.stringify(ROW)})].sort((left, right) => left.getBoundingClientRect().top - right.getBoundingClientRect().top); const last = rows.at(-1).getBoundingClientRect(); const after = document.querySelector('[data-virtual-transcript]').nextElementSibling?.getBoundingClientRect(); return after ? after.top - last.bottom : 0 })()`)
+      assert.ok(settled >= -1, `${form}: a row grown by nothing the document says comes right within the check's second (${settled})`)
+      await evaluate("window.__overlaps.length = 0; true")
+
+      if (!mobile) {
+        guard.at(`${form}: turns under a reader who wheeled up`)
+        const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + 200, y: box.top + 80 } })()")
+        await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -240 })
+        await wait(300)
+        await turns(3)
+        await wait(200)
+        await faults("turns under a reader who wheeled up")
+      }
+      console.log(`${form}: corrections logged: ${corrected.length}; the last: ${corrected.at(-1)}`)
     }
-    console.log(`${form}: corrections logged: ${corrected.length}; the last: ${corrected.at(-1)}`)
+  }
+  if (half === "history-and-forms") {
+    console.log("Transcript rows: released and shared history, and every form's rows held apart; the crossings are the other half")
+    app.exit(0)
+    return
   }
   /**
    * The fixture's twelve turns cross into a window some 22 turns later. All but the last few come at once, before
