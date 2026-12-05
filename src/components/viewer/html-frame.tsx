@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { z } from "zod"
 import { followPage, measuredNothing, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
 import { useVisible } from "@/components/transcript/use-visible"
@@ -55,10 +55,13 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
   const following = useRef<PageFollowing>({ taken: [] })
   const held = useRef<number>(undefined)
   const heard = useRef(onReport)
-  useEffect(() => {
+  useLayoutEffect(() => {
     heard.current = onReport
   }, [onReport])
-  useEffect(() => {
+  // Heard from the commit that puts the iframe in: the page runs in a process of its own, posts once it's laid out and
+  // again only when it changes. Added after paint, the listener missed a page that reported first, which then kept its
+  // placeholder's 404 px and no "Show all" (test-page-fit-ui, CI, 2026-12-04).
+  useLayoutEffect(() => {
     if (!visible) return
     const listener = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
