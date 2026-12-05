@@ -10,10 +10,9 @@ const [part, of] = share ? share.split("/").map(Number) : [1, 1]
 if (!Number.isInteger(part) || !Number.isInteger(of) || part < 1 || part > of) throw new Error(`MAKO_TEST_SHARE is k/n, 1 ≤ k ≤ n: ${share}`)
 let index = 0
 
-export function test(name: string, fn: TestFn): Promise<void>
-export function test(name: string, options: TestOptions, fn: TestFn): Promise<void>
-export function test(name: string, optionsOrFn: TestOptions | TestFn, maybeFn?: TestFn): Promise<void> {
-  const [options, fn] = typeof optionsOrFn === "function" ? [{}, optionsOrFn] : [optionsOrFn, maybeFn!]
+/** As node:test's: a name, its options if any, and the test. */
+export function test(name: string, ...given: [TestFn] | [TestOptions, TestFn]): Promise<void> {
+  const [options, fn] = given.length === 2 ? given : [{}, given[0]]
   const mine = index++ % of === part - 1
   return nodeTest(name, mine ? options : { ...options, skip: `MAKO_TEST_SHARE=${share} runs another share` }, fn)
 }
