@@ -793,9 +793,12 @@ if (args[0] === "--learn") {
 const listed = mac ? MAC_STEPS : STEPS
 /**
  * Each shard runs `LANES` of its parts at once: most of them wait on timers and child processes rather than the CPU,
- * so two at a time on a 2-vCPU runner take about half as long. A part's output is printed whole when it ends.
+ * so two at a time on a 2-vCPU runner took about half as long. Linux runners have 4 vCPUs now, and three lanes there
+ * keep a pull request to 40 shards where two took 60: under load the runners, not the parts, were the wait (a probe's
+ * gate shards waited 84 s for a runner at the median, 2026-12-05). A Mac's 3 cores keep two. A part's output is printed
+ * whole when it ends.
  */
-const LANES = Number(process.env.CI_GATE_LANES ?? 2)
+const LANES = Number(process.env.CI_GATE_LANES ?? (mac ? 2 : 3))
 const isAlone = ({ command }) => ALONE.some((rule) => rule.test(command))
 /**
  * A shard's `ALONE` parts run first, one after another, before either lane starts, and the plan charges their time to
