@@ -316,12 +316,13 @@ async function check() {
   await page.debugger.sendCommand("Page.enable")
   await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: OBSERVER })
 
-  // `MAKO_TRANSCRIPT_ROWS` runs one half, as CI's UI shards do: `history-and-forms`, everything before the crossings,
-  // or `crossings`, the rest. Unset, the whole check runs.
-  const half = process.env.MAKO_TRANSCRIPT_ROWS
-  // Each half writes its frames there, the crossings' too.
+  // `MAKO_TRANSCRIPT_ROWS` runs one part, as CI's UI shards do: `history-and-forms`, everything before the crossings;
+  // `crossings`, the crossing into a window at every width; or `painted`, the crossing frame by frame and the gestures.
+  // Unset, the whole check runs.
+  const part = process.env.MAKO_TRANSCRIPT_ROWS
+  // Each part writes its frames there, the crossings' too.
   await mkdir(evidence, { recursive: true })
-  if (half !== "crossings") {
+  if (!part || part === "history-and-forms") {
     // Released payloads change a measured row's height. Corrections and their scrollend must retain the intended
     // paragraph, while even a half-pixel external scroll supplies a new anchor. The existing CI entry runs this first.
     guard.at("released history: painted answer and reading anchor")
@@ -583,8 +584,8 @@ async function check() {
       console.log(`${form}: corrections logged: ${corrected.length}; the last: ${corrected.at(-1)}`)
     }
   }
-  if (half === "history-and-forms") {
-    console.log("Transcript rows: released and shared history, and every form's rows held apart; the crossings are the other half")
+  if (part === "history-and-forms") {
+    console.log("Transcript rows: released and shared history, and every form's rows held apart; the crossings are the other parts")
     app.exit(0)
     return
   }
@@ -596,268 +597,272 @@ async function check() {
   const turnsShortOfCrossing = async () => {
     for (let turn = 0; turn < 18; turn += 1) await evaluate("window.__turn(false)")
   }
-  // The crossing into a window, at every width, under a reader who's up and one at the end, with turns streaming: each
-  // frame paints turns where the frame before had them. Read after the frame's paint, so nothing that lands a frame late
-  // passes for having been there. A phone crosses at two heights: on a shorter one, the end of the pane holds only what
-  // follows the turns, and a crossing from there once went blank with every row far above it.
-  for (const { form, path, width, height, mobile, open } of [
-    { form: "desk", path: "/?mock&app=apex&turns=12&idle=1", width: 1440, height: 900, mobile: false, open: FORMS[0].open },
-    { form: "a narrow window", path: "/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1", width: 1100, height: 800, mobile: false },
-    { form: "phone", path: "/scripts/phone-apex.html?app=apex&turns=12&idle=1", width: 390, height: 844, mobile: true, open: FORMS[2].open },
-    { form: "a short phone", path: "/scripts/phone-apex.html?app=apex&turns=12&idle=1", width: 390, height: 667, mobile: true, open: FORMS[2].open },
-  ]) {
-    for (const reader of ["up", "at the end", "scrolling"]) {
-      guard.at(`${form}: crossing into a window, reader ${reader}`)
+  if (part !== "painted") {
+    // The crossing into a window, at every width, under a reader who's up and one at the end, with turns streaming: each
+    // frame paints turns where the frame before had them. Read after the frame's paint, so nothing that lands a frame late
+    // passes for having been there. A phone crosses at two heights: on a shorter one, the end of the pane holds only what
+    // follows the turns, and a crossing from there once went blank with every row far above it.
+    for (const { form, path, width, height, mobile, open } of [
+      { form: "desk", path: "/?mock&app=apex&turns=12&idle=1", width: 1440, height: 900, mobile: false, open: FORMS[0].open },
+      { form: "a narrow window", path: "/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1", width: 1100, height: 800, mobile: false },
+      { form: "phone", path: "/scripts/phone-apex.html?app=apex&turns=12&idle=1", width: 390, height: 844, mobile: true, open: FORMS[2].open },
+      { form: "a short phone", path: "/scripts/phone-apex.html?app=apex&turns=12&idle=1", width: 390, height: 667, mobile: true, open: FORMS[2].open },
+    ]) {
+      for (const reader of ["up", "at the end", "scrolling"]) {
+        guard.at(`${form}: crossing into a window, reader ${reader}`)
+        await window.loadURL("about:blank")
+        await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
+        await window.loadURL(`${base}${path}`).catch((error) => {
+          if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+        })
+        if (open) await until(open, `${form}: its list`)
+        await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${form}: the Apex's turns`)
+        await evaluate(TURNS)
+        await turnsShortOfCrossing()
+        await wait(600)
+        assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, `${form}: starts short of a window, or nothing crosses`)
+        const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
+        const wheelBy = (deltaY) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY })
+        if (reader !== "at the end") {
+          const diagnosticFailure = (stage, error) => {
+            try { console.warn(`Reader input diagnostic ${stage}: ${String(error).slice(0, 500)}`) } catch { /* Diagnostics cannot replace the input failure. */ }
+          }
+          let failed = false, away
+          try {
+            try { await evaluate(READER_INPUT) } catch (error) { diagnosticFailure("setup", error) }
+            await wheelBy(-500)
+            await wait(400)
+            away = await evaluate("(() => { const node = document.querySelector('[data-transcript-viewport]'); return node.scrollHeight - node.scrollTop - node.clientHeight })()")
+            assert.ok(away > 96, `${form}: the reader left the end (${away})`)
+          } catch (error) { failed = true; throw error } finally {
+            // Teardown returns no payload: a readback/serialization failure cannot skip restoration.
+            try { await evaluate("window.__finishReaderInput?.(); true") } catch (error) { diagnosticFailure("teardown", error) }
+            if (failed) {
+              let input
+              try { input = await evaluate("window.__readerInput") } catch (error) { diagnosticFailure("readback", error) }
+              const name = `${form} reader ${reader} leaving the end`
+              try { await mkdir(evidence, { recursive: true }) } catch (error) { diagnosticFailure("directory", error) }
+              try { await writeFile(join(evidence, `${name}.json`), JSON.stringify({ form, reader, away, input }, null, 2)) } catch (error) { diagnosticFailure("artifact", error) }
+              try { await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG()) } catch (error) { diagnosticFailure("screenshot", error) }
+            }
+          }
+        }
+        await evaluate(CROSSING(reader === "up"))
+        let moving = reader === "scrolling"
+        const wheeling = (async () => {
+          for (let step = 0; moving; step += 1) {
+            await wheelBy(step % 12 < 6 ? -80 : 80)
+            await wait(30)
+          }
+        })()
+        for (let turn = 0; turn < 40 && !(await evaluate("window.__crossing.crossed")); turn += 1) await evaluate("window.__turn()")
+        await wait(500)
+        moving = false
+        await wheeling
+        const crossing = await evaluate("window.__crossing")
+        console.log(`${form}, reader ${reader}: crossed after ${crossing.frames} frames, ${crossing.after} frames after it, empty ${crossing.empty.length}, moved ${crossing.moved.length}${crossing.empty[0] ? ` first ${JSON.stringify(crossing.empty[0])}` : ""}${crossing.moved[0] ? ` first ${JSON.stringify(crossing.moved[0])}` : ""}`)
+        if (crossing.empty.length || crossing.moved.length) await shot(`${form} crossing, reader ${reader}`)
+        assert.ok(crossing.crossed, `${form}: the turns crossed into a window`)
+        assert.ok(crossing.cards > 0, `${form}, reader ${reader}: the Shiver card was read as painted content`)
+        assert.deepEqual(crossing.empty.slice(0, 3), [], `${form}, reader ${reader}: turns painted in every frame across the crossing`)
+        assert.deepEqual(crossing.moved.slice(0, 3), [], `${form}, reader ${reader}: what's read stays where it was across the crossing`)
+      }
+    }
+  }
+  if (part !== "crossings") {
+    // What the crossing paints, frame by frame, as the screen shows it: a frame can be wrong with every box right by the time
+    // anything can read one. A reader who's still sees no frame that isn't the one before, wherever they rest.
+    for (const up of [500, 1500]) {
+      guard.at(`a narrow window: the crossing in pixels, ${up} px up`)
       await window.loadURL("about:blank")
-      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-      await window.loadURL(`${base}${path}`).catch((error) => {
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false })
+      await window.loadURL(`${base}/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
-      if (open) await until(open, `${form}: its list`)
-      await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${form}: the Apex's turns`)
+      await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", "the Apex's turns")
       await evaluate(TURNS)
       await turnsShortOfCrossing()
       await wait(600)
-      assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, `${form}: starts short of a window, or nothing crosses`)
-      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
-      const wheelBy = (deltaY) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY })
-      if (reader !== "at the end") {
-        const diagnosticFailure = (stage, error) => {
-          try { console.warn(`Reader input diagnostic ${stage}: ${String(error).slice(0, 500)}`) } catch { /* Diagnostics cannot replace the input failure. */ }
-        }
-        let failed = false, away
-        try {
-          try { await evaluate(READER_INPUT) } catch (error) { diagnosticFailure("setup", error) }
-          await wheelBy(-500)
-          await wait(400)
-          away = await evaluate("(() => { const node = document.querySelector('[data-transcript-viewport]'); return node.scrollHeight - node.scrollTop - node.clientHeight })()")
-          assert.ok(away > 96, `${form}: the reader left the end (${away})`)
-        } catch (error) { failed = true; throw error } finally {
-          // Teardown returns no payload: a readback/serialization failure cannot skip restoration.
-          try { await evaluate("window.__finishReaderInput?.(); true") } catch (error) { diagnosticFailure("teardown", error) }
-          if (failed) {
-            let input
-            try { input = await evaluate("window.__readerInput") } catch (error) { diagnosticFailure("readback", error) }
-            const name = `${form} reader ${reader} leaving the end`
-            try { await mkdir(evidence, { recursive: true }) } catch (error) { diagnosticFailure("directory", error) }
-            try { await writeFile(join(evidence, `${name}.json`), JSON.stringify({ form, reader, away, input }, null, 2)) } catch (error) { diagnosticFailure("artifact", error) }
-            try { await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG()) } catch (error) { diagnosticFailure("screenshot", error) }
-          }
-        }
+      assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, "a narrow window: starts short of a window, or nothing crosses")
+      const box = await evaluate("(() => { const b = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height } })()")
+      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x + box.width / 2, y: box.y + 80, deltaX: 0, deltaY: -up })
+      await wait(500)
+      const frames = []
+      const painted = (_event, method, params) => {
+        if (method !== "Page.screencastFrame") return
+        frames.push({ at: params.metadata.timestamp * 1000, data: params.data })
+        void page.debugger.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined)
       }
-      await evaluate(CROSSING(reader === "up"))
-      let moving = reader === "scrolling"
-      const wheeling = (async () => {
+      page.debugger.on("message", painted)
+      await evaluate("(() => { const node = document.querySelector('[data-transcript-viewport]'); const look = () => { if (node.hasAttribute('data-virtualized')) window.__crossedAt = performance.timeOrigin + performance.now(); else requestAnimationFrame(look) }; requestAnimationFrame(look); return true })()")
+      // The screencast sends a frame only when something on screen changes, and a crossing done right changes nothing: a
+      // speck outside the transcript changes every frame, so each one is sent and both sides of the crossing are seen.
+      await evaluate("(() => { const speck = document.createElement('div'); speck.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;z-index:9999;pointer-events:none'; document.body.append(speck); let on = false; const tick = () => { on = !on; speck.style.background = on ? '#fff' : '#000'; requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()")
+      await page.debugger.sendCommand("Page.startScreencast", { format: "png", everyNthFrame: 1 })
+      await wait(200)
+      for (let turn = 0; turn < 40 && !(await evaluate("Boolean(window.__crossedAt)")); turn += 1) await evaluate("window.__turn()")
+      await wait(1_800)
+      await page.debugger.sendCommand("Page.stopScreencast")
+      page.debugger.removeListener("message", painted)
+      const crossedAt = await evaluate("window.__crossedAt")
+      assert.ok(crossedAt, "the turns crossed into a window")
+      // The transcript, short of its edges: its scrollbar and the pill that says there's more come and go on their own.
+      const crop = { x: Math.round(box.x), y: Math.round(box.y) + 20, width: Math.round(box.width) - 60, height: Math.round(box.height) - 90 }
+      // What settled is read well after it, when anything a slow machine draws late (code's colours) has come: closer, a
+      // late repaint would pass for a change that stays.
+      const around = frames.filter((frame) => frame.at > crossedAt - 400 && frame.at < crossedAt + 1_500)
+      // A runner paints at its own rate: what matters is frames on both sides of it, not how many.
+      const before = around.filter((frame) => frame.at < crossedAt).length, after = around.length - before
+      assert.ok(before >= 2 && after >= 2, `the screencast saw both sides of the crossing: ${before} frames before it, ${after} after`)
+      // Wrong for a frame is unlike both what was there and what settled: code without its colours, a turn over another. A
+      // reader's text settling a fraction of a pixel over is unlike one of them only, and stays.
+      const pixels = around.map((frame) => nativeImage.createFromBuffer(Buffer.from(frame.data, "base64")).crop(crop).toBitmap())
+      const unlike = (one, other) => {
+        let changed = 0
+        for (let at = 0; at < one.length; at += 4)
+          if (Math.abs(one[at] - other[at]) + Math.abs(one[at + 1] - other[at + 1]) + Math.abs(one[at + 2] - other[at + 2]) > 48) changed += 1
+        return 100 * changed / (one.length / 4)
+      }
+      const was = pixels[0], settled = pixels.at(-1)
+      const stayed = unlike(was, settled)
+      const flash = around.map((frame, index) => ({ frame, by: Math.min(unlike(pixels[index], was), unlike(pixels[index], settled)), at: Math.round(frame.at - crossedAt) })).reduce((most, each) => each.by > most.by ? each : most)
+      console.log(`a narrow window, ${up} px up: ${around.length} painted frames around the crossing, ${before} before it; the most any frame was unlike both sides ${flash.by.toFixed(2)}% ${flash.at} ms from it; what stayed changed ${stayed.toFixed(2)}%`)
+      if (flash.by > 1 || stayed > 10) {
+        await mkdir(evidence, { recursive: true })
+        for (const [name, frame] of [["before", around[0]], ["flash", flash.frame], ["settled", around.at(-1)]])
+          await writeFile(join(evidence, `crossing ${up} px up ${name}.png`), Buffer.from(frame.data, "base64"))
+      }
+      assert.ok(flash.by <= 1, `a narrow window, ${up} px up: the crossing paints a frame ${flash.by.toFixed(2)}% unlike both what was there and what settled, ${flash.at} ms from it`)
+      assert.ok(stayed <= 10, `a narrow window, ${up} px up: the crossing leaves the screen ${stayed.toFixed(2)}% changed`)
+    }
+
+    // A finger, or a fling, in a tall turn as the crossing comes: what's read goes with the gesture, and never leaps. Turns
+    // here run past 5,000 px on a phone, and only a tall one shows a reader sent to its top.
+    for (const { form, width, gesture } of [
+      { form: "phone, a finger", width: 390, gesture: { speed: 900, preventFling: true } },
+      { form: "phone, a fling", width: 390, gesture: { speed: 3000, preventFling: false } },
+      { form: "an iPad's width, a finger", width: 1100, gesture: { speed: 900, preventFling: true } },
+    ]) {
+      guard.at(`${form} across the crossing`)
+      await window.loadURL("about:blank")
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true })
+      await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=20`).catch((error) => {
+        if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+      })
+      await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${form}: the fixture`)
+      await wait(900)
+      assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, `${form}: starts short of a window`)
+      const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
+      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -500 })
+      await wait(500)
+      // Each frame: how far the line under the middle moved on screen, and how far it moved against the scroll offset, the
+      // transcript's own writes to that offset counted as its own. A frame of any length that only scrolled moves it 0 px
+      // against the offset; a row that jumps under the reader moves it however far the row jumped.
+      await evaluate(`(() => { const node = document.querySelector('[data-transcript-viewport]'); const view = node.getBoundingClientRect(); const seen = window.__gesture = { frames: [], crossed: false, tallest: 0 }
+        window.__wrote = 0
+        if (!window.__writesCounted) {
+          window.__writesCounted = true
+          const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), counted = (el) => el.hasAttribute('data-transcript-viewport')
+          Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get() { return own.get.call(this) }, set(value) { if (!counted(this)) return own.set.call(this, value); const was = own.get.call(this); own.set.call(this, value); window.__wrote += own.get.call(this) - was } })
+          for (const name of ['scrollTo', 'scroll', 'scrollBy']) { const real = Element.prototype[name]; Element.prototype[name] = function (...args) { if (!counted(this)) return real.apply(this, args); const was = own.get.call(this); real.apply(this, args); window.__wrote += own.get.call(this) - was } }
+        }
+        const under = () => [...node.querySelectorAll('[data-exchange]')].find((turn) => { const box = turn.getBoundingClientRect(); return box.top <= view.top + view.height / 2 && box.bottom > view.top + view.height / 2 })
+        let id, last, crossing = false
+        const read = () => { if (node.hasAttribute('data-virtualized') && !seen.crossed) { seen.crossed = true; crossing = true }
+          const turn = (id && node.querySelector('[data-exchange="' + id + '"]')) || under(); if (!turn) return
+          const box = turn.getBoundingClientRect(); seen.tallest = Math.max(seen.tallest, box.height)
+          const now = { top: box.top, scrolled: node.scrollTop, wrote: window.__wrote, at: performance.now() }
+          if (turn.dataset.exchange === id && last) {
+            seen.frames.push({ step: Math.round(now.top - last.top), against: Math.round((now.top - last.top + now.scrolled - last.scrolled - (now.wrote - last.wrote)) * 10) / 10, ms: Math.round(now.at - last.at), crossing })
+            crossing = false
+          }
+          id = turn.dataset.exchange; last = now }
+        const after = new MessageChannel(); after.port1.onmessage = read
+        const tick = () => { after.port2.postMessage(0); requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+      let moving = true
+      const mover = (async () => {
         for (let step = 0; moving; step += 1) {
-          await wheelBy(step % 12 < 6 ? -80 : 80)
-          await wait(30)
+          await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y + 200, yDistance: step % 2 ? -260 : 300, gestureSourceType: "touch", ...gesture }).catch(() => undefined)
+          await wait(90)
         }
       })()
-      for (let turn = 0; turn < 40 && !(await evaluate("window.__crossing.crossed")); turn += 1) await evaluate("window.__turn()")
-      await wait(500)
+      for (let turn = 0; turn < 60 && !(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')")); turn += 1)
+        await evaluate("(async () => { window.probe.startTurn(); for (let piece = 0; piece < 6; piece += 1) { window.probe.appendToTurn('The answer keeps arriving, a few words a frame. '); await new Promise(requestAnimationFrame) } return true })()")
+      await wait(600)
       moving = false
-      await wheeling
-      const crossing = await evaluate("window.__crossing")
-      console.log(`${form}, reader ${reader}: crossed after ${crossing.frames} frames, ${crossing.after} frames after it, empty ${crossing.empty.length}, moved ${crossing.moved.length}${crossing.empty[0] ? ` first ${JSON.stringify(crossing.empty[0])}` : ""}${crossing.moved[0] ? ` first ${JSON.stringify(crossing.moved[0])}` : ""}`)
-      if (crossing.empty.length || crossing.moved.length) await shot(`${form} crossing, reader ${reader}`)
-      assert.ok(crossing.crossed, `${form}: the turns crossed into a window`)
-      assert.ok(crossing.cards > 0, `${form}, reader ${reader}: the Shiver card was read as painted content`)
-      assert.deepEqual(crossing.empty.slice(0, 3), [], `${form}, reader ${reader}: turns painted in every frame across the crossing`)
-      assert.deepEqual(crossing.moved.slice(0, 3), [], `${form}, reader ${reader}: what's read stays where it was across the crossing`)
+      await mover
+      const seen = await evaluate("window.__gesture")
+      const { frames } = seen
+      await writeFile(join(evidence, `${form} frames.json`), JSON.stringify(frames))
+      const crossingAt = frames.findIndex((frame) => frame.crossing)
+      // The crossing's own frame sets the scroll offset afresh (the offset and its height both change many times over), so
+      // there the line is held to what the gesture could move it in that frame's time: its fastest in any other frame.
+      const fastest = Math.max(0, ...frames.filter((frame, index) => index !== crossingAt && frame.ms >= 8).map((frame) => Math.abs(frame.step) / frame.ms))
+      const crossing = frames[crossingAt]
+      const moved = frames.map((frame, index) => ({ ...frame, index })).filter((frame) => frame.index !== crossingAt && Math.abs(frame.against) > 1)
+      console.log(`${form}: crossed ${seen.crossed}, ${frames.length} frames, the longest ${Math.max(...frames.map((frame) => frame.ms))} ms, in a turn ${Math.round(seen.tallest)} px tall; at the crossing ${crossing ? `${crossing.step} px in ${crossing.ms} ms, the gesture at most ${Math.round(fastest * 1000)} px/s` : "no frame"}; moved against the scroll ${JSON.stringify(moved.slice(0, 3))}`)
+      assert.ok(seen.crossed, `${form}: the turns crossed into a window`)
+      assert.ok(crossing, `${form}: the crossing came during the gesture`)
+      assert.deepEqual(moved.slice(0, 3), [], `${form}: what's read goes with the gesture across the crossing, in frames of any length`)
+      // A frame's time is the main thread's, read where it painted, while a fling moves on the compositor: the offset a
+      // long frame reads can hold up to a display frame's travel more than its own span (a fling's crossing frame of 39 ms
+      // read 253 px against 5,167 px/s, once in about a thousand runs). A row that leaps moves hundreds of pixels past that.
+      assert.ok(Math.abs(crossing.step) <= fastest * (crossing.ms + DISPLAY_FRAME_MS) + 2, `${form}: at the crossing, what's read moved ${crossing.step} px in ${crossing.ms} ms, past the gesture's ${Math.round(fastest * 1000)} px/s`)
     }
-  }
-  // What the crossing paints, frame by frame, as the screen shows it: a frame can be wrong with every box right by the time
-  // anything can read one. A reader who's still sees no frame that isn't the one before, wherever they rest.
-  for (const up of [500, 1500]) {
-    guard.at(`a narrow window: the crossing in pixels, ${up} px up`)
-    await window.loadURL("about:blank")
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false })
-    await window.loadURL(`${base}/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1`).catch((error) => {
-      if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
-    })
-    await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", "the Apex's turns")
-    await evaluate(TURNS)
-    await turnsShortOfCrossing()
-    await wait(600)
-    assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, "a narrow window: starts short of a window, or nothing crosses")
-    const box = await evaluate("(() => { const b = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height } })()")
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x + box.width / 2, y: box.y + 80, deltaX: 0, deltaY: -up })
-    await wait(500)
-    const frames = []
-    const painted = (_event, method, params) => {
-      if (method !== "Page.screencastFrame") return
-      frames.push({ at: params.metadata.timestamp * 1000, data: params.data })
-      void page.debugger.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined)
-    }
-    page.debugger.on("message", painted)
-    await evaluate("(() => { const node = document.querySelector('[data-transcript-viewport]'); const look = () => { if (node.hasAttribute('data-virtualized')) window.__crossedAt = performance.timeOrigin + performance.now(); else requestAnimationFrame(look) }; requestAnimationFrame(look); return true })()")
-    // The screencast sends a frame only when something on screen changes, and a crossing done right changes nothing: a
-    // speck outside the transcript changes every frame, so each one is sent and both sides of the crossing are seen.
-    await evaluate("(() => { const speck = document.createElement('div'); speck.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;z-index:9999;pointer-events:none'; document.body.append(speck); let on = false; const tick = () => { on = !on; speck.style.background = on ? '#fff' : '#000'; requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()")
-    await page.debugger.sendCommand("Page.startScreencast", { format: "png", everyNthFrame: 1 })
-    await wait(200)
-    for (let turn = 0; turn < 40 && !(await evaluate("Boolean(window.__crossedAt)")); turn += 1) await evaluate("window.__turn()")
-    await wait(1_800)
-    await page.debugger.sendCommand("Page.stopScreencast")
-    page.debugger.removeListener("message", painted)
-    const crossedAt = await evaluate("window.__crossedAt")
-    assert.ok(crossedAt, "the turns crossed into a window")
-    // The transcript, short of its edges: its scrollbar and the pill that says there's more come and go on their own.
-    const crop = { x: Math.round(box.x), y: Math.round(box.y) + 20, width: Math.round(box.width) - 60, height: Math.round(box.height) - 90 }
-    // What settled is read well after it, when anything a slow machine draws late (code's colours) has come: closer, a
-    // late repaint would pass for a change that stays.
-    const around = frames.filter((frame) => frame.at > crossedAt - 400 && frame.at < crossedAt + 1_500)
-    // A runner paints at its own rate: what matters is frames on both sides of it, not how many.
-    const before = around.filter((frame) => frame.at < crossedAt).length, after = around.length - before
-    assert.ok(before >= 2 && after >= 2, `the screencast saw both sides of the crossing: ${before} frames before it, ${after} after`)
-    // Wrong for a frame is unlike both what was there and what settled: code without its colours, a turn over another. A
-    // reader's text settling a fraction of a pixel over is unlike one of them only, and stays.
-    const pixels = around.map((frame) => nativeImage.createFromBuffer(Buffer.from(frame.data, "base64")).crop(crop).toBitmap())
-    const unlike = (one, other) => {
-      let changed = 0
-      for (let at = 0; at < one.length; at += 4)
-        if (Math.abs(one[at] - other[at]) + Math.abs(one[at + 1] - other[at + 1]) + Math.abs(one[at + 2] - other[at + 2]) > 48) changed += 1
-      return 100 * changed / (one.length / 4)
-    }
-    const was = pixels[0], settled = pixels.at(-1)
-    const stayed = unlike(was, settled)
-    const flash = around.map((frame, index) => ({ frame, by: Math.min(unlike(pixels[index], was), unlike(pixels[index], settled)), at: Math.round(frame.at - crossedAt) })).reduce((most, each) => each.by > most.by ? each : most)
-    console.log(`a narrow window, ${up} px up: ${around.length} painted frames around the crossing, ${before} before it; the most any frame was unlike both sides ${flash.by.toFixed(2)}% ${flash.at} ms from it; what stayed changed ${stayed.toFixed(2)}%`)
-    if (flash.by > 1 || stayed > 10) {
-      await mkdir(evidence, { recursive: true })
-      for (const [name, frame] of [["before", around[0]], ["flash", flash.frame], ["settled", around.at(-1)]])
-        await writeFile(join(evidence, `crossing ${up} px up ${name}.png`), Buffer.from(frame.data, "base64"))
-    }
-    assert.ok(flash.by <= 1, `a narrow window, ${up} px up: the crossing paints a frame ${flash.by.toFixed(2)}% unlike both what was there and what settled, ${flash.at} ms from it`)
-    assert.ok(stayed <= 10, `a narrow window, ${up} px up: the crossing leaves the screen ${stayed.toFixed(2)}% changed`)
-  }
 
-  // A finger, or a fling, in a tall turn as the crossing comes: what's read goes with the gesture, and never leaps. Turns
-  // here run past 5,000 px on a phone, and only a tall one shows a reader sent to its top.
-  for (const { form, width, gesture } of [
-    { form: "phone, a finger", width: 390, gesture: { speed: 900, preventFling: true } },
-    { form: "phone, a fling", width: 390, gesture: { speed: 3000, preventFling: false } },
-    { form: "an iPad's width, a finger", width: 1100, gesture: { speed: 900, preventFling: true } },
-  ]) {
-    guard.at(`${form} across the crossing`)
-    await window.loadURL("about:blank")
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true })
-    await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=20`).catch((error) => {
-      if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
-    })
-    await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${form}: the fixture`)
-    await wait(900)
-    assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, `${form}: starts short of a window`)
-    const at = await evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: -500 })
-    await wait(500)
-    // Each frame: how far the line under the middle moved on screen, and how far it moved against the scroll offset, the
-    // transcript's own writes to that offset counted as its own. A frame of any length that only scrolled moves it 0 px
-    // against the offset; a row that jumps under the reader moves it however far the row jumped.
-    await evaluate(`(() => { const node = document.querySelector('[data-transcript-viewport]'); const view = node.getBoundingClientRect(); const seen = window.__gesture = { frames: [], crossed: false, tallest: 0 }
-      window.__wrote = 0
-      if (!window.__writesCounted) {
-        window.__writesCounted = true
-        const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), counted = (el) => el.hasAttribute('data-transcript-viewport')
-        Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get() { return own.get.call(this) }, set(value) { if (!counted(this)) return own.set.call(this, value); const was = own.get.call(this); own.set.call(this, value); window.__wrote += own.get.call(this) - was } })
-        for (const name of ['scrollTo', 'scroll', 'scrollBy']) { const real = Element.prototype[name]; Element.prototype[name] = function (...args) { if (!counted(this)) return real.apply(this, args); const was = own.get.call(this); real.apply(this, args); window.__wrote += own.get.call(this) - was } }
-      }
-      const under = () => [...node.querySelectorAll('[data-exchange]')].find((turn) => { const box = turn.getBoundingClientRect(); return box.top <= view.top + view.height / 2 && box.bottom > view.top + view.height / 2 })
-      let id, last, crossing = false
-      const read = () => { if (node.hasAttribute('data-virtualized') && !seen.crossed) { seen.crossed = true; crossing = true }
-        const turn = (id && node.querySelector('[data-exchange="' + id + '"]')) || under(); if (!turn) return
-        const box = turn.getBoundingClientRect(); seen.tallest = Math.max(seen.tallest, box.height)
-        const now = { top: box.top, scrolled: node.scrollTop, wrote: window.__wrote, at: performance.now() }
-        if (turn.dataset.exchange === id && last) {
-          seen.frames.push({ step: Math.round(now.top - last.top), against: Math.round((now.top - last.top + now.scrolled - last.scrolled - (now.wrote - last.wrote)) * 10) / 10, ms: Math.round(now.at - last.at), crossing })
-          crossing = false
+    // Only a crossing waits for the reader's input: a Thread opened while a finger still moves another draws nothing
+    // unwindowed first, and one rewound below the window as it waits stops waiting rather than rendering on and on.
+    const gesturing = async (at) => {
+      let going = true
+      const mover = (async () => {
+        for (let step = 0; going; step += 1) {
+          // One slow drag of over a second at a time: the finger stays down while the turns arrive.
+          await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y + 200, yDistance: step % 2 ? -1200 : 1200, gestureSourceType: "touch", speed: 800, preventFling: true }).catch(() => undefined)
         }
-        id = turn.dataset.exchange; last = now }
-      const after = new MessageChannel(); after.port1.onmessage = read
-      const tick = () => { after.port2.postMessage(0); requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
-    let moving = true
-    const mover = (async () => {
-      for (let step = 0; moving; step += 1) {
-        await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y + 200, yDistance: step % 2 ? -260 : 300, gestureSourceType: "touch", ...gesture }).catch(() => undefined)
-        await wait(90)
-      }
-    })()
-    for (let turn = 0; turn < 60 && !(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')")); turn += 1)
-      await evaluate("(async () => { window.probe.startTurn(); for (let piece = 0; piece < 6; piece += 1) { window.probe.appendToTurn('The answer keeps arriving, a few words a frame. '); await new Promise(requestAnimationFrame) } return true })()")
-    await wait(600)
-    moving = false
-    await mover
-    const seen = await evaluate("window.__gesture")
-    const { frames } = seen
-    await writeFile(join(evidence, `${form} frames.json`), JSON.stringify(frames))
-    const crossingAt = frames.findIndex((frame) => frame.crossing)
-    // The crossing's own frame sets the scroll offset afresh (the offset and its height both change many times over), so
-    // there the line is held to what the gesture could move it in that frame's time: its fastest in any other frame.
-    const fastest = Math.max(0, ...frames.filter((frame, index) => index !== crossingAt && frame.ms >= 8).map((frame) => Math.abs(frame.step) / frame.ms))
-    const crossing = frames[crossingAt]
-    const moved = frames.map((frame, index) => ({ ...frame, index })).filter((frame) => frame.index !== crossingAt && Math.abs(frame.against) > 1)
-    console.log(`${form}: crossed ${seen.crossed}, ${frames.length} frames, the longest ${Math.max(...frames.map((frame) => frame.ms))} ms, in a turn ${Math.round(seen.tallest)} px tall; at the crossing ${crossing ? `${crossing.step} px in ${crossing.ms} ms, the gesture at most ${Math.round(fastest * 1000)} px/s` : "no frame"}; moved against the scroll ${JSON.stringify(moved.slice(0, 3))}`)
-    assert.ok(seen.crossed, `${form}: the turns crossed into a window`)
-    assert.ok(crossing, `${form}: the crossing came during the gesture`)
-    assert.deepEqual(moved.slice(0, 3), [], `${form}: what's read goes with the gesture across the crossing, in frames of any length`)
-    // A frame's time is the main thread's, read where it painted, while a fling moves on the compositor: the offset a
-    // long frame reads can hold up to a display frame's travel more than its own span (a fling's crossing frame of 39 ms
-    // read 253 px against 5,167 px/s, once in about a thousand runs). A row that leaps moves hundreds of pixels past that.
-    assert.ok(Math.abs(crossing.step) <= fastest * (crossing.ms + DISPLAY_FRAME_MS) + 2, `${form}: at the crossing, what's read moved ${crossing.step} px in ${crossing.ms} ms, past the gesture's ${Math.round(fastest * 1000)} px/s`)
-  }
+      })()
+      await wait(300)
+      return async () => { going = false; await mover }
+    }
+    const phoneFixture = async (turns) => {
+      await window.loadURL("about:blank")
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+      await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=${turns}`).catch((error) => {
+        if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+      })
+      await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${turns} turns: the fixture`)
+      await wait(900)
+      return evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
+    }
+    {
+      guard.at("a long Thread opened under a moving finger")
+      const stop = await gesturing(await phoneFixture(20))
+      await evaluate("window.probe.open('opened', 90)")
+      await until("window.__commits.some((commit) => commit.identity === 'opened')", "the opened Thread commits")
+      await stop()
+      const first = await evaluate("window.__commits.find((commit) => commit.identity === 'opened')")
+      console.log(`a long Thread opened under a moving finger: its first commit ${first.virtualized ? "windowed" : "unwindowed"}, ${first.rows} turns mounted`)
+      assert.ok(first.virtualized && first.rows < 90, `a long Thread opened under a moving finger windows on its first commit: ${JSON.stringify(first)}`)
+    }
+    {
+      guard.at("a crossing waiting on a finger, rewound below the window")
+      const at = await phoneFixture(20)
+      assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, "20 turns start short of a window")
+      const stop = await gesturing(at)
+      // Each streamed turn holds 11 items: 8 of them take 20 turns' 80 or so past the window's 120.
+      for (let turn = 0; turn < 8; turn += 1) await evaluate("(async () => { window.probe.startTurn(); await new Promise(requestAnimationFrame); window.probe.finishTurn(); await new Promise(requestAnimationFrame); return true })()")
+      const waiting = !(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"))
+      await evaluate("window.probe.rewind(20)")
+      await stop()
+      await wait(2600)
+      const settled = await evaluate("window.__commits.length")
+      await wait(2000)
+      const later = (await evaluate("window.__commits.length")) - settled
+      console.log(`a crossing waiting on a finger, rewound below the window: waited ${waiting}, ${later} commits in the 2 s after it settled`)
+      assert.ok(waiting, "the crossing waited for the finger")
+      assert.equal(later, 0, "a crossing rewound below the window as it waits stops waiting, and renders nothing more")
+    }
 
-  // Only a crossing waits for the reader's input: a Thread opened while a finger still moves another draws nothing
-  // unwindowed first, and one rewound below the window as it waits stops waiting rather than rendering on and on.
-  const gesturing = async (at) => {
-    let going = true
-    const mover = (async () => {
-      for (let step = 0; going; step += 1) {
-        // One slow drag of over a second at a time: the finger stays down while the turns arrive.
-        await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y + 200, yDistance: step % 2 ? -1200 : 1200, gestureSourceType: "touch", speed: 800, preventFling: true }).catch(() => undefined)
-      }
-    })()
-    await wait(300)
-    return async () => { going = false; await mover }
   }
-  const phoneFixture = async (turns) => {
-    await window.loadURL("about:blank")
-    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-    await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=${turns}`).catch((error) => {
-      if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
-    })
-    await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${turns} turns: the fixture`)
-    await wait(900)
-    return evaluate("(() => { const box = document.querySelector('[data-transcript-viewport]').getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 80 } })()")
-  }
-  {
-    guard.at("a long Thread opened under a moving finger")
-    const stop = await gesturing(await phoneFixture(20))
-    await evaluate("window.probe.open('opened', 90)")
-    await until("window.__commits.some((commit) => commit.identity === 'opened')", "the opened Thread commits")
-    await stop()
-    const first = await evaluate("window.__commits.find((commit) => commit.identity === 'opened')")
-    console.log(`a long Thread opened under a moving finger: its first commit ${first.virtualized ? "windowed" : "unwindowed"}, ${first.rows} turns mounted`)
-    assert.ok(first.virtualized && first.rows < 90, `a long Thread opened under a moving finger windows on its first commit: ${JSON.stringify(first)}`)
-  }
-  {
-    guard.at("a crossing waiting on a finger, rewound below the window")
-    const at = await phoneFixture(20)
-    assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, "20 turns start short of a window")
-    const stop = await gesturing(at)
-    // Each streamed turn holds 11 items: 8 of them take 20 turns' 80 or so past the window's 120.
-    for (let turn = 0; turn < 8; turn += 1) await evaluate("(async () => { window.probe.startTurn(); await new Promise(requestAnimationFrame); window.probe.finishTurn(); await new Promise(requestAnimationFrame); return true })()")
-    const waiting = !(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"))
-    await evaluate("window.probe.rewind(20)")
-    await stop()
-    await wait(2600)
-    const settled = await evaluate("window.__commits.length")
-    await wait(2000)
-    const later = (await evaluate("window.__commits.length")) - settled
-    console.log(`a crossing waiting on a finger, rewound below the window: waited ${waiting}, ${later} commits in the 2 s after it settled`)
-    assert.ok(waiting, "the crossing waited for the finger")
-    assert.equal(later, 0, "a crossing rewound below the window as it waits stops waiting, and renders nothing more")
-  }
-
   console.log("Transcript rows: held apart in every frame on the desk, in a laptop's browser and on a phone, with and without the observer")
   app.exit(0)
 }

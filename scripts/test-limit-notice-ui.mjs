@@ -130,12 +130,14 @@ async function check() {
   await settle()
 
   console.log("LOADED the desk")
-  // `MAKO_LIMIT_NOTICE_PART` runs one part, as CI's UI shards do: `first`, sections 1 to 7, or `later`, 8 on. Unset,
+  // `MAKO_LIMIT_NOTICE_PART` runs one part, as CI's UI shards do: `first`, sections 1 to 4; `middle`, 5 to 7; or `later`, 8 on. Unset,
   // the whole check runs.
   const part = process.env.MAKO_LIMIT_NOTICE_PART
   // What holds a Thread at its limit, which both parts ask for.
   const HOLD_AT_LIMIT = `import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); const at = Date.now() + 3 * 60 * 60_000; acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: [...(current.requests ?? []), { id: 'held-at-limit', text: 'Keep going.', attachments: [], status: 'held', retry: { at, until: at, attempt: 1, since: Date.now(), cause: 'rate-limited', reason: "You've hit your usage limit" } }] } } }); return { key: current.key, at } })`
-  if (part !== "later") {
+  // How the phone sections draw a theme, which section 5 uses too.
+  const phoneTheme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.classList.toggle('dark', ${!light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
+  if (!part || part === "first") {
     // 1. The Shiver card: a move reads as one, a Fin out of accounts stands apart from what finished, never folded.
     const header = await text("[data-shiver] header")
     assert.match(header, /1 failed/, `an unfinished Fin counts apart from done: ${header}`)
@@ -233,7 +235,6 @@ async function check() {
     console.log("PASS: under continue the Inbox holds nothing of the limit")
 
     // 4. The phone: its row, its Inbox, its Thread and its Agents sheet, the moved line whole.
-    const phoneTheme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.classList.toggle('dark', ${!light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
     await viewport(390, 844, true)
     await load(`${base}scripts/phone-apex.html?app=apex&fins=limit`)
     await until("document.querySelectorAll('[data-fin-row]').length > 0", "the phone's rows")
@@ -269,6 +270,8 @@ async function check() {
     assert.equal(line.cut, false, "and all of it, on a phone with no hover to read the rest")
     console.log("PASS: the phone shows the notice once, and a move whole")
 
+  }
+  if (!part || part === "middle") {
     // 5. The laptop's browser: the Apex's Fins and their moves are on its Shiver card, its only list.
     await viewport(1280, 800)
     await load(`${base}scripts/web-desk.html?app=apex&thread=apex&fins=limit`)
@@ -356,7 +359,7 @@ async function check() {
     console.log("PASS: a Thread a limit holds gets one card, on the desk, the laptop's browser and a phone")
 
   }
-  if (part !== "first") {
+  if (!part || part === "later") {
     // 8. Under wait or ask, a Shiver limit is one quiet notice of the reset, not a Got it task. Its one action binds exact
     // held work, and that press is the whole answer.
     for (const [name, width, height, mobile, path] of [["shiver-reset-desk", 1440, 900, false, "?mock&app=apex&fins=limit&runout=wait"], ["shiver-reset-phone", 390, 844, true, "scripts/phone-apex.html?app=apex&fins=limit&runout=wait"]]) {

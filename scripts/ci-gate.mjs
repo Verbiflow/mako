@@ -700,8 +700,8 @@ const SPLITS = {
   ...CASE_SPLITS,
   "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
   // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
-  // test-cloud-account (75 s) alone, the rest in thirds.
-  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [["scripts/test-cloud-account.ts"], ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts"))].map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)])),
+  // test-cloud-account (75 s) in three shares of its tests (`lib/test-share.ts`), the rest of the scripts in thirds.
+  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [...["1/3", "2/3", "3/3"].map((share) => `MAKO_TEST_HOST_SCRIPTS=scripts/test-cloud-account.ts MAKO_TEST_SHARE=${share}`), ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts")).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)]])),
 }
 
 /** Parts run as several by the arguments the test takes: test-orch-recovery's scenarios (84 s whole), `raced` with one. */

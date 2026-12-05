@@ -158,10 +158,10 @@ async function check() {
   }
   const centre = (selector) => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return box ? { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } : null })()`)
 
-  // `MAKO_FOLLOW_PART` runs one part, as CI's UI shards do: `desk`, the load and the desk's bursts, or `rest`, the
-  // laptop's browser, the phone and the long Apex after them. Unset, the whole check runs.
+  // `MAKO_FOLLOW_PART` runs one part, as CI's UI shards do: `desk`, the load and the desk's bursts; `rest`, the laptop's
+  // browser's and the phone's; or `long`, the long Apex after them. Unset, the whole check runs.
   const part = process.env.MAKO_FOLLOW_PART
-  if (part !== "rest") {
+  if (!part || part === "desk") {
     // Opening a conversation moves nothing: its layout shifts add up to under 0.1, what counts as good (Chromium's own
     // `layout-shift` entries, as a person's metrics read them). The turns that fill the pane stay laid out while they're
     // on screen (`layOutEnd`): handed back to `content-visibility: auto` there, Chromium counted the whole visible answer
@@ -185,7 +185,7 @@ async function check() {
     ["desk", "/?mock&app=apex&turns=260", 1440, 900, false],
     ["laptop browser", "/scripts/web-desk.html?thread=apex&theme=dark", 1280, 800, false],
     ["phone", "/scripts/phone-apex.html?app=apex", 390, 844, true],
-  ].filter(([form]) => !part || (part === "desk") === (form === "desk"))) {
+  ].filter(([form]) => !part || (part === "desk" ? form === "desk" : part === "rest" && form !== "desk"))) {
     console.log(`=== ${form}`)
     const open = async () => {
       await load(path, width, height, mobile)
@@ -317,7 +317,7 @@ async function check() {
     console.log(`MOUNTED ${form}: ${mounted} turns with the reader up`)
   }
 
-  if (part !== "desk") {
+  if (!part || part === "long") {
     // What's mounted on the desk stays a window however many turns arrive, for a reader up or at the end.
     await load("/?mock&app=apex&turns=260", 1440, 900)
     // The Apex unfolded, as the desk's bursts leave it, so its Fins hang under it when they didn't run.
