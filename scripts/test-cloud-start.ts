@@ -74,6 +74,7 @@ test("a folder's plan says what a cloud start clones and what stays here: its up
   assert.deepEqual({ repository: plan.repository, base: plan.base, uncommitted: plan.uncommitted, unpushed: plan.unpushed }, { repository: "acme/shop", base: "origin/main", uncommitted: 3, unpushed: 3 })
   assert.equal(staysWords(plan), "3 uncommitted files and 3 commits")
   assert.deepEqual(accessWords(plan.access, plan.repository)?.action, "give-access", "a private repository the App can't read offers its install page before the send")
+  assert.deepEqual(accessWords({ kind: "no-github" }, plan.repository), { words: `Mako doesn't know your GitHub account, so a cloud machine can't read ${plan.repository}`, action: "connect-github" }, "an account Mako knows no GitHub user of is offered Connect GitHub, never only Run on this Mac")
   await plans.plan(folder)
   assert.equal(asked.length, 1, "a refusal is kept a few seconds: Git changing doesn't ask the account again")
 

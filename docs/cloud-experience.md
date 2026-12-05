@@ -267,7 +267,13 @@ chosen (`githubAccess`), not after the send.
 
 **Built (private repositories):** checked as Cloud is chosen: Give access where Mako's GitHub App is what's missing,
 Run on this Mac where the person's own GitHub account can't read it, and on the turn-on card Open on GitHub (read again
-on coming back). Not built: Use your GitHub sign-in. Machines clone only with the App's token on purpose (reads go
+on coming back). An account whose person didn't sign in with GitHub (`no-github`) is offered **Connect GitHub**
+everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Git › GitHub for cloud
+Threads, and a start that failed on the web or a phone): Mako's GitHub App's device flow, a code entered on
+github.com/login/device, or on a Mac whose `gh` is signed in already, that sign-in checked once. The account keeps
+only who the person is on GitHub, never a token, and the App's installation tokens follow as for a sign-in with
+GitHub: one repository, an hour. The App's installation alone gives no account a repository. Not built: Use your
+GitHub sign-in. Machines clone only with the App's token on purpose (reads go
 through the one gate of what a Thread may read); cloning with the person's own token is a change of that rule for the
 person to decide.
 

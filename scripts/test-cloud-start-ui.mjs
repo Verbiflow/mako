@@ -184,6 +184,21 @@ async function checkWindow() {
   await click('[data-cloud-start-act="run-here"]')
   await until(`Boolean(document.querySelector('[data-run-place="local"]'))`, "back on this Mac")
 
+  // 4b. An account Mako knows no GitHub account of: Connect GitHub, a code to enter on GitHub's page, and once GitHub
+  // says it's approved, the line reads again as for any other.
+  await open("&cloud-start=unknown")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'no-access'`, "no GitHub account known")
+  assert.equal(await text("[data-cloud-start]"), "Mako doesn't know your GitHub account, so a cloud machine can't read acme/mako Connect GitHub")
+  await both("cloud-start-05b-connect-github")
+  await click('[data-cloud-start-act="connect-github"] button')
+  await until(`document.querySelector('[data-connect-github]')?.dataset.connectGithub === 'code'`, "the code to enter")
+  assert.match(await text("[data-connect-github]"), /^Enter WDJB-MJHT Copy and open github\.com\/login\/device/)
+  await both("cloud-start-05c-connect-code")
+  await evaluate(`(() => { window.__opened = []; window.mako.openUrl = async (url) => void window.__opened.push(url); return true })()`)
+  await click('[data-connect-github] button')
+  assert.deepEqual(await evaluate("window.__opened"), ["https://github.com/login/device"], "GitHub's own page, opened")
+  await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'stays'`, "linked, the line as for any other")
+
   // 5. A remote not on GitHub: the choice stays on this Mac and says why, with nothing to press.
   await open("&cloud-start=away", false)
   await until(`document.querySelector('[data-run-place]')?.hasAttribute('data-run-place-away')`, "the reason on the chip")
