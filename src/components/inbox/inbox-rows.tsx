@@ -6,8 +6,7 @@ import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { ConfigProposalCard } from "@/components/inbox/config-proposal"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
-import { AskSend } from "@/components/composer/ask-stepper"
-import { QuestionStep, QuestionTabs } from "@/components/composer/question-form"
+import { AskSend, AskSteps, QuestionStep } from "@/components/composer/ask-stepper"
 import { VariablesAsk } from "@/components/composer/variables-ask"
 import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { harnessLabel } from "@/components/rail/harness-meta"
@@ -300,7 +299,7 @@ function ApprovalAnswers({ item, sending, send }: { item: ApprovalInboxItem; sen
 }
 
 /**
- * An agent's question form, a question at a time as over the composer (`question-form.tsx`): a tab each, 1–9 for the
+ * An agent's question form, a question at a time as over the composer (`ask-stepper.tsx`): "2 of 4", 1–9 for the
  * question's answers (the Inbox presses them), ←/→ between questions, and Send answers with ⌘↩.
  */
 function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<ApprovalInboxItem["permission"]["questions"]>; sending: boolean; send: (answers: Record<string, string[]>) => void }) {
@@ -312,7 +311,6 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
   const current = form.current
   return (
     <div data-inbox-questions className="flex w-full min-w-0 flex-col gap-2" onClick={(event) => event.stopPropagation()}>
-      <QuestionTabs questions={form.shown} at={form.at} answered={(question) => form.answered(question)} onStep={form.setAt} />
       {current ? (
         <QuestionStep
           key={current.id}
@@ -325,7 +323,9 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
           onSend={submit}
         />
       ) : null}
-      <div className="flex min-w-0 items-center justify-end gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <AskSteps at={form.at} count={form.shown.length} onStep={form.setAt} />
+        <span className="flex-1" />
         <AskSend label="Send answers" ready={ready} busy={sending} onSend={submit} />
       </div>
     </div>

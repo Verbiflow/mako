@@ -181,9 +181,8 @@ export function InboxPane() {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) return press("[data-ask-send]")
       if (typing || event.metaKey || event.ctrlKey || event.altKey) return false
       if (/^[1-9]$/.test(event.key)) return press(`[data-inbox-choice="${event.key}"], [data-ask-choice="${event.key}"]`)
-      // A run of asks steps with its arrows; a question form, by the tab beside the one on screen.
-      if (event.key === "ArrowLeft") return press('[data-ask-step="prev"], [data-question-tab]:has(+ [data-question-tab][aria-selected=true])')
-      if (event.key === "ArrowRight") return press('[data-ask-step="next"], [data-question-tab][aria-selected=true] + [data-question-tab]')
+      if (event.key === "ArrowLeft") return press('[data-ask-step="prev"]')
+      if (event.key === "ArrowRight") return press('[data-ask-step="next"]')
       if (event.key === "a") return press('[data-inbox-answer="allow"], [data-inbox-answer="allow_once"]')
       if (event.key === "d") return press('[data-inbox-answer="refuse"], [data-inbox-answer="reject_once"]')
       if (event.key === "r" || (event.key === "Tab" && !event.shiftKey)) {

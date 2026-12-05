@@ -124,8 +124,6 @@ import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_T
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
-import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
-import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** The repository's pull requests as the `#` menu finds them. */
@@ -4578,11 +4576,6 @@ function mockQuestions(session: LiveSessionState, request: LiveRequest): LivePer
   }
 }
 
-/** "Ask me about the wake barrier", or "Ask me one question": a question form as an agent words it (`mock-questions.ts`). */
-function mockAskedForm(session: LiveSessionState, request: LiveRequest, title: string, questions: LiveInputQuestion[]): LivePermissionRequest {
-  return { id: `questions-${request.id}`, sessionId: session.id, title, kind: "other", options: [], questions }
-}
-
 interface MockReply {
   updates: LiveUpdate[]
   permission?: LivePermissionRequest
@@ -4682,10 +4675,6 @@ function mockReply(
   const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text, ...request.attachments.length && { attachments: drawnAttachments(request.attachments) } }
   if (/ask me some questions/i.test(request.text))
     return { updates: [user, { kind: "text", text: "A few things before I change the retry logic." }], permission: mockQuestions(session, request) }
-  if (/ask me about the wake barrier/i.test(request.text))
-    return { updates: [user, { kind: "text", text: "Three decisions before I write the wake barrier." }], permission: mockAskedForm(session, request, WAKE_QUESTIONS_TITLE, WAKE_QUESTIONS) }
-  if (/ask me one question/i.test(request.text))
-    return { updates: [user, { kind: "text", text: "One thing first." }], permission: mockAskedForm(session, request, "Claude has a question", PORT_QUESTION) }
   if (/ask before running/i.test(request.text))
     return {
       updates: [user, { kind: "text", text: "I'll run the suite to check the retry change." }],

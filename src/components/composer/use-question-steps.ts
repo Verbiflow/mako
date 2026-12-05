@@ -2,7 +2,7 @@ import { useState } from "react"
 import { activeInputQuestions, type LiveInputQuestion } from "@mako/host/contracts/live-questions"
 
 /*
- * A question form's answers and the step on screen, for the card over the composer and the Inbox (`question-form.tsx`'s
+ * A question form's answers and the step on screen, for the card over the composer and the Inbox (`ask-stepper.tsx`'s
  * `QuestionStep` draws the step).
  */
 

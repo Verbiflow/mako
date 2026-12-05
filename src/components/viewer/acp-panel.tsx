@@ -50,8 +50,8 @@ import {
 } from "lucide-react"
 import { Orb } from "@/components/ui/orb/orb"
 import { AgentAsksSlot } from "@/components/composer/agent-asks-slot"
-import { AskCard, AskChoice, AskQuiet } from "@/components/composer/ask-stepper"
-import { QuestionFormSlot } from "@/components/composer/question-form-slot"
+import { AskCard, AskChoice, AskQuiet, AskSend, QuestionStep } from "@/components/composer/ask-stepper"
+import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 
@@ -570,7 +570,7 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
   if (permission.questions)
-    return <QuestionFormSlot permission={permission} />
+    return <QuestionPermission permission={permission} />
   // Devin and Codex ask to run `mako: app_start`; the row names Mako's own tools in words.
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
@@ -635,7 +635,78 @@ function SessionQuestion() {
   const blocking = useAcp(state => activeLiveAcp(state)?.permission)
   const question = useMemo(() => inSession && control && !blocking ? latestPendingQuestion(control, requests) : undefined, [inSession, control, requests, blocking])
   if (!question) return null
-  return <QuestionFormSlot key={question.id} permission={{
+  return <QuestionPermission key={question.id} permission={{
     id: question.id, sessionId: question.bindingId, title: "Question", options: [], questions: question.native.questions.filter(item => !question.answered?.includes(item.id)),
-  }} onAnswer={answers => acp.answerQuestion(question.id, answers)} />
+  }} onAnswer={answers => acp.answerQuestion(question.id, answers)} dismissLabel="Dismiss" />
 }
+
+/**
+ * The agent's questions, one at a time over the composer (`ask-stepper.tsx`): "2 of 4", 1–9 for its answers, a
+ * single-choice question moving on by itself, and Send answers (⌘↩) once every question it needs is answered. Cancel
+ * (or Dismiss) answers nothing, as before; Later only folds the card.
+ */
+function QuestionPermission({
+  permission,
+  onAnswer = answers => acp.answerPermission(null, answers ?? undefined),
+  dismissLabel = "Cancel",
+}: {
+  permission: LivePermissionRequest
+  onAnswer?: (answers: Record<string, string[]> | null) => void | Promise<void>
+  dismissLabel?: string
+}) {
+  const [submitting, setSubmitting] = useState(false)
+  const answer = (values: Record<string, string[]> | null) => {
+    if (submitting) return
+    setSubmitting(true)
+    void Promise.resolve(onAnswer(values)).finally(() => setSubmitting(false))
+  }
+  const form = useQuestionSteps(permission.questions ?? EMPTY_QUESTIONS)
+  const ready = form.complete()
+  const send = () => {
+    if (ready) answer(form.payload())
+  }
+  const count = form.shown.length
+  const current = form.current
+  const exit = useExit<HTMLDivElement>(`question:${permission.id}`, { transcript: true })
+  return (
+    <div ref={exit}>
+      <AskCard
+        askKey={`question:${permission.id}`}
+        at={form.at}
+        steps={count}
+        onStep={form.setAt}
+        busy={submitting}
+        summary={count > 1 ? `${count} questions wait for your answers` : "A question waits for your answer"}
+        head={
+          <>
+            <ShieldQuestionIcon className="size-3.5 shrink-0 text-attention/90" />
+            <span className="min-w-0 truncate">{permission.title}</span>
+          </>
+        }
+        onSend={send}
+        footer={
+          <>
+            <AskQuiet disabled={submitting} onClick={() => answer(null)}>{dismissLabel}</AskQuiet>
+            <AskSend label="Send answers" ready={ready} busy={submitting} onSend={send} />
+          </>
+        }
+      >
+        {current ? (
+          <QuestionStep
+            key={current.id}
+            question={current}
+            values={form.answers[current.id] ?? EMPTY_VALUES}
+            disabled={submitting}
+            onPick={(value) => form.pick(current, value)}
+            onType={(text) => form.type(current, text)}
+            onNext={form.next}
+            onSend={send}
+          />
+        ) : null}
+      </AskCard>
+    </div>
+  )
+}
+
+const EMPTY_QUESTIONS: NonNullable<LivePermissionRequest["questions"]> = []
+const EMPTY_VALUES: readonly string[] = []
