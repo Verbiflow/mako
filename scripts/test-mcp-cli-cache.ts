@@ -208,7 +208,10 @@ async function followRunsForChangesAlone() {
     assert.deepEqual(names(await restarted.discoverKept(root)), ["edited"], "An edit to the declaring file is read at the next look")
     assert.equal(await ranTimes(count), 2)
 
-    // Tools reads an old listing again behind its answer, as before.
+    // Tools reads an old listing again behind its answer, as before. The edit's listing is written behind the look that
+    // read it, so it's aged only once it's there: aged before, the host's late write put a fresh one back over it and
+    // nothing was old to refresh (2 runs, not 3, in CI on 2026-12-05).
+    for (let waited = 0; waited < 5_000 && !(await readFile(file, "utf8").catch(() => "")).includes("edited"); waited += 20) await new Promise((done) => setTimeout(done, 20))
     const opened = JSON.parse(await readFile(file, "utf8"))
     for (const entry of Object.values<{ listedAt: number }>(opened.listings)) entry.listedAt -= 24 * 60 * 60_000
     await writeFile(file, JSON.stringify(opened))
