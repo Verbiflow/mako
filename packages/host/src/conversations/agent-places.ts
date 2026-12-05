@@ -5,6 +5,7 @@ import { z } from "zod"
 import type { Json } from "@mako/protocol"
 import { treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
+import { finProjectFolders } from "../contracts/fin-source.js"
 import {
   FIN_WORD,
   ORCHESTRATION_VERSION,
@@ -74,6 +75,7 @@ export type ResolvedPlace = { kind: "here" } | { kind: "away"; target: PlaceTarg
 const CapabilitiesSchema = z.object({
   orchestration: z.object({ version: z.number() }),
   committedSource: z.literal(1).optional(),
+  projectSource: z.literal(1).optional(),
   slots: z.object({ used: z.number(), of: z.number() }),
   harnesses: z.array(z.string()),
 })
@@ -335,6 +337,18 @@ export class AgentPlaces {
       const offers = await this.capabilities(target, name)
       if ("refused" in offers) return offers
       if (offers.committedSource !== 1) return { refused: "unsupported", why: `${name} cannot verify committed Fin sources. Update Mako there before placing this source.` }
+      const project = input.workspace.folder ? finProjectFolders(input.workspace.folder, input.workspace.source) : undefined
+      if (input.workspace.source.project) {
+        if (offers.projectSource !== 1 || !project)
+          return { refused: "unsupported", why: `${name} cannot start a Fin from a folder of several repositories yet. Update Mako there, or pass cwd naming one repository to start it in that one alone.` }
+        // Its other repositories cloned beside its first, as a project folder's move readies its machine: the account
+        // keeps them as the project's, so the machine is given access to each. A repeat finds them cloned.
+        try {
+          await this.deps.link.call(target, "mako:move-ready", [{ folder: input.workspace.folder!, repositories: project.others, harnesses: [input.harness] }])
+        } catch (error) {
+          return { refused: "unavailable", why: `${name} couldn't clone the project's other repositories: ${errorMessage({ error })}` }
+        }
+      }
     }
     let answer: unknown
     try {

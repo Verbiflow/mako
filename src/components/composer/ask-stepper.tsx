@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
-import { ChevronLeftIcon, ChevronRightIcon, CheckIcon } from "lucide-react"
-import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { formatChord } from "@/extend/commands"
 import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
@@ -8,9 +7,9 @@ import { askLater, askNow, isLater, useAskLater } from "@/state/ask-later"
 
 /*
  * What an agent asks the person, over the composer, one question at a time: a permission, a question form, an ask
- * through Mako's tools and a Fin's ask all wear this one card (`AskCard`). "2 of 4" steps through them, 1–9 pick the
- * question's answers, a single-choice question moves on by itself, a typed answer goes with Enter or ⌘↩, and Later folds
- * the card to a line without answering, the agent still waiting. Answers are tone fills, never outlines.
+ * through Mako's tools and a Fin's ask all wear this one card (`AskCard`). "2 of 4" steps through them (a question
+ * form's tabs, `question-form.tsx`), 1–9 pick the answers, and Later folds the card to a line without answering, the
+ * agent still waiting. Answers are tone fills, never outlines, and their keys quiet caps with no edge.
  */
 
 const CHOICE = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-label transition-colors duration-100 disabled:opacity-50"
@@ -123,6 +122,7 @@ export function AskCard({
   steps = 1,
   onStep,
   head,
+  nav,
   summary,
   onSend,
   footer,
@@ -137,6 +137,8 @@ export function AskCard({
   steps?: number
   onStep?: (index: number) => void
   head: ReactNode
+  /** What steps through the card in its head, in place of "2 of 4" (a question form's tabs). */
+  nav?: ReactNode
   summary: string
   onSend?: () => void
   /** Footer controls before Send: Cancel, Dismiss, Send itself. */
@@ -243,7 +245,7 @@ export function AskCard({
     >
       <div className="flex min-h-6 min-w-0 items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-ui text-foreground/90">{head}</div>
-        <AskSteps at={at} count={steps} onStep={step} />
+        {nav ?? <AskSteps at={at} count={steps} onStep={step} />}
       </div>
       {children}
       {later || footer ? (
@@ -258,94 +260,5 @@ export function AskCard({
         </div>
       ) : null}
     </div>
-  )
-}
-
-/* ---------------------------------------------------------- question forms */
-
-/**
- * One question of a form: its header and words, its answers with their number keys, and a field for an answer of the
- * person's own where the question takes one. `onPick` and `onType` change the answer; `onNext` is Enter in the field.
- */
-export function QuestionStep({
-  question,
-  values,
-  disabled,
-  onPick,
-  onType,
-  onNext,
-  onSend,
-}: {
-  question: LiveInputQuestion
-  values: readonly string[]
-  disabled?: boolean
-  onPick: (value: string) => void
-  onType: (text: string) => void
-  onNext: () => void
-  onSend?: () => void
-}) {
-  const many = question.valueType === "string-array"
-  const typed = !question.options.length || question.allowOther
-  const optionValues = new Set(question.options.map((option) => option.value ?? option.label))
-  const own = values.find((value) => !optionValues.has(value)) ?? ""
-  const field = useRef<HTMLInputElement>(null)
-  // A question answered only in words takes the keys as it comes, when the card has them.
-  useEffect(() => {
-    if (question.options.length || disabled) return
-    const card = field.current?.closest("[data-ask-card]")
-    if (card && card.contains(document.activeElement)) field.current?.focus({ preventScroll: true })
-  }, [question.id, question.options.length, disabled])
-  return (
-    <fieldset data-question={question.id} className="flex min-w-0 flex-col gap-1.5">
-      <legend className="sr-only">{question.header || question.question}</legend>
-      <p aria-hidden className="text-ui font-medium text-foreground/90">{question.header || question.question}</p>
-      {question.header && question.question !== question.header ? <p className="max-w-prose text-label text-muted-foreground">{question.question}</p> : null}
-      {many ? <p className="text-label text-faint">Pick any that apply</p> : null}
-      {question.options.length || typed ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
-          {question.options.map((option, index) => {
-            const value = option.value ?? option.label
-            const picked = values.includes(value)
-            return (
-              <AskChoice
-                key={value}
-                n={index + 1}
-                tone={picked ? "selected" : "quiet"}
-                aria-pressed={picked}
-                title={option.description || undefined}
-                disabled={disabled}
-                onClick={() => onPick(value)}
-              >
-                {option.label}
-                {many && picked ? <CheckIcon aria-hidden className="size-3" /> : null}
-              </AskChoice>
-            )
-          })}
-          {typed ? (
-            <input
-              ref={field}
-              type={question.isSecret ? "password" : question.valueType === "number" || question.valueType === "integer" ? "number" : "text"}
-              step={question.valueType === "integer" ? 1 : undefined}
-              value={question.options.length ? own : (values[0] ?? "")}
-              disabled={disabled}
-              aria-label={question.options.length ? `${question.header || question.question}: your own answer` : question.header || question.question}
-              placeholder={question.options.length ? "Or your own words" : "Type your answer"}
-              onChange={(event) => onType(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.defaultPrevented) return
-                event.preventDefault()
-                event.stopPropagation()
-                if ((event.metaKey || event.ctrlKey) && onSend) onSend()
-                else onNext()
-              }}
-              className={cn(
-                "h-7 min-w-48 flex-1 bg-fill-hover px-2 text-label text-foreground placeholder:text-faint focus:bg-fill-selected focus:outline-none",
-                "pointer-coarse:h-11 pointer-coarse:text-prose"
-              )}
-            />
-          ) : null}
-        </div>
-      ) : null}
-    </fieldset>
   )
 }

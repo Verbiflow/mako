@@ -62,6 +62,11 @@ export interface McpToolDeps {
   discover?(cwd: string): Promise<McpRegistrySnapshot>
   /** Sign-ins of the servers that ask for one (`McpOAuth`). */
   oauth?: Pick<McpOAuth, "needsSignIn" | "signedIn" | "begin" | "signOut">
+  /**
+   * A cloud machine's host: a server's values and sign-ins live on the person's devices and never come here, so no card
+   * asks for one; a server that needs one says it waits on the person's device.
+   */
+  onMachine?: boolean
   /** Whether the person lets agents add servers without asking (`agents.addServers`). */
   addServers(): boolean
   removals: RemovalHold
@@ -75,6 +80,8 @@ export interface McpToolDeps {
 const LISTED = 40
 
 const ASKED = "The person is asked for its values on a secure card; you never see them, and Mako tells you once they're given."
+/** What a cloud machine's agent hears of a server that needs a value or a sign-in. */
+export const ON_THE_DEVICE = "Values and sign-ins for Mako's MCP servers live on the person's own device, and a cloud machine doesn't get them: a server that needs one waits here."
 
 function sameNames(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && [...left].sort().join() === [...right].sort().join()
@@ -133,6 +140,8 @@ export class McpTool {
       await list.change({ action: "put", server: placed })
     }
     const missing = (await list.missing()).get(placed.name) ?? []
+    // On a cloud machine nothing asks: the value or the sign-in lives on the person's device.
+    if (this.#deps.onMachine) return [...missing, ...(placed.transport !== "stdio" && placed.auth === "oauth" ? ["a sign-in"] : [])]
     if (missing.length) {
       const want: VariablesWant = { kind: "variables", names: missing, why: `For the MCP server ${placed.name}.`, scope: thread ? "thread" : "project", cwd, ...(thread && { thread }), server: placed.name }
       this.#deps.ask(conversation, want, (open) => open.kind === "variables" && open.server === placed.name && !open.signIn && open.thread === want.thread && sameNames(open.names, missing))
@@ -150,6 +159,7 @@ export class McpTool {
 
   /** A request reached a server that isn't signed in (`McpProxy`): its card, in the conversation that made it. */
   signInNeeded(conversation: string, server: string, own: boolean): void {
+    if (this.#deps.onMachine) return
     const cwd = this.#deps.cwdOf(conversation)
     const thread = own ? this.#deps.threadOf(conversation) : undefined
     if (cwd) this.askSignIn(conversation, cwd, server, thread)
@@ -160,6 +170,7 @@ export class McpTool {
    * (`McpOAuth.begin`) and answers once it's finished, with the page's address for a host with no browser.
    */
   async signIn(server: string, thread?: string): Promise<{ url: string; done: Promise<{ signedIn: boolean; why?: string }> }> {
+    if (this.#deps.onMachine) throw new Error(`${server} is signed in to on the person's own device: a cloud machine doesn't hold its token.`)
     const oauth = this.#deps.oauth
     const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
     const found = await list.server(server)
@@ -222,12 +233,12 @@ export class McpTool {
       if (change.after) await own.change({ action: "put", server: change.after, ...(change.before && { replaces: change.before.name }) })
       else await own.change({ action: "remove", name: change.name })
       const asked = change.after ? await this.askValues(conversation, cwd, change.after, thread) : []
-      return { outcome: "done", action, name: change.name, scope: "thread", next: `${change.after ? "This Thread's harness gets it from its next start." : "This Thread's next start doesn't get it."}${asked.length ? ` It needs ${namesWords(asked)}. ${ASKED}` : ""}` }
+      return { outcome: "done", action, name: change.name, scope: "thread", next: `${change.after ? "This Thread's harness gets it from its next start." : "This Thread's next start doesn't get it."}${this.#needs(asked)}` }
     }
     if (this.#deps.addServers() && !(change.change === "delete" && this.#deps.removals.held(conversation))) {
       await this.#deps.proposals.apply(change)
       const asked = change.after ? await this.askValues(conversation, cwd, change.after) : []
-      return { outcome: "done", action, name: change.name, scope: change.scope, next: `${change.after ? `Threads ${change.scope === "project" ? "of this project " : ""}get it from their next start.` : "It's off Mako's list."}${asked.length ? ` It needs ${namesWords(asked)}. ${ASKED}` : ""}` }
+      return { outcome: "done", action, name: change.name, scope: change.scope, next: `${change.after ? `Threads ${change.scope === "project" ? "of this project " : ""}get it from their next start.` : "It's off Mako's list."}${this.#needs(asked)}` }
     }
     const title = this.#deps.titleOf?.(conversation)
     const harness = this.#deps.harnessOf?.(conversation)
@@ -237,11 +248,17 @@ export class McpTool {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
+  /** What a change's answer adds of the values it waits on: asked of the person, or, on a cloud machine, where they live. */
+  #needs(asked: readonly string[]): string {
+    if (!asked.length) return ""
+    return ` It needs ${namesWords(asked)}. ${this.#deps.onMachine ? ON_THE_DEVICE : ASKED}`
+  }
+
   async #list(thread: string, cwd: string): Promise<McpActResult> {
     const own = this.#deps.threads.of(thread)
     const project = await this.#deps.list.project(cwd)
     const [ownServers, ownMissing, listed, missing, snapshot] = await Promise.all([
-      own.servers().catch(() => []), own.missing(), this.#deps.list.servers().catch(() => []), this.#deps.list.missing(),
+      own.servers().catch(() => []), own.missing(), this.#deps.list.listed().catch(() => []), this.#deps.list.missing(),
       this.#deps.discover?.(cwd).catch(() => undefined),
     ])
     const signedOut = async (list: McpList, server: McpListServer) => server.transport !== "stdio" && server.auth === "oauth" && !(await this.#deps.oauth?.signedIn(list.signInKey(server.name)))
@@ -254,7 +271,8 @@ export class McpTool {
       ...await Promise.all(listed.filter((server) => server.project === undefined || server.project === project).map((server) => row(this.#deps.list, server, server.project === undefined ? "you" : "project", missing.get(server.name)))),
       ...(snapshot?.servers ?? []).filter((server) => !onMakoList(server)).map((server): McpListed => ({ name: server.name, scope: "harness", transport: server.transport, on: server.origins.some((origin) => origin.enabled !== false) })),
     ]
-    return { outcome: "listed", servers: servers.slice(0, LISTED), ...(servers.length > LISTED && { more: servers.length - LISTED }) }
+    const waiting = this.#deps.onMachine && servers.some((server) => server.waiting?.length)
+    return { outcome: "listed", servers: servers.slice(0, LISTED), ...(servers.length > LISTED && { more: servers.length - LISTED }), ...(waiting && { note: ON_THE_DEVICE }) }
   }
 }
 

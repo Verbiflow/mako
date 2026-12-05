@@ -33,6 +33,7 @@ import { agentAskCard } from "@/state/agent-ask-cards"
 import { VARIABLES_ON_MAC } from "./variables-words"
 import { serverSecretsDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { runChoice, wantLine, type AskChoice } from "@/lib/ask-card"
+import { optionWords } from "@/lib/question-options"
 import { askBringBack } from "./moves"
 import { shallowEqual } from "@/state/store"
 import { record, type AnsweredRecord } from "./answered"
@@ -343,7 +344,7 @@ function useAsk(): Ask | undefined {
     if (permission) {
       if (gone) return { kind: "gone", permission }
       if (permission.questions?.length)
-        return { kind: "question", id: permission.id, questions: permission.questions, answer: (answers) => acp.answerPermission(null, answers ?? undefined), dismiss: "Cancel" }
+        return { kind: "question", id: permission.id, questions: permission.questions, answer: (answers) => acp.answerPermission(null, answers ?? undefined), dismiss: "Decline" }
       return { kind: "approval", permission }
     }
     if (question)
@@ -352,7 +353,7 @@ function useAsk(): Ask | undefined {
         id: question.id,
         questions: question.native.questions.filter((item) => !question.answered?.includes(item.id)),
         answer: (answers) => acp.answerQuestion(question.id, answers),
-        dismiss: "Dismiss",
+        dismiss: "Decline",
       }
     if (agentAsk) return { kind: "agent", ask: agentAsk }
     return undefined
@@ -506,6 +507,8 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
   const shown = activeInputQuestions(ask.questions, answers)
   const complete = (given: Record<string, string[]>) => activeInputQuestions(ask.questions, given).every((question) => question.required === false || given[question.id]?.some((value) => value.trim()))
   const quick = shown.length === 1 && shown[0]!.options.length > 0 && shown[0]!.valueType !== "string-array"
+  const answered = (question: LiveInputQuestion) => answers[question.id]?.some((value) => value.trim()) === true
+  const answeredCount = shown.filter(answered).length
   const submit = (given: Record<string, string[]> | null) => {
     if (sent) return
     setSent(true)
@@ -541,17 +544,24 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
   })
   return (
     <div className="web-ask-body" aria-busy={sent || undefined} data-busy={sent || undefined}>
-      <p className="web-ask-asker">{shown.length > 1 ? `${harness} asks ${shown.length} questions` : `${harness} asks`}</p>
+      <p className="web-ask-asker">
+        {shown.length > 1 ? `${harness} asks ${shown.length} questions` : `${harness} asks`}
+        {shown.length > 1 && answeredCount ? <span data-answered-count> · {answeredCount} answered</span> : null}
+      </p>
       <div className="web-ask-scroll">
         {shown.map((question) => (
-          <fieldset key={question.id} className="web-ask-question" disabled={sent}>
-            <legend className="web-ask-legend">{question.header || question.question}</legend>
+          <fieldset key={question.id} className="web-ask-question" disabled={sent} data-answered={answered(question) || undefined}>
+            <legend className="web-ask-legend">
+              {question.header || question.question}
+              {answered(question) ? <CheckIcon aria-label="Answered" className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+            </legend>
             {question.header && question.question !== question.header ? <p className="web-ask-hint">{question.question}</p> : null}
             {question.options.length ? (
               <div className="web-ask-options" role={question.valueType === "string-array" ? "group" : "radiogroup"}>
                 {question.options.map((option) => {
                   const value = option.value ?? option.label
                   const selected = answers[question.id]?.includes(value) === true
+                  const { words, recommended } = optionWords(option.label)
                   return (
                     <button
                       key={value}
@@ -563,7 +573,10 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
                       className="web-ask-option web-ask-choice"
                     >
                       <span className="min-w-0 flex-1 text-left">
-                        <span className="block">{option.label}</span>
+                        <span className="block">
+                          {words}
+                          {recommended ? <span className="web-ask-recommended">Recommended</span> : null}
+                        </span>
                         {option.description && option.description !== option.label ? <span className="block text-label text-muted-foreground">{option.description}</span> : null}
                       </span>
                       {selected ? <CheckIcon className="size-4 shrink-0" /> : null}

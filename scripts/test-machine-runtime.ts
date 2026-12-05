@@ -609,24 +609,29 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
   agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: RUNTIME, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 1 })
   await agent.until("enrolled", () => agent.state()?.link === "connected" && agent.state()?.enrolls === 1)
-  // It survived: the ping is answered, and the connection the gateway may be sending on stays.
+  // It survived: the ping is answered, and the connection the gateway may be sending on stays. The successor opened
+  // beside the probe (if the answer didn't come first) never enrols, and closes unused.
   const upgrades = cloud.upgrades()
   agent.tell({ type: "wake" })
   await new Promise((resolve) => setTimeout(resolve, 2_000))
-  assert.equal(cloud.upgrades(), upgrades, "no new connection for one that answered")
-  assert.equal(agent.state()?.enrolls, 1)
+  assert.ok(cloud.upgrades() <= upgrades + 1, "at most the successor opened beside the probe")
+  assert.equal(agent.state()?.enrolls, 1, "nothing enrolled in place of one that answered")
   assert.equal(agent.state()?.lastWake?.how, "kept", "the agent hears the link is back, and lets the wake's chores go")
-  // It didn't: nothing answers, and a new connection replaces it once the 1.5 s probe runs out, long before the 25 s
-  // heartbeat would have found it dead.
+  // It didn't: nothing answers, and the successor opened at the wake replaces it once the 1.5 s probe runs out, long
+  // before the 25 s heartbeat would have found it dead.
   cloud.silence()
   const woke = Date.now()
+  const before = cloud.upgrades()
   const { waits } = await ranOut(async () => {
     agent.tell({ type: "wake" })
+    await agent.until("its successor opened beside the probe", () => cloud.upgrades() === before + 1, 1_000)
+    assert.equal(agent.state()?.enrolls, 1, "and not enrolled while the probe waits")
     await agent.until("enrolled on it, before the heartbeat", () => agent.state()?.link === "connected" && agent.state()?.enrolls === 2, 20_000)
   })
   const replacedMs = Date.now() - woke
   assert.ok(replacedMs >= 1_400, `replaced only once the probe went unanswered (${replacedMs} ms)`)
   assert.ok(waits.includes(1_500), `the probe that ran out was its 1.5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+  assert.equal(cloud.upgrades(), before + 1, "by the successor opened at the wake, with no connection opened after the probe")
   await agent.until("the agent told the link is back", () => agent.state()?.lastWake?.how === "replaced")
 })
 

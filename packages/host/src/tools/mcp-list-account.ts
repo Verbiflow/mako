@@ -40,6 +40,14 @@ function follows(server: McpListServer): boolean {
   return server.project === undefined || server.project.startsWith("github.com/")
 }
 
+/**
+ * The servers a cloud machine serves from its person's account (`McpList.followed`): each one the account keeps that may
+ * follow, as the account says it, read-only. A removal (`null`) serves nothing.
+ */
+export function followedServers(list: AccountMcpList | undefined): McpListServer[] {
+  return Object.values(list ?? {}).flatMap((entry) => (entry.server && follows(entry.server) ? [entry.server] : []))
+}
+
 export class McpListAccount {
   readonly #deps: McpListAccountDeps
   #following: Promise<{ here: string[]; account: string[] }> | undefined

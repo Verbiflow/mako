@@ -10,6 +10,7 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadRef } from "@/lib/types"
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
+import { WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 
 /*
  * An Apex and its Fins for the desk's and the phone's fixtures (`?mock&app=apex`): "Mobile polish", a Claude Thread
@@ -633,7 +634,8 @@ export function apexSnapshot(): LiveSnapshot {
     threadId: APEX_THREAD,
     sessionId: APEX_SESSION,
     base: null,
-    permissions: [],
+    // `&ask=questions`: the Apex's own agent asks three questions, as an agent words them (`mock-questions.ts`).
+    permissions: ASK_SCENE === "questions" ? [{ id: "1ead1ead-7000-4000-8000-0000000000d7", sessionId: APEX_CONVERSATION, title: WAKE_QUESTIONS_TITLE, kind: "other", options: [], questions: WAKE_QUESTIONS }] : [],
     requests: [...earlier.requests, first, routed, ...afternoon.map((wake) => wake.request), wake, ...(endsOnWake ? [] : [request])],
     blocks: [
       ...earlier.blocks,
