@@ -1,8 +1,7 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 
 /**
  * Which browsers have opened a development desk on this machine, and when
@@ -94,6 +93,8 @@ export class DeskClients {
     if (origin && !entry.origins.includes(origin)) entry.origins = [...entry.origins, origin].slice(-MAX_ORIGINS)
     record.browsers[family] = entry
     await mkdir(dirname(this.path), { recursive: true })
-    await writeFileAtomically(this.path, JSON.stringify(record), { mode: 0o600 })
+    const temporary = `${this.path}.${process.pid}.tmp`
+    await writeFile(temporary, JSON.stringify(record), { mode: 0o600 })
+    await rename(temporary, this.path)
   }
 }

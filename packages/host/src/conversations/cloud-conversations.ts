@@ -1,7 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
 import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
@@ -2255,7 +2254,8 @@ export class CloudConversations {
     const file = this.#options.file
     const write = this.#writing.then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFileAtomically(file, text, { mode: 0o600 })
+      await writeFile(`${file}.tmp`, text, { mode: 0o600 })
+      await rename(`${file}.tmp`, file)
     })
     this.#writing = write.catch(() => {})
     return write

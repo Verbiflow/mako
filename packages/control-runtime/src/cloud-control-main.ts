@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { fork } from "node:child_process"
 import { once } from "node:events"
 import {
   mkdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises"
@@ -138,7 +138,10 @@ async function main() {
     runtimeRemoved: true,
   }
   const path = join(config.output, "launcher.json")
-  await writeFileAtomically(path, JSON.stringify(receipt, null, 2) + "\n")
+  await writeFile(`${path}.tmp`, JSON.stringify(receipt, null, 2) + "\n", {
+    mode: 0o600,
+  })
+  await rename(`${path}.tmp`, path)
   process.exitCode =
     !finished || result.code !== 0
       ? 1

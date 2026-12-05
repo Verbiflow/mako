@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { MakoBotSchema, type MakoBot } from "../contracts/github-authorship.js"
 
 /**
@@ -249,7 +248,8 @@ export class CommitAttribution {
   set(change: CommitAttributionSettings): CommitAttributionSettings {
     mkdirSync(this.#root, { recursive: true })
     const path = join(this.#root, "settings.json")
-    writeFileAtomicallySync(path, JSON.stringify({ version: 1, on: change.on }))
+    writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, on: change.on }))
+    renameSync(`${path}.tmp`, path)
     this.#settings = { on: change.on }
     this.#switch(change.on)
     return this.#settings
@@ -289,5 +289,7 @@ function coAuthor(bot: MakoBot): string {
 }
 
 function replace(path: string, text: string): void {
-  writeFileAtomicallySync(path, text, { mode: 0o755 })
+  writeFileSync(`${path}.tmp`, text)
+  chmodSync(`${path}.tmp`, 0o755)
+  renameSync(`${path}.tmp`, path)
 }

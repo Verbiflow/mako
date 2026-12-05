@@ -1,9 +1,9 @@
+import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { MoveCheckpointSchema, ReturnDepartureSchema, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
 import type { ArchivedThread } from "@mako/protocol/thread-listing"
 import { describeGatewayFailure } from "@mako/protocol/gateway-http"
@@ -965,8 +965,11 @@ export class CloudReturns {
 
   async #write(plan: ReturnPlan): Promise<void> {
     await mkdir(this.#options.folder, { recursive: true })
+    const file = join(this.#options.folder, `${plan.move}.json`)
     // Beside it under a name of its own, so two writers never rename one half-written file.
-    await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(ReturnPlanSchema.parse(plan)))
+    const beside = `${file}.${randomBytes(4).toString("hex")}.tmp`
+    await writeFile(beside, JSON.stringify(ReturnPlanSchema.parse(plan)))
+    await rename(beside, file)
   }
 }
 

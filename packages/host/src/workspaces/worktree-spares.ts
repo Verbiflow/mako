@@ -11,7 +11,6 @@ import { folderApp } from "./thread-environment.js"
 import { inputsDigest } from "./thread-recipe.js"
 import { CARRYING, CARRYING_STALE_MS, carryOutputs, cloneTracked, isSpareCheckout, removeBelowAgents, SPARE_PREFIX, type CheckoutSetup } from "./worktree-carry.js"
 import { PARALLEL_CHECKOUT, type Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { mapLimit } from "@mako/protocol/map-limit"
 
 /** Enough for two new Threads in a row without waiting; the one after that waits for a refill. */
@@ -693,7 +692,9 @@ export class WorktreeSpares {
 
   private async save(spare: Spare): Promise<void> {
     await mkdir(this.records, { recursive: true, mode: 0o700 })
-    await writeFileAtomically(this.file(spare.id), JSON.stringify(spare), { mode: 0o600 })
+    const pending = join(this.records, `${spare.id}.${randomUUID()}.tmp`)
+    await writeFile(pending, JSON.stringify(spare), { mode: 0o600 })
+    await rename(pending, this.file(spare.id))
   }
 }
 

@@ -1,5 +1,4 @@
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import {
   chmodSync,
   closeSync,
@@ -7,7 +6,9 @@ import {
   openSync,
   readSync,
   readdirSync,
+  renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
@@ -125,7 +126,16 @@ export function publishDeskBrowserRegistration(
   mkdirSync(root, { recursive: true, mode: 0o700 })
   chmodSync(root, 0o700)
   const path = join(root, `${id}.json`)
-  writeFileAtomicallySync(path, `${JSON.stringify(registration)}\n`)
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, `${JSON.stringify(registration)}\n`, {
+      flag: "wx",
+      mode: 0o600,
+    })
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
   return () => {
     try {
       const current = readRegistration(path)

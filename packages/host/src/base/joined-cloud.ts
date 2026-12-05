@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
+import { rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 
 /**
  * The cloud a data root joined with `mako-host join --cloud`, kept beside its data so a plain `mako-host` after it
@@ -19,5 +19,7 @@ export function readJoinedCloud(dataRoot: string): string | undefined {
 }
 
 export async function writeJoinedCloud(dataRoot: string, origin: string): Promise<void> {
-  await writeFileAtomically(joinedCloudPath(dataRoot), `${origin}\n`, { mode: 0o644 })
+  const path = joinedCloudPath(dataRoot)
+  await writeFile(`${path}.tmp`, `${origin}\n`, { mode: 0o644 })
+  await rename(`${path}.tmp`, path)
 }

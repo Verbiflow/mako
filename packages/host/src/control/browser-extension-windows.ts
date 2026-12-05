@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdir, readdir, rm } from "node:fs/promises"
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join, win32 } from "node:path"
 import {
   WINDOWS_CHROMIUM,
@@ -7,7 +7,6 @@ import {
   windowsRegistryTool,
   type WindowsInstalledChromium,
 } from "@mako/control-runtime/desktop"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostCommand } from "../base/host-command.js"
 
 /**
@@ -54,6 +53,12 @@ export function windowsLauncher(options: {
   return `${lines.join("\r\n")}\r\n`
 }
 
+async function replace(path: string, body: string) {
+  const temporary = `${path}.${process.pid}.tmp`
+  await writeFile(temporary, body, { mode: 0o600 })
+  await rename(temporary, path)
+}
+
 const reg = (args: string[]) => hostCommand(windowsRegistryTool(), args, { timeout: 5000, windowsHide: true })
 
 /** The manifest path a vendor's key names now, if any. */
@@ -90,20 +95,18 @@ export async function registerWindowsNativeHosts(options: {
   for (const [vendor, browser] of byVendor) {
     const key = createHash("sha256").update(vendor).digest("hex").slice(0, 16)
     const launcher = join(bin, `mako-browser-host-${key}.cmd`)
-    await writeFileAtomically(
+    await replace(
       launcher,
-      windowsLauncher({ node, entry, product: browser.browser.product, userData: browser.userData, application: browser.executable }),
-      { mode: 0o600 }
+      windowsLauncher({ node, entry, product: browser.browser.product, userData: browser.userData, application: browser.executable })
     )
     const manifest = join(bin, `${HOST}-${key}.json`)
-    await writeFileAtomically(
+    await replace(
       manifest,
       JSON.stringify(
         { name: HOST, description: "Mako Browser", path: launcher, type: "stdio", allowed_origins: [`chrome-extension://${extensionId}/`] },
         null,
         2
-      ),
-      { mode: 0o600 }
+      )
     )
     await reg(["add", hostKey(vendor), "/ve", "/t", "REG_SZ", "/d", manifest, "/f"])
   }

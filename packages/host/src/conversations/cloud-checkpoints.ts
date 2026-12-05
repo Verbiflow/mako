@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import {
   CHECKPOINT_HEAVY_FOLDERS,
   CHECKPOINT_UNTRACKED_FOLDER_MAX,
@@ -589,7 +588,8 @@ export class CloudCheckpoints {
     const write = this.#saving.then(async () => {
       const threads = await this.#load()
       await mkdir(dirname(this.#options.file), { recursive: true })
-      await writeFileAtomically(this.#options.file, JSON.stringify(FileSchema.parse({ version: 1, threads })), { mode: 0o600 })
+      await writeFile(`${this.#options.file}.tmp`, JSON.stringify(FileSchema.parse({ version: 1, threads })), { mode: 0o600 })
+      await rename(`${this.#options.file}.tmp`, this.#options.file)
     })
     this.#saving = write.catch(() => {})
     return write

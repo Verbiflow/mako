@@ -1,7 +1,7 @@
-import { mkdir, readFile, stat } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 
 const choice = z.object({
   id: z.string().min(1).max(100),
@@ -51,7 +51,16 @@ export class BrowserPreferences {
       const validated = choice.nullable().parse(value)
       if (this.path) {
         await mkdir(dirname(this.path), { recursive: true })
-        await writeFileAtomically(this.path, JSON.stringify(validated))
+        const temporary = `${this.path}.${randomUUID()}.tmp`
+        try {
+          await writeFile(temporary, JSON.stringify(validated), {
+            mode: 0o600,
+            flag: "wx",
+          })
+          await rename(temporary, this.path)
+        } finally {
+          await rm(temporary, { force: true })
+        }
       }
       this.value = validated
       this.hasSavedChoice = true

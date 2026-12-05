@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import {
   MAX_BATCH_EVENTS,
   type DiagnosticEvents,
@@ -311,11 +310,15 @@ export class Telemetry {
   async #save(): Promise<void> {
     const file = this.#options.file
     if (this.#options.off || file === undefined) return
+    const temporary = `${file}.${randomUUID()}.tmp`
     try {
       await mkdir(dirname(file), { recursive: true })
-      await writeFileAtomically(file, JSON.stringify(this.#stored), { mode: 0o600 })
+      await writeFile(temporary, JSON.stringify(this.#stored), { mode: 0o600 })
+      await rename(temporary, file)
     } catch (error) {
       this.#options.log?.("telemetry settings not saved", { error: error instanceof Error ? error.name : "unknown" })
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined)
     }
   }
 }

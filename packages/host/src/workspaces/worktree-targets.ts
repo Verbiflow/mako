@@ -1,7 +1,6 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostWarn } from "../base/host-log.js"
 
 const TargetsFileSchema = z.object({ targets: z.record(z.string(), z.string().min(1).max(256)) })
@@ -34,7 +33,8 @@ export class WorktreeTargets {
     const text = `${JSON.stringify({ targets: Object.fromEntries(targets) })}\n`
     const write = this.#writing.catch(() => {}).then(async () => {
       await mkdir(dirname(this.#file), { recursive: true })
-      await writeFileAtomically(this.#file, text)
+      await writeFile(`${this.#file}.tmp`, text)
+      await rename(`${this.#file}.tmp`, this.#file)
     })
     this.#writing = write
     await write

@@ -204,9 +204,7 @@ try {
   assert.equal(installedIn().filter((path) => path === claimed.path || path === installing.path).length, 1, "one install, in the spare, before the move")
   assert.equal(readFileSync(join(claimed.path, "vendor", "dep", "index.js"), "utf8"), "ok\n", "what it wrote after the move is in the Thread's checkout")
   assert.deepEqual(await processes.prepared(claimed.path), { checkout: claimed.path, done: { [INSTALL]: digest } }, "the run passed, so the Thread's record has it")
-  // The record is saved, then the run's records go, then the link (`settleHanded`): read straight after the record, the
-  // link could still be there (gate shard 6, 2026-12-05).
-  await until("the link going with the run", () => !existsSync(installing.path) || undefined, 5_000)
+  assert.equal(existsSync(installing.path), false, "the link went with the run")
   await tools.stop(claimedThread)
   await worktrees.settled()
 

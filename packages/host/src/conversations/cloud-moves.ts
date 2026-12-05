@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
 import { MOVE_ANSWER_WAIT_MS, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
@@ -1573,7 +1572,9 @@ export class CloudMoves {
     const write = this.#parking.then(async () => {
       const turns = change(await this.#parkedTurns()).filter((turn) => Date.now() - turn.at < PARKED_KEPT_MS)
       await mkdir(this.#options.folder, { recursive: true })
-      await writeFileAtomically(join(this.#options.folder, "parked-turns"), JSON.stringify(ParkedSchema.parse({ version: 1, turns })))
+      const file = join(this.#options.folder, "parked-turns")
+      await writeFile(`${file}.tmp`, JSON.stringify(ParkedSchema.parse({ version: 1, turns })))
+      await rename(`${file}.tmp`, file)
     })
     this.#parking = write.catch(() => undefined)
     return write
@@ -1592,6 +1593,8 @@ export class CloudMoves {
   /** The plan, written whole before the step it says is next: a rename, so a stop leaves the last one or this one. */
   async #write(plan: Plan): Promise<void> {
     await mkdir(this.#options.folder, { recursive: true })
-    await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(PlanSchema.parse(plan)))
+    const file = join(this.#options.folder, `${plan.move}.json`)
+    await writeFile(`${file}.tmp`, JSON.stringify(PlanSchema.parse(plan)))
+    await rename(`${file}.tmp`, file)
   }
 }

@@ -6,14 +6,14 @@ import { hostLog } from "../base/host-log.js"
 import type { StorageCollection } from "../contracts/storage.js"
 import type { HarnessStorage } from "./storage.js"
 
-/** A writer's next copy of a file, named `<file>.….<pid>.tmp` (`@mako/lazy/atomic-file`) until it's renamed over the file. */
+/** A writer's next copy of a file, named `<file>.<pid>.tmp` until it's renamed over the file. */
 const LEFTOVER = /^.+\.(\d+)\.tmp$/
 /** A copy this old, its writer gone, is one a process died before renaming. */
 const LEFTOVER_AGE_MS = 60 * 60_000
 
 /**
  * What Mako's writers leave when a process dies between writing a file's
- * next copy and renaming it over the file: `<file>.….<pid>.tmp` at the top
+ * next copy and renaming it over the file: `<file>.<pid>.tmp` at the top
  * of Mako's roots. One is removed once no process has its pid and it's an
  * hour old. Each is small, so Settings › Storage counts them under the rest.
  */

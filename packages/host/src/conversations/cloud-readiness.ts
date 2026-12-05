@@ -1,10 +1,9 @@
 import { autoContinueOp, type QuietNote } from "@mako/protocol/handoff"
 import { sameFolder } from "../base/real-folders.js"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import type { QuietRepository } from "@mako/protocol/handoff"
 import { withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
@@ -647,7 +646,8 @@ export class CloudReadiness {
     const write = this.#disk(this.#saving.then(async () => {
       const threads = await this.#load()
       await mkdir(dirname(this.#options.file), { recursive: true })
-      await writeFileAtomically(this.#options.file, JSON.stringify(ReadyFileSchema.parse({ version: 1, threads })), { mode: 0o600 })
+      await writeFile(`${this.#options.file}.tmp`, JSON.stringify(ReadyFileSchema.parse({ version: 1, threads })), { mode: 0o600 })
+      await rename(`${this.#options.file}.tmp`, this.#options.file)
     }))
     this.#saving = write.catch(() => {})
     return write

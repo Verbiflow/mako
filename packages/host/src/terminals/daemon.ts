@@ -1,10 +1,9 @@
 import { createServer, createConnection, type Server, type Socket } from "node:net"
-import { mkdir, chmod, lstat, readFile, rmdir, unlink } from "node:fs/promises"
+import { mkdir, chmod, lstat, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { spawn as spawnPty, type IDisposable, type IPty } from "@lydell/node-pty"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import {
   prepareMacosTerminalLogin,
   wrapMacosTerminalLogin,
@@ -99,6 +98,7 @@ const endpoint = argument("--endpoint")
 const stateDir = argument("--state-dir")
 const build = optionalArgument("--build")
 const historyFile = join(stateDir, "sessions.json")
+const historyTemp = join(stateDir, "sessions.tmp")
 const sessions = new Map<string, LiveSession>()
 const clients = new Set<ClientConnection>()
 const ENDPOINT_CHECK_MS = 5_000
@@ -560,7 +560,8 @@ async function writeState(): Promise<void> {
       history: session.history.base64(),
     })),
   }
-  await writeFileAtomically(historyFile, JSON.stringify(state))
+  await writeFile(historyTemp, JSON.stringify(state), { mode: 0o600 })
+  await rename(historyTemp, historyFile)
 }
 
 /** A terminal change's saves, a beat behind it; a stop or a request forces one (`persist(true)`). */

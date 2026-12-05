@@ -1,5 +1,4 @@
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { statedVersion } from "./record-writers.js"
@@ -54,7 +53,9 @@ export function writeReleaseTimeline(evidence: string, key: string, timeline: Re
   const file = join(evidence, RELEASES_FILE)
   const kept = readFile(file)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomicallySync(file, JSON.stringify({ ...kept, timelines: { ...kept.timelines, [key]: timeline } }))
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify({ ...kept, timelines: { ...kept.timelines, [key]: timeline } }))
+  renameSync(temporary, file)
 }
 
 /** What a timeline reads of an npm packument: when each version was published (and `created`, `modified`). */

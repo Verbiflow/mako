@@ -1,5 +1,4 @@
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { MAX_PLAN_BUILDS, PlanBuildsSchema, type PlanBuild, type PlanBuildClaim, type PlanBuildTarget, type PlanBuilds as PlanBuildsState } from "../contracts/plan-builds.js"
 
@@ -75,7 +74,9 @@ export class PlanBuilds {
   }
 
   private save(): void {
+    const temporary = `${this.deps.file}.${process.pid}.tmp`
     mkdirSync(dirname(this.deps.file), { recursive: true })
-    writeFileAtomicallySync(this.deps.file, JSON.stringify(this.builds))
+    writeFileSync(temporary, JSON.stringify(this.builds))
+    renameSync(temporary, this.deps.file)
   }
 }

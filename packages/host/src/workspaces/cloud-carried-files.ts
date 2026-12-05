@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, readFile, stat } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { CarriedFilesDecision, CarriedFilesSync, CarriedFilesView, CarriedFileView, CloudCarriedFile } from "../contracts/cloud-carried-files.js"
@@ -255,7 +254,9 @@ export class CloudCarriedFiles {
       projects[repository] = ProjectStateSchema.parse(change(projects[repository]))
       state.accounts[accountId] = projects
       await mkdir(dirname(this.#options.file), { recursive: true })
-      await writeFileAtomically(this.#options.file, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+      const temporary = `${this.#options.file}.${process.pid}.tmp`
+      await writeFile(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+      await rename(temporary, this.#options.file)
     })
     this.#writing = work.catch(() => undefined)
     return work

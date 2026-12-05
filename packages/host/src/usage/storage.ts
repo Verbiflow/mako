@@ -1,8 +1,8 @@
 import { hostCommand } from "../base/host-command.js"
-import { mkdir, readFile, statfs } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, readFile, rename, rm, statfs, writeFile } from "node:fs/promises"
 import { basename, dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { HostJobs } from "../base/host-jobs.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -194,7 +194,11 @@ export class MakoStorage {
     const file = this.#deps.budgetFile
     if (file) {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFileAtomically(file, JSON.stringify(settings), { mode: 0o600 })
+      const temporary = `${file}.${randomUUID()}.tmp`
+      try {
+        await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 0o600 })
+        await rename(temporary, file)
+      } finally { await rm(temporary, { force: true }) }
     }
     this.#budget = settings
     return this.report()

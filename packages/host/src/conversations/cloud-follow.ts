@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises"
+import { randomBytes } from "node:crypto"
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -194,6 +194,9 @@ export class CloudFollow {
 
   async #write(state: FollowState): Promise<void> {
     await mkdir(this.#options.folder, { recursive: true })
-    await writeFileAtomically(this.#file(state.cloudThread), JSON.stringify(FollowStateSchema.parse(state)))
+    const file = this.#file(state.cloudThread)
+    const beside = `${file}.${randomBytes(4).toString("hex")}.tmp`
+    await writeFile(beside, JSON.stringify(FollowStateSchema.parse(state)))
+    await rename(beside, file)
   }
 }

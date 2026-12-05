@@ -1,11 +1,10 @@
 import { hostSpawn } from "../base/host-command.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
-import { mkdir, readFile, stat } from "node:fs/promises"
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { EventEmitter } from "node:events"
 import { createInterface } from "node:readline"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { trackProviderChild } from "../base/provider-children.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -147,7 +146,8 @@ export class KeepAwake {
     const settings = { ...(await this.#readSettings()), ...change }
     this.#settings = settings
     await mkdir(dirname(this.#options.file), { recursive: true })
-    await writeFileAtomically(this.#options.file, JSON.stringify(SettingsFileSchema.parse({ version: 1, ...settings })), { mode: 0o600 })
+    await writeFile(`${this.#options.file}.tmp`, JSON.stringify(SettingsFileSchema.parse({ version: 1, ...settings })), { mode: 0o600 })
+    await rename(`${this.#options.file}.tmp`, this.#options.file)
     await this.refresh()
     const state = await this.state()
     this.#options.changed(state)

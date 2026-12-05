@@ -1,9 +1,8 @@
 import { locate, type Git } from "@mako/git"
 import type { ContentRef, MakoWrite, MakoWriting } from "@mako/protocol"
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, readdir, rm } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { contentRef, decodeText, isText, splitLines, type ShownPair, type UndoPlan } from "../attribution/index.js"
 import { hostLog } from "../base/host-log.js"
 import type { GitDiff, GitFile } from "../contracts/git-workspace-search.js"
@@ -296,7 +295,9 @@ export class LiveTurnReview {
       return
     }
     await mkdir(this.host.plans, { recursive: true, mode: 0o700 })
-    await writeFileAtomically(target, JSON.stringify(plan), { mode: 0o600 })
+    const pending = `${target}.${randomUUID()}.tmp`
+    await writeFile(pending, JSON.stringify(plan), { mode: 0o600 })
+    await rename(pending, target)
   }
 
   /** At start: an undo a host died in the middle of is finished, or put back, from its saved plan. */

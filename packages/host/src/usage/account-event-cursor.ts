@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto"
-import { mkdir, readFile, stat } from "node:fs/promises"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { jsonStoreAccess } from "@mako/sessions/store-format"
 
 /** Owned persistence deadlines, separate from the connection's token/heartbeat clock. */
@@ -64,7 +63,11 @@ export class FileAccountEventCursors implements AccountEventCursors {
       if (previous && previous.seen >= seen) return
       const saved = { ...previous, version: 1, scope: key, seen }
       await mkdir(this.directory, { recursive: true, mode: 0o700 })
-      await writeFileAtomically(join(this.directory, `${key}.json`), JSON.stringify(saved), { mode: 0o600 })
+      const temporary = join(this.directory, `.${key}.${randomUUID()}.tmp`)
+      try {
+        await writeFile(temporary, JSON.stringify(saved), { flag: "wx", mode: 0o600 })
+        await rename(temporary, join(this.directory, `${key}.json`))
+      } finally { await rm(temporary, { force: true }) }
     })
     this.writes = run.catch(() => undefined)
     return run

@@ -1,9 +1,9 @@
+import { randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { appendFile, readFile, stat, truncate } from "node:fs/promises"
+import { appendFile, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { emptyBroker } from "@mako/protocol/borrow"
 import { inSlices } from "@mako/sessions/slices"
 import { compactGrants, type BorrowingState } from "./borrowing-state.js"
@@ -95,7 +95,11 @@ export class BorrowingSnapshot {
     try {
       await this.rememberEnded(kept)
       await inSlices(compactGrants(kept))
-      await writeFileAtomically(join(this.folder, "state.json"), JSON.stringify(kept), { mode: 0o600 })
+      const temporary = join(this.folder, `.state.${process.pid}.${randomUUID()}.tmp`)
+      try {
+        await writeFile(temporary, JSON.stringify(kept), { flag: "wx", mode: 0o600 })
+        await rename(temporary, join(this.folder, "state.json"))
+      } finally { await rm(temporary, { force: true }) }
       this.cached = kept; this.stamp = await stamp(join(this.folder, "state.json"))
     } catch (error) { this.cached = undefined; this.stamp = undefined; throw error }
   }

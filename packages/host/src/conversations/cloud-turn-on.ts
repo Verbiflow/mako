@@ -1,7 +1,6 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
@@ -454,7 +453,8 @@ export class CloudTurnOnFollower {
     const file = this.#file
     this.#writing = this.#writing.then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFileAtomically(file, text, { mode: 0o600 })
+      await writeFile(`${file}.tmp`, text, { mode: 0o600 })
+      await rename(`${file}.tmp`, file)
     }).catch((error: Error) => hostWarn("cloud-turn-on", "couldn't keep the steps' times", { error: error.message }))
     await this.#writing
   }
