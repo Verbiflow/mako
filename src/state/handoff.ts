@@ -60,10 +60,12 @@ export const handOff = {
   loadedSettings(): boolean {
     return handOffStore.get().settings !== null
   },
+  /** The host's settings read; an answer the host's word or a change overtook while it was asked is let go. */
   async loadSettings(): Promise<void> {
     if (!hasBridge()) return
+    const before = handOffStore.get().settings
     const settings = await getMako().handOffSettings().catch(() => null)
-    handOffStore.set({ settings })
+    if (handOffStore.get().settings === before) handOffStore.set({ settings })
   },
   async setOnSleep(onSleep: boolean): Promise<void> {
     const before = handOffStore.get().settings
