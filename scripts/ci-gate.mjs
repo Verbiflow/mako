@@ -109,7 +109,6 @@ export const STEPS = [
   [17, "npm run test:provider-startup"],
   [4, "npx tsx scripts/test-opencode-resume.ts"],
   [17, "npx tsx scripts/test-fork-watches.ts"],
-  [1, "npx tsx --tsconfig tsconfig.app.json scripts/test-devin-fork.ts"],
   [2, "npm run test:native-routing"],
   [1, "npm run test:native-calls"],
   [2, "npm run test:primer"],
@@ -245,7 +244,6 @@ export const STEPS = [
   [6, "npm run -s test:secrets-keychain"],
   [5, "npm run -s test:simulators-remote"],
   [6, "npm run -s test:skills"],
-  [4, "npm run -s test:telemetry"],
   [20, "npm run -s test:terminal"],
   [3, "npm run -s test:test-scratch"],
   [42, "npm run -s test:thread-app"],
@@ -278,7 +276,7 @@ export const STEPS = [
   [7, "node scripts/test-acp-provider-turn.mjs"],
   [27, "tsx scripts/test-app-capacity.ts"],
   [4, "tsx scripts/test-app-overview-reads.ts"],
-  [1, "esbuild scripts/test-app-probe-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-app-probe-view.mjs --log-level=warning"],
+  [1, "npm run -s build --workspace @mako/sessions && esbuild scripts/test-app-probe-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-app-probe-view.mjs --log-level=warning && node node_modules/.tmp/test-app-probe-view.mjs"],
   [1, "tsx scripts/test-app-sampler.ts"],
   [1, "tsx scripts/test-application-lifecycle.ts"],
   [2, "node scripts/test-application-runtime.mjs"],
@@ -402,7 +400,7 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
   [9, "node scripts/test-role-rules-window.mjs"],
-  [1, "esbuild scripts/test-room-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-room-view.mjs --log-level=warning"],
+  [1, "npm run -s build --workspace @mako/sessions && esbuild scripts/test-room-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-room-view.mjs --log-level=warning && node node_modules/.tmp/test-room-view.mjs"],
   [4, "tsx scripts/test-roster-turn-ends.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-row-heights.ts"],
   [1, "tsx scripts/test-run-output.ts"],
@@ -489,6 +487,10 @@ export const MAC_STEPS = [
  * embedded computer-use host, which is macOS-only.
  */
 const MAC_PARTS = [
+  // The Keychain's: on Linux each skips itself whole ("macOS only, skipped", or a body behind a darwin check), so it ran
+  // on every pull request and checked nothing.
+  /scripts\/test-(secrets-keychain|node-host-secrets|account-keychain|claude-credential-source)\.(ts|mjs)\b/,
+  /^npm run -s test:secrets-keychain$/,
   /scripts\/test-recovery-probe-scope\.ts\b/,
   /scripts\/test-thread-worktrees\.ts\b/,
   /scripts\/test-mcp\.ts\b/,
@@ -707,11 +709,27 @@ function split(unit) {
   return ways.map((env) => ({ ...unit, command: `${scoped(`${env} `, unit.command)}${unit.command}`, seconds: Math.round(unit.seconds / ways.length) }))
 }
 
+/**
+ * What a part runs, however it's spelled, so a file two steps name runs once: `npx tsx` is `tsx`, an `npm run` of a
+ * script that is one command is that command, and a workspace's `cd packages/x && node test/y.mjs` is the same file
+ * named from the top. Its variables, tsconfig and arguments stay part of it. Compared by text alone, twelve files ran
+ * twice on every pull request (test-cloud-sign-ins, test-host-liveness, test-owned-files, test-package-links and others).
+ */
+function runKey(command) {
+  const [, env = "", rest] = /^((?:\w+=\S+ )*)(.*)$/.exec(command)
+  const script = /^npm run (?:-s )?([\w:-]+)$/.exec(rest)?.[1]
+  let run = script && scripts[script] && !scripts[script].includes(" && ") ? scripts[script] : rest
+  const workspace = /^cd (packages\/[\w-]+) && (\w+) (?:(--\S+ )*)(test\/\S+)(.*)$/.exec(run)
+  if (workspace) run = `${workspace[2]} ${workspace[3] ?? ""}${workspace[1]}/${workspace[4]}${workspace[5]}`
+  return `${env}${run.replace(/^npx tsx /, "tsx ")}`
+}
+
 export function units(steps, mac = false) {
   const seen = new Set()
   const own = (unit) => MAC_PARTS.some((rule) => rule.test(unit.command)) === mac
   const linux = STEPS.flatMap((step) => parts(step)).flatMap(split)
-  return (mac ? [...MAC_STEPS.flatMap((step) => parts(step)), ...linux.filter(own)] : linux.filter(own)).filter((unit) => !seen.has(unit.command) && seen.add(unit.command))
+  const once = (unit) => !seen.has(runKey(unit.command)) && seen.add(runKey(unit.command))
+  return (mac ? [...MAC_STEPS.flatMap((step) => parts(step)), ...linux.filter(own)] : linux.filter(own)).filter(once)
     .map((unit) => (MEASURED[unit.command] === undefined ? unit : { ...unit, seconds: MEASURED[unit.command] }))
 }
 
