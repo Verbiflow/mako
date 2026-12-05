@@ -105,7 +105,7 @@ jobs:
           fi
           node scripts/ci-changes.mjs < "$RUNNER_TEMP/changed"
 
-  # The tests every pull request runs, on Linux, in 45 shards of about a minute each (`scripts/ci-gate.mjs`, which
+  # The tests every pull request runs, on Linux, in 60 shards of about a minute each (`scripts/ci-gate.mjs`, which
   # lists them with what each checks and how long it takes; a pull request leaves its `MAIN_ONLY` parts to main): the protocol and the cloud runtime, the renderer's and the
   # live state's own suites, orchestration, the decoders and spend, and the npm suites that need no window.
   gate:
@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -129,7 +129,7 @@ jobs:
       # which the recording checks decode their files with), with no network: on 2026-11-19 the
       # runners couldn't reach Ubuntu's mirrors, and every such shard hung on `apt-get update` (`install-apt-cached.sh`).
       - id: needs
-        run: echo "needs=$(node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} --needs ${{ matrix.shard }} 45)" >> "$GITHUB_OUTPUT"
+        run: echo "needs=$(node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} --needs ${{ matrix.shard }} 60)" >> "$GITHUB_OUTPUT"
       - id: apt-debs
         if: contains(steps.needs.outputs.needs, 'video')
         uses: ./.github/actions/restore-apt-debs
@@ -145,7 +145,7 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # A display for the suites that open Electron, and no XDG_CONFIG_HOME: the runner points it at its own home,
       # which a scratch-home test rightly refuses to write outside.
-      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 45
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 60
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_APT_DEBS: ${{ steps.apt-debs.outputs.path }}
@@ -308,11 +308,11 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
     timeout-minutes: 30
-    # Ten Macs for a pull request, each about 200 s of suites; eight on main, which runs them all.
+    # Thirteen Macs for a pull request, each about 170 s of suites; eight on main, which runs them all.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -342,7 +342,7 @@ jobs:
           exit 1
       # The shard's first Electron start and page load, once and timed, before any suite pays for it.
       - run: node scripts/ci-ui-warm.mjs
-      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 10 || 8 }}
+      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 13 || 8 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send

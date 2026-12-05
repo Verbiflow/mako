@@ -25,7 +25,7 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * panel leaves its last group undrawn; `test:live-refresh`'s page fails as Vite bundles its dependencies again
  * while it loads; `test:terminal-live-ui` timed out waiting for both terminals' output in one run of six.
  *
- * Each suite is `[seconds, script, where]`: its median on a macos-15 runner (CI's runs of 2026-11-20 to 12-04), which
+ * Each suite is `[seconds, script, where]`: its time on a macos-15 runner (CI's runs of 2026-11-20 to 12-05), which
  * sizes the shards, longest first onto the lightest; and where it runs.
  * - `MAC`: on a Mac, for every pull request that reaches the UI and on main.
  * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787) and
@@ -53,49 +53,46 @@ const SUITES = [
   [211, "test:limit-notice-ui", MAC],
   [195, "test:follow-ui", MAC],
   [170, "test:rail-ui", MAC],
-  [142, "test:lazy-pieces-ui", MAC],
+  [180, "test:lazy-pieces-ui", MAC],
   [91, "test:account-devices-ui", MAC],
   [84, "test:agent-ask-ui", MAC],
-  [75, "test:cloud-turn-on-ui", MAC],
-  [70, "test:phone-scroll-ui", MAC],
-  [57, "test:inbox-ui", MAC],
-  [55, "test:fin-transitions-ui", MAC],
-  [35, "test:workspace-ui", MAC],
-  [34, "test:side-rail-ui", MAC],
-  [28, "test:account-threads-ui", MAC],
-  [25, "test:apex-folders-ui", MAC],
+  [71, "test:cloud-turn-on-ui", MAC],
+  [73, "test:phone-scroll-ui", MAC],
+  [83, "test:inbox-ui", MAC],
+  [64, "test:fin-transitions-ui", MAC],
+  [43, "test:workspace-ui", MAC],
+  [49, "test:side-rail-ui", MAC],
+  [22, "test:account-threads-ui", MAC],
+  [23, "test:apex-folders-ui", MAC],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
   [20, "test:desk-browser-electron", MAC],
-  [70, "test:shiver-card-ui", MAC],
-  [39, "test:transcript-send-ui", MAC],
-  [22, "test:composer-edges-ui", LINUX],
-  [14, "test:fin-counts-ui", LINUX],
+  [93, "test:shiver-card-ui", MAC],
+  [29, "test:transcript-send-ui", MAC],
+  [46, "test:composer-edges-ui", LINUX],
+  [16, "test:fin-counts-ui", LINUX],
   [14, "test:authoring-ui", LINUX],
   // Under 20 s, or too new to have a record, so they stay at review.
   [20, "test:background-work-ui", MAC],
-  [19, "test:search-keys-ui", MAC],
+  [25, "test:search-keys-ui", MAC],
   [18, "test:mend-ui", MAC],
-  [18, "test:fin-view-keeps-ui", MAC],
-  [18, "test:ask-steps-ui", MAC],
+  [22, "test:fin-view-keeps-ui", MAC],
+  [20, "test:ask-steps-ui", MAC],
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
   [8, "test:fins-fresh-on-return-ui", MAC],
   // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
   [10, "test:apex-adopt-ui", MAC],
-  // Its flakes are fixed: a frame that took a height from a page not laid out yet (#1670), a frame that listened for
-  // its page only after paint (`HtmlFrame`), and a record the check began after the page had reported.
-  [76, "test:page-fit-ui", MAC],
-  [35, "test:cloud-start-ui", MAC],
-  [30, "test:question-card-ui", LINUX],
+  [42, "test:cloud-start-ui", MAC],
+  [44, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
-  [18, "test:fin-pips-ui", LINUX],
-  [16, "test:agent-load-ui", LINUX],
+  [20, "test:fin-pips-ui", LINUX],
+  [17, "test:agent-load-ui", LINUX],
   [15, "test:animations-ui", MAC],
-  [14, "test:fin-decision-ui", LINUX],
+  [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
-  [12, "test:opening-send-ui", LINUX],
-  [12, "test:browser-settings-ui", LINUX],
+  [22, "test:opening-send-ui", LINUX],
+  [19, "test:browser-settings-ui", MAC],
   [10, "test:changes-steps-ui", LINUX],
   [9, "test:internal-review-ui", LINUX],
   [8, "test:grok-trust-ui", LINUX],
@@ -118,6 +115,8 @@ const SUITES = [
   // 2 main commits and 1 pull request failed it, none since 2026-11-20.
   [45, "test:prose-settle-ui", MAIN],
   // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
+  // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
+  [76, "test:page-fit-ui", QUARANTINED],
   // checkpoints-ui: no flake but red on main since #1754 (b09e7caa51, 2026-12-04), "the project's switch is offered",
   // every run; until that is fixed, at review it would fail every pull request that reaches the UI.
   [46, "test:checkpoints-ui", QUARANTINED],
@@ -141,28 +140,41 @@ const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const PART_SECONDS = {
   "test:limit-notice-ui: node_modules/.tmp/test-shiver-limit-ui.mjs": 1,
   "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": 210,
-  "test:rail-ui: scripts/test-rail-ui.mjs": 30,
+  "test:rail-ui: scripts/test-rail-ui.mjs": 24,
   "test:rail-ui: scripts/test-rail-calm-ui.mjs": 34,
-  "test:rail-ui: scripts/test-rail-stable-ui.mjs": 54,
+  "test:rail-ui: scripts/test-rail-stable-ui.mjs": 57,
   "test:rail-ui: scripts/test-kept-session-ui.mjs": 17,
-  "test:rail-ui: scripts/test-versions-ui.mjs": 40,
-  "test:rail-ui: scripts/test-store-formats-ui.mjs": 25,
-  "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 56,
-  "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 45,
-  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs": 84,
-  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs --warm-server": 62,
-  "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 52,
+  "test:rail-ui: scripts/test-versions-ui.mjs": 44,
+  "test:rail-ui: scripts/test-store-formats-ui.mjs": 27,
+  "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 63,
+  "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 46,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs": 89,
+  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs --warm-server": 68,
+  "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 49,
 }
 
-/** Suites run as several, each part with the variable it reads: the transcript's rows took 263 s whole. */
+/**
+ * Parts run as several, by a suite's name or a chained part's, each with the variable its test reads to run its share,
+ * and its seconds on a Mac: the transcript's rows took 263 s whole, follow-ui 209 and the limit notice 202.
+ */
 const SPLITS = {
-  "test:transcript-rows-ui": [[120, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [175, "MAKO_TRANSCRIPT_ROWS=crossings"]],
+  "test:transcript-rows-ui": [[119, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [149, "MAKO_TRANSCRIPT_ROWS=crossings"]],
+  "test:follow-ui": [[85, "MAKO_FOLLOW_PART=desk"], [125, "MAKO_FOLLOW_PART=rest"]],
+  "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": [[115, "MAKO_LIMIT_NOTICE_PART=first"], [90, "MAKO_LIMIT_NOTICE_PART=later"]],
+}
+
+/** `unit` as the parts `SPLITS` makes of it, each its shell command with its variable exported first. */
+function split(unit) {
+  const ways = SPLITS[unit.name]
+  if (!ways) return [unit]
+  const [file, rest] = unit.command
+  const shell = file === "npm" ? `npm run -s ${rest.at(-1)}` : rest[1]
+  return ways.map(([seconds, env]) => ({ seconds, name: `${unit.name}: ${env}`, command: ["bash", ["-c", `export ${env} && ${shell}`]] }))
 }
 
 /** A suite as the parts its npm script chains, each run as npm would; a build or bundle stays with the run after it. */
 function parts([seconds, suite]) {
   const body = scripts[suite]
-  if (SPLITS[suite]) return SPLITS[suite].map(([part, env]) => ({ seconds: part, name: `${suite}: ${env}`, command: ["bash", ["-c", `${env} npm run -s ${suite}`]] }))
   if (!body?.includes(" && ")) return [{ seconds, name: suite, command: ["npm", ["run", "-s", suite]] }]
   const units = []
   let bundle = ""
@@ -189,7 +201,7 @@ function shards(units, count) {
   return load.map(({ seconds, picked }) => ({ seconds, units: picked.sort((a, b) => a - b).map((index) => units[index]) }))
 }
 
-const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts)
+const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts).flatMap(split)
 if (mode === "--plan") {
   shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
   process.exit(0)

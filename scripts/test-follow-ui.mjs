@@ -157,29 +157,34 @@ async function check() {
   }
   const centre = (selector) => evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return box ? { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } : null })()`)
 
-  // Opening a conversation moves nothing: its layout shifts add up to under 0.1, what counts as good (Chromium's own
-  // `layout-shift` entries, as a person's metrics read them). The turns that fill the pane stay laid out while they're
-  // on screen (`layOutEnd`): handed back to `content-visibility: auto` there, Chromium counted the whole visible answer
-  // as shifted, 0.24 of a packaged desk's 0.33 as it loaded, though nothing moved.
-  await load("/?mock&app=apex&turns=12", 1440, 900)
-  await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the desk's rail")
-  await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
-  await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 0`, "the desk's conversation")
-  await wait(1500)
-  // Chromium keeps a page's layout shifts from its start for an observer that asks for them (`buffered`).
-  // None at all never calls it back: the half second says so.
-  const shifts = await evaluate(`new Promise((done) => { setTimeout(() => done([]), 500); new PerformanceObserver((list, observer) => { observer.disconnect(); done(list.getEntries().filter((entry) => !entry.hadRecentInput).map((entry) => ({ value: entry.value, sources: entry.sources.map((source) => source.node?.nodeName + '.' + String(source.node?.className ?? '').split(' ')[0]) }))) }).observe({ type: 'layout-shift', buffered: true }) })`)
-  const newest = await evaluate(`(() => { const turn = [...document.querySelectorAll('[data-transcript-viewport] [data-exchange]')].at(-1); return { visibility: getComputedStyle(turn).contentVisibility, settling: turn.hasAttribute('data-settling') } })()`)
-  assert.equal(newest.visibility, "visible", `the newest turn, on screen, stays laid out: ${JSON.stringify(newest)}`)
-  const shifted = shifts.reduce((sum, shift) => sum + shift.value, 0)
-  console.log("LOAD SHIFT", JSON.stringify({ cls: Number(shifted.toFixed(4)), shifts }))
-  assert.ok(shifted < 0.1, `the desk's load moves nothing: cumulative layout shift ${shifted.toFixed(3)} from ${JSON.stringify(shifts)}`)
+  // `MAKO_FOLLOW_PART` runs one part, as CI's UI shards do: `desk`, the load and the desk's bursts, or `rest`, the
+  // laptop's browser, the phone and the long Apex after them. Unset, the whole check runs.
+  const part = process.env.MAKO_FOLLOW_PART
+  if (part !== "rest") {
+    // Opening a conversation moves nothing: its layout shifts add up to under 0.1, what counts as good (Chromium's own
+    // `layout-shift` entries, as a person's metrics read them). The turns that fill the pane stay laid out while they're
+    // on screen (`layOutEnd`): handed back to `content-visibility: auto` there, Chromium counted the whole visible answer
+    // as shifted, 0.24 of a packaged desk's 0.33 as it loaded, though nothing moved.
+    await load("/?mock&app=apex&turns=12", 1440, 900)
+    await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the desk's rail")
+    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 0`, "the desk's conversation")
+    await wait(1500)
+    // Chromium keeps a page's layout shifts from its start for an observer that asks for them (`buffered`).
+    // None at all never calls it back: the half second says so.
+    const shifts = await evaluate(`new Promise((done) => { setTimeout(() => done([]), 500); new PerformanceObserver((list, observer) => { observer.disconnect(); done(list.getEntries().filter((entry) => !entry.hadRecentInput).map((entry) => ({ value: entry.value, sources: entry.sources.map((source) => source.node?.nodeName + '.' + String(source.node?.className ?? '').split(' ')[0]) }))) }).observe({ type: 'layout-shift', buffered: true }) })`)
+    const newest = await evaluate(`(() => { const turn = [...document.querySelectorAll('[data-transcript-viewport] [data-exchange]')].at(-1); return { visibility: getComputedStyle(turn).contentVisibility, settling: turn.hasAttribute('data-settling') } })()`)
+    assert.equal(newest.visibility, "visible", `the newest turn, on screen, stays laid out: ${JSON.stringify(newest)}`)
+    const shifted = shifts.reduce((sum, shift) => sum + shift.value, 0)
+    console.log("LOAD SHIFT", JSON.stringify({ cls: Number(shifted.toFixed(4)), shifts }))
+    assert.ok(shifted < 0.1, `the desk's load moves nothing: cumulative layout shift ${shifted.toFixed(3)} from ${JSON.stringify(shifts)}`)
+  }
 
   for (const [form, path, width, height, mobile] of [
     ["desk", "/?mock&app=apex&turns=260", 1440, 900, false],
     ["laptop browser", "/scripts/web-desk.html?thread=apex&theme=dark", 1280, 800, false],
     ["phone", "/scripts/phone-apex.html?app=apex", 390, 844, true],
-  ]) {
+  ].filter(([form]) => !part || (part === "desk") === (form === "desk"))) {
     console.log(`=== ${form}`)
     const open = async () => {
       await load(path, width, height, mobile)
@@ -307,58 +312,63 @@ async function check() {
     console.log(`MOUNTED ${form}: ${mounted} turns with the reader up`)
   }
 
-  // What's mounted on the desk stays a window however many turns arrive, for a reader up or at the end.
-  await load("/?mock&app=apex&turns=260", 1440, 900)
-  await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the long Apex's rail")
-  await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
-  await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the long Apex")
-  await install()
-  await wait(400)
-  await wheel(700, 400, -2400)
-  await wait(300)
-  await evaluate("window.__burst(120, 6)")
-  await wait(500)
-  const windowed = (await reading()).rows
-  assert.ok(windowed <= 40, `a reader up in a long Apex keeps a window mounted, not its history: ${windowed}`)
-  // A button clicked in a turn leaves focus there: that turn is kept, and the rest can still go.
-  await evaluate(`(() => { const button = [...${VIEW}.querySelectorAll('[data-exchange] button')].find((node) => node.getBoundingClientRect().height > 0); button.focus(); return true })()`)
-  await wait(300)
-  const reader = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => { const held = reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key)); return { bounded: held !== undefined, size: held?.size ?? 0, focused: held?.has(document.activeElement.closest('[data-exchange]').dataset.exchange) ?? false } })`)
-  assert.ok(reader.bounded, "focus resting in a turn doesn't hold every turn in memory")
-  assert.equal(reader.focused, true, "and the turn it rests in is kept")
-  console.log("MEMORY", JSON.stringify({ windowed, ...reader }))
-  // A button held through a wheel, past when its input would settle, in a browser with no `scrollend`: its release ends
-  // the input, or the pane counts as moving for good and every turn stays in memory.
-  await evaluate("window.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), true); true")
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: 700, y: 400, button: "left", clickCount: 1 })
-  await wheel(700, 400, -600)
-  await wait(600)
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: 700, y: 400, button: "left", clickCount: 1 })
-  await evaluate("getSelection().removeAllRanges(); true")
-  await wait(500)
-  const released = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key))?.size ?? null)`)
-  console.log("RELEASED", JSON.stringify({ size: released }))
-  assert.ok(released !== null && released <= 40, `a button held through a wheel lets go of memory as it's released: ${released}`)
+  if (part !== "desk") {
+    // What's mounted on the desk stays a window however many turns arrive, for a reader up or at the end.
+    await load("/?mock&app=apex&turns=260", 1440, 900)
+    // The Apex unfolded, as the desk's bursts leave it, so its Fins hang under it when they didn't run.
+    await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
+    await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the long Apex's rail")
+    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the long Apex")
+    await install()
+    await wait(400)
+    await wheel(700, 400, -2400)
+    await wait(300)
+    await evaluate("window.__burst(120, 6)")
+    await wait(500)
+    const windowed = (await reading()).rows
+    assert.ok(windowed <= 40, `a reader up in a long Apex keeps a window mounted, not its history: ${windowed}`)
+    // A button clicked in a turn leaves focus there: that turn is kept, and the rest can still go.
+    await evaluate(`(() => { const button = [...${VIEW}.querySelectorAll('[data-exchange] button')].find((node) => node.getBoundingClientRect().height > 0); button.focus(); return true })()`)
+    await wait(300)
+    const reader = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => { const held = reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key)); return { bounded: held !== undefined, size: held?.size ?? 0, focused: held?.has(document.activeElement.closest('[data-exchange]').dataset.exchange) ?? false } })`)
+    assert.ok(reader.bounded, "focus resting in a turn doesn't hold every turn in memory")
+    assert.equal(reader.focused, true, "and the turn it rests in is kept")
+    console.log("MEMORY", JSON.stringify({ windowed, ...reader }))
+    // A button held through a wheel, past when its input would settle, in a browser with no `scrollend`: its release ends
+    // the input, or the pane counts as moving for good and every turn stays in memory.
+    await evaluate("window.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), true); true")
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: 700, y: 400, button: "left", clickCount: 1 })
+    await wheel(700, 400, -600)
+    await wait(600)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: 700, y: 400, button: "left", clickCount: 1 })
+    await evaluate("getSelection().removeAllRanges(); true")
+    await wait(500)
+    const released = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key))?.size ?? null)`)
+    console.log("RELEASED", JSON.stringify({ size: released }))
+    assert.ok(released !== null && released <= 40, `a button held through a wheel lets go of memory as it's released: ${released}`)
 
-  // Crossing into a window under a reader who's up: they stay where they are, and what's mounted falls.
-  await load("/?mock&app=apex&turns=12", 1440, 900)
-  await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex just short of a window's rail")
-  await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
-  await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the Apex just short of a window")
-  await install()
-  await wait(400)
-  await wheel(700, 400, -1800)
-  await wait(300)
-  const crossing = await evaluate(`(() => { const node = ${VIEW}; const first = [...node.querySelectorAll('[data-exchange]')].find((row) => row.getBoundingClientRect().bottom > node.getBoundingClientRect().top + 40); return { id: first.dataset.exchange, top: first.getBoundingClientRect().top } })()`)
-  assert.equal(await evaluate(`${VIEW}.hasAttribute('data-virtualized')`), false, "the Apex starts short of a window, or nothing crosses")
-  await evaluate("window.__burst(60, 10)")
-  await wait(700)
-  const crossed = await evaluate(`(() => { const row = document.querySelector('[data-exchange="' + ${JSON.stringify(crossing.id)} + '"]'); return { top: row ? row.getBoundingClientRect().top : null, windowed: ${VIEW}.hasAttribute('data-virtualized'), rows: ${VIEW}.querySelectorAll('[data-exchange]').length } })()`)
-  console.log("CROSSING", JSON.stringify({ before: crossing.top, ...crossed }))
-  assert.equal(crossed.windowed, true, "past 120 items the transcript is windowed")
-  assert.ok(crossed.top !== null && Math.abs(crossed.top - crossing.top) <= 2, `crossing into a window moves nothing under the reader: ${crossing.top} → ${crossed.top}`)
-  assert.ok(crossed.rows <= 40, `and what's mounted falls: ${crossed.rows}`)
+    // Crossing into a window under a reader who's up: they stay where they are, and what's mounted falls.
+    await load("/?mock&app=apex&turns=12", 1440, 900)
+    await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex just short of a window's rail")
+    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the Apex just short of a window")
+    await install()
+    await wait(400)
+    await wheel(700, 400, -1800)
+    await wait(300)
+    const crossing = await evaluate(`(() => { const node = ${VIEW}; const first = [...node.querySelectorAll('[data-exchange]')].find((row) => row.getBoundingClientRect().bottom > node.getBoundingClientRect().top + 40); return { id: first.dataset.exchange, top: first.getBoundingClientRect().top } })()`)
+    assert.equal(await evaluate(`${VIEW}.hasAttribute('data-virtualized')`), false, "the Apex starts short of a window, or nothing crosses")
+    await evaluate("window.__burst(60, 10)")
+    await wait(700)
+    const crossed = await evaluate(`(() => { const row = document.querySelector('[data-exchange="' + ${JSON.stringify(crossing.id)} + '"]'); return { top: row ? row.getBoundingClientRect().top : null, windowed: ${VIEW}.hasAttribute('data-virtualized'), rows: ${VIEW}.querySelectorAll('[data-exchange]').length } })()`)
+    console.log("CROSSING", JSON.stringify({ before: crossing.top, ...crossed }))
+    assert.equal(crossed.windowed, true, "past 120 items the transcript is windowed")
+    assert.ok(crossed.top !== null && Math.abs(crossed.top - crossing.top) <= 2, `crossing into a window moves nothing under the reader: ${crossing.top} → ${crossed.top}`)
+    assert.ok(crossed.rows <= 40, `and what's mounted falls: ${crossed.rows}`)
 
+
+  }
 
   guard.done()
   console.log("Follow UI: the end kept through every burst, let go only by the reader, and memory bounded behind one who's up")

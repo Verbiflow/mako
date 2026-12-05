@@ -688,7 +688,13 @@ function workspaceParts(seconds, command, name) {
 const SPLITS = {
   "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
   // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
-  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, thirds(hostScripts()).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)])),
+  // test-cloud-account (75 s) alone, the rest in thirds.
+  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [["scripts/test-cloud-account.ts"], ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts"))].map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)])),
+}
+
+/** Parts run as several by the arguments the test takes: test-orch-recovery's scenarios (84 s whole), `raced` with one. */
+const ARG_SPLITS = {
+  "tsx scripts/test-orch-recovery.ts": ["loop raced", "apex quit power"],
 }
 
 /** The scripts `test-host.ts` runs, from its own list, but the Mac's Keychain test. */
@@ -705,6 +711,8 @@ function thirds(items) {
 
 /** `unit` as the parts `SPLITS` makes of it; a test that doesn't read the variable runs once, as it is. */
 function split(unit) {
+  const args = ARG_SPLITS[unit.command]
+  if (args) return args.map((each) => ({ ...unit, command: `${unit.command} ${each}`, seconds: Math.round(unit.seconds / args.length) }))
   const ways = SPLITS[unit.command]
   if (!ways) return [unit]
   return ways.map((env) => ({ ...unit, command: `${scoped(`${env} `, unit.command)}${unit.command}`, seconds: Math.round(unit.seconds / ways.length) }))
@@ -729,6 +737,9 @@ export function units(steps, mac = false) {
   const seen = new Set()
   const own = (unit) => MAC_PARTS.some((rule) => rule.test(unit.command)) === mac
   const linux = STEPS.flatMap((step) => parts(step)).flatMap(split)
+  // A file test-host.ts runs under both runtimes runs there alone: test-cloud-account (75 s), test-file-open and
+  // test-git-push ran a third time as parts of their npm scripts.
+  for (const script of hostScripts()) seen.add(`tsx ${script}`)
   const once = (unit) => !seen.has(runKey(unit.command)) && seen.add(runKey(unit.command))
   return (mac ? [...MAC_STEPS.flatMap((step) => parts(step)), ...linux.filter(own)] : linux.filter(own)).filter(once)
     .map((unit) => (MEASURED[unit.command] === undefined ? unit : { ...unit, seconds: MEASURED[unit.command] }))
