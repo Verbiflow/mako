@@ -3,6 +3,8 @@ import { accessWords, awayWords, LEFT_HERE_WORDS, staysWords, type CloudStartPla
 import { LockIcon, SparklesIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
 import { Action } from "@/components/ui/kit"
+import { ConnectGitHub } from "@/components/github/connect-github"
+import { desktopGitHubCloud } from "@/state/github-cloud"
 import { cloudSetupNeed, giveStartAccess, noteSettingUp, readCloudStartPlan, useCloudStart, type CloudSetupNeed } from "@/state/cloud-start"
 import { readEnvironmentSetup, rebuildSetup, useEnvironmentSetup } from "@/state/environment-setup"
 import { startProjectSetup } from "@/state/project-setup"
@@ -92,7 +94,7 @@ export function CloudStartLine({ folder }: { folder: string }) {
 }
 
 /** A repository no machine of the account can read yet: why, and the one thing that changes it. */
-function AccessLine({ folder, plan, words, action }: { folder: string; plan: Extract<CloudStartPlan, { kind: "clones" }>; words: string; action?: "give-access" | "run-here" }) {
+function AccessLine({ folder, plan, words, action }: { folder: string; plan: Extract<CloudStartPlan, { kind: "clones" }>; words: string; action?: "give-access" | "connect-github" | "run-here" }) {
   const install = plan.access.kind === "not-installed" ? plan.access.install : undefined
   return (
     <span data-cloud-start="no-access" className={lineClass}>
@@ -100,7 +102,11 @@ function AccessLine({ folder, plan, words, action }: { folder: string; plan: Ext
       <span data-collapse="2" className="truncate" title={words}>
         {words}
       </span>
-      {action === "give-access" && install ? (
+      {action === "connect-github" ? (
+        <span data-cloud-start-act="connect-github" className="flex min-w-0 shrink-0 items-center">
+          <ConnectGitHub client={desktopGitHubCloud} quiet connected={() => void readCloudStartPlan(folder)} />
+        </span>
+      ) : action === "give-access" && install ? (
         <Action
           size="xs"
           className={actClass}

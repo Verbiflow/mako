@@ -328,10 +328,17 @@ const GITHUB_APP_INSTALL = /\s+at\s+(https:\/\/github\.com\/apps\/[A-Za-z0-9-]+\
 export interface StartFailure {
   said: string
   install?: string
+  /** Mako doesn't know the person's GitHub account to check the repository against: Connect GitHub fixes it. */
+  connect?: true
 }
+
+/** A machine's words for a clone Mako has no GitHub account of the person's for, as its agent says them, older and newer. */
+const NO_GITHUB = /:\s*(?:Connect GitHub in Mako[^.]*|sign in to Mako with GitHub)\.?$/
 
 /** A start's failure read for its person (`StartFailure`). */
 export function startFailure(message: string): StartFailure {
+  const unknown = NO_GITHUB.exec(message)
+  if (unknown) return { said: `${message.slice(0, unknown.index)}.`, connect: true }
   const found = GITHUB_APP_INSTALL.exec(message)
   if (!found?.[1]) return { said: message }
   return { said: message.replace(found[0], ""), install: found[1] }

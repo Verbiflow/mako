@@ -19,6 +19,8 @@ import { accessInEffect, chooseAccess, macLadders, orderedModes, readAccessChoic
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
+import { webGitHubCloud } from "./github-cloud"
+import { ConnectGitHub } from "@/components/github/connect-github"
 import { Composer } from "./composer"
 import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
@@ -364,11 +366,17 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
  * beside them when that's what it lacks, as the turn-on card offers it, so the person can fix it and start again.
  */
 function StartFailed({ message }: { message: string }) {
-  const { said, install } = startFailure(message)
+  const { said, install, connect } = startFailure(message)
+  const client = useWebClient()
+  const github = useMemo(() => webGitHubCloud(client.gateway, client.account.id), [client])
   return (
     <div role="alert" className="web-start-line flex items-start gap-3">
       <p className="min-w-0 flex-1 text-label text-pretty text-negative">{said}</p>
-      {install ? (
+      {connect ? (
+        <span className="shrink-0" data-start-fix="connect-github">
+          <ConnectGitHub client={github} touch />
+        </span>
+      ) : install ? (
         <a href={install} target="_blank" rel="noopener noreferrer" className="web-button h-8 shrink-0 px-3 text-label" data-start-fix="give-access">
           Give access
         </a>

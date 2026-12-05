@@ -61,12 +61,13 @@ export function awayWords(plan: Extract<CloudStartPlan, { kind: "away" }>): stri
 
 /**
  * Why a machine can't read the repository, and what changes it, as the line beside the Cloud choice says it: give
- * Mako's GitHub App access where that's what's missing; otherwise the person's GitHub account can't read it, which only
- * its owner changes, so the start runs on this Mac instead.
+ * Mako's GitHub App access where that's what's missing; Connect GitHub where Mako doesn't know the person's GitHub
+ * account to check it against; otherwise the person's GitHub account can't read it, which only its owner changes, so
+ * the start runs on this Mac instead.
  */
-export function accessWords(access: CloudStartAccess, repository: string): { words: string; action: "give-access" | "run-here" } | undefined {
+export function accessWords(access: CloudStartAccess, repository: string): { words: string; action: "give-access" | "connect-github" | "run-here" } | undefined {
   if (access.kind === "open" || access.kind === "unknown") return undefined
   if (access.kind === "not-installed" && access.install) return { words: `${repository} is private, and Mako's GitHub App can't read it yet`, action: "give-access" }
-  if (access.kind === "no-github") return { words: `Mako doesn't know your GitHub account, so a cloud machine can't read ${repository}`, action: "run-here" }
+  if (access.kind === "no-github") return { words: `Mako doesn't know your GitHub account, so a cloud machine can't read ${repository}`, action: "connect-github" }
   return { words: `Your GitHub account can't read ${repository}, so a cloud machine can't clone it`, action: "run-here" }
 }

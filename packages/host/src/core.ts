@@ -3142,6 +3142,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     recordHelperRun: helperRuns.record,
     person: shell.machineGitHubPerson,
     accountGitHub: async () => (await late.cloud?.githubTokenForDevice?.()) ?? null,
+    connectAccountGitHub: async (token) => {
+      const connect = late.cloud?.connectGitHub
+      if (!connect) throw new Error(localWords("This Mac isn't signed in to Mako Cloud"))
+      return connect(token)
+    },
     harnessOrder: {
       read: () => preferences.value("harnessOrder"),
       has: () => preferences.has("harnessOrder"),
