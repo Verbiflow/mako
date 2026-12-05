@@ -18,11 +18,11 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  * with 10.14).
  */
 export const CURSOR_VERSIONS: HarnessVersions = {
-  tested: "1.5.3",
-  bundled: { package: "@cursor/sdk", version: "1.5.3", released: "2026-11-30T21:00:38.103Z", imports: "cursor-agent" },
+  tested: "1.5.5",
+  bundled: { package: "@cursor/sdk", version: "1.5.5", released: "2026-12-05T01:01:08.899Z", imports: "cursor-agent" },
   feed: { npm: "@cursor/sdk" },
   checked: {
-    on: "2026-12-02",
+    on: "2026-12-05",
     how: "@cursor/sdk 1.5.3 in Mako's lockfile: native-tools/cursor-1.5.3.json, cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone), and its 18 live/store pairs recorded on Cursor's own model with 1.5.3",
   },
 }
