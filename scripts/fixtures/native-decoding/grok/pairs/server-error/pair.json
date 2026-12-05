@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.100"
+    "version": "1.0.104"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a23baa-f6e1-74b0-967a-478f0f197a48/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a246dc-3bb9-7750-a2c8-07f5f70acd1d/updates.jsonl",
       "known": []
     }
   ]
