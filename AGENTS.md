@@ -3881,7 +3881,11 @@ Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
 type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
 with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
 `status`, `models`, `model`, `kill` and `title` start none) and
-`run_workflow`; Devin refuses `run_subagent` through its PreToolUse hook and
+`run_workflow`, and `send_message`, which reaches only its own agents, with
+words naming `agents_send` (`NativeSpawnTools.messages`, `messageRefusal`);
+its prompt teaches those tools by name, so its declared `layer.ownAgents`
+puts them in Mako's `own-agents` block with Mako's call for each ask
+(`ownAgentsBlock`); Devin refuses `run_subagent` through its PreToolUse hook and
 OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
 Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
 `GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a

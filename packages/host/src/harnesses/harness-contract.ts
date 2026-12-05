@@ -103,7 +103,7 @@ function layerCell(support: LayerSupport<string>): Capability {
   return makoLacks(support.reason)
 }
 
-const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions" | "toolBudget">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions" | "toolBudget" | "ownAgents">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
 
 /** How Mako hands over the files a harness doesn't read itself (`InstructionHandover`), as the contract's cell ends. */
 const HANDOVER = {

@@ -7,14 +7,14 @@ import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { AFTER_START } from "@mako/host/contracts/agent-tools"
-import { nativeSpawn, routedMessage, ROUTED_LEAD, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawnTools } from "@mako/host/contracts/native-routing"
+import { nativeMessage, nativeSpawn, routedMessage, ROUTED_LEAD, spawnRefusal, WORKFLOW_INSTEAD, type NativeSpawnTools } from "@mako/host/contracts/native-routing"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
 import { CLAUDE_FIN_AGENT, CLAUDE_SPAWNS, CLAUDE_START_TOOL, claudeRoutedCall, claudeSpawn } from "@mako/host/harnesses/claude/routing"
 import { AGY_SPAWNS } from "@mako/host/harnesses/antigravity/routing"
 import { DEVIN_SPAWNS } from "@mako/host/harnesses/devin/routing"
 import { OPENCODE_SPAWNS } from "@mako/host/harnesses/opencode/routing"
-import { callGateAnswer, gateDenies } from "@mako/host/harnesses/call-gate"
+import { callGateAnswer, gateDenies, spawnGateRefusal } from "@mako/host/harnesses/call-gate"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { codexRoutingConfig } from "@mako/host/harnesses/codex/routing"
@@ -90,6 +90,17 @@ for (const entry of AGY_CASES) {
 for (const tool of ["run_command", "send_message", "define_subagent", "manage_subagents", "manage_task", "mcp_mako_agents_start", "post_message"])
   assert.equal(nativeSpawn(AGY_SPAWNS, tool, {}), undefined, `${tool} starts no agent`)
 assert.equal(nativeSpawn(AGY_SPAWNS, "toString", {}), undefined, "only the table's own names")
+// Its send_message only reaches agents of its own, which never start here: refused naming agents_send as agy names it.
+assert.ok(nativeMessage(AGY_SPAWNS, "send_message"))
+for (const tool of ["run_command", "invoke_subagent", "mcp_mako_agents_send", "toString"]) assert.equal(nativeMessage(AGY_SPAWNS, tool), false, `${tool} isn't agy's message to its own agents`)
+for (const [harness, spawns] of [["claude", CLAUDE_SPAWNS], ["devin", DEVIN_SPAWNS], ["opencode", OPENCODE_SPAWNS]] as const) assert.equal(spawns.messages, undefined, `${harness} refuses no message tool`)
+{
+  const refused = spawnGateRefusal(AGY_SPAWNS, "send_message", { Recipient: "fin:payments", Message: "m" }, "c") ?? ""
+  assert.ok(refused.includes("`agents_send` (mcp_mako_agents_send)") && /forward: true/.test(refused) && /steer/.test(refused) && /interrupt/.test(refused), "the refusal says how to tell a Fin instead")
+  assert.ok(!refused.startsWith(ROUTED_LEAD), "not drawn as an agent that didn't start")
+  assert.doesNotMatch(refused, /\n/, "one line")
+  assert.equal(spawnGateRefusal(CLAUDE_SPAWNS, "send_message", {}, "c"), undefined)
+}
 
 // Devin's and OpenCode's: their one spawn tool, by each name its hook sends.
 for (const [harness, spawns, tools] of [["devin", DEVIN_SPAWNS, ["run_subagent"]], ["opencode", OPENCODE_SPAWNS, ["subagent", "task"]]] as const) {
