@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.336"
+    "version": "2.1.337"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/4e92efeb-946d-488d-a5d9-26adb8c47154.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/b4b061ad-7ce3-4de1-a10d-aa8e04388cad.jsonl",
       "known": [
         {
           "side": "-",

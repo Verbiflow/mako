@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.336"
+    "version": "2.1.337"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/a266142c-52a3-4d96-8953-9501c2a09282.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/d52724bb-72b6-4e49-8bc3-0fa2e14d112a.jsonl",
       "known": []
     }
   ]
