@@ -941,10 +941,13 @@ async function lane(steps) {
     results.push({ command, code, seconds })
   }
 }
-// The measuring parts first, alone, then the installs and the lanes side by side.
-await lane(first)
+// The measuring parts first, alone, then the installs and the lanes side by side. A measuring part that needs an install
+// goes last, still alone, so its install runs beside the lanes: run first, test-control-recording-idle held its Mac
+// shard idle 56 s while Homebrew installed FFmpeg (2026-12-05).
+await lane(first.filter((step) => !needOf(step)))
 for (const need of new Set(picked.map(needOf).filter(Boolean))) void install(need)
 await Promise.all(lanes.map(lane))
+await lane(first.filter((step) => needOf(step)))
 clearInterval(heartbeat)
 
 const failed = results.filter(({ code }) => code !== 0)
