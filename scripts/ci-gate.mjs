@@ -142,12 +142,12 @@ export const STEPS = [
   // Two Fins changing one file in one folder: their Apex hears it once a pair, never held, and not again after a restart.
   [8, "npm run test:fin-collisions"],
   // What comes back: a crash, a recovery or a Fin moved, with its queue kept through SIGKILL.
-  [40, "MAKO_TEST_HARNESSES=claude npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=codex npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=cursor npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=grok npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=opencode npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=devin npm run test:fin-move"],
+  [40, "MAKO_TEST_HARNESSES=claude tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=codex tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=cursor tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=grok tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=opencode tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=devin tsx scripts/test-fin-move.ts"],
   // What that suite says as it runs: each part as it ends, and one that doesn't end by name (`saidParts`).
   [2, "tsx scripts/test-said-parts.ts"],
   [20, "npm run test:request-holds"],
@@ -529,7 +529,7 @@ export const MAIN_ONLY = [
  * the rest added time and no finding.
  */
 const MAIN_ONLY_SPLITS = [
-  /^MAKO_TEST_HARNESSES=(?!claude )\S+ npm run test:fin-move$/,
+  /(?:^|\s)MAKO_TEST_HARNESSES=(?!claude )\S+ tsx scripts\/test-fin-move\.ts$/,
   /^MAKO_TEST_HARNESSES=(?!claude,codex )\S+ npm run test:held-digest$/,
 ]
 
@@ -680,11 +680,22 @@ function workspaceParts(seconds, command, name) {
 }
 
 /** Every step's parts, each part once: a part two chains share runs in the first. */
+/** Splits by a test's own cases (`runCases`) or the variable it reads, each about half its time (measured 2026-12-05). */
+const CASE_SPLITS = {
+  // fin-move took 52 s for one harness: the moves and their reviews, then grants, pins, attaching, reading and the pairs.
+  ...Object.fromEntries(["claude", "codex", "cursor", "grok", "opencode", "devin"].map((harness) => [`MAKO_TEST_HARNESSES=${harness} tsx scripts/test-fin-move.ts`, ["CASES=onePath,refusals,landing,reviewed", "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair"]])),
+  // orch-comms took 63 s, plainThreads nearly half of it.
+  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
+  // cut-question took 69 s, an ending a host and a world of its own.
+  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
+}
+
 /**
  * Parts run as several, each with an environment its test reads (`CASES`, `MAKO_TEST_HARNESSES`), so one long test
  * spreads over shards: test-watch-backend's four native cases took 6, 14, 58 and 29 s, one part of 108 to 138 s.
  */
 const SPLITS = {
+  ...CASE_SPLITS,
   "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
   // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
   // test-cloud-account (75 s) alone, the rest in thirds.

@@ -23,6 +23,7 @@ import { heldReferences } from "@mako/host/conversations/thread-tree"
 import { HARNESSES, TESTED_HARNESSES, AgentsWorld, type Script, type WorldOptions } from "./lib/agents-world.ts"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { saidParts } from "./lib/said-parts.ts"
+import { runCases } from "./lib/cases.ts"
 
 /**
  * `agents_move` and the one operation under it (`npm run test:fin-move`). A Thread goes on on another harness through
@@ -1279,16 +1280,20 @@ async function reading(): Promise<void> {
 
 try {
   mkdirSync(root, { recursive: true })
-  await parts.part("one path", onePath)
-  await parts.part("refusals", refusals)
-  await parts.part("landing", landing)
-  await parts.part("reviewed", reviewed)
-  await parts.part("grants and questions", grantsAndQuestions)
-  await parts.part("pins and stops", pinsAndStops)
-  await parts.part("callers share it", callersShareIt)
-  await parts.part("attaching", attaching)
-  await parts.part("reading", reading)
-  await everyPair()
+  // Each a case `CASES` can name, so CI spreads the file over shards (`ci-gate.mjs`).
+  const part = (label: string, test: () => void | Promise<void>) => Object.defineProperty(() => parts.part(label, test), "name", { value: test.name })
+  await runCases([
+    part("one path", onePath),
+    part("refusals", refusals),
+    part("landing", landing),
+    part("reviewed", reviewed),
+    part("grants and questions", grantsAndQuestions),
+    part("pins and stops", pinsAndStops),
+    part("callers share it", callersShareIt),
+    part("attaching", attaching),
+    part("reading", reading),
+    everyPair,
+  ])
   console.log(`moves ok: ${process.env.PAIRS === "0" ? "the rest, without the pairs" : `${TARGETS.length} pairs, each from idle, stopped and out of usage`}`)
 } finally {
   parts.end()

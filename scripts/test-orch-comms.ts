@@ -14,6 +14,7 @@ import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-t
 import { AgentWakes, digest, finishedLine, type Notice } from "@mako/host/conversations/agent-wakes"
 import { FIN_REPORTS_MAX, readFinReports } from "@mako/host/contracts/fin-reports"
 import { AgentsWorld } from "./lib/agents-world.ts"
+import { runCases } from "./lib/cases.ts"
 
 /**
  * What an Apex and its Fins tell each other, and what each costs
@@ -681,16 +682,8 @@ async function manyReports(): Promise<void> {
 }
 
 try {
-  compactAnswers()
-  finishedLines()
-  replyDigest()
-  doors()
-  digestTwins()
-  await manyReports()
-  await shiver()
-  await apexes()
-  await apexesKept()
-  await plainThreads()
+  // Each a case `CASES` can name, so CI spreads the file over shards (`ci-gate.mjs`).
+  await runCases([compactAnswers, finishedLines, replyDigest, doors, digestTwins, manyReports, shiver, apexes, apexesKept, plainThreads])
   console.log("test:orch-comms: compact answers, finished lines, every digest entry's structured twin, bursts past one wake's cards, the Shiver view and its brief line, other Apexes read and messaged, their messages kept across hosts, and plain top-level Threads listed, messaged and continued pass")
 } finally {
   rmSync(root, { recursive: true, force: true })

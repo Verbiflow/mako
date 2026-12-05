@@ -42,6 +42,37 @@ runs:
     # content (`scripts/age-restored-build.mjs`, `scripts/test-restored-build.mjs`).
     - shell: bash
       run: node scripts/age-restored-build.mjs && npm run build:control-runtime
+    # A Mac's native helpers (the sleep watch, the device key and the video helper, each compiled from Swift), kept by
+    # their sources: a Mac job that built the desk's Electron compiled all three again every run. Restored, each is
+    # stamped newer than its checked-out source, so the builds' --if-fresh skips them; missing, they're built here once
+    # and kept. Mac alone: a Linux shard that records builds its video helper with libraries a plain build lacks.
+    - id: natives-key
+      if: runner.os == 'macOS'
+      shell: bash
+      run: echo "key=native-helpers-${{ runner.os }}-${{ runner.arch }}-$(git ls-tree -r HEAD -- native/sleep-watch-macos native/device-key-macos native/video-macos scripts/build-sleep-watch.mjs scripts/build-device-key.mjs scripts/build-video-helper.mjs | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+    - id: natives
+      if: runner.os == 'macOS'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/mako-sleep-watch
+          build/mako-device-key
+          build/mako-video
+        key: ${{ steps.natives-key.outputs.key }}
+    - if: runner.os == 'macOS' && steps.natives.outputs.cache-hit == 'true'
+      shell: bash
+      run: touch build/mako-sleep-watch build/mako-device-key build/mako-video
+    - if: runner.os == 'macOS' && steps.natives.outputs.cache-hit != 'true'
+      shell: bash
+      run: node scripts/build-sleep-watch.mjs && node scripts/build-device-key.mjs && node scripts/build-video-helper.mjs --require
+    - if: runner.os == 'macOS' && steps.natives.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/mako-sleep-watch
+          build/mako-device-key
+          build/mako-video
+        key: ${{ steps.natives-key.outputs.key }}
     - if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

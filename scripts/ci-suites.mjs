@@ -155,12 +155,13 @@ const PART_SECONDS = {
 
 /**
  * Parts run as several, by a suite's name or a chained part's, each with the variable its test reads to run its share,
- * and its seconds on a Mac: the transcript's rows took 263 s whole, follow-ui 209 and the limit notice 202.
+ * and its seconds on a Mac: the transcript's rows took 263 s whole, follow-ui 209, the limit notice 202 and lazy-pieces 180.
  */
 const SPLITS = {
   "test:transcript-rows-ui": [[119, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [149, "MAKO_TRANSCRIPT_ROWS=crossings"]],
   "test:follow-ui": [[85, "MAKO_FOLLOW_PART=desk"], [125, "MAKO_FOLLOW_PART=rest"]],
   "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": [[115, "MAKO_LIMIT_NOTICE_PART=first"], [90, "MAKO_LIMIT_NOTICE_PART=later"]],
+  "test:lazy-pieces-ui": [[94, "MAKO_LAZY_PART=1"], [29, "MAKO_LAZY_PART=2"], [58, "MAKO_LAZY_PART=3"]],
 }
 
 /** `unit` as the parts `SPLITS` makes of it, each its shell command with its variable exported first. */
