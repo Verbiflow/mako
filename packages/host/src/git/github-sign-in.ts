@@ -126,6 +126,22 @@ export class GitHubSignIn {
     this.#running?.child.kill()
   }
 
+  /**
+   * The token `gh` holds for github.com, as `gh auth token` prints it, for Connect GitHub alone: it goes once to the
+   * account, which asks GitHub whose it is and keeps only that. Null when gh isn't installed or isn't signed in.
+   */
+  async token(): Promise<string | null> {
+    const executable = await this.#executable()
+    if (!executable) return null
+    try {
+      const token = (await hostCommand(executable, ["auth", "token", "--hostname", "github.com"], { timeout: 15_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } })).stdout.trim()
+      return token || null
+    } catch {
+      // Not signed in (gh exits 1), or gh couldn't say: either way there's nothing to connect with.
+      return null
+    }
+  }
+
   async #finish(executable: string): Promise<GitHubSignInEnd> {
     // Git's HTTPS pushes and clones use gh's sign-in from now on, as `gh auth login` sets up when run in a terminal.
     try {

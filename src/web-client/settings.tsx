@@ -12,6 +12,8 @@ import { PullRequestsAsMe } from "@/components/settings/pull-requests-as-me"
 import { expiryWords, useGitHubToken, type GitHubTokens } from "@/state/github-token"
 import { AUTHORSHIP_UNAVAILABLE, AUTHORSHIP_UNREAD, authorshipChoosable, authorshipWords, FALLBACK_WORDS, TOKEN_KEPT_WORDS, useGitHubAuthorship, type GitHubAuthorships } from "@/state/github-authorship"
 import { webGitHubTokens } from "./github-tokens"
+import { webGitHubCloud } from "./github-cloud"
+import { GitHubForCloud } from "@/components/settings/github-for-cloud"
 import { webGitHubAuthorships } from "./github-authorship"
 import { useForm } from "./route"
 import { toast } from "sonner"
@@ -130,8 +132,14 @@ export function PullRequests() {
   const client = useWebClient()
   const tokens = useMemo(() => webGitHubTokens(client.gateway, client.account.id), [client])
   const authorships = useMemo(() => webGitHubAuthorships(client.gateway, client.account.id), [client])
-  if (useForm() === "desk") return <PullRequestsAsMe tokens={tokens} authorships={authorships} />
-  return <TouchPullRequests tokens={tokens} authorships={authorships} />
+  const cloud = useMemo(() => webGitHubCloud(client.gateway, client.account.id), [client])
+  const desk = useForm() === "desk"
+  return (
+    <div className="flex flex-col gap-8">
+      <GitHubForCloud client={cloud} touch={!desk} />
+      {desk ? <PullRequestsAsMe tokens={tokens} authorships={authorships} /> : <TouchPullRequests tokens={tokens} authorships={authorships} />}
+    </div>
+  )
 }
 
 const AUTHORS: Array<{ value: CommitAuthor; label: string }> = [

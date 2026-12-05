@@ -7,6 +7,8 @@ import { UtilityWork } from "./utility-work.js"
 import type { RecordHelperRun } from "./helper-tally.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { GitHubSignIn } from "./github-sign-in.js"
+import type { GitHubCloudAccount, GitHubConnectAnswer } from "../contracts/github-sign-in.js"
+import { hostLog } from "../base/host-log.js"
 import { installGitHubCli } from "./github-cli-install.js"
 import { forgetGitHubReads, githubApi, githubStatus, githubViewer, listPulls, listRemoteBranches, pullForBranch, repoAvatar, userAvatar, type CreatePullOptions } from "./github.js"
 import { mergePullRequest, openPullRequest, rerunFailedChecks, type PersonOf } from "./pull-requests.js"
@@ -46,12 +48,14 @@ export interface GitMethodsDeps {
   person?: PersonOf
   /** The person's GitHub token from their account, for this Mac's gh: what a new Mac signs gh in with in one click. */
   accountGitHub?: () => Promise<{ token: string; login: string } | null>
+  /** Connect GitHub for the cloud: the account checks a gh sign-in's token with GitHub and keeps who it is, never the token. */
+  connectAccountGitHub?: (token: string) => Promise<GitHubCloudAccount>
   /** The harness order as it follows the person's account (`HarnessOrderPreference`). */
   harnessOrder?: HarnessOrderPreference
 }
 
 /** Status, staging, commits and their drafts, and the pull requests of the tab in front. Its utility models' work, for what else asks a fast model (`UtilityRunWhen`). */
-export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub }: GitMethodsDeps): UtilityWork {
+export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub, connectAccountGitHub }: GitMethodsDeps): UtilityWork {
   const models = openUtilityModels(environment, secrets, recordHelperRun)
   const avatars = join(environment.dataRoot, "avatars")
   const pullSearch = new PullRequestSearch()
@@ -75,6 +79,17 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
     const taken = await accountGitHub?.()
     if (!taken) throw new Error(localWords("Your account keeps no GitHub token for this Mac to use"))
     return signIn.withToken(taken.token)
+  })
+  // Connect GitHub for the cloud, pressed by the person: gh's sign-in here says who they are on GitHub, once, so Mako's
+  // GitHub App gives their cloud Threads the repositories that GitHub user can read. gh not signed in is said, for the
+  // press to sign it in first; the token never stays anywhere but gh's own store.
+  methods.handle("mako:github-connect", async (): Promise<GitHubConnectAnswer> => {
+    if (!connectAccountGitHub) throw new Error(localWords("This Mac isn't signed in to Mako Cloud"))
+    const token = await signIn.token()
+    if (!token) return { connected: false, reason: "no-sign-in" }
+    const github = await connectAccountGitHub(token)
+    hostLog("github", "GitHub connected for the cloud", { login: github.login ?? "", source: github.source })
+    return { connected: true, github }
   })
   methods.handle("mako:pull-request", () => withHost((h) => pullForBranch(h.gitWorkspace)))
   methods.handle("mako:pull-requests", (limit?: number) => withHost((h) => listPulls(h.gitWorkspace, limit)))

@@ -484,6 +484,14 @@ test("a machine that couldn't clone the Thread's repository starts nothing: the 
   machine.folder.unmade = "fatal: unable to access 'https://github.com/octocat/Hello-World/': Could not resolve host: github.com"
   const again = await router.route("mako:live-start", ["claude", "/Users/me/project", { ...options, conversationId: randomUUID() }]).then(() => assert.fail("the start went on"), (error: Error) => error.message)
   assert.deepEqual(startFailure(again), { said: again })
+  // Mako knows no GitHub account of the person's to check the repository against: Connect GitHub is what's offered,
+  // in the machine's words of now and of an older image alike.
+  for (const words of ["Connect GitHub in Mako.", "sign in to Mako with GitHub."]) {
+    const unknown = startFailure(`This repository couldn't be set up in the cloud, so nothing was started. Mako doesn't know your GitHub account, so it can't read octocat/Hello-World: ${words}`)
+    assert.equal(unknown.connect, true)
+    assert.match(unknown.said, /can't read octocat\/Hello-World\.$/)
+    assert.equal(unknown.install, undefined)
+  }
   assert.match(again, /nothing was started\. Unable to access .*Could not resolve host: github\.com\.$/)
 
   // Given access since, its next start goes into the clone.
