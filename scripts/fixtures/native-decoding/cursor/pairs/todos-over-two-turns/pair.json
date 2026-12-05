@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.3"
+    "version": "1.5.4"
   },
   "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Don't run commands or change files. / QA signed off. Update the todo list: QA sign-off completed, shipping in progress. Don't run commands or change files. A todo list in the first turn, updated in the second.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-87cb0c15871a6938aea9ba6dda378b6361fe7c08cc07ef7300b60795cb4240ca/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-8e9ac71042a8a9db3ecd35efe0cce487bd2f159887413563ebdb3d5c03444c66/store.db",
       "known": []
     }
   ]

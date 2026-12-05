@@ -1,17 +1,17 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.3"
+    "version": "1.5.4"
   },
   "about": "Start one subagent to read notes.md and docs/plan.md and report which day the release ships and when the branch freezes. Don't read the files yourself; answer with what it reports. A subagent that reads two files and reports back, whose own calls are its progress while it runs, then the answer from its report.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-d99e7028fcf958ba528bb2f3df979751fd36ad708f4483c9a30483dbe9e59fc4/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-c78e1d440a958e762c4d7a4c978dd7427f96c93f2f5c072d1316465ff59757d6/store.db",
       "known": [],
       "children": [
         {
-          "nativeId": "350846c2-77d7-43e6-8fcb-2f4211c782d2",
+          "nativeId": "5604f578-37cd-4fe5-a471-c5ca0ad9a6ac",
           "state": "missing",
           "reason": "The SDK keeps no store for a subagent; its only record is the plain transcript Cursor writes under ~/.cursor/projects, which the recorder doesn't keep with the pair."
         }
