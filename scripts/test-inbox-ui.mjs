@@ -94,7 +94,9 @@ async function checkWindow() {
   atSize(window, 1440, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
-  const guard = guardElectronCheck({ app, page, name: "The Inbox UI check", ms: 120_000 })
+  // The whole check's bound, past every step's own 15 s: the open boundaries alone load the desk nine times, and a Mac
+  // runner at load passed 120 s waiting on one of them, nothing stuck (#1784's run, 2026-12-05).
+  const guard = guardElectronCheck({ app, page, name: "The Inbox UI check", ms: 300_000 })
   const errors = []
   page.on("console-message", (details) => {
     if (details.level === "error") errors.push(details.message)
