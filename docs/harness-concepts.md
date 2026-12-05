@@ -151,7 +151,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | OpenCode | 2.4.4 | 2026-12-03 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
 | Grok | 1.0.100 | 2026-12-03 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
 | Devin | 3000.16.16 | 2026-12-04 | 26 | 5 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode |
-| Antigravity | 1.5.24 | 2026-12-04 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
+| Antigravity | 1.5.25 | 2026-12-05 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
 
 ## Plan, questions and subagents
 

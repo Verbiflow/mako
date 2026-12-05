@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.24"
+    "version": "1.5.25"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/55195e95-af91-4279-9bae-98adf71a5a5a.db",
+      "path": ".gemini/mako-antigravity-key/conversations/1f33775b-35a1-4ce5-9a13-137fbf7dfe01.db",
       "known": []
     }
   ]
