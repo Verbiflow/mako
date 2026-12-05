@@ -1,7 +1,6 @@
 import type { WatchBackend, WatchListener } from "./watch-backend.js"
 import { hostCommand, hostSpawn, hostProbe } from "../base/host-command.js"
 import { hostStopping } from "../base/host-stopping.js"
-import { writeFileAtomically } from "../base/atomic-file.js"
 import { setTimeout as wait } from "node:timers/promises"
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
@@ -1116,9 +1115,9 @@ export class ThreadProcesses {
   async savePrepared(checkout: string, prepared: Prepared): Promise<void> {
     const path = this.preparedFile(checkout)
     await mkdir(join(this.dependencies.root, CHECKOUTS), { recursive: true, mode: 0o700 })
-    // A temporary name of its own: two saves at once shared `<path>.<pid>.tmp`, and the second's truncation could be what
-    // the first renamed into place, an empty file `prepared` then failed to parse (test-app-capacity, 2026-12-05).
-    await writeFileAtomically(path, JSON.stringify({ ...prepared, checkout }, null, 2), { mode: 0o600 })
+    const temporary = `${path}.${process.pid}.tmp`
+    await writeFile(temporary, JSON.stringify({ ...prepared, checkout }, null, 2), { mode: 0o600 })
+    await rename(temporary, path)
   }
 
   /** Forgets what a removed checkout's install did. */
