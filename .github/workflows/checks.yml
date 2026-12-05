@@ -104,8 +104,8 @@ jobs:
           fi
           node scripts/ci-changes.mjs < "$RUNNER_TEMP/changed"
 
-  # The tests every pull request runs, on Linux, in 45 shards of about a minute and a half each (`scripts/ci-gate.mjs`, which
-  # lists them with what each checks and how long it takes): the protocol and the cloud runtime, the renderer's and the
+  # The tests every pull request runs, on Linux, in 45 shards of about a minute each (`scripts/ci-gate.mjs`, which
+  # lists them with what each checks and how long it takes; a pull request leaves its `MAIN_ONLY` parts to main): the protocol and the cloud runtime, the renderer's and the
   # live state's own suites, orchestration, the decoders and spend, and the npm suites that need no window.
   gate:
     needs: changes
@@ -128,7 +128,7 @@ jobs:
       # which the recording checks decode their files with), with no network: on 2026-11-19 the
       # runners couldn't reach Ubuntu's mirrors, and every such shard hung on `apt-get update` (`install-apt-cached.sh`).
       - id: needs
-        run: echo "needs=$(node scripts/ci-gate.mjs --needs ${{ matrix.shard }} 45)" >> "$GITHUB_OUTPUT"
+        run: echo "needs=$(node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} --needs ${{ matrix.shard }} 45)" >> "$GITHUB_OUTPUT"
       - id: apt-debs
         if: contains(steps.needs.outputs.needs, 'video')
         uses: ./.github/actions/restore-apt-debs
@@ -144,7 +144,7 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # A display for the suites that open Electron, and no XDG_CONFIG_HOME: the runner points it at its own home,
       # which a scratch-home test rightly refuses to write outside.
-      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ matrix.shard }} 45
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 45
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_APT_DEBS: ${{ steps.apt-debs.outputs.path }}
@@ -174,11 +174,11 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.macHost == 'true'
     runs-on: macos-15
     timeout-minutes: 25
-    # Two Macs: one alone was the pull request gate's slowest job (3 min), its two lanes 82 s and 111 s of tests.
+    # Three Macs on main, two on a pull request, which leaves `MAIN_ONLY`'s Mac parts to main (`ci-gate.mjs --pr`).
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -191,7 +191,7 @@ jobs:
       - uses: ./.github/actions/build-control-runtime
         with:
           save: ${{ matrix.shard == 1 }}
-      - run: node scripts/ci-gate.mjs --mac ${{ matrix.shard }} 3
+      - run: node scripts/ci-gate.mjs --mac ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 2 || 3 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
       # A cancelled job (one past its timeout) too: its progress log names the part that was running.
