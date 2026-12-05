@@ -38,7 +38,11 @@
 // Mako's checkpoint collector compacts a quiet store with a VACUUM that holds
 // the lock for as long as rewriting what's kept takes (10.7 s for 1.9 GB on
 // 2026-11-01). The patched store waits a minute, so a run resumed meanwhile,
-// from this host or another, writes once the compaction ends.
+// from this host or another, writes once the compaction ends. Since 1.5.4 the
+// store's 5 s comes from the SDK's shared SQLite opener (`sqlite-driver.js`,
+// which every store's chunk carries a copy of), so the patch sets the minute in
+// the agent store's own initializeDriver, after that opener, and leaves the
+// run and agent-index stores as the SDK has them.
 // Separately, the SDK runs every turn with a logger that drops every entry,
 // among them its only account of why a run's stream was cut and how it retried
 // or resumed. The patched logger hands each entry to the process as a
@@ -184,7 +188,11 @@ const RESUME_ACCOUNT = [
   ],
 ]
 
-const STORE_LOCK_WAIT = [["PRAGMA busy_timeout = 5000;", "PRAGMA busy_timeout = 60000;"]]
+/** Written against 1.5.4, where the agent store first opens through the shared opener `tL`, which leaves 5 s. */
+const STORE_LOCK_WAIT = [[
+  'initializeDriver(e){(0,c.tL)(e),e.exec("PRAGMA synchronous = NORMAL;',
+  'initializeDriver(e){(0,c.tL)(e),e.exec("PRAGMA busy_timeout = 60000; PRAGMA synchronous = NORMAL;',
+]]
 
 /** Each patch once: what it is for, the 1.4.0 chunk it was written in (where to look first) and its replacements. */
 const PATCHES = [

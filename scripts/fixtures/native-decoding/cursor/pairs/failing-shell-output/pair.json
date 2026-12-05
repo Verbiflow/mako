@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.3"
+    "version": "1.5.4"
   },
   "about": "Run exactly this shell command once, with nothing added before or after it: `cat notes.md missing.md`. Then tell me what it printed and how it exited. A shell command that prints output and an error, then exits non-zero.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-7b4ada2e11cbb23044d94edc3b14cb1d2f5576810afffda8c46bc193b033697d/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-9b53fcfb2d081404256aae727652317904714ee8e5c12bf5581a89f70272464e/store.db",
       "known": []
     }
   ]
