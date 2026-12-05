@@ -2,6 +2,16 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { test } from "node:test"
+import { type Actor, type ClientSession, type ServedRuntime } from "@mako/protocol"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
+import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
+import { remoteKey } from "@mako/host/conversations/placed-checkouts"
+import { serveHostThroughGateway } from "@mako/host/transport/gateway"
+import { HostMethods } from "@mako/host/transport/methods"
 import { APEX_DECIDE, briefText, formatContractUpdate, FROM_AGENTS, LEAD_BRIEF, mergeDecisionPacket } from "@mako/host/contracts/children"
 import { buildRolePreset, resolveFinTuning, resolveRoleTarget, type FinPolicy } from "@mako/host/contracts/fin-tuning"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
@@ -9,7 +19,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { AgentWakes, digest, PERSON_BARRIER_MS, type Notice, type OpenDigest } from "@mako/host/conversations/agent-wakes"
 import { spendByRole } from "@mako/host/conversations/agent-status"
 import type { SessionModel } from "@mako/sessions/settings"
-import { AgentsWorld, APPROVAL_OPTIONS, type Script } from "./lib/agents-world.ts"
+import { AgentsWorld, APPROVAL_OPTIONS, HARNESSES, type Script, type WorldOptions } from "./lib/agents-world.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
@@ -646,4 +656,286 @@ test("Slice 4 (unit): digest renders scopeDrift and outsideTouches/checkSummary 
   assert.match(text, /"fin-a" \(Claude\) edited files outside its touches that belong to fin:fin-b: src\/b\.ts\./)
   assert.match(text, /also edited 2 files outside touches: package\.json, src\/index\.ts/)
   assert.match(text, /quick check still failing: eslint failed on src\/a\.ts/)
+})
+
+// ---------------------------------------------------------------------------
+// Cloud & Remote Device Parity (2-host gateway) + Cross-Harness Matrix
+// ---------------------------------------------------------------------------
+
+test("Cloud & Remote (2-host gateway): packet, touches, inherited roleRouting, quick-check bounce, outsideTouches notice, contract v2 steer, and cross-Apex overlap", async () => {
+  const REMOTE = "git@github.com:acme/lead-fleet.git"
+  const gateway = createFakeGateway()
+  const devices: { id: string; name: string; world: AgentsWorld; close(): Promise<void> }[] = []
+
+  const linkOf = (self: string): PlaceLink => {
+    let session: Promise<ClientSession> | undefined
+    const actor: Actor = { kind: "client", client: "desktop", deviceId: self }
+    return {
+      self: async () => self,
+      devices: async (): Promise<PlaceDevice[]> => devices.map((d) => ({ id: d.id, name: d.name, platform: "Linux" })),
+      call: async (target, channel, args) => {
+        assert.equal(target.kind, "device")
+        const runtime = `d-${target.device}`
+        session ??= gateway.connectClient(actor)
+        const send = gatewayHostCalls(await session, { runtimeId: runtime, actor }).call(channel, args)
+        return decodeRuntimeValue(await sendWithRepeats(channel, send, { runtime }))
+      },
+    }
+  }
+
+  const makeDevice = async (name: string, script: Script, options: Partial<WorldOptions> = {}) => {
+    const id = randomUUID()
+    const world = new AgentsWorld({
+      root: join(root, `cloud-${name}-${id.slice(0, 8)}`),
+      script,
+      noRoomWatch: true,
+      away: linkOf(id),
+      remoteOf: async () => REMOTE,
+      checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }),
+      ...options,
+    })
+    const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (v) => v, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareAgentMethods(methods, () => world.agents)
+    const served: ServedRuntime = await serveHostThroughGateway(await gateway.connectRuntime(), {
+      runtimeId: `d-${id}`,
+      build: "test",
+      invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
+    })
+    const entry = {
+      id,
+      name,
+      world,
+      close: async () => {
+        served.close()
+        await world.close()
+      },
+    }
+    devices.push(entry)
+    return entry
+  }
+
+  let cloudLeadCaller: Parameters<AgentsWorld["agents"]["report"]>[0] | undefined
+  let cloudLeadPrompt: string | undefined
+  let cloudSubWorkerPrompt: string | undefined
+  let cloudSubConv: string | undefined
+  let holdCloudLead: (() => void) | undefined
+  const cloudSteers: string[] = []
+  let cloudQuickPass = false
+  let cloudQuickRuns = 0
+
+  const macPolicy: FinPolicy = {
+    rules: [],
+    roleRouting: {
+      preset: "balanced",
+      roles: {
+        lead: { harness: "claude", settings: { model: "claude-opus-5-5" } },
+        researcher: { harness: "claude", settings: { model: "claude-haiku-4-5" } },
+        worker: { harness: "claude", settings: { model: "claude-sonnet-4-6" } },
+        verifier: { harness: "codex", settings: { model: "gpt-5.4-codex" } },
+      },
+      strong: { harness: "claude", settings: { model: "claude-opus-5-5" } },
+    },
+  }
+
+  const mac = await makeDevice("mac", async () => "ok", {
+    catalogs: { claude: CLAUDE_MODELS, codex: CODEX_MODELS },
+    policy: () => macPolicy,
+  })
+  // Cloud host has NO local FinPolicy of its own: it must inherit `rules.roleRouting` from the Mac placement!
+  const cloud = await makeDevice(
+    "cloud-box",
+    async (turn) => {
+      if (turn.text.includes("Lead cloud wave")) {
+        cloudLeadCaller = turn.caller
+        cloudLeadPrompt = turn.text
+        // Cloud lead spawns a researcher sub-Fin on the cloud host: must inherit Decision Packet + roleRouting (Haiku)!
+        const sub = await turn.world.agents.start(turn.caller, {
+          name: "cloud-researcher",
+          role: "researcher",
+          cwd: turn.world.root,
+          brief: { objective: "Inspect cloud schema" },
+          clientKey: "cloud-sub-1",
+        })
+        assert.ok(!("refused" in sub), JSON.stringify(sub))
+        cloudSubConv = sub.conversation
+        await new Promise<void>((resolve) => {
+          holdCloudLead = resolve
+        })
+        return "cloud lead done"
+      }
+      if (turn.text.includes("Inspect cloud schema")) {
+        cloudSubWorkerPrompt = turn.text
+        await turn.world.agents.report(turn.caller, { status: "done", summary: "Cloud schema mapped.", clientKey: "cloud-sub-done" })
+        return "done"
+      }
+      return "ok"
+    },
+    {
+      catalogs: { claude: CLAUDE_MODELS, codex: CODEX_MODELS },
+      changedFiles: async () => ["src/cloud/api.ts", "package.json"],
+      runQuickCheck: async () => {
+        cloudQuickRuns += 1
+        return cloudQuickPass ? { ok: true } : { ok: false, summary: "Cloud typecheck failed on src/cloud/api.ts" }
+      },
+      heard: (h) => {
+        if (h.kind === "steer") cloudSteers.push(h.text)
+      },
+    },
+  )
+
+  try {
+    const apex1 = await mac.world.apex("claude", "full")
+    const apex2 = await mac.world.apex("claude", "full")
+
+    const placed = await mac.world.agents.start(apex1.caller, {
+      name: "cloud-lead",
+      role: "lead",
+      place: "device:cloud-box",
+      cwd: mac.world.root,
+      touches: ["src/cloud/"],
+      brief: {
+        objective: "Lead cloud wave",
+        contractVersion: 1,
+        packet: {
+          goal: "Migrate gateway to streaming",
+          decisions: ["Preserve idempotent op keys"],
+          rejected: ["Rejected polling fallback"],
+        },
+      },
+      clientKey: "start-cloud-lead",
+    })
+    assert.ok(!("refused" in placed), JSON.stringify(placed))
+
+    await until("cloud lead and sub-Fin started", () => cloudLeadCaller !== undefined && cloudSubWorkerPrompt !== undefined)
+    assert.match(cloudLeadPrompt!, /Migrate gateway to streaming/, "cloud lead received Decision Packet")
+    assert.match(cloudLeadPrompt!, /Contract version: v1/, "cloud lead received contract v1")
+    assert.match(cloudSubWorkerPrompt!, /Rejected polling fallback/, "cloud sub-Fin inherited rejected alternatives verbatim")
+    assert.match(cloudSubWorkerPrompt!, /Contract version: v1/, "cloud sub-Fin inherited contract v1")
+    assert.equal(
+      cloud.world.starts.find((s) => s.conversation === cloudSubConv)?.tuning?.model,
+      "claude-haiku-4-5",
+      "cloud lead routed its researcher sub-Fin to Haiku via inherited PlacedRules.roleRouting",
+    )
+
+    // Cross-Apex overlap catches a local start on Apex 2 overlapping Apex 1's running placed/cloud Fin!
+    const crossOverlap = await mac.world.agents.start(apex2.caller, {
+      name: "local-clash",
+      cwd: mac.world.root,
+      touches: ["src/cloud/api.ts"],
+      brief: { objective: "Also edit cloud api" },
+      clientKey: "clash-cloud",
+    })
+    assert.ok("refused" in crossOverlap && crossOverlap.refused === "overlap", `expected overlap against placed cloud Fin, got ${JSON.stringify(crossOverlap)}`)
+
+    // Contract Versioning (v1 -> v2) across the wire to the running cloud Fin (without `text`, defaults to steer!)
+    const bumped = await mac.world.agents.send(apex1.caller, {
+      to: "cloud-lead",
+      contractVersion: 2,
+      contractChanges: "Switch to streaming protocol",
+      clientKey: "cloud-v2",
+    })
+    assert.ok(!("refused" in bumped), JSON.stringify(bumped))
+    assert.equal(bumped.delivery, "steer")
+    assert.ok(cloudSteers.some((s) => s.includes("[Contract v2 update (was v1) — Switch to streaming protocol]")), "cloud Fin received v2 contract steer")
+
+    // Downgrade refused on Mac before even crossing the wire
+    const down = await mac.world.agents.send(apex1.caller, { to: "cloud-lead", contractVersion: 1, text: "revert", clientKey: "cloud-v1-down" })
+    assert.ok("refused" in down && down.refused === "conflict", JSON.stringify(down))
+
+    // Mac's agents_list reflects contractVersion: 2 for the cloud Fin
+    const listed = await mac.world.agents.list(apex1.caller, {})
+    assert.ok("children" in listed)
+    assert.equal(listed.children.find((c) => c.name === "cloud-lead")?.contractVersion, 2)
+
+    // Pre-wake quick-check bounce runs on the cloud host (bounces without waking Mac!)
+    const bounce = await cloud.world.agents.report(cloudLeadCaller!, { status: "done", summary: "Cloud wave finished.", clientKey: "cloud-done-1" })
+    assert.ok("refused" in bounce && bounce.refused === "check-failed", JSON.stringify(bounce))
+    assert.equal(cloudQuickRuns, 1)
+    assert.equal(mac.world.prompts.some((p) => p.conversation === apex1.conversation && p.text.includes("Cloud wave finished.")), false, "Mac was NOT woken during cloud bounce")
+
+    // Fix passes quick check -> report crosses gateway to Mac WITH soft outsideTouches audit!
+    cloudQuickPass = true
+    const ok = await cloud.world.agents.report(cloudLeadCaller!, { status: "done", summary: "Cloud wave finished cleanly.", clientKey: "cloud-done-2" })
+    assert.ok(!("refused" in ok), JSON.stringify(ok))
+    assert.deepEqual(ok.outsideTouches, ["package.json"])
+    holdCloudLead?.()
+
+    await until("Mac Apex receives cloud done notice with outsideTouches audit", () =>
+      mac.world.prompts.some((p) => p.conversation === apex1.conversation && p.text.includes("also edited 1 file outside touches: package.json")),
+    )
+  } finally {
+    for (const d of devices) await d.close()
+  }
+})
+
+test("Cross-Harness (all 6 harnesses): Decision Packet inheritance and Contract v2 delivery across steering and non-steering harnesses", async () => {
+  const promptsByConv = new Map<string, string[]>()
+  const holds = new Map<string, () => void>()
+
+  const script: Script = async (turn) => {
+    promptsByConv.set(turn.conversation, [...(promptsByConv.get(turn.conversation) ?? []), turn.text])
+    if (turn.text.includes("Cross-harness task")) {
+      await new Promise<void>((resolve) => {
+        holds.set(turn.conversation, resolve)
+      })
+      return "task finished"
+    }
+    return "ok"
+  }
+
+  const w = new AgentsWorld({
+    root: join(root, "cross-harness"),
+    script,
+  })
+  try {
+    const apex = await w.apex("claude", "full")
+    for (const harness of HARNESSES) {
+      const started = await w.agents.start(apex.caller, {
+        name: `fin-${harness}`,
+        harness,
+        cwd: w.root,
+        brief: {
+          objective: `Cross-harness task on ${harness}`,
+          contractVersion: 1,
+          packet: {
+            goal: "Cross-harness parity",
+            decisions: ["Uniform structured contract"],
+            rejected: ["Rejected harness-specific hacks"],
+          },
+        },
+        clientKey: `xh-${harness}`,
+      })
+      assert.ok(!("refused" in started), `${harness}: ${JSON.stringify(started)}`)
+      const conv = started.conversation!
+      await until(`${harness} turn running`, () => holds.has(conv))
+
+      const opening = promptsByConv.get(conv)?.[0] ?? ""
+      assert.match(opening, /Cross-harness parity/, `${harness} received Decision Packet goal`)
+      assert.match(opening, /Rejected harness-specific hacks/, `${harness} received rejected alternatives`)
+      assert.match(opening, /Contract version: v1/, `${harness} received contract v1`)
+
+      // Bump contract v1 -> v2 while running: steers on claude/opencode, queues cleanly on codex/cursor/grok/devin
+      const sent = await w.agents.send(apex.caller, {
+        to: `fin-${harness}`,
+        contractVersion: 2,
+        contractChanges: `Pivot on ${harness}`,
+        clientKey: `xh-v2-${harness}`,
+      })
+      assert.ok(!("refused" in sent), `${harness} contract v2 send refused: ${JSON.stringify(sent)}`)
+      if (harness === "claude" || harness === "opencode") {
+        assert.equal(sent.delivery, "steer", `${harness} supports mid-turn steer`)
+      } else {
+        assert.equal(sent.delivery, "queued", `${harness} queues cleanly when mid-turn steer is unsupported`)
+      }
+      holds.get(conv)?.()
+    }
+
+    const listed = await w.agents.list(apex.caller, {})
+    assert.ok("children" in listed)
+    for (const harness of HARNESSES) {
+      assert.equal(listed.children.find((c) => c.name === `fin-${harness}`)?.contractVersion, 2, `${harness} shows contractVersion 2`)
+    }
+  } finally {
+    await w.close()
+  }
 })

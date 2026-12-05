@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { buildRolePreset, cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, ROUTED_ROLES, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules, type RoutedRole } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { modelByIdentity, optionDefault, settingsWithVariant, type ModelOption, type SessionSettings, type SettingValue } from "@mako/sessions/settings"
@@ -155,6 +155,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
           <Row label="Across every place" detail="A safety net over each place's own" end={<WebStepper label="Fins at once across every place" value={reading.ceiling ?? FIN_CEILING} most={FIN_CEILING_MAX} onChange={setCeiling} />} />
         </Group>
       ) : null}
+      {reading ? <RoleRoutingGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} /> : null}
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
@@ -327,6 +328,87 @@ const STARTERS = ["Anything that isn't frontend", "UI, CSS and visual polish", "
  * The person's rules on the phone: one row each, top first, its words and where it sends a Fin; a tap opens it in a
  * sheet to edit, move or remove; "When no rule fits" last. The desk's "How Fins are picked", in the touch layout.
  */
+const WEB_ROLE_LABELS = {
+  lead: "Mission Lead",
+  researcher: "Researcher",
+  worker: "Builder (Worker)",
+  reviewer: "Reviewer",
+  verifier: "Verifier",
+} as const satisfies Record<RoutedRole, string>
+
+/** Opt-in role-based model routing in the web / cloud / phone client, synced via `fins.rules`. */
+function RoleRoutingGroup({ policy, profiles, signedIn, onSave }: {
+  policy: FinPolicy
+  profiles: Readonly<Record<string, HarnessProfile>>
+  signedIn: readonly string[]
+  onSave(policy: FinPolicy): void
+}) {
+  const routing = policy.roleRouting
+  const enabled = Boolean(routing && routing.preset !== "off")
+  const available = signedIn.map((harness) => ({
+    harness,
+    models: profiles[harness]?.models ?? [],
+    defaultSettings: profiles[harness]?.settings,
+  }))
+  const toggle = (on: boolean) => {
+    if (!on) {
+      onSave({ ...policy, roleRouting: undefined })
+      return
+    }
+    const built = buildRolePreset("balanced", available, signedIn[0])
+    onSave({ ...policy, roleRouting: { preset: "balanced", ...built, ...(routing?.byApex && { byApex: routing.byApex }) } })
+  }
+  const choosePreset = (preset: "balanced" | "max-quality") => {
+    const built = buildRolePreset(preset, available, signedIn[0])
+    onSave({ ...policy, roleRouting: { preset, ...built, ...(routing?.byApex && { byApex: routing.byApex }) } })
+  }
+  return (
+    <Group
+      title="Route Fins by role"
+      footer="Optional. Follows your account across every Mac and cloud machine."
+    >
+      <Row
+        label="Route by role"
+        detail={enabled ? `Preset: ${routing?.preset === "max-quality" ? "Max quality" : routing?.preset === "custom" ? "Custom" : "Balanced"}` : "Off (single model)"}
+        end={<Switch label="Route Fins by role" on={enabled} onChange={toggle} />}
+      />
+      {enabled && routing ? (
+        <>
+          <Row
+            label="Preset"
+            end={(
+              <span className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => choosePreset("balanced")}
+                  className={cn("px-2 py-1 text-label font-medium", routing.preset === "balanced" ? "bg-fill-selected text-foreground" : "bg-fill-hover text-muted-foreground")}
+                >
+                  Balanced
+                </button>
+                <button
+                  type="button"
+                  onClick={() => choosePreset("max-quality")}
+                  className={cn("px-2 py-1 text-label font-medium", routing.preset === "max-quality" ? "bg-fill-selected text-foreground" : "bg-fill-hover text-muted-foreground")}
+                >
+                  Max quality
+                </button>
+              </span>
+            )}
+          />
+          {ROUTED_ROLES.map((role) => (
+            <Row
+              key={role}
+              label={WEB_ROLE_LABELS[role]}
+              detail={routing.roles?.[role] ? targetWords(routing.roles[role], profiles) : "Same as you"}
+            />
+          ))}
+          {routing.strong ? <Row label="Strong-tier escape hatch" detail={targetWords(routing.strong, profiles)} /> : null}
+        </>
+      ) : null}
+    </Group>
+  )
+}
+
 function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   policy: FinPolicy
   profiles: Readonly<Record<string, HarnessProfile>>

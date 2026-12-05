@@ -869,6 +869,8 @@ const inputs = {
         model: z.string().optional(),
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
+        tier: z.union([z.literal("default"), z.literal("strong")]).optional(),
+        touches: z.array(z.string()).optional(),
         access: z.union([
           z.literal("ask"),
           z.literal("auto"),
@@ -1073,6 +1075,203 @@ const inputs = {
           .object({
             forFins: z.string().optional(),
             apexFins: z.string().optional(),
+            roleRouting: z
+              .object({
+                preset: z.union([
+                  z.literal("custom"),
+                  z.literal("off"),
+                  z.literal("balanced"),
+                  z.literal("max-quality"),
+                ]),
+                roles: z
+                  .object({
+                    lead: z
+                      .object({
+                        harness: z.string(),
+                        settings: z
+                          .object({
+                            model: z.string().optional(),
+                            options: z
+                              .record(
+                                z.string(),
+                                z.union([z.boolean(), z.string()])
+                              )
+                              .optional(),
+                          })
+                          .optional(),
+                      })
+                      .optional(),
+                    researcher: z
+                      .object({
+                        harness: z.string(),
+                        settings: z
+                          .object({
+                            model: z.string().optional(),
+                            options: z
+                              .record(
+                                z.string(),
+                                z.union([z.boolean(), z.string()])
+                              )
+                              .optional(),
+                          })
+                          .optional(),
+                      })
+                      .optional(),
+                    worker: z
+                      .object({
+                        harness: z.string(),
+                        settings: z
+                          .object({
+                            model: z.string().optional(),
+                            options: z
+                              .record(
+                                z.string(),
+                                z.union([z.boolean(), z.string()])
+                              )
+                              .optional(),
+                          })
+                          .optional(),
+                      })
+                      .optional(),
+                    reviewer: z
+                      .object({
+                        harness: z.string(),
+                        settings: z
+                          .object({
+                            model: z.string().optional(),
+                            options: z
+                              .record(
+                                z.string(),
+                                z.union([z.boolean(), z.string()])
+                              )
+                              .optional(),
+                          })
+                          .optional(),
+                      })
+                      .optional(),
+                    verifier: z
+                      .object({
+                        harness: z.string(),
+                        settings: z
+                          .object({
+                            model: z.string().optional(),
+                            options: z
+                              .record(
+                                z.string(),
+                                z.union([z.boolean(), z.string()])
+                              )
+                              .optional(),
+                          })
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                strong: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                byApex: z
+                  .record(
+                    z.string(),
+                    z.object({
+                      lead: z
+                        .object({
+                          harness: z.string(),
+                          settings: z
+                            .object({
+                              model: z.string().optional(),
+                              options: z
+                                .record(
+                                  z.string(),
+                                  z.union([z.boolean(), z.string()])
+                                )
+                                .optional(),
+                            })
+                            .optional(),
+                        })
+                        .optional(),
+                      researcher: z
+                        .object({
+                          harness: z.string(),
+                          settings: z
+                            .object({
+                              model: z.string().optional(),
+                              options: z
+                                .record(
+                                  z.string(),
+                                  z.union([z.boolean(), z.string()])
+                                )
+                                .optional(),
+                            })
+                            .optional(),
+                        })
+                        .optional(),
+                      worker: z
+                        .object({
+                          harness: z.string(),
+                          settings: z
+                            .object({
+                              model: z.string().optional(),
+                              options: z
+                                .record(
+                                  z.string(),
+                                  z.union([z.boolean(), z.string()])
+                                )
+                                .optional(),
+                            })
+                            .optional(),
+                        })
+                        .optional(),
+                      reviewer: z
+                        .object({
+                          harness: z.string(),
+                          settings: z
+                            .object({
+                              model: z.string().optional(),
+                              options: z
+                                .record(
+                                  z.string(),
+                                  z.union([z.boolean(), z.string()])
+                                )
+                                .optional(),
+                            })
+                            .optional(),
+                        })
+                        .optional(),
+                      verifier: z
+                        .object({
+                          harness: z.string(),
+                          settings: z
+                            .object({
+                              model: z.string().optional(),
+                              options: z
+                                .record(
+                                  z.string(),
+                                  z.union([z.boolean(), z.string()])
+                                )
+                                .optional(),
+                            })
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                  )
+                  .optional(),
+              })
+              .optional(),
           })
           .optional(),
         home: z
@@ -3375,6 +3574,203 @@ const inputs = {
                   .object({
                     forFins: z.string().optional(),
                     apexFins: z.string().optional(),
+                    roleRouting: z
+                      .object({
+                        preset: z.union([
+                          z.literal("custom"),
+                          z.literal("off"),
+                          z.literal("balanced"),
+                          z.literal("max-quality"),
+                        ]),
+                        roles: z
+                          .object({
+                            lead: z
+                              .object({
+                                harness: z.string(),
+                                settings: z
+                                  .object({
+                                    model: z.string().optional(),
+                                    options: z
+                                      .record(
+                                        z.string(),
+                                        z.union([z.boolean(), z.string()])
+                                      )
+                                      .optional(),
+                                  })
+                                  .optional(),
+                              })
+                              .optional(),
+                            researcher: z
+                              .object({
+                                harness: z.string(),
+                                settings: z
+                                  .object({
+                                    model: z.string().optional(),
+                                    options: z
+                                      .record(
+                                        z.string(),
+                                        z.union([z.boolean(), z.string()])
+                                      )
+                                      .optional(),
+                                  })
+                                  .optional(),
+                              })
+                              .optional(),
+                            worker: z
+                              .object({
+                                harness: z.string(),
+                                settings: z
+                                  .object({
+                                    model: z.string().optional(),
+                                    options: z
+                                      .record(
+                                        z.string(),
+                                        z.union([z.boolean(), z.string()])
+                                      )
+                                      .optional(),
+                                  })
+                                  .optional(),
+                              })
+                              .optional(),
+                            reviewer: z
+                              .object({
+                                harness: z.string(),
+                                settings: z
+                                  .object({
+                                    model: z.string().optional(),
+                                    options: z
+                                      .record(
+                                        z.string(),
+                                        z.union([z.boolean(), z.string()])
+                                      )
+                                      .optional(),
+                                  })
+                                  .optional(),
+                              })
+                              .optional(),
+                            verifier: z
+                              .object({
+                                harness: z.string(),
+                                settings: z
+                                  .object({
+                                    model: z.string().optional(),
+                                    options: z
+                                      .record(
+                                        z.string(),
+                                        z.union([z.boolean(), z.string()])
+                                      )
+                                      .optional(),
+                                  })
+                                  .optional(),
+                              })
+                              .optional(),
+                          })
+                          .optional(),
+                        strong: z
+                          .object({
+                            harness: z.string(),
+                            settings: z
+                              .object({
+                                model: z.string().optional(),
+                                options: z
+                                  .record(
+                                    z.string(),
+                                    z.union([z.boolean(), z.string()])
+                                  )
+                                  .optional(),
+                              })
+                              .optional(),
+                          })
+                          .optional(),
+                        byApex: z
+                          .record(
+                            z.string(),
+                            z.object({
+                              lead: z
+                                .object({
+                                  harness: z.string(),
+                                  settings: z
+                                    .object({
+                                      model: z.string().optional(),
+                                      options: z
+                                        .record(
+                                          z.string(),
+                                          z.union([z.boolean(), z.string()])
+                                        )
+                                        .optional(),
+                                    })
+                                    .optional(),
+                                })
+                                .optional(),
+                              researcher: z
+                                .object({
+                                  harness: z.string(),
+                                  settings: z
+                                    .object({
+                                      model: z.string().optional(),
+                                      options: z
+                                        .record(
+                                          z.string(),
+                                          z.union([z.boolean(), z.string()])
+                                        )
+                                        .optional(),
+                                    })
+                                    .optional(),
+                                })
+                                .optional(),
+                              worker: z
+                                .object({
+                                  harness: z.string(),
+                                  settings: z
+                                    .object({
+                                      model: z.string().optional(),
+                                      options: z
+                                        .record(
+                                          z.string(),
+                                          z.union([z.boolean(), z.string()])
+                                        )
+                                        .optional(),
+                                    })
+                                    .optional(),
+                                })
+                                .optional(),
+                              reviewer: z
+                                .object({
+                                  harness: z.string(),
+                                  settings: z
+                                    .object({
+                                      model: z.string().optional(),
+                                      options: z
+                                        .record(
+                                          z.string(),
+                                          z.union([z.boolean(), z.string()])
+                                        )
+                                        .optional(),
+                                    })
+                                    .optional(),
+                                })
+                                .optional(),
+                              verifier: z
+                                .object({
+                                  harness: z.string(),
+                                  settings: z
+                                    .object({
+                                      model: z.string().optional(),
+                                      options: z
+                                        .record(
+                                          z.string(),
+                                          z.union([z.boolean(), z.string()])
+                                        )
+                                        .optional(),
+                                    })
+                                    .optional(),
+                                })
+                                .optional(),
+                            })
+                          )
+                          .optional(),
+                      })
+                      .optional(),
                   })
                   .optional(),
               })

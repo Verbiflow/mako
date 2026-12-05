@@ -674,8 +674,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       changedFiles: async (child, cwd) => {
         const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
-        if (!tree) return undefined
-        const out = await deps.git.output(tree.path || cwd, ["status", "--porcelain", "-uall"]).catch(() => "")
+        const edge = threads.store?.edges().of(child)
+        // Worktree Fins have their own worktree folder; cloud/remote Fins run in their own dedicated clone folder (`cwd`).
+        const dir = tree?.path ?? (edge?.remote ? cwd : undefined)
+        if (!dir) return undefined
+        const out = await deps.git.output(dir, ["status", "--porcelain", "-uall"]).catch(() => "")
         if (!out) return []
         return out
           .split("\n")
