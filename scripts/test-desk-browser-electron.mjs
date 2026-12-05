@@ -19,6 +19,7 @@ import { startWebHost } from "@mako/host/transport/server"
 import { BrowserService } from "../packages/control-runtime/dist/browser-service.js"
 import { BrowserCommandSchema } from "../packages/control-runtime/dist/contracts/browser-control.js"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 
 const root = testScratch("mako-desk-browser-")
@@ -211,7 +212,7 @@ main().then(
     clearTimeout(watchdog)
     // Whether Electron's own capture, which counts the hidden page as captured while it runs, gets pixels where CDP's didn't.
     for (const window of BrowserWindow.getAllWindows()) {
-      const image = await Promise.race([window.webContents.capturePage(), new Promise((resolve) => setTimeout(() => resolve(undefined), 5_000))]).catch((failure) => new Error(String(failure?.message ?? failure)))
+      const image = await Promise.race([capturedPage(window.webContents), new Promise((resolve) => setTimeout(() => resolve(undefined), 5_000))]).catch((failure) => new Error(String(failure?.message ?? failure)))
       console.error(`capturePage of ${window.webContents.getURL().slice(0, 40)}: ${image === undefined ? "no answer in 5 s" : image instanceof Error ? image.message : `${image.getSize().width}x${image.getSize().height}, empty ${image.isEmpty()}`}`)
     }
     app.exit(1)

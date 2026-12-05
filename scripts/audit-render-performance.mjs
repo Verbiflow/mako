@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void auditWindow().catch(async (error) => {
@@ -145,7 +146,7 @@ async function auditWindow() {
       if (Date.now() >= deadline) {
         await writeFile(
           join(root, "failure.png"),
-          (await page.capturePage()).toPNG()
+          (await capturedPage(page)).toPNG()
         )
         const state = await evaluate(
           `({focus:document.activeElement?.outerHTML.slice(0,500),turns:[...document.querySelectorAll('[data-exchange]')].map(node=>node.getAttribute('data-exchange')),scroll:[...document.querySelectorAll('.scroll-fade-scroller')].map(node=>({top:node.scrollTop,height:node.scrollHeight}))})`
@@ -227,7 +228,7 @@ async function auditWindow() {
       )
       await writeFile(
         join(root, `thread-${turns}.png`),
-        (await page.capturePage()).toPNG()
+        (await capturedPage(page)).toPNG()
       )
       const rssKb = app
         .getAppMetrics()
@@ -310,7 +311,7 @@ async function auditWindow() {
       const receipt = { kind: "sustained-renderer-stream", elapsedMs, peakWorkingSetBytes, resources, ...streamed }
       cases.push(receipt)
       await writeFile(join(root, "soak.json"), JSON.stringify(receipt, null, 2))
-      await writeFile(join(root, "sustained-stream.png"), (await page.capturePage()).toPNG())
+      await writeFile(join(root, "sustained-stream.png"), (await capturedPage(page)).toPNG())
       assert.ok(elapsedMs >= 60_000, "resource acceptance requires a sustained sample")
       assert.ok(peakWorkingSetBytes < 2 * 1024 ** 3, "renderer soak exceeded its 2 GiB working-set bound")
       assert.ok(streamed.frameGaps.p95Ms < 100, "renderer soak p95 frame gap exceeded 100 ms")
@@ -343,7 +344,7 @@ async function auditWindow() {
     })
     await writeFile(
       join(root, "jump-oldest.png"),
-      (await page.capturePage()).toPNG()
+      (await capturedPage(page)).toPNG()
     )
     const anchorSelector =
       '[data-exchange="acp-request-00000000-0000-4000-8000-000000000001"]'

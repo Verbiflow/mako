@@ -392,13 +392,17 @@ function rewriteMessage(value: Uint8Array, rewrite: (text: string) => string): U
 /**
  * A length-delimited field: a nested message when it starts with a field tag
  * (every tag of fields 1 to 3 is below 0x20, and no text starts that way),
- * else text when it is UTF-8, else a nested message whose first field is a
- * later one (agy 1.5.22 keeps a step's tool permissions under field 8, `B`),
- * else bytes left alone.
+ * else a nested message whose first field is a later one when it holds a
+ * control character no text carries and parses as one (agy's planner reply
+ * opens on its call, field 7, `:`; with every length under 0x80, as a short
+ * Linux sandbox path leaves them, all of it is UTF-8, and rewritten as text it
+ * kept its old lengths, so its call swallowed the field after it), else text
+ * when it is UTF-8, else a nested message (agy 1.5.22 keeps a step's tool
+ * permissions under field 8, `B`), else bytes left alone.
  */
 function rewriteField(field: Uint8Array, rewrite: (text: string) => string): Uint8Array {
   const first = field[0]
-  if (first !== undefined && first < 0x20) {
+  if (first !== undefined && (first < 0x20 || field.some(notText))) {
     const message = rewriteMessage(field, rewrite)
     if (message) return message
   }
@@ -407,6 +411,9 @@ function rewriteField(field: Uint8Array, rewrite: (text: string) => string): Uin
   const rewritten = rewrite(text)
   return rewritten === text ? field : Buffer.from(rewritten)
 }
+
+/** A control character text doesn't hold: any below 0x20 but tab, newline and return (JSON allows none raw). */
+const notText = (byte: number): boolean => byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d
 
 function lengthBytes(length: number): number {
   return encodeVarint(length).length

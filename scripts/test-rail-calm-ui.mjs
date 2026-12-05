@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { HANDLE_ALPHABET, HANDLE_LENGTH, threadCode } from "@mako/host/contracts/thread-handles"
 
 /**
@@ -73,7 +73,7 @@ async function checkWindow() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)

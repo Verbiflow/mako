@@ -7,7 +7,8 @@ import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
-import type { McpList } from "./mcp-list.js"
+import { throughMako, type McpList } from "./mcp-list.js"
+import type { McpOAuth } from "./mcp-oauth.js"
 
 /**
  * The servers on Mako's list that name secrets, served to every harness through the binding's own endpoint
@@ -25,7 +26,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "servers" | "served" | "values">
+export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey">
 
 export interface McpProxyDeps {
   list: ServedList
@@ -34,6 +35,11 @@ export interface McpProxyDeps {
   /** The checkout a conversation's agent works in: where its stdio servers start. */
   cwd(conversationId: string): string | undefined
   fetch?: typeof fetch
+  /** The sign-ins of servers that ask for one (`McpOAuth`), and the person's card when one isn't there (`McpTool.askSignIn`). */
+  oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback">
+  signInNeeded?(conversationId: string, server: string, thread: boolean): void
+  /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
+  onMachine?: boolean
 }
 
 /** One grant's running stdio server, and the requests it hasn't answered yet. */
@@ -69,7 +75,7 @@ export class McpProxy {
   /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
   async #find(conversationId: string, name: string): Promise<{ server: McpListServer; list: ServedList } | undefined> {
     for (const list of [this.#deps.threadList?.(conversationId), this.#deps.list]) {
-      const server = list && (await list.servers()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || each.secrets.length > 0))
+      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || throughMako(each)))
       if (list && server) return { server, list }
     }
     return undefined
@@ -108,7 +114,7 @@ export class McpProxy {
   async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     const values = await list.values(server, leaseOf(grant, conversationId, server))
     if ("missing" in values) {
-      answerMissing(response, message, server.name, values.missing)
+      answerMissing(response, message, server.name, values.missing, this.#deps.onMachine)
       return
     }
     const headers = new Headers()
@@ -117,8 +123,25 @@ export class McpProxy {
       if (value !== undefined) headers.set(header, String(value))
     }
     for (const [header, value] of Object.entries(values.values)) headers.set(header, value)
+    // A server that signs in: the host sets its token, refreshed as needed; without one the person is asked to sign in.
+    const oauth = server.auth === "oauth" ? this.#deps.oauth : undefined
+    const key = list.signInKey(server.name)
+    const own = list !== this.#deps.list
+    if (oauth) {
+      const token = await oauth.token(key)
+      if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
+      headers.set("authorization", `Bearer ${token}`)
+    }
     const method = request.method === "DELETE" ? "DELETE" : "POST"
-    const upstream = await (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
+    const send = () => (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
+    let upstream = await send()
+    if (oauth && upstream.status === 401) {
+      await upstream.body?.cancel().catch(() => undefined)
+      const token = await oauth.unauthorized(key, server.url)
+      if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
+      headers.set("authorization", `Bearer ${token}`)
+      upstream = await send()
+    }
     const returned: Record<string, string> = {}
     for (const header of RETURNED) {
       const value = upstream.headers.get(header)
@@ -131,6 +154,31 @@ export class McpProxy {
     }
     // SAFETY: the DOM and Node's ReadableStream types describe the same stream fetch returns here.
     await new Promise<void>((resolve, reject) => Readable.fromWeb(upstream.body as never).on("error", reject).pipe(response).on("finish", resolve).on("error", reject))
+  }
+
+  /** A server that isn't signed in: the client hears so, and the person is asked on its card. */
+  #needsSignIn(conversationId: string, server: string, own: boolean, response: ServerResponse, message: JSONRPCMessage | undefined): void {
+    this.#deps.signInNeeded?.(conversationId, server, own)
+    const id = message && "id" in message && "method" in message ? message.id : undefined
+    const text = this.#deps.onMachine ? `${server} needs the person's sign-in, which lives on their own device: a cloud machine doesn't hold its token.` : `${server} needs the person to sign in: Mako asked them on a card.`
+    if (id === undefined) response.writeHead(202).end()
+    else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
+  }
+
+  #endpoint: string | undefined
+
+  /** Mako's loopback listener is up at `base` (`http://127.0.0.1:<port>`): where a sign-in's redirect comes back to. */
+  listening(base: string): void {
+    this.#endpoint = base
+  }
+
+  endpoint(): string | undefined {
+    return this.#endpoint
+  }
+
+  /** The authorization server's redirect to Mako's loopback listener (`McpOAuth.callback`). */
+  async callback(url: URL): Promise<{ status: number; body: string }> {
+    return (await this.#deps.oauth?.callback(url)) ?? { status: 404, body: "" }
   }
 
   async #stdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
@@ -146,7 +194,7 @@ export class McpProxy {
       running = await this.#start(grant, conversationId, server, list)
     } catch (error) {
       if (error instanceof MissingValues) {
-        answerMissing(response, message, server.name, error.missing)
+        answerMissing(response, message, server.name, error.missing, this.#deps.onMachine)
         return
       }
       throw error
@@ -220,9 +268,12 @@ class MissingValues extends Error {
 }
 
 /** A JSON-RPC error naming what the person hasn't given yet, for the request it answers. */
-function answerMissing(response: ServerResponse, message: JSONRPCMessage | undefined, server: string, missing: string[]): void {
+function answerMissing(response: ServerResponse, message: JSONRPCMessage | undefined, server: string, missing: string[], onMachine = false): void {
   const id = message && "id" in message && "method" in message ? message.id : undefined
-  const text = `${server} needs ${missing.join(", ")}: the person gives ${missing.length === 1 ? "it" : "them"} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
+  const them = missing.length === 1 ? "it" : "them"
+  const text = onMachine
+    ? `${server} needs ${missing.join(", ")}, which ${missing.length === 1 ? "lives" : "live"} on the person's own device: a cloud machine doesn't get ${them}.`
+    : `${server} needs ${missing.join(", ")}: the person gives ${them} on the card Mako showed them, or in Settings › Integrations › MCP servers.`
   if (id === undefined) response.writeHead(202).end()
   else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32002, message: text } }))
 }

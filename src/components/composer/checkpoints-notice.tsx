@@ -22,7 +22,10 @@ export function useCheckpointsNotice({ draftKey }: { draftKey: string }): Compos
   const words = checkpointsNoticeCode.use()
   useEffect(() => {
     if (handOff.loadedSettings()) return
-    const load = () => void handOff.loadSettings()
+    // Read by then (the host's word, or another reader): not read again over it.
+    const load = () => {
+      if (!handOff.loadedSettings()) void handOff.loadSettings()
+    }
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(load, { timeout: 5_000 })
     else setTimeout(load, 1_000)
   }, [])

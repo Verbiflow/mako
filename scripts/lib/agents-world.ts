@@ -221,6 +221,8 @@ export interface WorldOptions {
   heldPulls?: AgentsDeps["heldPulls"]
   /** The engine's clock (`AgentsDeps.now`), for a case that needs two moments to read the same. */
   now?: () => number
+  /** Repo-relative files a Fin changed (e.g. git status in its worktree). */
+  changedFiles?: AgentsDeps["changedFiles"]
   /**
    * What makes a retired worktree again for a conversation about to run in a folder that's gone, as the host wires
    * `ThreadWorktreeService.restoreRetired` to both the live engine's starts and the engine's deliveries.
@@ -287,6 +289,10 @@ export interface WorldOptions {
   cloudFins?: AgentsDeps["cloudFins"]
   /** The cloud's bounds as the account's last reading says them (`AgentsDeps.cloudLimits`). */
   cloudLimits?: AgentsDeps["cloudLimits"]
+  /** Whether a cloud machine runs each harness (`AgentsDeps.cloud`): absent, nothing is held back. */
+  cloud?: AgentsDeps["cloud"]
+  /** The harnesses a Fin can start on here, in place of every one (a cloud machine's, those that run in the cloud). */
+  harnesses?: readonly string[]
   verifySource?: AgentsDeps["verifySource"]
   /** The instruction files a Fin's worktree lacks of the checkout it's made from (`AgentsDeps.instructionEdits`). */
   instructionEdits?: AgentsDeps["instructionEdits"]
@@ -440,7 +446,7 @@ export class AgentsWorld {
         await live.start(...this.inputs.of("mako:live-start").parse([harness, cwd, options]))
         await this.options.replying?.(options)
       },
-      harnesses: () => STARTABLE,
+      harnesses: () => this.options.harnesses ?? STARTABLE,
       runs: () => this.options.catalog !== undefined,
       harnessLabel: (harness) => harness[0]!.toUpperCase() + harness.slice(1),
       modes: (harness) => drivers.get(harness)?.modes,
@@ -469,6 +475,7 @@ export class AgentsWorld {
         ...(this.options.runOut && { runOut: this.options.runOut }),
       }),
       ...(this.options.now && { now: this.options.now }),
+      ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.order && { harnessOrder: async () => this.options.order! }),
       ...(this.options.policy && { finPolicy: this.options.policy }),
       ...(this.options.movePending && { movePending: this.options.movePending }),
@@ -497,6 +504,7 @@ export class AgentsWorld {
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
+      ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),
@@ -507,6 +515,7 @@ export class AgentsWorld {
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
       ...(this.options.cloudLimits && { cloudLimits: this.options.cloudLimits }),
+      ...(this.options.cloud && { cloud: this.options.cloud }),
       ...(this.options.verifySource && { verifySource: this.options.verifySource }),
       ...(this.options.instructionEdits && { instructionEdits: this.options.instructionEdits }),
       ...(this.options.placedCeiling && { placedCeiling: this.options.placedCeiling }),

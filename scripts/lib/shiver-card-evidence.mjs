@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { capturedPage } from "./test-window.mjs"
 
 const EVENT = "mako:test-shiver-evidence"
 const LIMIT = 128
@@ -354,7 +355,7 @@ export async function withShiverFailureEvidence({ page, shots, write = writeFile
       const mockSource = await writeTrace(page, shots, "shiver-card-ui-failure.json", write, true)
       // No new screenshot unless the exact mock module markers were observed.
       if (mockSource) {
-        const image = await attempt(() => page.capturePage())
+        const image = await attempt(() => capturedPage(page))
         const bytes = await attempt(() => image?.toPNG())
         const png = z.instanceof(Uint8Array).safeParse(bytes)
         if (png.success && png.data.byteLength <= 8 * 1024 * 1024)

@@ -77,6 +77,8 @@ export const INSTRUCTION_BLOCKS = {
   rules: { cadence: "per-message" },
   /** For a harness Mako can't answer per call (`interception` not native): the refused routes as rules, since nothing refuses them there (`UNCHECKED_CALLS`). */
   unchecked: { cadence: "session" },
+  /** For a harness whose own prompt teaches its agent tools by name (`LayerCapabilities.ownAgents`): those names, and Mako's tools for the same asks (`ownAgentsBlock`). */
+  "own-agents": { cadence: "session" },
   /** The person's standing rules for every Fin and every Apex (`roleRuleLines`): standing lines of Mako's note, read once and again when they change. */
   "person-rules": { cadence: "session" },
   /** The project's instruction files the harness doesn't load itself, quoted or named (`instructionReach`). */
@@ -186,9 +188,16 @@ export interface LayerCapabilities {
   /**
    * The harness offers its model only as much of its MCP servers' tool listings as fits about `bytes`, smallest tools
    * first, and silently leaves out the rest: Mako lists its `mako` tools to it without their fields' descriptions
-   * (`withoutFieldWords`), so every one fits.
+   * (`withoutFieldWords`), so every one fits, and hands it only those of the person's servers that fit beside them; the
+   * rest it reaches through `mako`'s `more_tools` and `call_tool` (`tools/tool-overflow.ts`).
    */
   toolBudget?: { bytes: number; reason: string }
+  /**
+   * The harness's own tools that start agents (`start`) and message them (`message`), offered beside Mako's as its own
+   * prompt teaches them by name, where Mako can't take them out (`removal` not native). Mako's words name them
+   * (`ownAgentsBlock`): a model that reads its harness's prompt doesn't take "your harness's own subagent tool" for them.
+   */
+  ownAgents?: { start: readonly string[]; message: readonly string[]; reason: string }
 }
 
 /** One harness's mapping of the layer: its declared capabilities, and the launch fragment its driver passes on. */

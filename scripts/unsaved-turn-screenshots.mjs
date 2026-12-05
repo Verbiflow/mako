@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Turns Mako stopped on its own, as the live app draws them (`scripts/live-workflow.html` with its mock bridge), in
 // dark and light, written into <out> as <scene>-<theme>.png: one it couldn't save, its failure row closed (`row`) and
@@ -133,11 +134,11 @@ async function shoot() {
     const words = await evaluate("document.querySelector('[data-failure-row]').innerText")
     const footer = await evaluate("Boolean(document.querySelector('[data-turn-stopped]'))")
     console.log(`${theme}: row says ${JSON.stringify(words)}; footer marker: ${footer}`)
-    await writeFile(join(out, `row-${theme}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(out, `row-${theme}.png`), (await capturedPage(page)).toPNG())
     await evaluate("[...document.querySelectorAll('[data-failure-row] button')].find((b) => b.textContent.trim() === 'Details').click(), true")
     await pause(500)
     await settled()
-    await writeFile(join(out, `details-${theme}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(out, `details-${theme}.png`), (await capturedPage(page)).toPNG())
 
     await evaluate(BUDGET)
     await until("Boolean(document.querySelector('[data-turn-stopped=\"goal-budget\"]'))")
@@ -145,7 +146,7 @@ async function shoot() {
     await pause(600)
     await settled()
     console.log(`${theme}: budget footer says ${JSON.stringify(await evaluate("document.querySelector('[data-turn-stopped]').innerText"))}; failure row: ${await evaluate("Boolean(document.querySelector('[data-failure-row]'))")}`)
-    await writeFile(join(out, `budget-${theme}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(out, `budget-${theme}.png`), (await capturedPage(page)).toPNG())
   }
   app.exit(0)
 }

@@ -47,6 +47,12 @@ export const SpawnArguments = z.lazy(() => z.record(z.string(), z.json()).catch(
 export interface NativeSpawnTools {
   start: string
   tools: Readonly<Record<string, SpawnTool>>
+  /**
+   * The harness's tools that only message its own agents, and its name for Mako's `agents_send`. With its spawns
+   * refused there are none of its own to message, and a model that reads its harness's prompt takes a Fin for one
+   * (agy's `send_message` to `fin:payments`): each call is refused naming `agents_send` (`messageRefusal`).
+   */
+  messages?: { tools: readonly string[]; send: string }
 }
 
 /** A harness's call as a native spawn, or undefined for a tool that starts no agent, or a call of one that starts none. */
@@ -54,6 +60,19 @@ export function nativeSpawn(spawns: NativeSpawnTools, tool: string, input: JsonO
   const read = Object.hasOwn(spawns.tools, tool) ? spawns.tools[tool] : undefined
   const flags = read?.(input)
   return flags && { tool, start: spawns.start, ...flags }
+}
+
+/** Whether `tool` is one of the harness's tools that only message its own agents (`NativeSpawnTools.messages`). */
+export function nativeMessage(spawns: NativeSpawnTools, tool: string): boolean {
+  return spawns.messages?.tools.includes(tool) === true
+}
+
+/**
+ * What a refused message to the harness's own agents tells the model: there are none here, and the Fin, Apex or
+ * Thread it meant is told with `agents_send`, as its harness names it (`send`), and how it lands.
+ */
+export function messageRefusal(send: string): string {
+  return `Your harness's own agents don't run in Mako, so none of them takes a message. Call \`agents_send\` (${send}) instead: to fin:<name> for one of your Fins, apex:<name> or thread:<handle>; forward: true to pass on the person's message as they wrote it, adding text only for what it can't know; deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish, or leave it queued for work after its current turn. Then end your turn: its reports wake you.`
 }
 
 /** A workflow's agents as Mako's calls, for a refused workflow tool's `instead`. */

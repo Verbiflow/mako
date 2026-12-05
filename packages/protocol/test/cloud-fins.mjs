@@ -11,6 +11,9 @@ test("a cloud Fin's start is asked at its own path, with the repository and harn
   assert.equal(CloudFinPlaceSchema.safeParse({ ...place, machine: "m-0123456789abcdef" }).success, false, "a device never names the machine")
   assert.equal(CloudFinPlaceSchema.safeParse({ ...place, repository: { url: "https://example.com/a/b" } }).success, false)
   assert.equal(CloudFinPlaceSchema.safeParse({ ...place, harness: "" }).success, false)
+  assert.equal(CloudFinPlaceSchema.safeParse({ ...place, folder: "/Users/someone/project/app" }).success, true, "a project folder's start names where its first repository goes")
+  for (const folder of ["/home/node/work/a", "/srv/project/app", "/Users/someone", "/Users/someone/../x", "relative/app", "/Users/someone//app"])
+    assert.equal(CloudFinPlaceSchema.safeParse({ ...place, folder }).success, false, `${folder}: a folder the machine doesn't make`)
 })
 
 test("a start made answers its Thread and machine with the reservation; one not made, why, from a fixed list", () => {
@@ -34,6 +37,6 @@ test("a start's launch digest is the same whatever order its fields come in, and
   const reordered = Object.fromEntries(Object.entries(launch()).reverse())
   assert.equal(await cloudFinInputSha256(reordered), digest, "canonical: key order doesn't matter")
   assert.equal(await cloudFinInputSha256({ ...launch(), model: undefined }), digest, "an absent field isn't written")
-  for (const changed of [{ op: "start:other" }, { brief: { objective: "Fix the lexer" } }, { harness: "claude" }, { access: "auto" }, { source: "c".repeat(64) }, { model: "gpt-6" }, { fast: true }, { parentThread: "22222222-2222-4222-8222-222222222222" }])
+  for (const changed of [{ op: "start:other" }, { brief: { objective: "Fix the lexer" } }, { harness: "claude" }, { access: "auto" }, { source: "c".repeat(64) }, { model: "gpt-6" }, { fast: true }, { folder: "/Users/someone/project/app" }, { parentThread: "22222222-2222-4222-8222-222222222222" }])
     assert.notEqual(await cloudFinInputSha256({ ...launch(), ...changed }), digest, `${Object.keys(changed)[0]} changes it`)
 })

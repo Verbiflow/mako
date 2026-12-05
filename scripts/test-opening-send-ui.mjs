@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Sending to a conversation while it opens, against the mock bridge's kept
 // scene (`?mock&app=kept`) with its page reads held by the check. A
@@ -61,7 +61,7 @@ async function check() {
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code, ms = 15_000) => {
     guard.at(what)

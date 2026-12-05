@@ -1,11 +1,12 @@
 import type { WatchBackend, WatchListener } from "./watch-backend.js"
 import { hostCommand, hostSpawn, hostProbe } from "../base/host-command.js"
 import { hostStopping } from "../base/host-stopping.js"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { setTimeout as wait } from "node:timers/promises"
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, truncate, writeFile } from "node:fs/promises"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
 import { inside, windowsListening, workingDirectories } from "./app-probe.js"
@@ -1073,9 +1074,7 @@ export class ThreadProcesses {
     peaks.runs = peaks.runs.sort((a, b) => a.up - b.up).slice(-PEAK_RUNS)
     const path = this.peaksFile(project)
     await mkdir(join(this.dependencies.root, MEMORY), { recursive: true, mode: 0o700 })
-    const temporary = `${path}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify(peaks), { mode: 0o600 })
-    await rename(temporary, path)
+    await writeFileAtomically(path, JSON.stringify(peaks), { mode: 0o600 })
   }
 
   private async readPeaks(project: string): Promise<Peaks> {
@@ -1115,9 +1114,9 @@ export class ThreadProcesses {
   async savePrepared(checkout: string, prepared: Prepared): Promise<void> {
     const path = this.preparedFile(checkout)
     await mkdir(join(this.dependencies.root, CHECKOUTS), { recursive: true, mode: 0o700 })
-    const temporary = `${path}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify({ ...prepared, checkout }, null, 2), { mode: 0o600 })
-    await rename(temporary, path)
+    // A temporary name of its own: two saves at once shared `<path>.<pid>.tmp`, and the second's truncation could be what
+    // the first renamed into place, an empty file `prepared` then failed to parse (test-app-capacity, 2026-12-05).
+    await writeFileAtomically(path, JSON.stringify({ ...prepared, checkout }, null, 2), { mode: 0o600 })
   }
 
   /** Forgets what a removed checkout's install did. */
@@ -1201,10 +1200,7 @@ export class ThreadProcesses {
   private endRun(app: AppKey, key: string, run: Run, owned: Set<string>): Promise<void> {
     if (run.kind !== "check") return stopTree(run, this.graceMs, owned)
     return stopTree(run, this.graceMs, owned, (rows) => this.strays(app, key, run, rows), async () => {
-      const path = this.file(app, key, "stopping")
-      const temporary = `${path}.${process.pid}.tmp`
-      await writeFile(temporary, JSON.stringify([...owned]), { mode: 0o600 })
-      await rename(temporary, path)
+      await writeFileAtomically(this.file(app, key, "stopping"), JSON.stringify([...owned]), { mode: 0o600 })
     })
   }
 
@@ -1381,7 +1377,7 @@ export class ThreadProcesses {
       }
       // Replaced whole: written in place, a status read between the truncate and the write parsed an empty file and
       // failed app_start ("Unexpected end of JSON input").
-      if (await ours()) await replaceFile(this.file(app, key, "unready"), JSON.stringify(tried))
+      if (await ours()) await writeFileAtomically(this.file(app, key, "unready"), JSON.stringify(tried), { mode: 0o600 })
       await wait(readyWait(this.now() - began), undefined, { signal }).catch((error) => { if (!signal?.aborted) throw error })
     }
   }
@@ -1422,7 +1418,7 @@ export class ThreadProcesses {
   }
 
   private async save(app: AppKey, runs: Record<string, Run>): Promise<void> {
-    await replaceFile(join(this.folder(app), "runs.json"), JSON.stringify({ runs }, null, 2))
+    await writeFileAtomically(join(this.folder(app), "runs.json"), JSON.stringify({ runs }, null, 2), { mode: 0o600 })
     this.sharedOverview = undefined
     for (const listener of this.changeListeners) listener()
   }
@@ -1703,13 +1699,6 @@ function completeCharacters(bytes: Buffer): Buffer {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-/** Writes a file whole: a reader sees the old content or the new, never an empty or partial one. */
-async function replaceFile(path: string, text: string): Promise<void> {
-  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
-  await writeFile(temporary, text, { mode: 0o600 })
-  await rename(temporary, path)
 }
 
 /** The ready check's last failure in an `unready` file, or undefined for text that isn't one. */

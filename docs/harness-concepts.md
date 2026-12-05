@@ -6,13 +6,13 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 
 | Harness | Checked on | Version | Places confirmed by |
 | --- | --- | --- | --- |
-| Claude Code | 2026-12-03 | 2.1.335 | its own listing (MCP) |
-| Codex | 2026-12-02 | 0.173.0 | its own listing (skills) |
+| Claude Code | 2026-12-04 | 2.1.336 | its own listing (MCP) |
+| Codex | 2026-12-04 | 0.174.0 | its own listing (skills) |
 | Cursor | 2026-12-04 | SDK 1.5.4 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-03 | 2.4.4 | its own listing (skills, MCP) |
 | Grok | 2026-12-03 | 1.0.100 | its own listing (skills, MCP) |
-| Devin | 2026-12-02 | 3000.16.11 | its own listing (skills, MCP) |
-| Antigravity | 2026-12-02 | 1.5.22 | the build searched only |
+| Devin | 2026-12-04 | 3000.16.16 | its own listing (skills, MCP) |
+| Antigravity | 2026-12-04 | 1.5.24 | the build searched only |
 
 ## Instructions
 
@@ -92,7 +92,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **OpenCode**: ~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message, and from 2.4 session_part for an assistant message's parts; a store migrated from v1 keeps session, message and part beside them). Encodings: `plain`. holds-undo: session_v2.revert (session.revert in v1): messages from its messageID on, from its partID on in v1, until the next prompt commits it; copies: session_v2.fork_session_id; a v1 fork only by its "(fork #n)" title; generations: session (v1) beside session_v2: OpenCode 2 writes only session_v2. Checked against 2.4.3 on 2026-12-02.
 - **Grok**: ~/.grok/sessions/<encoded working directory>/<id>/updates.jsonl, one ACP update per line, with summary.json and plan.md. Encodings: `plain`. rewinds: rewind_marker: back to before its target-th counted turn; copies: summary.json parent_session_id and forked_at. Checked against 1.0.46 on 2026-10-13.
 - **Devin**: ~/.local/share/devin/cli/sessions.db (SQLite: sessions, messages, message_nodes, tool_call_state). Encodings: `plain`. branches: sessions.main_chain_id: the node the conversation ends at, by parent_node_id; a node past it is a call cut off before its result, which Devin resumes without; continues: a compaction's summary row's summarized_from: the node the earlier chain ends at. Checked against 3000.10.23 on 2026-10-13.
-- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.22 on 2026-12-02.
+- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.24 on 2026-12-04.
 
 ## Models
 
@@ -145,13 +145,13 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 
 | Harness | Version | Recorded | Tools | Configurations | Declared, unlisted | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.335 | 2026-12-03 | 27 (15 deferred) | 6 | 16 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
-| Codex | 0.173.0 | 2026-12-02 | 26 (12 called from a script) | 33 | 16 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
+| Claude Code | 2.1.336 | 2026-12-04 | 27 (15 deferred) | 6 | 16 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
+| Codex | 0.174.0 | 2026-12-04 | 26 (12 called from a script) | 33 | 16 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
 | Cursor | 1.5.4 | 2026-12-04 | 17 | 1 | 8 | the tool-call schema in @cursor/sdk (ConversationStepSchema's toolCall message): the arguments Cursor reports each tool with, not its model's definitions |
 | OpenCode | 2.4.4 | 2026-12-03 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
 | Grok | 1.0.100 | 2026-12-03 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
-| Devin | 3000.16.11 | 2026-12-02 | 26 | 10 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode and as a lead (nativeSpawnsOff) |
-| Antigravity | 1.5.22 | 2026-12-02 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
+| Devin | 3000.16.16 | 2026-12-04 | 26 | 5 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode |
+| Antigravity | 1.5.24 | 2026-12-04 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
 
 ## Plan, questions and subagents
 

@@ -6,7 +6,7 @@
  */
 export { HostMethods, type HostMethodsOptions, type RoutedCall } from "./methods.js"
 export { startWebHost, type HostInvoke } from "./server.js"
-export { gatewayCompactLine, gatewayEventLine, historyChangedNotice, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
+export { CarriedOperations, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
 export { PortRelay } from "./port-relay.js"
 export { SshRelay } from "./ssh-relay.js"
 export { gatewayHostCalls, type GatewayHostCallsOptions } from "./gateway-client.js"

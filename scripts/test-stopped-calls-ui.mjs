@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Calls Mako closed, through production components on the transcript fixture
@@ -114,7 +115,7 @@ async function capture() {
     await frames()
     await until("document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity)", "the rows settled")
     const height = await evaluate("Math.ceil(document.querySelector('main').getBoundingClientRect().bottom)")
-    const shot = await page.capturePage({ x: 0, y: 0, width: 860, height: Math.min(height, 1600) })
+    const shot = await capturedPage(page, { x: 0, y: 0, width: 860, height: Math.min(height, 1600) })
     await writeFile(join(evidence, `stopped-calls-${theme}.png`), shot.toPNG())
   }
   await writeFile(join(evidence, "rows.json"), JSON.stringify(rows, null, 2))

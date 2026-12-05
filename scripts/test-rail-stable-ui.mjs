@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail's order holds from its first paint, on a desk shaped like a person's who works in many places
@@ -75,7 +75,7 @@ async function checkWindow() {
     await evaluate(`Promise.all([...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].flatMap(node => node.getAnimations()).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
     await frames()
     const rail = await evaluate(`(() => { const r = document.querySelector('.thread-jump-scope').getBoundingClientRect(); return {x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height)} })()`)
-    await writeFile(join(root, name), (await page.capturePage(rail)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, rail)).toPNG())
   }
   const until = async (code, label = code, ms = 15_000) => {
     guard.at(label)

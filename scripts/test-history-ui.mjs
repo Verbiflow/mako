@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Settings › History on the mock bridge (`?mock`): a skill an agent removed, one a sync replaced, and a harness's
 // settings file Mako wrote, newest first. It checks what each row says, restores one and sees what was there kept at
@@ -53,7 +54,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -62,7 +63,7 @@ async function shoot() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   const rows = () => evaluate("[...document.querySelectorAll('[data-history-entry]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())")
   for (const theme of ["light", "dark"]) {

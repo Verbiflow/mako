@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A Thread already in the cloud on the desk (`?mock&app=cloud-thread`), against the production components:
@@ -13,7 +14,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * - a machine from before shells there (`&shell=older`) says so, with Bring back to this Mac;
  * - its Pull requests tab reads the folder's board, which the host sends to its machine;
  * - Open in editor and Reveal in Finder say they opened this Mac's copy (`&copy=1`), or offer Bring back to edit;
- * - a machine with no GitHub access for its repository (`&github=cloud-off`) offers Give access and Use your GitHub sign-in.
+ * - a machine with no GitHub access for its repository (`&github=cloud-off`) offers Give access and Use your GitHub sign-in;
+ *   one whose account Mako knows no GitHub account of (`&github=cloud-unknown`) offers Connect GitHub alone.
  * Each is captured dark and light into `MAKO_UI_SHOTS` (or the printed directory) as `cloud-desk-*.png`. The child runs
  * under a scratch HOME, so nothing of the person's is read or shown.
  */
@@ -96,7 +98,7 @@ async function checkWindow() {
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
     assert.ok(rect, `nothing to capture for ${name}`)
-    await writeFile(join(shots, `cloud-desk-${name}.png`), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(shots, `cloud-desk-${name}.png`), (await capturedPage(page, rect)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)
@@ -162,6 +164,18 @@ async function checkWindow() {
     await until(`document.querySelector('[data-cloud-github-access]')?.innerText.includes('Give access') && document.querySelector('[data-cloud-github-access]').innerText.includes('Use your GitHub sign-in')`, "the cloud GitHub access row with both fixes")
     assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /gh auth login|Copy login command/, "no gh login on a machine")
     await both("github-access", ["[data-cloud-github-access]"])
+    // 7. An account Mako knows no GitHub account of: Connect GitHub alone, its code, and Connected once GitHub says so.
+    await open("&github=cloud-unknown")
+    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]')?.click(); true`)
+    await until(`document.querySelector('[data-cloud-github-access]')?.dataset.cloudGithubAccess === 'no-github'`, "the row for an unknown GitHub account")
+    assert.match(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /Mako doesn't know your GitHub account[\s\S]*Connect GitHub/)
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /Give access|Use your GitHub sign-in/, "the one action that fixes it")
+    await both("github-connect", ["[data-cloud-github-access]"])
+    await evaluate(`document.querySelector('[data-cloud-github-access] [data-connect-github] button').click(); true`)
+    await until(`document.querySelector('[data-connect-github]')?.dataset.connectGithub === 'code'`, "the code to enter")
+    await both("github-connect-code", ["[data-cloud-github-access]"])
+    await until(`document.querySelector('[data-connect-github]')?.dataset.connectGithub === 'connected'`, "connected once GitHub says so")
+    await both("github-connected", ["[data-cloud-github-access]"])
     console.log("Cloud desk UI: ok")
   } finally {
     clearTimeout(watchdog)

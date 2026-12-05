@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkComposer().then(async () => {
@@ -41,7 +42,7 @@ async function checkComposer() {
   const evaluate = (code) => page.executeJavaScript(code)
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code) => {
     const deadline = Date.now() + 30_000

@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
+import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
@@ -41,6 +43,8 @@ import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { COPY_PAGE, CopyHistory, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
+import type { MoveCheckpoint } from "@mako/protocol/moves"
+import type { CloudStartPlan } from "../contracts/cloud-start.js"
 
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
@@ -152,6 +156,11 @@ const EntrySchema = z.object({
   nativeId: z.string().optional(),
   /** Its folder's app as this Mac last saw its machine awake: what a window is shown while the machine sleeps. */
   app: KeptAppSchema.optional(),
+  /**
+   * A start that brought its folder's changes: the checkpoint laid on its machine's clone, by hash, once it was. A
+   * start repeated after that never lays it again over what its agent did since.
+   */
+  brought: z.string().optional(),
 })
 
 type Entry = z.infer<typeof EntrySchema>
@@ -214,6 +223,12 @@ const ControlActivityEventSchema = z.object({ type: z.literal("control-activity"
 export type CloudConversationsOptions = {
   /** The Mako account, once its domain is loaded. */
   account(): CloudAccount | undefined
+  /**
+   * Whether a cloud machine runs a harness (`HarnessDefinition.cloud`), its name, and the person's harnesses in their
+   * order: a cloud start, a new tab or a switch on a cloud Thread takes only one that runs there, refused with why and
+   * the nearest that does. Absent (a test's world), nothing is held back.
+   */
+  harnessCloud?: { of(harness: string): CloudPlacement; label(harness: string): string; order(): readonly string[] }
   /** Where how this Mac's following of other devices' work goes is kept, for Diagnostics' Sync. */
   readings?: SyncRecorder
   /** A traced update from another device heard here, for the cloud's telemetry (`sync.live-lag`). */
@@ -224,6 +239,14 @@ export type CloudConversationsOptions = {
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
   repositoryOf(cwd: string): Promise<CloudRepository>
+  /** What a cloud start of a folder starts from and leaves here (`CloudStartPlans`), as Cloud is chosen. */
+  startPlan?(folder: string): Promise<CloudStartPlan>
+  /**
+   * The folder's checkout as a cloud checkpoint takes it (`CloudStartPlans.capture`): its commits the remote lacks, its
+   * index and its files, with what never leaves this Mac left here, written to a file the caller removes with `done`.
+   * What a start that brings them lays on its machine's clone.
+   */
+  capture?(folder: string): Promise<{ checkpoint: MoveCheckpoint; file: string; done(): Promise<void> }>
   /**
    * Brings the account's copy of the folder's project's carried files (its recipe's `carry`) up to date, if the person
    * allowed it, before a cloud Thread of it is made: its machine places them as it starts (`CloudCarriedFiles.sync`).
@@ -509,6 +532,12 @@ export class CloudConversations {
       const [folder, composingMs, launch] = args as [string, number, CloudPrepareLaunch | undefined]
       return { handled: true, value: encodeRuntimeValue(await this.prepare(folder, composingMs, launch)) }
     }
+    if (channel === "mako:cloud-start-plan") {
+      // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-start-plan`'s schema before routing it.
+      const [folder] = args as [string]
+      if (!this.#options.startPlan) return { handled: false }
+      return { handled: true, value: encodeRuntimeValue(await this.#options.startPlan(folder)) }
+    }
     if (channel === "mako:cloud-offer-projects") {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-offer-projects`'s schema before routing it.
       const [folders] = args as [string[]]
@@ -545,6 +574,12 @@ export class CloudConversations {
         this.#follow(entry)
       }
       if (channel === "mako:live-fork") return { handled: true, value: await this.#fork(entry, args) }
+      // A cloud Thread's conversation goes on on another harness only where its machine runs that one.
+      if (channel === "mako:live-transfer" && !entry.runtime) {
+        // SAFETY: the dispatcher parsed this call's arguments with `mako:live-transfer`'s schema before routing it.
+        const [, input] = args as [string, { provider: string }]
+        this.#cloudTakes(input.provider)
+      }
       return { handled: true, value: await this.#call(entry, channel, args) }
     } catch (error) {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
@@ -775,6 +810,8 @@ export class CloudConversations {
    */
   async #startAway(away: { threads: AwayThreads; sibling: Entry; session: SessionId }, harness: string, cwd: string, options: LiveStartOptions): Promise<EncodedValue> {
     const { threads, sibling, session } = away
+    // A tab of a Thread in the cloud runs on its machine; one of another device's Thread runs on that device.
+    if (!sibling.runtime) this.#cloudTakes(harness)
     const placed = threads.sessionPlacement(session)
     if (!placed) throw new Error("That tab's Session isn't in a Thread any more.")
     let entry = this.#entries.get(options.conversationId)
@@ -926,7 +963,10 @@ export class CloudConversations {
    * With `launch`, once the machine is ready, the conversation is started there too, its harness running before the
    * message comes (`#startAhead`).
    */
-  async prepare(folder: string, composingMs: number, launch?: CloudPrepareLaunch): Promise<CloudPrepareOutcome> {
+  async prepare(folder: string, composingMs: number, composed?: CloudPrepareLaunch): Promise<CloudPrepareOutcome> {
+    // A harness a machine doesn't run isn't started ahead: the send refuses it (`#cloudTakes`).
+    const placement = composed && this.#options.harnessCloud?.of(composed.harness)
+    const launch = placement && !runsInCloud(placement) ? undefined : composed
     await this.start()
     const account = this.#options.account()
     if (!account || !(await account.deviceId())) return "none"
@@ -1150,7 +1190,24 @@ export class CloudConversations {
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-start-step", conversationId, step, project: projectName(repository) }))
   }
 
+  /** Whether a cloud machine runs a harness, by its declaration; every harness, where nothing declares (a test's world). */
+  readonly #runsInCloud = (harness: string): boolean => {
+    const placement = this.#options.harnessCloud?.of(harness)
+    return !placement || runsInCloud(placement)
+  }
+
+  /** Refuses `harness` for a cloud Thread, in the person's words, when a cloud machine doesn't run it. */
+  #cloudTakes(harness: string): void {
+    const cloud = this.#options.harnessCloud
+    const placement = cloud?.of(harness)
+    if (!cloud || placement?.kind !== "unavailable") return
+    const nearest = nearestCloudHarness(cloud.order(), cloud.of, harness)
+    hostLog("cloud-conversations", "a harness a cloud machine doesn't run was refused for the cloud", { harness, ...(nearest && { nearest }) })
+    throw new Error(cloudStartRefusal(cloud.label(harness), placement, nearest && cloud.label(nearest)))
+  }
+
   async #start(harness: string, folder: string, options: LiveStartOptions): Promise<EncodedValue> {
+    this.#cloudTakes(harness)
     await this.start()
     let entry = this.#entries.get(options.conversationId) ?? [...this.#entries.values()].find((known) => known.startedAs === options.conversationId)
     let step: CloudStartStep = "preparing"
@@ -1196,6 +1253,7 @@ export class CloudConversations {
     this.#options.turnOnChanged?.()
     this.#follow(entry)
     const cwd = ahead?.cwd ?? bootFolder(await this.#call(entry, "mako:boot", []))
+    if (options.cloud?.bring && !entry.brought) await this.#bring(entry, folder, cwd, options.conversationId, repository)
     if (step !== "starting") this.#step(options.conversationId, "starting", repository)
     // The machine's own start: in its clone, with nothing of this Mac's folders or Thread store. Repeated for a
     // conversation started ahead, it brings the first message (`LiveConversations.firstMessage` on the machine).
@@ -1207,6 +1265,28 @@ export class CloudConversations {
     this.#saveSoon()
     // The machine's answer, saying its folder is elsewhere: the window reads its files and Git there from the start.
     return encodeRuntimeValue({ ...started, elsewhere: CLOUD_FOLDER_WHERE })
+  }
+
+  /**
+   * A start that brings its folder's changes: the folder's checkout, as a cloud checkpoint takes it, sent to the cloud
+   * Thread and laid over its machine's clone before the harness runs there (`mako:move-stage` with no sessions), so the
+   * clone reads as this folder does: its branch, its unpushed commits, what's staged, its files but those that never
+   * leave this Mac (secrets, dependency and build folders, large files). The folder keeps its own; nothing here changes. Remembered by its hash, so a start repeated after it never lays it again.
+   */
+  async #bring(entry: Entry, folder: string, cwd: string, conversationId: string, repository: CloudRepository): Promise<void> {
+    const capture = this.#options.capture
+    if (!capture) throw new Error(localWords("This Mac can't bring a folder's changes to the cloud."))
+    this.#step(conversationId, "bringing", repository)
+    const captured = await capture(folder)
+    try {
+      await this.#account().sendCheckpoint(entry.threadId, captured.checkpoint, captured.file)
+    } finally {
+      await captured.done()
+    }
+    await this.#call(entry, "mako:move-stage", [{ move: randomUUID(), folder: cwd, checkpoint: captured.checkpoint, sessions: [] }])
+    entry.brought = captured.checkpoint.sha256
+    await this.#save()
+    hostLog("cloud-conversations", "brought a folder's changes to its cloud Thread", { threadId: entry.threadId, bytes: captured.checkpoint.bytes, branch: captured.checkpoint.branch })
   }
 
   /**
@@ -1995,7 +2075,7 @@ export class CloudConversations {
         continue
       }
       const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow), this.#placedName(row))
-      if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet)
+      if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet, this.#runsInCloud)
       // What its change says, by the rule the account's notices use: only of a row heard here before (the first
       // listing is where things stand, which a window marks without announcing), never of an archive's rows (listed
       // at rest, not finished) nor of a quiet device's (nothing there runs).
@@ -2175,8 +2255,7 @@ export class CloudConversations {
     const file = this.#options.file
     const write = this.#writing.then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFile(`${file}.tmp`, text, { mode: 0o600 })
-      await rename(`${file}.tmp`, file)
+      await writeFileAtomically(file, text, { mode: 0o600 })
     })
     this.#writing = write.catch(() => {})
     return write

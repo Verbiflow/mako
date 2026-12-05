@@ -7,6 +7,7 @@ import type { RecipeProofSummary, RecipeVersionView } from "../contracts/project
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import type { Git } from "@mako/git"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { RECIPE_REASON_MAX, RecipeProofSchema, recipeRepositoryKey, RecipeProofStepSchema, RecipeVersionRecordSchema, type RecipeAuthority, type RecipeSave, type RecipeVersionRecord } from "@mako/protocol/recipes"
 
 /**
@@ -614,14 +615,7 @@ export function writtenRecipe(recipe: Recipe): WrittenRecipe {
 
 async function writeAtomic(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, text, { mode: 0o600 })
-    await rename(temporary, path)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
-  }
+  await writeFileAtomically(path, text, { mode: 0o600 })
 }
 
 async function pointer(path: string): Promise<number | undefined> {

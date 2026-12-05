@@ -2,7 +2,10 @@ name: Host on Linux x64
 
 on:
   workflow_dispatch:
-  pull_request:
+  # Every change the host on Linux could feel, after it merges; main also keeps the computer-use driver's build for
+  # pull requests, whose own caches no other branch reads.
+  push:
+    branches: [main]
     paths:
       - .github/actions/install-dependencies/**
       - .github/workflows/host-linux-x64.yml
@@ -29,6 +32,21 @@ on:
       - vendor/cua-driver/release.patch
       - vendor/spdx-licenses/**
       - scripts/driver-third-party-notices.mjs
+      - runtime/host/Dockerfile
+      - vendor/cua-driver/**
+  # A pull request runs it only for what is Linux's own: the image and its kit, the driver it builds, the video helper
+  # it compiles, and the Linux tests. It ran on any packages/** change, 10 minutes of most pull requests' wait.
+  pull_request:
+    paths:
+      - .github/workflows/host-linux-x64.yml
+      - runtime/host/**
+      - vendor/cua-driver/**
+      - vendor/spdx-licenses/**
+      - scripts/driver-third-party-notices.mjs
+      - scripts/linux-host/**
+      - native/video-linux/**
+      - scripts/test-host-linux.mjs
+      - scripts/test-linux-locks.mjs
 
 permissions:
   contents: read
@@ -43,7 +61,7 @@ jobs:
     # OIDC, environments, write tokens, or a self-hosted runner. The proof has
     # the network a machine has, to install the harnesses, and no account.
     runs-on: ubuntu-24.04
-    # The image builds the computer-use driver from source, minutes of the run.
+    # The image builds the computer-use driver from source when no build of it is kept, minutes of the run.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -67,8 +85,24 @@ jobs:
         # record-locks.mjs, record-orphans.mjs, record-backfill.mjs and record-repack.mjs in node:24 containers:
         # as is, with no /proc, with no AF_UNIX, and two containers sharing one store.
         run: npm run test:linux-locks
+      # The computer-use driver as the image last built it from the same pin, patch and Dockerfile: compiled from Cua's
+      # source it was 405 s of the run. Main saves it when those change (the push below), so every pull request finds it.
+      - id: driver
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cua-driver
+          key: cua-driver-linux-x64-${{ hashFiles('vendor/cua-driver/release.json', 'vendor/cua-driver/release.patch', 'runtime/host/Dockerfile', 'scripts/driver-third-party-notices.mjs', 'vendor/spdx-licenses/**') }}
       - name: The host with no Electron, its first look and every harness
-        run: npm run test:host-linux -- --evidence "$PWD/evidence" --measure
+        run: npm run test:host-linux -- --evidence "$PWD/evidence" --measure --driver "$RUNNER_TEMP/cua-driver"
+      # hashFiles() sees only the workspace, so the shell says whether the build kept a driver.
+      - id: kept
+        if: steps.driver.outputs.cache-hit != 'true'
+        run: if [ -x "$RUNNER_TEMP/cua-driver/bin/cua-driver" ]; then echo "driver=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.kept.outputs.driver == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cua-driver
+          key: ${{ steps.driver.outputs.cache-primary-key }}
       - name: Collect diagnostics
         if: always()
         # The container wrote as the image's user.

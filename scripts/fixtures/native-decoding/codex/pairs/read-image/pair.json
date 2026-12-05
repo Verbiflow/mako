@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.173.0"
+    "version": "0.174.0"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/02/rollout-2026-12-02T02-30-10-01a23496-8780-7032-8d9f-5b7ea222dd5c.jsonl",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-37-01a2418b-e822-7982-ac70-41b9fdd220f9.jsonl",
       "known": []
     }
   ]

@@ -20,13 +20,14 @@ A harness is one definition (`HarnessDefinition`, `packages/host/src/harnesses/h
 12. **Versions.** `versions` on the `updates` source, in `<harness>/versions.ts`: `tested` (the build the session flows passed on, in one literal line the machine image reads), `oldest` proven, the vendor's feed, feature floors, and `interchangeable`, the span of builds proven to resume each other's sessions (`scripts/measure-cross-version.ts`). Installs and Update go to `tested`; a bundled runtime names its package. Enforced by `test-harness-definitions.ts` (every version record agrees with `tested`), `test-runtime-updates.ts`, `harness:doctor`.
 13. **Pinned build.** `updates.pinned` names the vendor's per-target archive of each release, and the environment that keeps Mako's copy from updating itself; `npx tsx scripts/pin-harness-builds.ts <harness>` writes `harness-builds.ts`, and its `--check` in `test:providers` holds it to `tested`. A harness that runs on an SDK Mako bundles has none. Its live driver's `available` reads Mako's copy; while that copy is missing the harness is still startable (`LiveDrivers.startable`), since its start fetches it first. A new Thread starts only through the live driver. Enforced by `pin-harness-builds.ts --check`, `test-own-harness-builds.ts`, `test-startable-before-copy.ts`.
 14. **Cloud sign-in.** `cloudSignIn` on the account capability (`cloud-sign-in.ts`): `export` reads this Mac's sign-in with the refresh token withheld, `install`/`remove` place it where the harness reads it on Linux, `chain` and `mirror` for a rotating one, `unshared` for what stays. Key-taking harnesses wrap their capability in `withApiKeyAccounts`. The machine image installs `tested`. Enforced by `test-cloud-sign-ins.ts` (each adapter's round trip and the sync), `test-harness-definitions.ts` (this step), the machine image's build (every harness installed at `tested`).
-15. **Headless CLI from a shell.** Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop. Enforced by `test-native-calls.ts`, `test-harness-definitions.ts` (this step).
-16. **Failure stand-in.** A stand-in in `scripts/fixtures/native-failure-agent.mjs` that speaks enough of its protocol for setup, so its driver is tested against a process that dies. Enforced by `test:execution-ownership` (`test-native-failures.mjs` fails for a harness without one).
-17. **Development desk.** Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows. Enforced by review.
-18. **Session flows.** `npm run test:session-flows -- <harness>` passes every flow its declarations call for on the real CLI (a declared capability runs its flow), and `--record` then `--continue` passes. Enforced by `test:session-flows`, `test:seventh-harness`.
-19. **A real planning turn.** One planning turn on the real CLI with `npm run probe:plan-turn`, then a review of the fixtures it records. Enforced by review.
-20. **Conformance.** `npm run test:harness-conformance`: a silent peer names its stalled step, a whole-file write goes through the publisher, process trees are charged apart, and where the CLI is installed, cancel, the heap and a steer behave as `docs/harness-conformance.md` says. Enforced by `test:harness-conformance`.
-21. **Opening saved history.** A baseline for its reader opening its largest kept pair (`npm run perf:decoders -- --update`). Enforced by `test:performance` (`perf:decoders`).
+15. **Runs in the cloud.** `cloud` on the definition: `cloudAvailable(via, verified)` once its build is in the machine image (the step before), its sign-in reaches a machine, and a session there was proven, naming the run; else `cloudMakoLacks(reason)` (or `cloudHarnessLacks`) with what's missing. Every cloud place reads it and nothing else: a cloud start, a move or continue, Bring them, a Fin placed or moved there, a fallback and an automation's cloud run take only a harness that says available, and refuse one that doesn't with its reason and the nearest harness that does. The expectation is available: unavailable is a gap to close, listed below until it is. Enforced by the types, `installHarness` (available needs a tested build and `cloudSignIn`), `test-harness-definitions.ts`, `test-cloud-placement.ts`.
+16. **Headless CLI from a shell.** Its CLI's headless form (`claude -p`, `codex exec`, `agy -p`) in `AGENT_CLIS` (`packages/host/src/contracts/native-calls.ts`), with the harness `agents_start` takes, so a Fin running it from its shell is pointed at `agents_start` instead of starting an agent nobody can see, steer or stop. Enforced by `test-native-calls.ts`, `test-harness-definitions.ts` (this step).
+17. **Failure stand-in.** A stand-in in `scripts/fixtures/native-failure-agent.mjs` that speaks enough of its protocol for setup, so its driver is tested against a process that dies. Enforced by `test:execution-ownership` (`test-native-failures.mjs` fails for a harness without one).
+18. **Development desk.** Its modes and plan approval in `src/dev/mock-bridge.ts` (`MOCK_MODES`, `MOCK_PLAN_APPROVALS`), copied from the real wire, so `?mock` shows what the harness shows. Enforced by review.
+19. **Session flows.** `npm run test:session-flows -- <harness>` passes every flow its declarations call for on the real CLI (a declared capability runs its flow), and `--record` then `--continue` passes. Enforced by `test:session-flows`, `test:seventh-harness`.
+20. **A real planning turn.** One planning turn on the real CLI with `npm run probe:plan-turn`, then a review of the fixtures it records. Enforced by review.
+21. **Conformance.** `npm run test:harness-conformance`: a silent peer names its stalled step, a whole-file write goes through the publisher, process trees are charged apart, and where the CLI is installed, cancel, the heap and a steer behave as `docs/harness-conformance.md` says. Enforced by `test:harness-conformance`.
+22. **Opening saved history.** A baseline for its reader opening its largest kept pair (`npm run perf:decoders -- --update`). Enforced by `test:performance` (`perf:decoders`).
 
 Where each installed harness stands on the steps a check can read (a dash: only the enforcing test can tell):
 
@@ -45,18 +46,20 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 | Versions | declared | declared | declared | declared | declared | declared | declared |
 | Pinned build | yes | yes | declared | yes | yes | yes | yes |
 | Cloud sign-in | yes | yes | yes | yes | yes | yes | yes |
+| Runs in the cloud | yes | yes | **gap** | yes | yes | yes | yes |
 | Headless CLI from a shell | yes | yes | yes | yes | yes | yes | yes |
 | Opening saved history | yes | yes | yes | yes | yes | yes | yes |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.335, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.173.0, oldest 0.142.0
+- Claude Code, versions: tested 2.1.336, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Codex, versions: tested 0.174.0, oldest 0.142.0
 - Cursor, versions: tested 1.5.4, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.4.4, oldest 2.0.0
 - Grok, versions: tested 1.0.100, oldest 0.2.97
-- Devin, versions: tested 3000.16.11, no oldest proven
-- Antigravity, versions: tested 1.5.22, oldest 1.5.15
+- Devin, versions: tested 3000.16.16, no oldest proven
+- Antigravity, versions: tested 1.5.24, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
+- Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
 
 ## The contract
 
@@ -178,6 +181,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Pinned build | Where the vendor publishes each release's build per target, so Mako runs its own copy of `tested`, and the switch that keeps that copy from updating itself. | `updates.pinned` (`<harness>/pinned-build.ts`) | `harness-builds.ts`, written by `npx tsx scripts/pin-harness-builds.ts <harness>` and held to `tested` by its `--check` | proven | proven | default | proven | proven | proven | proven |
 | Cloud sign-in | The sign-in a device runs it under, exported to a cloud machine, refresh token withheld. | `accounts.cloudSignIn` | `test-cloud-sign-ins.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Cloud machine | A cloud machine runs it at its tested build, as Mako's copy runs on a device. | `updates.versions.tested`, `updates.pinned` | the machine image's build; `scripts/test-own-harness-builds.ts` | proven | proven | proven | proven | proven | proven | proven |
+| Runs in the cloud | A Mako Cloud machine runs it as the person: its build in the machine image, their sign-in carried, a session there proven. Every place that puts work in the cloud reads this (a cloud start, a move, a Fin placed or moved there, a fallback, an automation's cloud run) and never takes a harness without it. The expectation is yes: a harness without it is a gap to close. | `cloud` (`cloudAvailable(via, verified)`, or `cloudMakoLacks`/`cloudHarnessLacks` with why) | the run `cloud.verified` names | proven | proven | **gap** | proven | proven | proven | proven |
 
 ## Families
 

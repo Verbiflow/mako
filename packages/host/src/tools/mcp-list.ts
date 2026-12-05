@@ -20,6 +20,11 @@ import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry
  * only this module writes either, so a launch reads nothing more than it did.
  */
 
+/** Whether a server on the list is reached through Mako's endpoint: it names values, or signs in with OAuth. */
+export function throughMako(server: McpListServer): boolean {
+  return server.secrets.length > 0 || (server.transport !== "stdio" && server.auth === "oauth")
+}
+
 /** Where a value is kept: one record of the `mcp-secret` kind per server and name. */
 function secretName(server: string, secret: string, prefix = ""): string {
   return `${prefix}${server}/${secret.toLowerCase()}`
@@ -51,6 +56,16 @@ export class McpList {
   #savedNow: Set<string> | undefined
   /** After a server was put, switched or removed (never a value): what follows the list looks again (`McpListAccount`). */
   changed?: () => void
+  /** A removed server's sign-in is forgotten and revoked (`McpOAuth.signOut`). */
+  signOut?: (key: string) => Promise<void>
+  /** Whether a server that signs in has been (`McpOAuth.signedIn`). */
+  signedIn?: (key: string) => Promise<boolean>
+
+  /** Each server on the list that signs in with OAuth, and whether the person has. */
+  async signIns(): Promise<Map<string, "needed" | "signed-in">> {
+    const servers = (await this.listed().catch(() => [])).filter((server) => server.transport !== "stdio" && server.auth === "oauth")
+    return new Map(await Promise.all(servers.map(async (server) => [server.name, (await this.signedIn?.(this.signInKey(server.name))) ? "signed-in" as const : "needed" as const] as const)))
+  }
   /** Writes queue behind each other, each on the list the last one left. */
   #writing: Promise<unknown> = Promise.resolve()
 
@@ -79,9 +94,34 @@ export class McpList {
     return server.project === undefined || server.project === project
   }
 
+  /** Where a server's sign-in is kept (`McpOAuth`): its name, under this list's own prefix. */
+  signInKey(name: string): string {
+    return `${this.#prefix}${name}`
+  }
+
+  /**
+   * On a cloud machine: the servers the person's account lists (`mcp.list`, read-only through the machine's link),
+   * which its Threads get as a Mac's do, beside any the machine's own file holds (that one wins a name). Nothing of them
+   * is written here, and their values never come: one that needs a value waits for it.
+   */
+  followed?: () => readonly McpListServer[]
+
+  /** Every server this list serves: its file's, then the account's it follows by names the file doesn't hold. */
+  #with(own: readonly McpListServer[]): McpListServer[] {
+    const followed = this.followed?.() ?? []
+    if (!followed.length) return [...own]
+    const names = new Set(own.map((server) => server.name))
+    return [...own, ...followed.filter((server) => !names.has(server.name))]
+  }
+
+  /** Every server this list serves, as `servers` reads its file, with those it follows (`followed`). */
+  async listed(): Promise<McpListServer[]> {
+    return this.#with(await this.servers())
+  }
+
   /** The server named `name`, as last read. */
   async server(name: string): Promise<McpListServer | undefined> {
-    return (await this.servers()).find((server) => server.name === name)
+    return (await this.listed()).find((server) => server.name === name)
   }
 
   /**
@@ -112,7 +152,7 @@ export class McpList {
    */
   served(cwd?: string): McpListServer[] {
     const project = cwd === undefined ? undefined : this.#projectsNow.get(cwd)
-    return this.#current.filter((server) => server.enabled && server.secrets.length > 0 && this.#missingNow(server).length === 0 && this.#reaches(server, project))
+    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, project))
   }
 
   /**
@@ -139,7 +179,7 @@ export class McpList {
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
   async missing(): Promise<Map<string, string[]>> {
-    const servers = (await this.servers().catch(() => [])).filter((server) => server.secrets.length > 0)
+    const servers = (await this.listed().catch(() => [])).filter((server) => server.secrets.length > 0)
     if (!servers.length) return new Map()
     const saved = await this.#savedNames()
     return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix)))]))
@@ -160,16 +200,17 @@ export class McpList {
 
   /** Each server a Thread in `cwd` reaches, as the registry reads a harness's own, with this file as its origin. */
   async definitions(cwd?: string): Promise<McpDiscoveredDefinition[]> {
-    const servers = await this.servers().catch((error: Error) => {
+    const servers = await this.listed().catch((error: Error) => {
       hostWarn("tools", "Mako's MCP server list wasn't read", { problem: errorMessage({ error }).slice(0, 200) })
-      return []
+      return this.#with([])
     })
     const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
     return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({
       definition: {
         name: server.name,
         transport: server.transport,
-        ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: [...server.secrets], headerNames: [] } : { url: server.url, envNames: [], headerNames: [...server.secrets] }),
+        // A server signed in with OAuth carries Mako's Authorization header, so it's served through Mako, never projected.
+        ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: [...server.secrets], headerNames: [] } : { url: server.url, envNames: [], headerNames: server.auth === "oauth" ? [...new Set([...server.secrets, "Authorization"])] : [...server.secrets] }),
         portable: true,
       },
       origin: { provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#file, enabled: server.enabled },
@@ -185,6 +226,11 @@ export class McpList {
       const servers = await this.servers()
       if (change.action === "secret") return this.#secret(servers, change)
       const updated = applyChange(servers, change)
+      // Its sign-in goes with it, forgotten here before anything else is written.
+      if (change.action === "remove") {
+        const removed = servers.find((server) => server.name === change.name)
+        if (removed && removed.transport !== "stdio" && removed.auth === "oauth") await this.signOut?.(this.signInKey(removed.name))
+      }
       await publishFile(this.#file, `${JSON.stringify({ version: 1, servers: updated }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
       this.#servers = Promise.resolve(updated)
       this.#current = updated

@@ -10,6 +10,7 @@ import { join } from "node:path"
 import type { Json } from "@mako/protocol"
 import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinReservation, type CloudFinStart, cloudFinThread } from "@mako/protocol/cloud-fins"
 import { ORCHESTRATION_VERSION } from "@mako/host/contracts/agents"
+import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import type { AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
 import type { CloudFins } from "@mako/host/conversations/agents"
@@ -99,6 +100,8 @@ const refused = (answer: AgentsStartResult) => {
   assert.ok("refused" in answer, "expected a refusal")
   return answer
 }
+/** Cursor's standing as the tests declare it: a cloud machine doesn't run it; every other harness it does. */
+const CLOUD_OF = (harness: string) => (harness === "cursor" ? cloudMakoLacks("Not proven on a machine.") : cloudAvailable("test", "test"))
 const START = { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1" }
 
 async function world(name: string, fins?: CloudFins, link: string[] = []) {
@@ -212,6 +215,77 @@ try {
     }
   }
 
+  // A project folder of several repositories: its machine makes the folder's own path, the first repository at its
+  // place and the others cloned beside it, under one op and digest; a cloud from before folders gives back its reservation.
+  {
+    const PROJECT = "/home/user/project"
+    const project = sealFinSource({ version: 1, repository: { url: REMOTE, branch: "main" }, commit: "a".repeat(40), cwd: ".", project: { path: "app", others: [{ path: "web", repository: { url: "https://github.com/acme/web", branch: "main" }, commit: "b".repeat(40) }] } })
+    for (const folders of [false, true]) {
+      const cloud = account()
+      cloud.fins.capture = async () => project
+      const placedAt: (string | undefined)[] = []
+      const reserve = cloud.fins.reserve
+      cloud.fins.reserve = async (start) => {
+        const answer = await reserve(start)
+        return answer.ok && folders ? { ...answer, limits: { ...answer.limits, folders: true } } : answer
+      }
+      cloud.fins.start = async (place) => {
+        cloud.calls.push(`start ${place.op} ${place.repository.url} ${place.harness}`)
+        placedAt.push(place.folder)
+        const kept = cloud.reservations.get(place.op)!
+        cloud.reservations.set(place.op, { ...kept, phase: "running", generation: 1 })
+        return { ok: true, thread: place.thread, machine: "m-0123456789abcdef", folder: place.folder ?? FOLDER, reservation: cloud.reservations.get(place.op)! }
+      }
+      const link: [string, Json | undefined][] = []
+      const host = new AgentsWorld({ root: join(root, `project-${folders}`), script: () => "Noted.", noRoomWatch: true, remoteOf: async () => undefined, cloudFins: cloud.fins, away: {
+        self: async () => "00000000-0000-4000-8000-0000000000aa",
+        devices: async () => [],
+        call: async (_target, channel, args): Promise<Json> => {
+          link.push([channel, args[0]])
+          if (channel === "mako:agents-capabilities") return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used: 0, of: 1 }, harnesses: ["codex", "claude"], committedSource: 1, projectSource: 1 }
+          if (channel === "mako:move-ready") return { folder: `${PROJECT}/app` }
+          // SAFETY: `mako:agents-place` carries one AgentsPlaceInput, which the sender parsed against its contract before the call.
+          const input = args[0] as { name: string; harness: string; workspace: { folder?: string; source?: { sha256: string } } }
+          assert.deepEqual([input.workspace.folder, input.workspace.source?.sha256], [`${PROJECT}/app`, project.sha256], "it's placed at its first repository's folder, with the project's source")
+          return { child: randomUUID(), name: input.name, harness: input.harness, access: "auto", state: "working", sourceSha256: project.sha256 }
+        },
+      } })
+      try {
+        const apex = await host.apex("claude")
+        const answer = await host.agents.start(apex.caller, { ...START, cwd: PROJECT })
+        if (!folders) {
+          assert.ok("refused" in answer && answer.why.includes("folder of several repositories") && answer.why.includes("(app, web)"), JSON.stringify(answer))
+          assert.equal([...cloud.reservations.values()][0]?.phase, "cancelled", "its reservation is given back")
+          assert.deepEqual(link, [], "and nothing is made or placed")
+          continue
+        }
+        started(answer)
+        assert.deepEqual(placedAt, [`${PROJECT}/app`], "the account makes its machine at the first repository's own folder")
+        assert.deepEqual(link.map(([channel]) => channel), ["mako:agents-capabilities", "mako:move-ready", "mako:agents-place"])
+        assert.deepEqual(link[1]![1], { folder: `${PROJECT}/app`, repositories: [{ path: `${PROJECT}/web`, url: "https://github.com/acme/web", branch: "main" }], harnesses: ["codex"] })
+        const edge = host.store.edges().all.find((each) => each.placed)
+        assert.ok(edge, "placed")
+      } finally {
+        await host.close()
+      }
+    }
+    // A folder its machine can't make (not under /Users or /home) is refused before anything leaves.
+    {
+      const cloud = account()
+      cloud.fins.capture = async () => project
+      const host = await world("project-elsewhere", cloud.fins)
+      try {
+        const apex = await host.apex("claude")
+        const answer = refused(await host.agents.start(apex.caller, { ...START, cwd: "/srv/project" }))
+        assert.match(answer.why, /under \/Users or \/home.*\(app, web\)/)
+        assert.deepEqual(cloud.calls, [])
+      } finally {
+        await host.close()
+      }
+    }
+    console.log("project folder: its machine makes the folder's own path with each repository at its place, or the start is refused with what lets it start")
+  }
+
   // A stop before the start was made: the account's cancel settles it, and nothing is placed.
   {
     const cloud = account()
@@ -251,6 +325,52 @@ try {
       assert.ok(!link.some((call) => call.startsWith("mako:agents-place")), "nothing was placed")
       assert.equal(host.store.queuedSpawns().length, 0)
       console.log("stop, made: a cloud start made into its machine is retired by the account and stopped at its cloud Thread")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // A harness a cloud machine doesn't run (`HarnessDefinition.cloud`, here Cursor's): named for the cloud, by the Apex,
+  // it's refused with why and the nearest harness that runs there, nothing asked of the account; only inherited (its
+  // Apex's own) it goes to that harness, the answer saying so. Never a silent failure on the machine, never Cursor.
+  {
+    const cloud = account()
+    cloud.fins.harnesses = async () => ["codex", "claude", "cursor"]
+    const link: string[] = []
+    const host = new AgentsWorld({ root: join(root, "no-cloud"), script: () => "Noted.", noRoomWatch: true, away: cloudHost(link), remoteOf: async () => REMOTE, cloudFins: cloud.fins, cloud: CLOUD_OF })
+    try {
+      const apex = await host.apex("claude")
+      const named = refused(await host.agents.start(apex.caller, { ...START, harness: "cursor", cwd: host.root }))
+      assert.deepEqual([named.refused, named.why], ["place-unavailable", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on this device (leave place out)."])
+      assert.deepEqual([cloud.calls, link, host.store.queuedSpawns().length], [[], [], 0], "nothing reserved, made, placed or queued")
+      const lead = await host.apex("cursor")
+      const inherited = started(await host.agents.start(lead.caller, { brief: { objective: "Fix the lexer." }, name: "lexer", place: "cloud", clientKey: "k2", cwd: host.root }))
+      assert.equal(inherited.note, "Cursor can't run in the cloud yet, so it runs on Claude, the person's next harness that does.")
+      assert.ok(cloud.calls.some((call) => call.startsWith("start ") && call.endsWith(" claude")), "made on the harness that runs there")
+      const status = await host.agents.status(apex.caller, {})
+      assert.ok(!("refused" in status) && status.room.cloud?.runs.includes("claude") && status.room.cloud.not?.includes("cursor"), "agents_status says which harnesses run in the cloud")
+      assert.deepEqual(host.agents.capabilities().cloud?.not, ["cursor"], "and so does the place's capabilities answer")
+      console.log("no cloud: a harness a cloud machine doesn't run is refused by name with the nearest that does, and an inherited one goes to that one")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // On a cloud machine only the harnesses that run there are here: a Fin named for Cursor is refused with why, a Fin
+  // its Cursor Apex starts goes to the nearest, and a move to Cursor is refused the same way.
+  {
+    const host = new AgentsWorld({ root: join(root, "machine"), script: () => "Noted.", noRoomWatch: true, cloud: CLOUD_OF, harnesses: ["claude", "codex", "grok", "opencode", "devin", "antigravity"] })
+    try {
+      const apex = await host.apex("claude")
+      const named = refused(await host.agents.start(apex.caller, { brief: { objective: "Fix it." }, harness: "cursor", name: "fix", clientKey: "m1", cwd: host.root }))
+      assert.deepEqual([named.refused, named.why], ["unknown-harness", "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or Cursor on one of their devices (place: device:<name>)."])
+      const lead = await host.apex("cursor")
+      const inherited = started(await host.agents.start(lead.caller, { brief: { objective: "Fix it." }, name: "fix", clientKey: "m2", cwd: host.root }))
+      assert.match(inherited.runsOn ?? inherited.note ?? "", /Claude|claude/)
+      assert.match(inherited.note ?? "", /^Cursor can't run in the cloud yet, so it runs on Claude/)
+      const moved = await host.agents.move(lead.caller, { child: "fix", harness: "cursor", clientKey: "m3" })
+      assert.ok("refused" in moved && moved.why === "Cursor can't run in the cloud yet: Not proven on a machine. Tell the person, and offer Claude in the cloud (harness: claude) or leaving it on the harness it runs on.", "a move to it is refused the same way")
+      console.log("on a machine: Cursor is refused by name with the nearest harness, an inherited start goes there, and a move to it is refused")
     } finally {
       await host.close()
     }

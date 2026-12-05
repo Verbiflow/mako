@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Opening a Thread on a phone, by trusted touch at an iPhone's size on the phone's live Session
@@ -133,7 +134,7 @@ async function checkOpen() {
   const evaluate = (code) => page.executeJavaScript(code)
   const send = (method, params) => page.debugger.sendCommand(method, params)
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-  const capture = async (name) => writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+  const capture = async (name) => writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   const until = async (code, label = code, ms = 10_000) => {
     const deadline = Date.now() + ms
     while (!(await evaluate(code))) {

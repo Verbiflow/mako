@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -93,7 +93,7 @@ async function checkWindow() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(shots, name), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code, ms = 10_000) => {
     guard.at(label)
@@ -230,6 +230,28 @@ async function checkWindow() {
   await until(litRow("interface-sounds"), "Interface sounds lights")
   await new Promise((resolveWait) => setTimeout(resolveWait, 250))
   await capture("07-link-interface-sounds-light.png")
+
+  // A row's switch sets its preference, by a trusted click: Compact tool calls (`denseTools`), off by default, on and
+  // off again. Its search is the rows' above (once test:compact-tools-ui's, whose two halves these are).
+  const SWITCH = `[role=dialog] [role=switch][aria-label="Compact tool calls"]`
+  const dense = () => evaluate("import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.get().denseTools)")
+  const clickSwitch = async () => {
+    const point = await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(SWITCH)}); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point })
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point })
+  }
+  await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'transcript' })); true`)
+  await until(`document.querySelector(${JSON.stringify(SWITCH)}) !== null`, "Settings › Conversation shows Compact tool calls")
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute('aria-checked')`), "false", "Compact tool calls is off by default")
+  assert.equal(await dense(), false, "denseTools starts off")
+  await clickSwitch()
+  await until(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute('aria-checked') === 'true'`, "the Compact tool calls switch turns on")
+  assert.equal(await dense(), true, "the switch turns denseTools on")
+  await clickSwitch()
+  await until(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute('aria-checked') === 'false'`, "the Compact tool calls switch turns off")
+  assert.equal(await dense(), false, "and off again")
+  console.log("PASS: Compact tool calls' switch turns denseTools on and off again")
 
   guard.done()
   console.log("Settings rows UI check passed")

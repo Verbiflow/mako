@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs"
-import { mkdir, rename, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { ListedContinue } from "@mako/protocol/continues"
 import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
 import { errorMessage } from "../base/error-message.js"
@@ -217,9 +218,7 @@ export class AwayNotes {
     this.#options.changed?.(this.held())
     const write = this.#writing.then(async () => {
       await mkdir(dirname(this.#options.file), { recursive: true })
-      const tmp = `${this.#options.file}.tmp`
-      await writeFile(tmp, JSON.stringify(this.#held ?? { version: 1, note: "", at: 0, sessions: [] }), { mode: 0o600 })
-      await rename(tmp, this.#options.file)
+      await writeFileAtomically(this.#options.file, JSON.stringify(this.#held ?? { version: 1, note: "", at: 0, sessions: [] }), { mode: 0o600 })
     })
     this.#writing = write.catch(() => undefined)
     return write

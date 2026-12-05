@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { childGroup, childStateOf, openAsk, orderedChildren, rollup, rollupLabel, rollupLine } from "@mako/host/contracts/children"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 const APEX_THREAD = "1ead1ead-0000-4000-8000-000000001ead"
 
@@ -71,7 +72,7 @@ async function check() {
   }
   const capture = async (name) => {
     await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const load = async (path) => {
     await window.loadURL(`${base}${path}`).catch((error) => {

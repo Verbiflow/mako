@@ -7,6 +7,7 @@ import { createGrokCommands, createGrokHooks, createGrokMcpEditing } from "./aut
 import type { ProviderModule } from "../host.js"
 import { byDefault, harnessLacks, implemented, makoLacks, noOp } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, shownInTools, TOOL_ROWS } from "../../contracts/harness-features.js"
+import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createGrokAcpSource } from "./acp.js"
 import { grokMcpSource } from "./mcp.js"
 import { grokNativeRunner } from "./native-runner.js"
@@ -91,6 +92,7 @@ export const installGrok: ProviderModule = (host, context) => {
       { name: "Video generation", native: "the `image_to_video` and `reference_to_video` tools; `/imagine-video`", mako: shownInTools(["image_to_video", "reference_to_video"]) },
       { name: "Announcements", native: "`_x.ai/announcements/update`", mako: noOp("They're xAI's product news for Grok's own pager, so Mako ignores them.") },
     ],
+    cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Grok sign-in reaches the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
     hooks: createGrokHooks(),
     commands: createGrokCommands(),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

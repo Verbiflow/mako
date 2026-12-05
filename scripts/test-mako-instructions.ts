@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { z } from "zod"
+import { KEPT_FIELD_WORDS } from "@mako/host/tools/compact-schema"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
-import { ALWAYS_LOADED_TOOLS, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { ALWAYS_LOADED_TOOLS, FIELD_WORDS_PARAM, MAKO_THREAD_SERVER, withoutFieldWords, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS, primerBlocks, primerText, serverTailBlock } from "@mako/host/contracts/primer"
 import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "@mako/host/contracts/report-actions"
@@ -19,6 +21,11 @@ import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
 import { GROK_LAYER } from "@mako/host/harnesses/grok/layer"
 import { layerOf } from "@mako/host/harnesses/mako-layer"
 import { MAKO_INSTRUCTIONS, startConversationMcp } from "@mako/host/tools/conversation-mcp"
+
+/** A listed tool's schema as far as its `clientKey` field's words. */
+const KeyedSchema = z.object({ properties: z.object({ clientKey: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
+/** A listed tool's schema as far as its `rule` field's words. */
+const RuledSchema = z.object({ properties: z.object({ rule: z.object({ description: z.string() }).optional() }).catchall(z.unknown()).optional() }).catchall(z.unknown())
 
 /*
  * The `mako` server's instructions reach every harness whole only while they fit the shortest cut a harness makes:
@@ -101,12 +108,16 @@ assert.equal((await standing(DEVIN_LAYER))["server"], MAKO_SERVER_INSTRUCTIONS, 
 assert.equal((await standing(claudeLayer.capabilities))["server"], undefined, "a harness that reads the server hears them there only")
 // Antigravity lists a server's tools and leaves its instructions in a file the model reads only if it chooses
 // (`<appDataDir>/mcp/<server>/instructions.md`, agy 1.5.19 and 1.5.22): its own slot carries them beside Mako's blocks.
-// Its PreToolUse hook answers its calls as they're made, so it hears no `unchecked` rules.
+// Its PreToolUse hook answers its calls as they're made, so it hears no `unchecked` rules. Its prompt teaches its own
+// agent tools by name, so Mako's words name them too, and Mako's call for each ask.
 assert.equal(antigravityAcp.layer.serverInstructions?.kind, "unread")
-assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server"])
+assert.deepEqual(carriedBlocks(antigravityAcp.layer).map((block) => block.id), ["server", "own-agents"])
+const ownAgents = carriedBlocks(antigravityAcp.layer).find((block) => block.id === "own-agents")!.text
+for (const tool of ["invoke_subagent", "swarm", "run_workflow", "send_message", "agents_start", "agents_send", "forward: true", "steer", "interrupt"]) assert.ok(ownAgents.includes(tool), `agy's own-agents block names ${tool}`)
+assert.doesNotMatch(ownAgents, /\b(off|disabled|forbid\w*|not allowed)\b/i, "nothing in it for the model to repeat to the person as a refusal")
 // A launch with no hook to answer its calls (one not routing them, or Windows without its curl) hears them as rules.
-assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, { callsUnchecked: true })).map((block) => block.id), ["server", "unchecked"])
-assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, {})).map((block) => block.id), ["server"])
+assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, { callsUnchecked: true })).map((block) => block.id), ["server", "unchecked", "own-agents"])
+assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, {})).map((block) => block.id), ["server", "own-agents"])
 // Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
 assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
 const grokNote = (await standing(GROK_LAYER))["server"]
@@ -160,9 +171,17 @@ try {
   }
   const full = await listedAt(grant.makoUrl!)
   const lean = await listedAt(withoutFieldWords(grant.makoUrl!))
+  // The eval's full-listing arm asks for field words ahead of agy's lean URL: the first `fields` decides.
+  const asked = await listedAt(withoutFieldWords(`${grant.makoUrl!}?${FIELD_WORDS_PARAM}=1`))
+  assert.deepEqual(asked.map((tool) => tool.inputSchema), full.map((tool) => tool.inputSchema), "a URL's first fields decides")
   assert.deepEqual(lean.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), full.map((tool) => [tool.name, tool.description, Object.keys(tool.inputSchema.properties ?? {})]), "the lean listing keeps every tool, description and field")
   assert.ok(JSON.stringify(full.map((tool) => tool.inputSchema)).includes("\"description\":"), "the full listing describes fields")
-  assert.equal(JSON.stringify(lean.map((tool) => tool.inputSchema)).includes("\"description\":\""), false, "the lean listing describes none")
+  // But a call's key: a model told nothing of it made one up for every call, and a repeated key is the same call.
+  const leanKeys = lean.flatMap((tool) => KeyedSchema.parse(tool.inputSchema).properties?.clientKey ? [tool.name] : [])
+  assert.ok(leanKeys.includes("agents_send") && leanKeys.includes("agents_start"), "the lean listing says what clientKey is")
+  assert.ok(lean.some((tool) => tool.name === "memory_save" && RuledSchema.parse(tool.inputSchema).properties?.rule), "and what memory_save's rule is")
+  const unkept = lean.map((tool) => ({ ...tool.inputSchema, properties: Object.fromEntries(Object.entries(tool.inputSchema.properties ?? {}).filter(([name]) => !KEPT_FIELD_WORDS.has(name))) }))
+  assert.equal(JSON.stringify(unkept).includes("\"description\":\""), false, "and describes no other field")
   const agyServers = acpLayer("antigravity", antigravityAcp.layer, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers
   const agyMako = agyServers.find((server) => server.name === MAKO_THREAD_SERVER)
   assert.equal(agyMako && "url" in agyMako ? agyMako.url : undefined, withoutFieldWords(tools.makoUrl), "agy, which keeps what fits its tool budget, is served mako lean")

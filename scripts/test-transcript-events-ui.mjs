@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Every event the transcript draws between messages, through production
@@ -95,7 +96,7 @@ async function captureEvents() {
         return { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.min(Math.ceil(box.height), innerHeight - Math.floor(box.y)) }
       })()`)
       await frames()
-      const shot = await page.capturePage(rect)
+      const shot = await capturedPage(page, rect)
       await writeFile(join(evidence, `${prefix}${name}-${theme}.png`), shot.toPNG())
     }
   }
@@ -144,7 +145,7 @@ async function captureEvents() {
       return { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.min(Math.ceil(box.height), innerHeight - Math.floor(box.y)) }
     })()`)
     await frames()
-    await writeFile(join(evidence, `${prefix}${name}-open-light.png`), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(evidence, `${prefix}${name}-open-light.png`), (await capturedPage(page, rect)).toPNG())
     const shown = await evaluate(`document.querySelector('[data-event-case="${name}"]').innerText`)
     opened.push({
       name,
@@ -171,7 +172,7 @@ async function captureEvents() {
         return { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.min(Math.ceil(box.height), innerHeight - Math.floor(box.y)) }
       })()`)
       await frames()
-      await writeFile(join(evidence, `${prefix}continued-live-mako-diagnostics-${theme}.png`), (await page.capturePage(rect)).toPNG())
+      await writeFile(join(evidence, `${prefix}continued-live-mako-diagnostics-${theme}.png`), (await capturedPage(page, rect)).toPNG())
     }
     diagnosed = await evaluate(`document.querySelector('[data-event-case="continued-live-mako"]').innerText`)
     await evaluate(`import("/src/state/prefs.ts").then(({ setPref }) => { setPref("showOriginals", false); return true })`)

@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
+import { capturedPage } from "./test-window.mjs"
 
 export async function startInstalledNativePreview(options) {
   const { preview } = await import("vite")
@@ -88,7 +89,7 @@ async function runNativePreview() {
       viewers: samples.map(sample => ({ width: sample.width, height: sample.height, frames: sample.frames, deliveredFps: sample.frames * 1000 / elapsedMs,
         maxGapMs: Math.max(0, ...sample.times.slice(1).map((time, index) => time - sample.times[index])) })) }
     assert.ok(report.viewers.every(viewer => viewer.frames > 30), "Native video must keep delivering frames during recording/input")
-    await writeFile(join(options.root, "native-preview.png"), (await window.webContents.capturePage()).toPNG())
+    await writeFile(join(options.root, "native-preview.png"), (await capturedPage(window.webContents)).toPNG())
     await writeFile(join(options.root, "native-preview.json"), JSON.stringify(report, null, 2))
     process.send?.({ report })
   } catch (error) { failed = true; console.error(error) }

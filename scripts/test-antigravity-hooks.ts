@@ -14,6 +14,7 @@ import { routedMessage, ROUTED_LEAD } from "@mako/host/contracts/native-routing"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { AGY_SPAWNS } from "@mako/host/harnesses/antigravity/routing"
 import { AGY_CALLS_AUTHORIZATION, AGY_CALLS_VARIABLE, AGY_WINDOWS_HOOK, AGY_WINDOWS_HOOK_SCRIPT, AGY_WRITE_MATCHER, AGY_WRITING_TOOLS, agyHooks, agyHooksFolder, agyHooksRun, agyPersonCodeRuns, agyToolReads, prepareAgyHooks, routeAgyCalls } from "@mako/host/harnesses/antigravity/hooks"
 import { pinnedArtifact } from "@mako/host/harnesses/pinned-builds"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
@@ -70,6 +71,11 @@ function stop(extra: RunFields = {}) {
   assert.match(Deny.parse(await namedHookAnswer(pre("gh pr merge 297 --squash"), context())).reason, /pull_request_merge/, "a routed refusal is agy's deny, its reason the call's error")
   assert.equal(await namedHookAnswer(pre("npm test"), context()), undefined, "a call Mako lets go prints nothing: `{}` would deny it")
   assert.equal(await namedHookAnswer({ ...pre("x"), toolCall: { name: "mcp_mako_thread_history", args: {} } }, context()), undefined)
+  // Its own agents' tools, as the host passes its `nativeRouting`: a spawn names agents_start, a message agents_send.
+  const agyRouted = { ...context(), spawns: AGY_SPAWNS }
+  assert.match(Deny.parse(await namedHookAnswer({ ...pre("x"), toolCall: { name: "invoke_subagent", args: { TypeName: "self", Role: "r", Prompt: "p" } } }, agyRouted)).reason, /mcp_mako_agents_start/)
+  assert.match(Deny.parse(await namedHookAnswer({ ...pre("x"), toolCall: { name: "send_message", args: { Recipient: "fin:payments", Message: "m" } } }, agyRouted)).reason, /mcp_mako_agents_send/)
+  assert.equal(await namedHookAnswer({ ...pre("x"), toolCall: { name: "mcp_mako_agents_send", args: { to: "fin:payments", forward: true } } }, agyRouted), undefined, "Mako's own send goes")
   // A note after the call, for the model's next request: agy reads none from PostToolUse.
   assert.equal(await namedHookAnswer(post("gh pr checks"), context()), undefined)
   assert.equal(await namedHookAnswer(post("lsof -i :3000", "agy-child"), context()), undefined)

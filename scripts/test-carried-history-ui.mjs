@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A switch to another harness, against the mock bridge (`?mock`), light and
 // dark: the person's words keep their own bubble, and one quiet line above
@@ -58,7 +59,7 @@ async function check() {
       await pause(25)
     await evaluate("document.fonts.ready")
     await frame()
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code, ms = 15_000) => {
     const end = Date.now() + ms

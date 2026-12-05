@@ -7,7 +7,7 @@ import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
 import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "./thread-identity.js"
-import { FinTuningSourceSchema, ROLE_RULES_CHARS, type FinTuningWords } from "./fin-tuning.js"
+import { FIN_RULE_ROLES, FinRuleSchema, FinTuningSourceSchema, ROLE_RULES_CHARS, type FinRule, type FinTuningWords } from "./fin-tuning.js"
 import type { FallbackStep } from "./fin-fallback.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.js"
 
@@ -82,6 +82,8 @@ export const PlacedRulesSchema = z.lazy(() => z.object({
   forFins: z.string().max(ROLE_RULES_CHARS).optional(),
   /** Its Apex's FIN-RULES.md, at most a rule layer's length (`RULE_LAYER_CHARS`, 8,000) and a little over. */
   apexFins: z.string().max(8_192).optional(),
+  /** The person's rules for roles (`roleRule`), so a lead Fin there starts its own Fins by them. */
+  roleRules: z.array(FinRuleSchema).max(FIN_RULE_ROLES.length).optional(),
 }))
 export type PlacedRules = z.infer<typeof PlacedRulesSchema>
 
@@ -154,6 +156,24 @@ export const PlacedSchema = z.lazy(() => z.object({
 }))
 export type Placed = z.infer<typeof PlacedSchema>
 
+/**
+ * Compact, structured Decision Packet compiled from the parent conversation and inherited verbatim by sub-Fins so
+ * workers never lose product intent or re-introduce explicitly rejected alternatives.
+ */
+export const DecisionPacketSchema = z.lazy(() => z.object({
+  /** What we are trying to achieve and the user's framing. */
+  goal: z.string().min(1).max(4_000).optional(),
+  /** Key architectural, UX, or product decisions made in the parent conversation and why. */
+  decisions: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Alternatives explicitly rejected and why — prevents workers from reinventing ruled-out paths. */
+  rejected: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Exact reference files/components to imitate or non-goals not to touch. */
+  patterns: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Parent Thread/turn pointer for pull-on-demand `thread_history` lookups (never pushed in bulk). */
+  sourceRef: z.string().min(1).max(512).optional(),
+}))
+export type DecisionPacket = z.infer<typeof DecisionPacketSchema>
+
 /** What a child is asked to do, readable two levels down: the parent's intent, and how it knows it's done. */
 export const BriefSchema = z.lazy(() => z.object({
   objective: z.string().min(1).max(200_000),
@@ -161,6 +181,8 @@ export const BriefSchema = z.lazy(() => z.object({
   boundaries: z.array(z.string().min(1).max(2_000)).max(32).optional(),
   /** What its report must carry. */
   output: z.string().max(2_000).optional(),
+  /** Structured Decision Packet from the parent conversation; inherited verbatim by sub-Fins unless replaced. */
+  packet: DecisionPacketSchema.optional(),
 }))
 export type Brief = z.infer<typeof BriefSchema>
 
@@ -728,6 +750,8 @@ export const ReportSchema = z.lazy(() => z.object({
    * for; the same wait narrated again stays quiet. Host-owned.
    */
   awaits: z.literal(true).optional(),
+  /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */
+  outsideTouches: z.array(z.string().max(1_024)).max(64).optional(),
   /** The child owner's generation when it was written: a report from a stale owner is refused. */
   ownerGeneration: z.number().int().positive(),
   at: z.number(),
@@ -770,6 +794,11 @@ export const NoticeSchema = z.lazy(() => z.object({
    * Said once a pair. Its report is the digest's words alone, kept nowhere, and changes how the Fin reads in nothing.
    */
   collision: z.object({ mate: z.string(), with: z.string().max(400).optional(), files: z.array(z.string().max(4096)).max(8), more: z.number().int().nonnegative() }).optional(),
+  /**
+   * Not a report: this Fin edited files outside its own declared `touches` that belong to another active Fin's
+   * declared `touches` (even across separate worktrees). Soft warning to the lead, never hard-blocking edits.
+   */
+  scopeDrift: z.object({ with: z.string().max(400), files: z.array(z.string().max(4096)).max(8), more: z.number().int().nonnegative() }).optional(),
 }))
 export type Notice = z.infer<typeof NoticeSchema>
 
@@ -1311,10 +1340,17 @@ export interface AgentsCapabilities {
   orchestration: { version: number }
   /** This host verifies a committed source on an already prepared private checkout before placement. */
   committedSource?: 1
+  /**
+   * This host verifies a project folder's committed source too (`CommittedFinSource.project`): every repository of it,
+   * each prepared beside the first, which the caller has it clone first (`mako:move-ready`'s `repositories`).
+   */
+  projectSource?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
   harnesses: string[]
+  /** Of those, the ones a cloud machine runs and the ones it doesn't (`HarnessDefinition.cloud`); absent from a host before it. */
+  cloud?: { runs: string[]; not?: string[] }
 }
 
 /** The checkout a placed Fin works in: a Git remote this device has, or clones; `folder` instead when it's there already (a cloud Thread's clone). */
@@ -1347,6 +1383,8 @@ export interface AgentsPlaceInput {
   model?: string
   reasoning?: string
   fast?: boolean
+  /** Repo-relative paths this placed/cloud Fin will edit, for `outsideTouches` audit and scope-drift checks. */
+  touches?: string[]
   access: AccessTier
   workspace: PlaceWorkspace
   /** The grant, runner certificate and signed request the target device checks it by (`agent-call-trust.ts`, `CarriedAuth`). */
@@ -1356,10 +1394,10 @@ export interface AgentsPlaceInput {
   wake?: WakeOn
   queue?: boolean
   /**
-   * The person's rules for every Fin and the Apex's FIN-RULES.md, as its device reads them (`PlacedRules`), so the Fin
-   * reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
+   * The person's rules for every Fin, the Apex's FIN-RULES.md and their rules for roles, as its device reads them
+   * (`PlacedRules`), so the Fin reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
    */
-  rules?: { forFins?: string; apexFins?: string }
+  rules?: { forFins?: string; apexFins?: string; roleRules?: FinRule[] }
   /**
    * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
    * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.

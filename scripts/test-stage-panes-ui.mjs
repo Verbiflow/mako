@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // No pane is ever left blank on the desk's stage, and when the stage is laid out wrong the desk says so itself. On the
 // mock bridge's Apex scene at a 1352 × 847 window (the size a person saw the transcript squeezed into the top of the
@@ -69,13 +69,13 @@ async function check() {
     const deadline = Date.now() + ms
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await new Promise((done) => setTimeout(done, 40))
     }
   }
-  const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+  const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   /** The workbench as laid out: its panes, and how far the composer sits above the bottom of the pane holding it. */
   const LAYOUT = `(() => {
     const first = document.querySelector('.workbench-pane')

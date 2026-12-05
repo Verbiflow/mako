@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().catch(async (error) => {
@@ -172,7 +173,7 @@ async function check() {
     }
     await writeFile(
       join(root, "live-splits.png"),
-      (await page.capturePage()).toPNG()
+      (await capturedPage(page)).toPNG()
     )
     assert.deepEqual(errors, [])
     console.log(
@@ -187,7 +188,7 @@ async function check() {
   } catch (error) {
     await writeFile(
       join(root, "failure.png"),
-      (await page.capturePage()).toPNG()
+      (await capturedPage(page)).toPNG()
     )
     throw error
   } finally {

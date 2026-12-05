@@ -11,7 +11,10 @@ import { AFTER_APEX } from "@mako/host/contracts/apexes"
 import { PROPOSED_NEXT } from "@mako/host/base/config-proposals"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
-import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
+import { callGateAnswer, HookCall, namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import type { NativeSpawnTools } from "@mako/host/contracts/native-routing"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerWorkspaceTools, type WorkspaceTools } from "@mako/host/workspaces/tools"
 import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/workspaces/environment-tools"
@@ -19,6 +22,9 @@ import { registerPullRequestTools, type PullRequestTools } from "@mako/host/git/
 import { registerThreadHistoryTools, type ThreadHistoryTools } from "@mako/host/conversations/thread-history"
 import { registerVariableTools } from "@mako/host/workspaces/project-variables"
 import { FIN_NAME, ToolArgs, type Call } from "./cases.ts"
+import { harnessCloudRefusal, nearestCloudHarness } from "@mako/host/contracts/cloud-placement"
+import { harnessCloud } from "../../src/dev/harness-cloud.ts"
+import { harnessFaces } from "../../src/dev/harness-faces.ts"
 
 /**
  * Mako's own `mako` server for the eval: the conversation server a Thread's
@@ -31,8 +37,11 @@ import { FIN_NAME, ToolArgs, type Call } from "./cases.ts"
 export interface StubMako {
   /** The grant one launch's agent gets (`ConversationTools`), with the person's other Apexes its `scope: apexes` lists. */
   grant(conversation: string, apexes?: AgentsApexes): { token: string; computerUrl: string; makoUrl?: string }
-  /** The Thread a conversation's hooks are answered for at the `/calls` gate, as routing reads it. */
-  routes(conversation: string, thread: CallThread): void
+  /**
+   * The Thread a conversation's hooks are answered for at the `/calls` gate, as routing reads it, and the harness's
+   * own agent tools its named hook (agy's) refuses, as the host reads them from its `nativeRouting`.
+   */
+  routes(conversation: string, thread: CallThread, spawns?: NativeSpawnTools): void
   /** A case's own answers to Mako's tools, over `FAMILY_ANSWERS`. */
   answers(conversation: string, answers: Record<string, string>): void
   /** The `agents_*` and `thread_move` calls so far, by bare tool name. */
@@ -46,6 +55,8 @@ const toolOf = (channel: AgentToolDefinition["channel"]) => AGENT_TOOLS.find((to
 
 /** What the stub answers a call, given the children it started for the same conversation. */
 const Named = z.object({ name: z.string().optional() }).catch({})
+const Placed = z.object({ place: z.string().optional(), harness: z.string().optional() }).catch({})
+const faceLabel = (harness: string) => harnessFaces.find((face) => face.provider === harness)?.displayName ?? harness
 const Scoped = z.object({ scope: z.string().optional() }).catch({})
 const ApexAction = z.object({ action: z.string().optional() }).catch({})
 const Served = z.object({ action: z.string().optional(), name: z.string().optional(), scope: z.string().optional() }).catch({})
@@ -85,6 +96,13 @@ export function stubAnswer(tool: string, args: ToolArgs, started: AgentsStarted[
   if (tool === "memory_save") return { outcome: "saved", id: randomUUID(), scope: "folder", next: AFTER_APEX.memorySaved }
   const tree = { running: started.length, started: started.length, of: { running: 8, started: 32 } }
   if (tool === "agents_start") {
+    // The cloud takes only a harness that runs there, refused in the host's own words (`HarnessDefinition.cloud`).
+    const { place, harness } = Placed.parse(args)
+    const standing = place === "cloud" && harness ? harnessCloud[harness] : undefined
+    if (harness && standing?.kind === "unavailable") {
+      const nearest = nearestCloudHarness(Object.keys(harnessCloud), (each) => harnessCloud[each], harness)
+      return { refused: "place-unavailable", why: harnessCloudRefusal(faceLabel(harness), standing, nearest ? { harness: nearest, label: faceLabel(nearest) } : undefined) }
+    }
     const name = Named.parse(args).name ?? `child-${started.length + 1}`
     const child: AgentsStarted = { child: randomUUID(), name, state: "working", tree: { ...tree, running: tree.running + 1, started: tree.started + 1 }, next: AFTER_START }
     started.push(child)
@@ -164,30 +182,36 @@ const FAMILY_ANSWERS = new Map<string, string>([
 /** Registers Mako's own tools as the host does, with each call recorded and answered from `FAMILY_ANSWERS`. */
 function familyTools(record: (conversation: string, tool: string, args: ToolArgs) => void, answers: (conversation: string) => Map<string, string> | undefined): MakoTools[] {
   const unused = new Proxy({}, { get: () => () => { throw new Error("The eval's stub answers before any tool runs") } })
-  // Each request builds its own server, so its `registerTool` is replaced for that server alone.
-  const recording = (server: McpServer, conversationId: () => string): McpServer => {
+  // Each request builds its own server: its `registerTool` is replaced while a family registers, and put back after, so
+  // the agents' and thread tools registered later on the same server keep their own answers.
+  const stubbing = (server: McpServer, conversationId: () => string, register: (stubbed: McpServer) => void): void => {
     type Register = (name: string, config: Parameters<McpServer["registerTool"]>[1], handler: (args: ToolArgs) => Promise<{ content: { type: "text"; text: string }[] }>) => ReturnType<McpServer["registerTool"]>
+    const original = server.registerTool
     // SAFETY: every handler the stub registers takes the tool's arguments and returns text, which each overload accepts.
-    const register = server.registerTool.bind(server) as Register
-    const stubbed = (name: string, config: Parameters<McpServer["registerTool"]>[1]) => register(name, config, async (args) => {
+    const plain = server.registerTool.bind(server) as Register
+    const stubbed = (name: string, config: Parameters<McpServer["registerTool"]>[1]) => plain(name, config, async (args) => {
       record(conversationId(), name, ToolArgs.parse(args))
       return { content: [{ type: "text" as const, text: answers(conversationId())?.get(name) ?? FAMILY_ANSWERS.get(name) ?? "Done." }] }
     })
     // SAFETY: the register functions call `registerTool(name, config, handler)` only, which `stubbed` takes, dropping the handler.
     server.registerTool = stubbed as McpServer["registerTool"]
-    return server
+    try {
+      register(server)
+    } finally {
+      server.registerTool = original
+    }
   }
   return [
     // SAFETY: every handler is replaced before it can run, so the tools' implementations are never read.
-    (server, conversationId) => registerWorkspaceTools(recording(server, conversationId), unused as WorkspaceTools, conversationId),
+    (server, conversationId) => stubbing(server, conversationId, (stubbed) => registerWorkspaceTools(stubbed, unused as WorkspaceTools, conversationId)),
     // SAFETY: as above.
-    (server, conversationId) => registerEnvironmentTools(recording(server, conversationId), unused as EnvironmentTools, conversationId),
+    (server, conversationId) => stubbing(server, conversationId, (stubbed) => registerEnvironmentTools(stubbed, unused as EnvironmentTools, conversationId)),
     // SAFETY: as above.
-    (server, conversationId) => registerPullRequestTools(recording(server, conversationId), unused as PullRequestTools, conversationId, () => false),
+    (server, conversationId) => stubbing(server, conversationId, (stubbed) => registerPullRequestTools(stubbed, unused as PullRequestTools, conversationId, () => false)),
     // SAFETY: as above.
-    (server, conversationId) => registerThreadHistoryTools(recording(server, conversationId), unused as ThreadHistoryTools, conversationId),
+    (server, conversationId) => stubbing(server, conversationId, (stubbed) => registerThreadHistoryTools(stubbed, unused as ThreadHistoryTools, conversationId)),
     // SAFETY: as above.
-    (server, conversationId) => registerVariableTools(recording(server, conversationId), unused as Parameters<typeof registerVariableTools>[1], conversationId),
+    (server, conversationId) => stubbing(server, conversationId, (stubbed) => registerVariableTools(stubbed, unused as Parameters<typeof registerVariableTools>[1], conversationId)),
   ]
 }
 
@@ -197,6 +221,10 @@ export async function startStubMako(): Promise<StubMako> {
   const threads = new Map<string, CallThread>()
   const caseAnswers = new Map<string, Map<string, string>>()
   const others = new Map<string, AgentsApexes>()
+  const spawned = new Map<string, NativeSpawnTools>()
+  const notes = new CallNotes()
+  const pending = new PendingNotes()
+  const holds = new WriteHolds()
   const record = (conversation: string, tool: string, args: ToolArgs) => calls.set(conversation, [...calls.get(conversation) ?? [], { tool, args }])
   const servers = await startConversationMcp(
     { authorizeAgent() {} },
@@ -228,9 +256,13 @@ export async function startStubMako(): Promise<StubMako> {
       },
       caller: () => ({ kind: "agent", session: conversationId() }),
     })],
-    (conversation, event, body) => {
+    (conversation, event, body, binding) => {
       const thread = threads.get(conversation)
-      return thread && event !== "hook" ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
+      // A hook that names its event (agy's) is answered as the host answers it: nothing lets the call go, where `{}`
+      // would deny it. So its model's calls of Mako's tools reach the stub, and its own agent tools are refused.
+      const spawns = spawned.get(conversation)
+      if (event === "hook") return thread ? namedHookAnswer(body, { thread, conversation, binding, notes, pending, holds, ...spawns && { spawns } }) : undefined
+      return thread ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
     },
   )
   const grants = new Map<string, ReturnType<typeof servers.mint>>()
@@ -241,7 +273,10 @@ export async function startStubMako(): Promise<StubMako> {
       if (apexes) others.set(conversation, apexes)
       return grant
     },
-    routes: (conversation, thread) => { threads.set(conversation, thread) },
+    routes: (conversation, thread, spawns) => {
+      threads.set(conversation, thread)
+      if (spawns) spawned.set(conversation, spawns)
+    },
     answers: (conversation, answers) => { caseAnswers.set(conversation, new Map(Object.entries(answers))) },
     calls: (conversation) => calls.get(conversation) ?? [],
     async describe() {

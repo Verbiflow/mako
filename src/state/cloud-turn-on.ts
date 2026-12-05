@@ -60,12 +60,13 @@ export const cloudTurnOn = {
   retryBases: () => run("retry", () => getMako().cloudTurnOnRetryBases()),
 
   /**
-   * The repository's page on GitHub where its person gives Mako's GitHub App access to it. They come back to Mako
-   * once they have: the bases it couldn't read are asked for again as this window is next focused, so the row goes
-   * by itself and nothing asks them to press anything more.
+   * The page on GitHub that gives a cloud machine the repository: Mako's GitHub App's install page, or the repository
+   * itself where the person's own access is what's missing. They come back to Mako once they have: the bases it
+   * couldn't read are asked for again as this window is next focused, so the row goes by itself and nothing asks them
+   * to press anything more.
    */
-  giveAccess(install: string) {
-    void desktop.openUrl(install)
+  giveAccess(page: string) {
+    void desktop.openUrl(page)
     window.addEventListener("focus", () => void cloudTurnOn.retryBases(), { once: true })
   },
 
@@ -74,7 +75,7 @@ export const cloudTurnOn = {
    * rather than after the first words, since starting it is the whole intent. The person writes; it's warm by then.
    */
   async startThread(folder: string) {
-    runPlaceStore.set({ cloud: true })
+    runPlaceStore.set({ cloud: true, bring: false })
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     if (!(await actions.newConversationIn(folder))) {
       cloudTurnOnStore.set({ failure: { action: "start", message: `A new Thread couldn't open in ${folder}.` } })

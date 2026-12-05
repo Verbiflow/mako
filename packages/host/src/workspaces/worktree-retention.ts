@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { localWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimItem } from "../contracts/storage.js"
@@ -93,21 +94,13 @@ export class WorktreeRetention {
     const settings = WorktreeRetentionSettingsSchema.parse(rest)
     await mkdir(dirname(this.#deps.file), { recursive: true, mode: 0o700 })
     // The keep goes first: a save cut short between the two leaves more kept, never less.
-    if (finishedFins === false) await this.#write(this.#finsFile(), JSON.stringify(FinishedFinsSchema.parse({ keep: true })))
-    await this.#write(this.#deps.file, JSON.stringify(settings))
+    if (finishedFins === false) await writeFileAtomically(this.#finsFile(), JSON.stringify(FinishedFinsSchema.parse({ keep: true })), { mode: 0o600 })
+    await writeFileAtomically(this.#deps.file, JSON.stringify(settings), { mode: 0o600 })
     if (finishedFins !== false) await rm(this.#finsFile(), { force: true })
   }
 
   #finsFile(): string {
     return `${this.#deps.file.replace(/\.json$/, "")}-fins.json`
-  }
-
-  async #write(file: string, text: string): Promise<void> {
-    const temporary = `${file}.${randomUUID()}.tmp`
-    try {
-      await writeFile(temporary, text, { mode: 0o600, flag: "wx" })
-      await rename(temporary, file)
-    } finally { await rm(temporary, { force: true }) }
   }
 
   /** Whether this pass retires a checkout for its Thread being a Fin closed as finished, or archived. */

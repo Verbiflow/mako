@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { PARKED_PER_THREAD_MAX, QUIET_OTHERS_MAX, QUIET_THREADS_MAX, type QuietRepository, type AcknowledgedCheckpoint, type QuietAnswer, type QuietNote, type QuietRefusal, type QuietThread } from "@mako/protocol/handoff"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -417,8 +418,7 @@ export class CloudHandOffs {
   async #write(file: SettingsFile): Promise<void> {
     this.#file = SettingsFileSchema.parse(file)
     await mkdir(dirname(this.#options.file), { recursive: true })
-    await writeFile(`${this.#options.file}.tmp`, JSON.stringify(this.#file), { mode: 0o600 })
-    await rename(`${this.#options.file}.tmp`, this.#options.file)
+    await writeFileAtomically(this.#options.file, JSON.stringify(this.#file), { mode: 0o600 })
   }
 }
 

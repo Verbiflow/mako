@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // When a plan runs out mid-work, on the mock bridge (`docs/multiple-accounts.md`): Mako never moves work by itself and
 // never asks up front. A window with nothing chosen and two harnesses signed in asks nothing and reads no Fin defaults
@@ -59,7 +59,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        const png = (await page.capturePage()).toPNG()
+        const png = (await capturedPage(page)).toPNG()
         await writeFile(join(out, "timed-out.png"), png)
         if (process.env.MAKO_TEST_EVIDENCE) {
           await mkdir(join(process.env.MAKO_TEST_EVIDENCE, "run-out"), { recursive: true })
@@ -75,7 +75,7 @@ async function shoot() {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
     const rect = selector ? await box(selector) : undefined
-    await writeFile(join(out, name), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, rect)).toPNG())
   }
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
   const setTheme = async (next) => {

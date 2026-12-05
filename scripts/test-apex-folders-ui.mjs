@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail's Apexes as the person arranges them, on the mock desk's Apexes (`?mock&app=apex&apexes=4`), with trusted
@@ -71,7 +71,7 @@ async function check() {
   const capture = async (name, whole = false) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(root, name), (await page.capturePage(whole ? undefined : { x: 0, y: 0, width: 300, height: 900 })).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, whole ? undefined : { x: 0, y: 0, width: 300, height: 900 })).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)

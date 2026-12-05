@@ -15,6 +15,8 @@ import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
 import type { McpProxy } from "./mcp-proxy.js"
+import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
+import { fitTools, OverflowServers, registerOverflowTools, ToolListings, type HandedServer, type Launch } from "./tool-overflow.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -41,6 +43,12 @@ export interface ToolGrant {
    * held to the grant as an HTTP call is.
    */
   makoServer?: () => Promise<McpServer>
+  /**
+   * For a harness that keeps only what fits a tool budget (`LayerCapabilities.toolBudget`): of the servers a launch
+   * would hand it, those that fit (`fitTools`), Mako's own first. The rest are reached through `mako`'s `more_tools` and
+   * `call_tool` for as long as the grant holds; a later fit replaces them.
+   */
+  fitTools?: (servers: readonly HandedServer[], budget: number, launch: Launch) => Promise<HandedServer[]>
 }
 
 /** `conversationId` for a scope's calls, throwing once its grant no longer holds. */
@@ -58,6 +66,8 @@ interface Scope {
   revoked: boolean
   /** Calls under way, by path and JSON-RPC id: each server's client numbers its own requests. */
   controlRequests: Map<string, AbortController>
+  /** The person's servers its harness wasn't handed (`fitTools`), which `mako` reaches. */
+  overflow?: OverflowServers
 }
 
 /** What an agent reads about the `mako` server before calling any of its tools (`contracts/primer.ts`). */
@@ -148,25 +158,37 @@ export async function startConversationMcp(
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
   outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close">
+  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
     scope.revoked = true
     for (const pending of scope.controlRequests.values()) pending.abort()
     proxy?.close(token)
+    void scope.overflow?.close()
     scopes.delete(token)
     hostLog("agent-tools", "retired a task grant", { conversation: scope.conversationId, binding: scope.bindingId, reason })
   }
   const serveMako = makoTools.length > 0
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
-  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string) => {
+  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, overflow?: OverflowServers) => {
     compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
     retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
     for (const register of makoTools) register(mako, conversationId, conversation)
+    if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
   }
+  /** The person's servers' listings, for every grant's fit (`fitTools`). */
+  const listings = new ToolListings()
   const server = createServer((request, response) => {
     void (async () => {
+      // A sign-in's redirect from the person's browser: its exact path alone, on this loopback listener, carrying no
+      // grant; `McpOAuth.callback` checks its state before anything else.
+      const callback = proxy && request.method === "GET" && request.url ? new URL(request.url, "http://127.0.0.1") : undefined
+      if (proxy && callback?.pathname === OAUTH_CALLBACK_PATH) {
+        const answer = await proxy.callback(callback)
+        response.writeHead(answer.status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }).end(answer.body)
+        return
+      }
       const token = request.headers.authorization?.replace(/^Bearer /, "")
       const scope = token ? scopes.get(token) : undefined
       if (!token || !scope || scope.revoked) {
@@ -248,7 +270,7 @@ export async function startConversationMcp(
             }
           })
         : new McpServer({ name: "mako", version: "1.0.0" }, makoServerOptions(request.url))
-      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url)
+      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url, scope.overflow)
       response.once("close", () => {
         if (controlRequestId !== undefined) scope.controlRequests.delete(controlRequestId)
         if (!response.writableFinished) disconnected.abort()
@@ -275,6 +297,7 @@ export async function startConversationMcp(
     throw new Error("No control listener")
   const parsed = z.object({ port: z.number() }).parse(address)
   const base = `http://127.0.0.1:${parsed.port}`
+  proxy?.listening(base)
   const computerUrl = `${base}/computer`
   const makoUrl = serveMako ? `${base}/mako` : undefined
   return {
@@ -301,9 +324,18 @@ export async function startConversationMcp(
           const { McpServer } = await heavy.mcpServer.load("an agent's in-process mako server")
           const mako = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: MAKO_INSTRUCTIONS })
           const authorized = scopeAuthorizer(owner, scope)
-          registerMako(mako, authorized, scope.conversationId)
+          registerMako(mako, authorized, scope.conversationId, undefined, scope.overflow)
           return mako
         }
+      }
+      grant.fitTools = async (servers, budget, launch) => {
+        const fit = await fitTools(servers, budget, launch, listings)
+        const previous = scope.overflow
+        scope.overflow = fit.kept.length ? new OverflowServers(fit.kept, launch, listings) : undefined
+        void previous?.close()
+        if (scope.revoked) void scope.overflow?.close()
+        hostLog("agent-tools", "fit a harness's tool budget", { conversation: conversationId, bytes: fit.bytes, budget, handed: fit.handed.map((server) => server.name).join(","), kept: fit.kept.map(({ server }) => server.name).join(",") })
+        return fit.handed
       }
       return grant
     },

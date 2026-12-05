@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 
 /** Where each conversation's last move is kept, beside the journals it was read from. */
 export const LAST_MOVED_FILE = "last-moved.json"
@@ -87,10 +88,8 @@ export class LastMovedStamps {
     const now = this.#now()
     const settled = (stamp: Stamp) => stamp.settled || (stamp.readAt !== undefined && now - stamp.readAt >= SETTLE_MS)
     const moved = Object.fromEntries([...this.#stamps].map(([id, stamp]) => [id, settled(stamp) ? [stamp.revision, stamp.at ?? null] : [stamp.revision, stamp.at ?? null, stamp.keptAt ?? now]]))
-    const temporary = `${this.#file}.${process.pid}.tmp`
     try {
-      writeFileSync(temporary, JSON.stringify({ version: 1, moved }))
-      renameSync(temporary, this.#file)
+      writeFileAtomicallySync(this.#file, JSON.stringify({ version: 1, moved }))
     } catch {
       // Kept in memory still; written at the next change.
     }

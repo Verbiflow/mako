@@ -1,8 +1,9 @@
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { fork } from "./processes.js"
 import type { ChildProcess } from "node:child_process"
 import { createReadStream, existsSync, type Dirent } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { zstdDecompressSync } from "node:zlib"
@@ -745,10 +746,8 @@ export class AttachmentSweep {
 
   private async save(state: State): Promise<void> {
     if (!this.statePath) return
-    const temporary = `${this.statePath}.${process.pid}.tmp`
     await mkdir(dirname(this.statePath), { recursive: true })
-    await writeFile(temporary, JSON.stringify({ ...unknownFields(this.raw, ["version", "sources", "trashed", "quiet"]), ...state, version: FORMAT }))
-    await rename(temporary, this.statePath)
+    await writeFileAtomically(this.statePath, JSON.stringify({ ...unknownFields(this.raw, ["version", "sources", "trashed", "quiet"]), ...state, version: FORMAT }))
   }
 }
 

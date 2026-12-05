@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
 import { MOVE_ANSWER_WAIT_MS, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
@@ -14,6 +15,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MoveSent, type MoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
 import { hostCallInput, toHostOperation } from "../contracts/host-operations.js"
+import { cloudUnavailableLine, nearestCloudHarness, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
@@ -409,6 +411,11 @@ export type CloudMovesOptions = {
    * the move here, before anything is made, rather than as it arrives.
    */
   harnesses?: { check(sessions: readonly CheckedSession[]): Promise<ThreadHarnessCheck> }
+  /**
+   * Whether a cloud machine runs a harness (`HarnessDefinition.cloud`), its name, and Mako's order: a Thread with a
+   * Session on one that doesn't stays here, refused before anything is made. Absent (a test's world), nothing is.
+   */
+  harnessCloud?: { of(harness: string): CloudPlacement; label(harness: string): string; order(): readonly string[] }
 }
 
 /**
@@ -434,6 +441,21 @@ export class TreeKeepsError extends Error {
     super(treeCutWords(cut))
     this.name = "TreeKeepsError"
     this.cut = cut
+  }
+}
+
+/**
+ * A move refused because a Session of the Thread is on a harness a cloud machine doesn't run (`HarnessDefinition.cloud`):
+ * asking again changes nothing until it's on another harness, which `instead` names.
+ */
+export class HarnessKeepsError extends Error {
+  readonly harness: string
+  readonly instead: string | undefined
+  constructor(harness: string, words: string, instead: string | undefined) {
+    super(words)
+    this.name = "HarnessKeepsError"
+    this.harness = harness
+    this.instead = instead
   }
 }
 
@@ -600,7 +622,13 @@ export class CloudMoves {
     const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
     const cut = thread && this.#cut(thread)
     if (cut) return { kind: "kept", tree: cut, refusal: treeCutWords(cut) }
-    const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false)
+    let plan: Plan
+    try {
+      plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false)
+    } catch (error) {
+      if (error instanceof HarnessKeepsError) return { kind: "harness", harness: error.harness, refusal: error.message, ...(error.instead && { instead: error.instead }) }
+      throw error
+    }
     return this.#options.harnesses?.check(plan.sessions) ?? { kind: "unknown", reason: "This Mako doesn't weigh harness versions." }
   }
 
@@ -916,6 +944,14 @@ export class CloudMoves {
       sessions.push(planned)
     }
     if (!sessions.length) throw new Error("This Thread has no sessions to move.")
+    // Every Session goes on on its machine, so each one's harness must run there, said before anything is made.
+    const cloud = this.#options.harnessCloud
+    for (const { harness } of sessions) {
+      const placement = cloud?.of(harness)
+      if (!cloud || placement?.kind !== "unavailable") continue
+      const instead = nearestCloudHarness(cloud.order(), cloud.of, harness)
+      throw new HarnessKeepsError(harness, localWords(`${cloudUnavailableLine(cloud.label(harness))}, so this Thread stays on this Mac: ${placement.reason}${instead ? ` Switch it to ${cloud.label(instead)} to move it.` : ""}`), instead)
+    }
     // Weighed before a Thread in the main checkout goes onto its own branch too: its repository must be one the cloud
     // clones. A project folder of several is weighed repository by repository once its worktree is made.
     const inRepository = await this.#options.git.succeeds(folder, ["rev-parse", "--show-toplevel"])
@@ -1537,9 +1573,7 @@ export class CloudMoves {
     const write = this.#parking.then(async () => {
       const turns = change(await this.#parkedTurns()).filter((turn) => Date.now() - turn.at < PARKED_KEPT_MS)
       await mkdir(this.#options.folder, { recursive: true })
-      const file = join(this.#options.folder, "parked-turns")
-      await writeFile(`${file}.tmp`, JSON.stringify(ParkedSchema.parse({ version: 1, turns })))
-      await rename(`${file}.tmp`, file)
+      await writeFileAtomically(join(this.#options.folder, "parked-turns"), JSON.stringify(ParkedSchema.parse({ version: 1, turns })))
     })
     this.#parking = write.catch(() => undefined)
     return write
@@ -1558,8 +1592,6 @@ export class CloudMoves {
   /** The plan, written whole before the step it says is next: a rename, so a stop leaves the last one or this one. */
   async #write(plan: Plan): Promise<void> {
     await mkdir(this.#options.folder, { recursive: true })
-    const file = join(this.#options.folder, `${plan.move}.json`)
-    await writeFile(`${file}.tmp`, JSON.stringify(PlanSchema.parse(plan)))
-    await rename(`${file}.tmp`, file)
+    await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(PlanSchema.parse(plan)))
   }
 }

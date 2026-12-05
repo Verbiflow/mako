@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { z } from "zod"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -145,6 +146,5 @@ export class LiveRestarts {
 
 function write(file: string, json: string): void {
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(`${file}.tmp`, json, { mode: 0o600 })
-  renameSync(`${file}.tmp`, file)
+  writeFileAtomicallySync(file, json, { mode: 0o600 })
 }

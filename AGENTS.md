@@ -370,6 +370,23 @@ the order to build in, every entry with the field that declares it and what
 proves it, and where each harness stands; `npm run harness:doctor -- <harness>`
 prints each entry's words.
 
+Whether a cloud machine runs a harness is one required field of its definition, `cloud`
+(`contracts/cloud-placement.ts`): `cloudAvailable(via, verified)` once its build is in the machine
+image, its sign-in reaches a machine and a session there was proven (`installHarness` refuses
+available without a tested build and `cloudSignIn`), else `cloudMakoLacks`/`cloudHarnessLacks` with
+why. The contract's `cloud` entry reads it, and the checklist counts unavailable as a gap whoever
+lacks it. Every cloud place reads that field and nothing else: a Fin placed there (`admitAway`,
+`placeByFacts`; one named is refused with why and the nearest harness that runs there, one only
+inherited goes to that harness), every Fin on a cloud machine (its `harnesses()` are those that run
+there, so a start, a move and a fallback there alike), a cloud start, prepare, new tab and harness
+switch (`CloudConversations.#cloudTakes`), a move (`HarnessKeepsError`, `ThreadHarnessCheck` kind
+`harness` with `instead`), a continue (`continueRefusal`'s `harness`, from the clients that hold the
+declarations), an automation's cloud run (`AutomationStartPorts.cloud`), `agents_status`'s and
+`mako:agents-capabilities`' `cloud`, the composer's Cloud line and harness picker
+(`cloudHarnessBlock`), and the web client's cloud catalog (generated `src/dev/harness-cloud.ts`).
+Cursor says unavailable: its model runs behind Cursor's own service, so no sealed run proves it on a
+machine. `npm run test:cloud-placement`.
+
 Whether a harness is installed is what its driver's `available` says:
 `npx tsx scripts/harnesses-installed.ts`. Never `which`: Devin's CLI ships
 inside `Devin.app` and isn't on PATH, and Cursor runs through its SDK package.
@@ -519,7 +536,13 @@ does a task before that (`APEX_DECIDE`): another Apex's area goes to it, small
 work is its own turn. `agents_start`'s description says it short, with worked
 examples and what not to do. In the 14 days to 2026-11-26 none of 23 Fins
 started with `after`. The person's card of a brief leaves those lines out
-(`agentWords`, `test:orch-comms`).
+(`agentWords`, `test:orch-comms`). A lead Fin is an option, never the
+default (the person's decision of 2026-12-04): no guidance sends a wave of
+Fins to one. A brief may carry a Decision Packet (`brief.packet`: goal,
+decisions, rejected alternatives, patterns, `sourceRef`, the starting
+conversation by default), which a Fin starting its own Fins passes on merged
+into each of their briefs, each list at most 32 (`mergeDecisionPacket`,
+`Agents.inheritedBrief`); a placed device from before it drops it.
 Several Apexes in one repository: a new deliberate Apex starts in its own
 worktree (its integration branch, from a spare when one is ready), so its Fins
 branch from it and merge into it (`homeOf`) and the person's checkout stays
@@ -527,7 +550,9 @@ theirs; a folder that isn't a checkout runs in place (`ApexesDeps.worktrees`,
 `plannedCheckout`). A start's `touches` meet what another Apex's open Fins on
 this device said they'd touch and what they changed, in the same repository,
 and the refusal names that Apex to ask (`agents_send to apex:<handle>`), its
-branch to stack on, or `proceed` (`startOverlap`, `OverlapMate.apex`). A Fin
+branch to stack on, or `proceed` (`startOverlap`, `OverlapMate.apex`); they
+meet another Apex's queued and starting Fins' `touches` too, and what its Fins
+placed elsewhere said they'd touch (`touches` crosses `mako:agents-place`). A Fin
 stacked on another's branch (`workspace.base`) is told once a tip, queued
 after its turn, when that branch moved under it: new commits, or a rebase or
 force-push (`baseStanding`, `Agents.baseMoved`, read from Git's refs when the
@@ -931,7 +956,11 @@ the pair's later files ride its next digest and wake nobody, and only under
 the default `wake`. Neither Fin is told. Both rows say "Also editing
 agents.ts with tests" (`child.sharing`, `sharingWords`) while both are open,
 from what this host saw (`test:fin-collisions`). What a shell command wrote
-names no file and isn't counted. A pull request is its
+names no file and isn't counted. A Fin that named its `touches` and states a
+write inside another open Fin's is said once a pair in its Apex's digest
+(`scopeDrift`, `scopeDriftLine`), never stopped; its done report carries the
+files it edited outside its touches, from its stated writes and its worktree's
+`git status` (`outsideTouches`), one line of the digest. A pull request is its
 repository's (`owner/name`, from its URL) and number (`pullRef`, `pullKey`),
 never its number alone, since a Thread can hold several repositories; a bare
 `#12` is the Fin's one repository's, or stays unqualified when it has several,
@@ -1037,7 +1066,15 @@ an Apex of its own with its brief. `agents_start`'s `rule` names the one a
 Fin follows: its harness and model apply unless the spawn names them (a
 model only on the rule's own harness), a spawn with no rule, harness or
 model goes to `otherwise`, a missing rule is refused (`unknown-rule`), and
-the Fin's row and strip say the rule (`ThreadParent.tuned.rule`). Beside
+the Fin's row and strip say the rule (`ThreadParent.tuned.rule`). A rule
+may be for a role instead of words (`FinRule.role`, one per role): a Fin
+started with that role and no rule, harness or model named follows it by
+itself (`roleRule`), and one with no role, or a role with none, goes to
+`otherwise` as before (the person's decision of 2026-12-04, in place of a
+separate routing switch). It keeps words an older build shows and its Apexes
+follow (`ROLE_RULE_WHEN`), its edge says `rule` as its source, and a placed
+lead carries the rules for roles for its own Fins there (`PlacedRules.roleRules`).
+`agents_status` sums spend by role too (`spend.byRole`). Beside
 them the person keeps standing rules in their own words for every Fin and
 every Apex (`forFins`, `forApexes`, at most `ROLE_RULES_CHARS`; empty is
 none, and then briefs and notes are byte for byte as before). Each is saved
@@ -3774,7 +3811,36 @@ on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
 runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
-(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`).
+(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
+cloud machine serves the account's list read-only (`McpList.followed`,
+`followedServers`, from `mcp.list` as its preferences route reads it), beside
+any server its own file holds, which wins a name: a server with no value reaches
+every harness's launch there as on a Mac. Values and sign-ins never come to a
+machine, so one that needs either waits, no card asks for it there, and the
+agent and its harness hear that it lives on the person's own device
+(`ON_THE_DEVICE`, `McpTool.onMachine`, `McpProxy.onMachine`;
+`test-mcp-machine.ts`). Carrying a value or a token to a machine is the
+person's to decide, separately.
+
+A remote server Mako serves that answers 401 to an unauthenticated
+`initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when
+it's put in place, it's marked `auth: "oauth"`, which only routes it through
+Mako's endpoint and raises its card, the variables card with one button
+(`VariablesWant.signIn`, cause `secrets:<server>`). Only the person's press
+starts the sign-in (`mako:mcp-list-sign-in`, no agent's door reaches it), in
+their default browser: the MCP SDK's discovery, dynamic client registration
+(again when the listener's port changed), PKCE S256 (an authorization server
+without it is refused) and the `resource` indicator, redirecting to
+`/oauth/callback` on the loopback listener, which checks the state before
+anything else, uses it once, and answers a page with no code or token that
+clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
+server's key), with the issuer and resource that are their identity: a server
+that later names another authorization server needs a fresh sign-in. The proxy
+sets `Authorization` itself, refreshing within a minute of expiry, one refresh
+at a time, and once on a 401; a refused refresh ends the sign-in and raises the
+card again. Sign out and removal delete the record before they revoke. Nothing
+of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
+`test:agent-ask-ui`, `scripts/prove-mcp-oauth-live.ts`).
 
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
@@ -3852,7 +3918,11 @@ Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
 type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
 with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
 `status`, `models`, `model`, `kill` and `title` start none) and
-`run_workflow`; Devin refuses `run_subagent` through its PreToolUse hook and
+`run_workflow`, and `send_message`, which reaches only its own agents, with
+words naming `agents_send` (`NativeSpawnTools.messages`, `messageRefusal`);
+its prompt teaches those tools by name, so its declared `layer.ownAgents`
+puts them in Mako's `own-agents` block with Mako's call for each ask
+(`ownAgentsBlock`); Devin refuses `run_subagent` through its PreToolUse hook and
 OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
 Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
 `GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
@@ -5273,6 +5343,22 @@ goes, like every recipe change, to a new Thread as a request with the recipe att
 writes `.mako/*` from Settings. What every project shares goes above the list (`PROJECTS_DEFAULTS`). Open settings
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
+
+A new Thread's Cloud choice says before the send what its start starts from and what stays here
+(`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
+commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
+per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a cloud checkpoint takes
+it (`CloudStartPlans.capture`, `captureLeaving`: ignored files, secrets, dependency and build folders and files over
+8 MB stay here, said in the checkpoint's words; an unpushed commit holding a secret brings nothing, Can't bring them),
+goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage` with no sessions, before the harness
+starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
+lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's
+GitHub App, or Run on this Mac where the person's own GitHub account can't read it), its access kept ten minutes once
+open and a few seconds once refused; a folder whose remote isn't on GitHub keeps the choice on this Mac and says why
+on the chip. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
+set it up (`startProjectSetup`); the account builds the snapshot again as soon as a version is published, so no second
+press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
+captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.
 
 Settings finds one setting, not only its section. Each section lists its settings in the order drawn
 (`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached

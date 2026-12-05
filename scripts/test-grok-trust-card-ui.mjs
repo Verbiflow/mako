@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Grok's folder-trust card as a cloud Thread asks it (`grokTrustAsk(…, "cloud")`), against the production transcript
@@ -73,7 +74,7 @@ async function checkWindow() {
     if (!evidence) return
     await evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))).then(() => true)`)
     await frames()
-    await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

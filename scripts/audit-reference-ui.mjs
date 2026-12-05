@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { stripVTControlCharacters } from "node:util"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const checkout = resolve(process.argv[2] ?? "")
@@ -148,7 +149,7 @@ async function auditReference() {
       })
       await writeFile(
         join(root, `thread-${count}.png`),
-        (await page.capturePage()).toPNG()
+        (await capturedPage(page)).toPNG()
       )
     }
     await writeFile(
@@ -168,7 +169,7 @@ async function auditReference() {
   } catch (error) {
     await writeFile(
       join(root, "failure.png"),
-      (await page.capturePage()).toPNG()
+      (await capturedPage(page)).toPNG()
     )
     await writeFile(
       join(root, "failure.json"),

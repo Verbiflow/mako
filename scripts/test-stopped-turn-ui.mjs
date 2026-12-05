@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A stopped turn says so once. Native history can place the provider's own
@@ -68,7 +69,7 @@ async function checkWindow() {
     await evaluate("document.fonts.ready.then(() => true)")
     await settle()
     const rail = await evaluate(`(() => { const r = document.querySelector('.thread-jump-scope').getBoundingClientRect(); return {x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height)} })()`)
-    await writeFile(join(root, name), (await page.capturePage(rail)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, rail)).toPNG())
   }
   const until = async (code, label = code) => {
     const deadline = Date.now() + 15_000
@@ -102,7 +103,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-exchange]') !== null && document.body.innerText.includes('report its output')`, "the stopped turn rendered")
   await settle()
   const turn = await evaluate(`(() => { const text = document.querySelector('[data-exchange]').innerText; return { interrupted: (text.match(/\\bInterrupted\\b/g) ?? []).length, stopped: /\\bStopped\\b/.test(text) } })()`)
-  await writeFile(join(root, "stopped-turn.png"), (await page.capturePage()).toPNG())
+  await writeFile(join(root, "stopped-turn.png"), (await capturedPage(page)).toPNG())
   console.log(JSON.stringify(turn))
   assert.equal(turn.stopped, true, "the footer says the turn stopped")
   assert.equal(turn.interrupted, 0, "the provider marker does not repeat the footer")

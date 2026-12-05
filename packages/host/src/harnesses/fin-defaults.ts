@@ -305,6 +305,8 @@ export class FinDefaultsStore {
     const { rules, otherwise } = FinPolicySchema.parse(policy)
     const ids = new Set(rules.map((rule) => rule.id))
     if (ids.size !== rules.length) throw new Error("Each rule has an id of its own.")
+    const roles = rules.flatMap((rule) => (rule.role ? [rule.role] : []))
+    if (new Set(roles).size !== roles.length) throw new Error("A role has one rule at most.")
     for (const target of [...rules.map((rule) => rule.target), ...(otherwise ? [otherwise] : [])]) {
       HarnessSchema.parse(target.harness)
       if (target.settings && !target.settings.model) throw new Error("A rule's model is named, or left to what the person uses.")

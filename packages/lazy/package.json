@@ -8,7 +8,8 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
-    "./private-pipe": "./dist/private-pipe.js"
+    "./private-pipe": "./dist/private-pipe.js",
+    "./atomic-file": "./dist/atomic-file.js"
   },
   "engines": {
     "node": ">=24"

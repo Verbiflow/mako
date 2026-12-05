@@ -4,15 +4,15 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * What an agent asks, one question at a time over the composer (`ask-stepper.tsx`), on the production components and
  * the mock bridge, from the keyboard alone (CDP's trusted keys):
  * - a question form of four: "1 of 4", 1–9 pick an answer, a single-choice question moves on by itself, a
  *   multiple-choice one takes several, → steps, a typed answer, and ⌘↩ sends the answers the agent hears;
- * - Later (Esc) folds the card to a line and gives the composer its keys; Answer brings it back; Cancel still answers
- *   nothing, as before;
+ * - Later (Esc) folds the card to a line and gives the composer its keys; Answer brings it back; Decline still
+ *   answers nothing, as Cancel did;
  * - a command's approval: 1 allows once;
  * - the same form in the Inbox, its keys pressed there;
  * - a Fin's ask over its own composer and an agent's ask through Mako's tools, each answered with a number key.
@@ -84,13 +84,13 @@ async function check() {
     // The fixture desk's own toasts (a plugin that didn't load) aren't what these pictures are of.
     await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach((button) => button.click()); true")
     await pause(260)
-    await writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code, ms = 20_000) => {
     const deadline = Date.now() + ms
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await pause(40)
@@ -118,7 +118,7 @@ async function check() {
   const card = "document.querySelector('[data-ask-card^=\"question:\"]')"
   const steps = `${card}?.querySelector('[data-ask-steps]')?.dataset.askSteps`
   const answers = () => evaluate("window.mockPermissionAnswers.map((each) => each.response)")
-  const pressed = (question) => evaluate(`[...document.querySelectorAll('[data-question=${JSON.stringify(question)}] [aria-pressed=true]')].map((node) => node.innerText.trim())`)
+  const pressed = (question) => evaluate(`[...document.querySelectorAll('[data-question=${JSON.stringify(question)}] [aria-checked=true]')].map((node) => node.dataset.questionOption)`)
 
   await window.loadURL("about:blank")
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
@@ -130,7 +130,7 @@ async function check() {
   await until(`${steps} === '1/4'`, "1 of 4")
   assert.ok(await evaluate(`document.activeElement === ${card}`), "the card takes the keys from an empty composer as it arrives")
   assert.equal(await evaluate(`${card}.querySelector('[data-ask-send]').disabled`), true, "nothing to send before the answers")
-  assert.deepEqual(await evaluate(`[...${card}.querySelectorAll('[data-ask-choice]')].map((node) => [node.dataset.askChoice, node.innerText.trim()])`), [["1", "Only the retry module"], ["2", "Every caller"]], "each answer has its number, and its words are its own")
+  assert.deepEqual(await evaluate(`[...${card}.querySelectorAll('[data-ask-choice]')].map((node) => [node.dataset.askChoice, node.innerText.trim().split("\\n")])`), [["1", ["Only the retry module", "src/net/retry.ts and its test"]], ["2", ["Every caller", "The webhooks and the sync job too"]]], "each answer has its number, and its words and what it means are its own")
   await shoot("1-question-1-of-4")
   await press("1")
   await until(`${steps} === '2/4'`, "a single-choice pick moving on by itself")
@@ -163,7 +163,7 @@ async function check() {
   await until("document.body.innerText.includes('Thanks. Going with Only the retry module')", "the agent hearing the answers")
   console.log("PASS: a question form a question at a time: 1–9, moving on by itself, several answers, ←/→, a typed answer, ⌘↩")
 
-  // 2. Later folds it; Answer brings it back; Cancel still answers nothing.
+  // 2. Later folds it; Answer brings it back; Decline still answers nothing.
   await send("Ask me some questions again")
   await until(`Boolean(${card})`, "a second question card")
   await press("Escape")
@@ -173,10 +173,10 @@ async function check() {
   await shoot("5-later")
   await evaluate("document.querySelector('[data-ask-now]').click(); true")
   await until(`document.activeElement === ${card}`, "Answer bringing the card back with the keys")
-  await evaluate(`[...${card}.querySelectorAll('button')].find((node) => node.innerText.trim() === 'Cancel').click(); true`)
-  await until("window.mockPermissionAnswers.length === 2", "Cancel answering")
-  assert.deepEqual((await answers())[1], { kind: "choice", optionId: null }, "Cancel answers nothing, as before")
-  console.log("PASS: Later folds the card and frees the composer, Answer brings it back, Cancel still answers nothing")
+  await evaluate(`[...${card}.querySelectorAll('button')].find((node) => node.innerText.trim() === 'Decline').click(); true`)
+  await until("window.mockPermissionAnswers.length === 2", "Decline answering")
+  assert.deepEqual((await answers())[1], { kind: "choice", optionId: null }, "Decline answers nothing, as Cancel did")
+  console.log("PASS: Later folds the card and frees the composer, Answer brings it back, Decline still answers nothing")
 
   // 3. A command's approval: 1 allows it once.
   await send("Ask before running the suite")

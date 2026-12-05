@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // An Apex's Fins on the desk and the phone, through production components on the mock bridge (`?mock&app=apex&apexes=none`):
 // the rail lists only the Fins that need the person, under the Apex's row and its pips; a Fin's tab opens it in place with its brief and its
@@ -90,7 +90,7 @@ async function check() {
     )
   const capture = async (name, prefix = "orch-build-ui-") => {
     await settle()
-    await writeFile(join(shots, `${prefix}${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${prefix}${name}.png`), (await capturedPage(page)).toPNG())
   }
   const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
   const both = async (name, prefix) => {

@@ -23,8 +23,8 @@ export const CloudRepositorySchema = z.lazy(() => z
 
 export type CloudRepository = z.infer<typeof CloudRepositorySchema>
 
-/** A new cloud conversation's start, as its window shows it: its machine coming up, then its harness. */
-export type CloudStartStep = "preparing" | "starting"
+/** A new cloud conversation's start, as its window shows it: its machine coming up, the folder's changes laid on its clone when brought, then its harness. */
+export type CloudStartStep = "preparing" | "bringing" | "starting"
 
 /**
  * What a `mako:cloud-prepare` did while the person writes a new cloud conversation's first message: its Thread is
@@ -49,6 +49,12 @@ export interface CloudPrepareLaunch {
  */
 export interface CloudPlacement {
   repository?: CloudRepository
+  /**
+   * Bring the folder's changes: its machine's clone is laid over with the folder's checkout (its branch, unpushed
+   * commits, index and files) before the harness runs there, what never leaves this Mac left here as a cloud checkpoint
+   * leaves it (ignored files, secrets, dependency and build folders, large files). Without it, the clone is as pushed.
+   */
+  bring?: true
   /**
    * Its machine gets a desktop: a display, a window manager and computer use, its browser headed on the same picture,
    * which its preview shows whole. Asked as the Thread is made; a Thread made without one never gets one.
@@ -322,10 +328,17 @@ const GITHUB_APP_INSTALL = /\s+at\s+(https:\/\/github\.com\/apps\/[A-Za-z0-9-]+\
 export interface StartFailure {
   said: string
   install?: string
+  /** Mako doesn't know the person's GitHub account to check the repository against: Connect GitHub fixes it. */
+  connect?: true
 }
+
+/** A machine's words for a clone Mako has no GitHub account of the person's for, as its agent says them, older and newer. */
+const NO_GITHUB = /:\s*(?:Connect GitHub in Mako[^.]*|sign in to Mako with GitHub)\.?$/
 
 /** A start's failure read for its person (`StartFailure`). */
 export function startFailure(message: string): StartFailure {
+  const unknown = NO_GITHUB.exec(message)
+  if (unknown) return { said: `${message.slice(0, unknown.index)}.`, connect: true }
   const found = GITHUB_APP_INSTALL.exec(message)
   if (!found?.[1]) return { said: message }
   return { said: message.replace(found[0], ""), install: found[1] }

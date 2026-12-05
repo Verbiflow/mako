@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // How long an Apex's Thread takes to open with its Overview drawn, on the mock bridge's Apex scene, for 12, 65 and
 // 200 Fins (`&fincount=`): from the click on its rail row to its Overview counting every Fin, and the longest task
@@ -93,7 +94,7 @@ async function shoot() {
     for (let run = 0; run < 5; run += 1) {
       await window.loadURL(`${new URL("scripts/phone-apex.html", base).href}?app=apex&theme=dark${count === 12 ? "" : `&fincount=${count}`}`)
       await until("[...document.querySelectorAll('[data-thread]')].some((row) => row.innerText.includes('Mobile polish'))", "the phone's list")
-      if (run === 0) await writeFile(join(out, `phone-list-${count}.png`), (await page.capturePage()).toPNG())
+      if (run === 0) await writeFile(join(out, `phone-list-${count}.png`), (await capturedPage(page)).toPNG())
       const took = await evaluate(`new Promise((done) => {
         const started = performance.now()
         ;[...document.querySelectorAll('[data-thread]')].find((row) => row.innerText.includes('Mobile polish')).click()
@@ -105,7 +106,7 @@ async function shoot() {
       opens.push(took)
       if (run === 0) {
         await pause(400)
-        await writeFile(join(out, `phone-apex-${count}.png`), (await page.capturePage()).toPNG())
+        await writeFile(join(out, `phone-apex-${count}.png`), (await capturedPage(page)).toPNG())
       }
     }
     results[`phone-${count}`] = { medianMs: median(opens), opens }

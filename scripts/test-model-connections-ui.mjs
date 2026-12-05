@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Gateways and local models (Settings › Agents & accounts) and Add a connection, the production
@@ -57,7 +58,7 @@ async function checkWindow() {
   const capture = async (name) => {
     await evaluate("Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))")
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code) => {
     const end = Date.now() + 15_000

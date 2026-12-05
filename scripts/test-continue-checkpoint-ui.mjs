@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Continue in the cloud from a Mac's cloud checkpoint, as the desk confirms it (`continueFromWords`), against the
@@ -70,7 +70,7 @@ async function checkWindow() {
     const deadline = Date.now() + 15_000
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(out, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`UI condition timed out: ${label}`)
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
@@ -99,7 +99,7 @@ async function checkWindow() {
       await settle()
       words = await dialog()
       const rect = await evaluate(`(() => { const r = document.querySelector('[data-confirm-dialog]').getBoundingClientRect(); const pad = 24; return { x: Math.max(0, Math.floor(r.left - pad)), y: Math.max(0, Math.floor(r.top - pad)), width: Math.ceil(r.width + 2 * pad), height: Math.ceil(r.height + 2 * pad) } })()`)
-      await writeFile(join(out, `continue-${checkpoint ?? "pushed"}-${theme}.png`), (await page.capturePage(rect)).toPNG())
+      await writeFile(join(out, `continue-${checkpoint ?? "pushed"}-${theme}.png`), (await capturedPage(page, rect)).toPNG())
     }
     return words
   }

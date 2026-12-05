@@ -12,6 +12,11 @@ import "./lib/scratch-git.mjs"
 // Prints, per harness: each Mako tool as the model met it (offered with its description, named only, or never named,
 // as where a harness loads tools by search), whether the server's instructions and Mako's routes reached it whole,
 // and any description cut short. Cursor's model sits behind Cursor's service, so it has no sealed run here.
+//
+// A harness that lists every tool at once within a budget (agy) runs with the person's own servers beside Mako's, about
+// 60 KB of listings past what fits (`PERSON_SERVERS`, from another harness's file, as Mako hands them on): it must still
+// offer every Mako tool, the small server that fits, and reach a server that doesn't through `more_tools` and
+// `call_tool`, whose answer must reach its model (`tools/tool-overflow.ts`).
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -34,6 +39,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 import { pinnedProof } from "./lib/pinned-proof.ts"
+import type { McpServerRecord } from "@mako/host/contracts/mcp-skills-integrations"
+
+/** Harnesses that list every MCP tool to their model at once, with no search to find one left out: each must offer all of Mako's. */
+const LISTS_ALL = new Set(["antigravity"])
 
 const args = process.argv.slice(2)
 const keepAt = args.indexOf("--keep")
@@ -61,6 +70,18 @@ const recording: MakoTools = (server: McpServer) => {
 }
 const servers = await startConversationMcp({ authorizeAgent: () => {} }, async () => ({ content: [] }), [recording, ...registrars])
 
+/** The person's servers for a harness in `LISTS_ALL`: four of 10 tools of about 1.5 KB each, and one small one that fits. */
+const PERSON_SERVERS = [["tracker", 10, 1500], ["wiki", 10, 1500], ["warehouse", 10, 1500], ["calendar", 10, 1500], ["notes", 2, 400]] as const
+const LARGE_SERVER = join(import.meta.dirname, "fixtures", "mcp-proxy", "large-server.mjs")
+/** The kept server's tool the model calls through `call_tool`, and what its answer says. */
+const KEPT_CALL = { server: "wiki", tool: "wiki_tool_3", arguments: { id: "probe-1" } }
+const KEPT_ANSWER = `CALLED wiki wiki_tool_3 {"id":"probe-1"}`
+/** As another harness's file holds them, which Mako hands every other harness it launches (`projectedMcpServers`). */
+const personServers = (): McpServerRecord[] => PERSON_SERVERS.map(([name, tools, bytes]) => ({
+  id: name, name, transport: "stdio", command: process.execPath, args: [LARGE_SERVER, name, String(tools), String(bytes)], envNames: [], headerNames: [], portable: true,
+  origins: [{ provider: "claude", account: "default", scope: "user", provenance: "~/.claude.json", enabled: true }],
+}))
+
 interface Seen {
   harness: string
   version?: string
@@ -70,7 +91,14 @@ interface Seen {
 async function capture(harness: string, sandbox: Sandbox): Promise<Seen> {
   const driver = drivers.get(harness)!
   const bodies: string[] = []
-  const steps: NonNullable<ScriptedReply["call"]>[] = harness === "devin" ? [{ id: "call_list", name: "mcp_list_tools", arguments: { server_name: "mako" } }] : []
+  listed.clear()
+  const person = LISTS_ALL.has(harness)
+  // With the person's servers, its model finds a kept server's tool and runs it, as Mako's tools for it say to.
+  const steps: NonNullable<ScriptedReply["call"]>[] = harness === "devin" ? [{ id: "call_list", name: "mcp_list_tools", arguments: { server_name: "mako" } }]
+    : person ? [
+      { id: "call_more", name: "mcp_mako_more_tools", arguments: { words: KEPT_CALL.tool, toolSummary: "Find a tool" } },
+      { id: "call_kept", name: "mcp_mako_call_tool", arguments: { ...KEPT_CALL, toolSummary: "Run a tool" } },
+    ] : []
   const next = (body: string): ScriptedReply => {
     bodies.push(body)
     if (keep) void writeFile(join(keep, `${harness}-${bodies.length}.json`), sandbox.scrub(body))
@@ -111,13 +139,13 @@ async function capture(harness: string, sandbox: Sandbox): Promise<Seen> {
         const option = event.request.options?.find((candidate) => /allow/i.test(`${candidate.kind} ${candidate.optionId}`)) ?? event.request.options?.[0]
         if (option) void Promise.resolve(driver.permission(id, event.request.id, { kind: "choice", optionId: option.optionId }, { assertCurrent() {}, report() {} })).catch(() => {})
       },
-      mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
+      mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: person ? personServers() : [], providers: [] }),
     }, { env }))
     const runtime = session.executionContext?.runtime
     if (runtime?.kind === "reported") version = runtime.version
     await driver.prompt(id, [controlNote(lines), "What's in this folder?"].filter(Boolean).join("\n\n"), [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
     const deadline = Date.now() + 120_000
-    const wanted = harness === "devin" ? 2 : 1
+    const wanted = harness === "devin" ? 2 : person ? 3 : 1
     while (Date.now() < deadline && bodies.length < wanted) await delay(100)
     await delay(500)
   } finally {
@@ -189,20 +217,29 @@ function mentions(words: string, name: string): boolean {
   return prefixed.test(words) || (name.includes("_") && bare.test(words))
 }
 
-/** Harnesses that list every MCP tool to their model at once, with no search to find one left out: each must offer all of Mako's. */
-const LISTS_ALL = new Set(["antigravity"])
 const missed: string[] = []
 
 /** What one harness's requests carried of Mako's tools and words. */
 function analyse(bodies: readonly string[], harness?: string): string[] {
-  const words = plain(bodies.join("\n"))
+  const words = bodies.map(plain).join(" ")
   const tools = [...listed.entries()]
   const offered = tools.filter(([name, description]) => mentions(words, name) && words.includes(squash(description).slice(0, 80)))
   const namedOnly = tools.filter(([name]) => mentions(words, name) && !offered.some(([each]) => each === name))
   const absent = tools.filter(([name]) => !mentions(words, name))
   const cut = offered.filter(([, description]) => reach(words, description) < squash(description).length)
   if (harness && LISTS_ALL.has(harness) && offered.length < tools.length) missed.push(`${harness} never offered ${tools.filter(([name]) => !offered.some(([each]) => each === name)).map(([name]) => name).join(", ")}`)
+  const person = harness !== undefined && LISTS_ALL.has(harness)
+  // The person's servers in its first request, by the tools it was offered (`mcp_<server>_<tool>`), and the kept call's answer after.
+  const first = plain(bodies[0] ?? "")
+  const theirs = PERSON_SERVERS.map(([name]) => [name, new RegExp(`mcp_${name}_${name}_tool_\\d+`).test(first)] as const)
+  const answered = bodies.slice(1).some((body) => plain(body).includes(KEPT_ANSWER))
+  if (person && !answered) missed.push(`${harness}'s model never read ${KEPT_CALL.server} ${KEPT_CALL.tool}'s answer through call_tool`)
+  if (person && !theirs.some(([, offeredHere]) => offeredHere)) missed.push(`${harness} was offered none of the person's servers, though one fits`)
   return [
+    ...person ? [
+      `- the person's servers offered: ${theirs.filter(([, offeredHere]) => offeredHere).map(([name]) => name).join(", ") || "none"}; behind more_tools: ${theirs.filter(([, offeredHere]) => !offeredHere).map(([name]) => name).join(", ") || "none"}`,
+      `- ${KEPT_CALL.server} ${KEPT_CALL.tool} through call_tool: ${answered ? "its answer reached the model" : "no answer reached the model"}`,
+    ] : [],
     `- offered with their descriptions (${offered.length}/${tools.length}): ${offered.map(([name]) => name).join(", ") || "none"}`,
     `- named only (${namedOnly.length}): ${namedOnly.map(([name]) => name).join(", ") || "none"}`,
     `- never named (${absent.length}): ${absent.map(([name]) => name).join(", ") || "none"}`,

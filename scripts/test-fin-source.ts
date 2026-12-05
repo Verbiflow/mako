@@ -8,6 +8,7 @@ import { mock } from "node:test"
 import { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
 import { captureFinSource, checkedFinSource, FinSourceError, instructionEdits, sealFinSource, verifyFinSource } from "@mako/host/conversations/fin-source"
+import { finProjectFolders } from "@mako/host/contracts/fin-source"
 import { agentWords, briefText } from "@mako/host/contracts/children"
 import { ORCHESTRATION_VERSION, type AgentsPlaceInput } from "@mako/host/contracts/agents"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -208,6 +209,94 @@ try {
       assert.match(sent("apart"), /Instructions not in your worktree: .* has uncommitted changes to .*AGENTS\.md/)
       assert.doesNotMatch(sent("here"), /Instructions not in your worktree/, "a Fin in the checkout itself reads them there already")
     } finally { await world.close() }
+  }
+  // A project folder of several repositories, each a committed, pushed tip: one source for them all, its first by path
+  // the manifest's repository, the others at their places, verified at every one where a machine prepared them.
+  {
+    const project = join(root, "project"), names = ["api", "web"] as const
+    const remotes = { api: join(root, "api.git"), web: join(root, "web.git") }
+    const urls = { api: "https://github.com/acme/api", web: "https://github.com/acme/web" }
+    const commitIn = async (at: string, text: string) => {
+      await writeFile(join(at, "file"), text)
+      await run(at, "add", ".")
+      await run(at, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false", "commit", "-qm", "fixture")
+    }
+    for (const name of names) {
+      const at = join(project, name)
+      await mkdir(at, { recursive: true })
+      await run(at, "init", "-q", "-b", "main")
+      await commitIn(at, name)
+      await run(root, "clone", "--bare", "--", at, remotes[name])
+      await run(at, "remote", "add", "origin", urls[name])
+      await run(at, "config", `url.${remotes[name]}.insteadOf`, urls[name])
+      await run(at, "fetch", "-q", "origin")
+    }
+    const source = await captureFinSource(git, project)
+    assert.equal(source.repository.url, urls.api, "its first repository by path is the manifest's")
+    assert.equal(source.cwd, ".")
+    assert.deepEqual(source.project?.path, "api")
+    assert.deepEqual(source.project?.others.map(other => [other.path, other.repository.url, other.repository.branch]), [["web", urls.web, "main"]])
+    assert.deepEqual(checkedFinSource(source), source)
+    assert.ok(!JSON.stringify(source).includes(root), "no local path crosses")
+    const single = sealFinSource({ version: 1, repository: { url, branch: "main" }, commit: first.commit, cwd: "src" })
+    assert.equal(single.sha256, first.sha256, "a source of one repository seals as it always did")
+    assert.throws(() => sealFinSource({ ...source, project: { path: "api", others: [{ path: "api/inner", repository: { url: urls.web }, commit: first.commit }] } }), "a project's repositories don't overlap")
+    assert.throws(() => sealFinSource({ ...source, project: { path: "api", others: [{ path: "web", repository: { url: urls.api }, commit: first.commit }] } }), "each repository once")
+    await writeFile(join(project, "web", "untracked"), "not committed")
+    await assert.rejects(captureFinSource(git, project), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "uncommitted work in any repository refuses it, naming which: nothing uncommitted is carried")
+    await rm(join(project, "web", "untracked"))
+    await commitIn(join(project, "web"), "unpushed")
+    await assert.rejects(captureFinSource(git, project), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "web")
+    await run(join(project, "web"), "push", "-q", "origin", "main")
+    const pushed = await captureFinSource(git, project)
+    assert.notEqual(pushed.sha256, source.sha256)
+    assert.deepEqual((await captureFinSource(git, join(project, "web"))).project, undefined, "a folder inside one repository is that one's alone")
+    await assert.rejects(captureFinSource(git, join(root, "host")), reason("unavailable"), "a folder that holds no repository is none")
+
+    // The machine: the first prepared where the placement named, the others cloned beside it.
+    const machine = join(root, "machine", "project")
+    for (const name of names) {
+      await run(root, "clone", "-q", "--", remotes[name], join(machine, name))
+      await run(join(machine, name), "remote", "set-url", "origin", urls[name])
+    }
+    assert.deepEqual(finProjectFolders(join(machine, "api"), source), { root: machine, others: [{ path: join(machine, "web"), url: urls.web, branch: "main" }] })
+    assert.equal(finProjectFolders(join(machine, "web"), source), undefined, "the first's folder must be at its place")
+    assert.equal(await verifyFinSource(git, join(machine, "api"), pushed), machine, "it works in the project folder")
+    await assert.rejects(verifyFinSource(git, join(machine, "api"), source), (error: Error) => error instanceof FinSourceError && error.reason === "checkout" && error.repository === "web", "another repository at another commit refuses it")
+    await writeFile(join(machine, "web", "stray"), "x")
+    await assert.rejects(verifyFinSource(git, join(machine, "api"), pushed), (error: Error) => error instanceof FinSourceError && error.reason === "dirty")
+    await rm(join(machine, "web"), { recursive: true, force: true })
+    await assert.rejects(verifyFinSource(git, join(machine, "api"), pushed), (error: Error) => error instanceof FinSourceError && error.reason === "cwd" && error.repository === "web", "one not cloned refuses it")
+    await symlink(join(root, "clone"), join(machine, "web"))
+    await assert.rejects(verifyFinSource(git, join(machine, "api"), pushed), (error: Error) => error instanceof FinSourceError && error.reason === "cwd", "never a checkout outside the project folder")
+    await rm(join(machine, "web"))
+    await run(root, "clone", "-q", "--", remotes.web, join(machine, "web"))
+    await run(join(machine, "web"), "remote", "set-url", "origin", urls.web)
+
+    // Placing it: a host that verifies project sources is asked to clone the others first, then the start; one that
+    // doesn't is never sent it.
+    const calls: [string, Json | undefined][] = []
+    let projects = false
+    const placer = new AgentsWorld({ root: join(root, "project-world"), script: () => "ok" })
+    const sender = new AgentPlaces({ jobs: placer.jobs, waiting: () => [], taken: () => {}, standing: () => ({ heard: 1, working: true, owner: 1, seq: 1 }), link: {
+      self: async () => randomUUID(), devices: async () => [], call: async (_target, channel, args): Promise<Json> => {
+        calls.push([channel, args[0]])
+        if (channel === "mako:agents-capabilities") return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used: 0, of: 1 }, harnesses: ["codex"], committedSource: 1, ...(projects && { projectSource: 1 }) }
+        if (channel === "mako:move-ready") return { folder: join(machine, "api") }
+        return { child: randomUUID(), name: "reader", harness: "codex", access: "auto", state: "idle", sourceSha256: pushed.sha256 }
+      },
+    } })
+    try {
+      const placing: AgentsPlaceInput = { version: ORCHESTRATION_VERSION, op: "start:s:project", clientKey: "project", parent: { device: randomUUID(), thread: randomUUID(), session: randomUUID(), access: "auto" }, brief: { objective: "Use both" }, name: "reader", harness: "codex", access: "auto", workspace: { folder: join(machine, "api"), source: pushed } }
+      const older = await sender.place({ kind: "cloud", thread: "t-fixture" }, placing)
+      assert.ok("refused" in older && older.refused === "unsupported" && older.why.includes("pass cwd naming one repository"), JSON.stringify(older))
+      assert.deepEqual(calls.map(([channel]) => channel), ["mako:agents-capabilities"], "a host from before project sources is sent nothing")
+      projects = true; calls.length = 0
+      const placed = await sender.place({ kind: "cloud", thread: "t-fixture" }, placing)
+      assert.ok(!("refused" in placed) && !("lost" in placed), JSON.stringify(placed))
+      assert.deepEqual(calls.map(([channel]) => channel), ["mako:agents-capabilities", "mako:move-ready", "mako:agents-place"])
+      assert.deepEqual(calls[1]![1], { folder: join(machine, "api"), repositories: [{ path: join(machine, "web"), url: urls.web, branch: "main" }], harnesses: ["codex"] }, "the others cloned beside the first, at their places")
+    } finally { sender.dispose(); await placer.close() }
   }
   console.log("Committed Fin source: actual Git publication, pinning, confinement, bounded refusals and normal placement/receipt/restart gates passed")
 } finally {

@@ -154,7 +154,17 @@ and fails on send.
   checkout as a bundle on top of a clone, so it needs no clone of its own once the cloud takes whole-history
   bundles; until then, the action is hidden and the sentence alone stands, with no button).
 
-**Built:** not yet.
+**Built:** the line beside the Cloud choice, read from the host (`mako:cloud-start-plan`, `CloudStartPlans`):
+"From origin/main · 3 uncommitted files and 2 commits stay here" with Bring them, or "From origin/main" alone. Bring
+them is better than a local start and a move: the cloud start captures the folder's checkout as a cloud checkpoint
+does and its machine lays it on the clone (`mako:move-stage` with no sessions) before the harness starts, so nothing
+runs on this Mac first and nothing waits on a hand-over; the folder keeps its own. What never leaves a checkpoint
+never leaves here either: ignored files, secrets, dependency and build folders, files over 8 MB stay, in the
+checkpoint's words; an unpushed commit that holds a secret keeps everything here (Can't bring them, its file named). A folder whose remote isn't on GitHub keeps the
+choice on this Mac with the reason on the chip; there is no Move it after starting here until the cloud takes
+whole-history bundles. A machine image with this Mako is needed before Bring them works in a cloud.
+
+**Cloud Fins from a project folder of several repositories** start from every repository in it, each at its committed, pushed tip (`CommittedFinSource.project`): the machine makes the folder at its own path, clones each repository at its place as a project folder's move does (`mako:move-ready`), verifies every one, and the Fin works in the folder; uncommitted or unpushed work in any of them refuses the start, naming which, and nothing uncommitted is carried. A `cwd` inside one repository starts it in that one alone.
 
 ## 3. A cloud Thread on the desk does what a local one does
 
@@ -231,7 +241,11 @@ build failed, the line under the chip says so with **Let an agent set it up**. O
 (`startProjectSetup`) and, once it publishes, runs Test setup and rebuilds the snapshot (`environmentSetupRebuild`),
 with no second press. The line then reads "Setting up · in *Thread*" and links to it.
 
-**Built:** not yet.
+**Built:** Let an agent set it up beside the Cloud choice for no recipe, one that doesn't read, or a last build
+that failed (its reason in the tooltip); one press starts the setup Thread. The account builds the snapshot again as
+soon as a version is published, which is the Test setup and the rebuild in one, so no second press follows. A snapshot
+behind its published version offers Build setup v*N*. Snapshots are one per repository, made only where cloud Threads
+start, at most 25 an account.
 
 ## 7. Honest loss words
 
@@ -253,6 +267,18 @@ to the account as one device sign-in (the borrowing that exists for one GitHub t
 as the person. The turn-on card never says only that it stays on this Mac. The composer checks access when Cloud is
 chosen (`githubAccess`), not after the send.
 
+**Built (private repositories):** checked as Cloud is chosen: Give access where Mako's GitHub App is what's missing,
+Run on this Mac where the person's own GitHub account can't read it, and on the turn-on card Open on GitHub (read again
+on coming back). An account whose person didn't sign in with GitHub (`no-github`) is offered **Connect GitHub**
+everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Git › GitHub for cloud
+Threads, and a start that failed on the web or a phone): Mako's GitHub App's device flow, a code entered on
+github.com/login/device, or on a Mac whose `gh` is signed in already, that sign-in checked once. The account keeps
+only who the person is on GitHub, never a token, and the App's installation tokens follow as for a sign-in with
+GitHub: one repository, an hour. The App's installation alone gives no account a repository. Not built: Use your
+GitHub sign-in. Machines clone only with the App's token on purpose (reads go
+through the one gate of what a Thread may read); cloning with the person's own token is a change of that rule for the
+person to decide.
+
 **The wake.** A send to a paused machine was answered in 1.3 to 4.7 s against a 3 s target. Measured on the service's
 staging: the Thread hears the prompt in about 20 ms, the machine resumes in 0.3 to 0.6 s, and the machine's runtime
 re-links and is handed the prompt at 1.4 to 1.7 s. The re-link is the cut:
@@ -265,6 +291,35 @@ re-links and is handed the prompt at 1.4 to 1.7 s. The re-link is the cut:
    is delivered.
 
 The target is the prompt delivered within 1 s of the send, and the first output within 3 s on every harness.
+
+**Measured again, 2026-12-05** (the wake bench on the service's staging, a harness answering from a stand-in model,
+times from the Thread hearing the prompt). Before: the resume was asked at about 100 ms, the host heard of the wake
+130 to 350 ms after the resume, its old link's probe failed 40 to 140 ms later, and only then did a new link open,
+in 440 to 600 ms; the prompt was delivered at 1.06 to 1.39 s. Since then:
+
+- The Thread wakes its machine as the call arrives, beside the call's admission rather than after it: the resume is
+  asked at 17 to 33 ms.
+- The machine's agent tells the host of the wake before anything else it does on the wake.
+- The host opens its new link at the wake, beside the probe of the old one (`CloudLink.reconnect`), and runs nothing on
+  it until the old one is known gone, so a link that survived a pause is still never replaced.
+- A woken link whose first try fails, as one can while the machine's network comes back, tries again a quarter second
+  later rather than a second.
+
+After those: the prompt was delivered at 0.98 to 1.30 s (median 1.03 s, five sends). What was left was the new link
+itself, 410 to 500 ms from the wake, about 200 ms of which the cloud's edge takes for any WebSocket upgrade.
+
+**The prompt no longer waits for the link.** The machine's agent is up as soon as the machine runs, so the Thread hands
+it what waits, and the agent hands it to the host on its own channel (`carried`, machine agent protocol 16). The host
+runs it as it runs one from the link, behind the same generation fence, and once by its operation id, so the link's
+delivery of the same operation joins that run (`CarriedOperations`). Only an operation whose repeat reaches the same
+end (`repeatable`) is carried, the queue's first ones in order; nothing passes them on the link until each is
+answered, and one the agent didn't answer goes on the link. The link comes back beside it, for the answer's stream.
+
+Measured on the service's staging, five sends to a paused machine: the prompt delivered and answered at 0.56 to 0.79 s
+(it was 0.98 to 1.30 s), the first output at 1.3 to 1.7 s (it was 2.0 to 2.3 s); each ran once. What is left is the
+resume, about 0.3 s, and the machine's first moments after it. A person who types first waits on neither: the
+composer's first keystroke resumes the machine (`mako:live-prewarm`), so a message written for a second or more reaches
+a machine already awake.
 
 ## Scale: many projects, many Threads
 

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Folder counts across window focus, against the production rail and a
@@ -70,7 +71,7 @@ async function checkWindow() {
     await evaluate("document.fonts.ready.then(() => true)")
     await settle()
     const rail = await evaluate(`(() => { const r = document.querySelector('.thread-jump-scope').getBoundingClientRect(); return {x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height)} })()`)
-    await writeFile(join(root, name), (await page.capturePage(rail)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, rail)).toPNG())
   }
   const until = async (code, label = code) => {
     const deadline = Date.now() + 15_000

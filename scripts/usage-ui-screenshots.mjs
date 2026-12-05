@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
 // light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits), the
@@ -63,7 +64,7 @@ async function shoot() {
     await evaluate("document.fonts.ready")
     await pause(300)
     const box = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.floor(r.x) - 16, y: Math.floor(r.y) - 16, width: Math.ceil(r.width) + 32, height: Math.ceil(r.height) + 32 } })()`)
-    await writeFile(join(out, name), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
   for (const theme of ["light", "dark"]) {
     nativeTheme.themeSource = theme
@@ -159,7 +160,7 @@ async function shoot() {
     const box = await evaluate("(() => { const r = document.querySelector('[data-slot=popover-content]').getBoundingClientRect(); return { x: Math.floor(r.x) - 16, y: Math.max(0, Math.floor(r.y) - 16), width: Math.ceil(r.width) + 32, height: Math.ceil(r.height) + 32 } })()")
     await evaluate("document.fonts.ready")
     await pause(300)
-    await writeFile(join(out, `meter-bounded-${theme}.png`), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, `meter-bounded-${theme}.png`), (await capturedPage(page, box)).toPNG())
     await page.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
     await until("!document.querySelector('[data-slot=popover-content]')", "the popover closed")
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 3400, deviceScaleFactor: 2, mobile: false })

@@ -72,7 +72,7 @@ export async function checkPackagedApprovals({ bridge, command, evaluate, waitFo
       assert.equal(snapshot.control.approvalResponses.find(r=>r.id===prior.approvalId)?.digest,prior.receipt.digest,'An old answer changed its retained receipt')
     }
     const selector = selected
-      ? `([...document.querySelectorAll('fieldset button')].find(e=>e.textContent.trim()===${JSON.stringify(selected.label)}&&e.getClientRects().length))`
+      ? `([...document.querySelectorAll('fieldset button')].find(e=>(e.dataset.questionOption??e.textContent.trim())===${JSON.stringify(selected.value ?? selected.label)}&&e.getClientRects().length))`
       : `([...document.querySelectorAll('fieldset input')].find(e=>e.getClientRects().length))`
     const input = await waitFor(() => evaluate(`(()=>{const e=${selector};if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`), Boolean, 'native question control')
     await capture(label+'-pending')

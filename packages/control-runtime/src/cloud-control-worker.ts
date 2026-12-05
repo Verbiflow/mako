@@ -1,3 +1,4 @@
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { spawn } from "./processes.js"
 import type { ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -388,16 +389,14 @@ function shutdown(reason: string): Promise<void> {
     }
     if (config) {
       const path = join(config.output, "worker.json")
-      await writeFile(
-        `${path}.tmp`,
+      await writeFileAtomically(
+        path,
         JSON.stringify(
           { version: 1, reason: requestedStop, clean, events },
           null,
           2
-        ),
-        { mode: 0o600 }
+        )
       )
-      await rename(`${path}.tmp`, path)
     }
     send({ kind: "finished", clean, reason: requestedStop! })
     clearTimeout(emergency)

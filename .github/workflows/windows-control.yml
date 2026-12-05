@@ -1,13 +1,12 @@
 name: Windows computer control
 
-# The shared native driver (vendor/cua-driver: upstream Cua's Rust driver plus Mako's reviewed patch) built for Windows
-# x64 with MSVC and a static CRT, then driven on a hosted Windows runner: the driver's own protocol against a fixture
-# window, Notepad and Calculator, with latencies and idle cost, a window recording read back with no FFmpeg on PATH,
-# and Mako's control runtime over the same daemon.
-
+# The Windows computer-use driver runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
+# it took 13 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 1 pull request
+# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - .github/workflows/windows-control.yml
       - .github/actions/install-dependencies/**
@@ -25,6 +24,17 @@ on:
       - scripts/windows-host/display-scale.ps1
       - scripts/windows-host/computer-stand-in.mjs
       - package-lock.json
+  pull_request:
+    paths:
+      - .github/workflows/windows-control.yml
+      - scripts/package-control-driver-windows.mjs
+      - scripts/test-control-driver-windows.ts
+      - scripts/fixtures/win-control-fixture.ps1
+      - native/video-windows/**
+      - scripts/windows-host/prove-computer-use.mjs
+      - scripts/windows-host/older-driver-shim.mjs
+      - scripts/windows-host/display-scale.ps1
+      - scripts/windows-host/computer-stand-in.mjs
 
 permissions:
   contents: read

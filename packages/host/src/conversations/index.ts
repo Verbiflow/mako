@@ -1,6 +1,7 @@
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
+import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
@@ -9,6 +10,7 @@ import { SnapshotSettlementReader } from "./live-journal.js"
 import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, type LimitWaitUntil } from "../contracts/agents.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
+import { runsInCloud } from "../contracts/cloud-placement.js"
 import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
@@ -43,7 +45,7 @@ import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-h
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
 import { priceEstimate } from "../usage/index.js"
-import { harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
+import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -122,6 +124,7 @@ export { OwnerFiles } from "./owner-files.js"
 export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.js"
 export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
+export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
@@ -610,7 +613,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       startLive: async (harness, cwd, options) => {
         await deps.invoke("mako:live-start", [harness, cwd, options])
       },
-      harnesses: () => host.liveDrivers.list().map((driver) => driver.provider),
+      // On a cloud machine a Fin runs only on a harness that runs in the cloud: its fallback, a move and a start there alike.
+      harnesses: () => host.liveDrivers.list().map((driver) => driver.provider).filter((harness) => !deps.unattended || runsInCloud(harnessCloud(host, harness))),
+      cloud: (harness) => harnessCloud(host, harness),
       runs: (harness) => host.nativeRunners.get(harness) !== undefined,
       harnessLabel: (harness) => harnessLabel(host, harness),
       modes: (harness) => host.liveDrivers.get(harness)?.modes,
@@ -670,6 +675,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
+      changedFiles: async (child, cwd) => {
+        const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
+        const edge = threads.store?.edges().of(child)
+        // Worktree Fins have their own worktree folder; cloud/remote Fins run in their own dedicated clone folder (`cwd`).
+        const dir = tree?.path ?? (edge?.remote ? cwd : undefined)
+        if (!dir) return undefined
+        const out = await deps.git.output(dir, ["status", "--porcelain", "-uall"]).catch(() => "")
+        if (!out) return []
+        return out
+          .split("\n")
+          .map((line) => line.slice(3).trim())
+          .filter(Boolean)
+          .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
+      },
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
@@ -1254,6 +1273,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:cloud-prepare", prepareNowhere)
   const offerNowhere: (folders: string[]) => CloudProjectsOffer = () => "none"
   methods.handle("mako:cloud-offer-projects", offerNowhere)
+  /** Where no person's Mac starts cloud conversations, a folder starts nowhere but here; on a Mac, `CloudStartPlans` answers first. */
+  const planNowhere: (folder: string) => CloudStartPlan = () => ({ kind: "away", why: "not-git" })
+  methods.handle("mako:cloud-start-plan", planNowhere)
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
   const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)

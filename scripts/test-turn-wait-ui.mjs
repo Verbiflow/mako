@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // The person's waiting line, where a Thread's agent waits for its turn's wait (`wait` on the `mako` server): on the mock
 // bridge's Apex scene with a wait armed (`?mock&app=apex&idle=1&wait=1`), at a 1352 × 847 desk window and on the phone
@@ -60,7 +60,7 @@ async function check() {
       if (event.level === "error") errors.push(event.message)
     })
     const evaluate = (code) => page.executeJavaScript(code)
-    const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+    const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
     const until = async (code, what = code) => {
       const deadline = Date.now() + 20_000
       while (!(await evaluate(code))) {

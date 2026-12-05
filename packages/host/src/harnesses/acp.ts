@@ -956,6 +956,16 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (mcpCapabilities?.http) live.mcpServers.push(...makoMcp)
       // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
       else if (makoMcp.length && !spec.prepareMcp) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
+      // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
+      // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
+      const budget = source.layer.toolBudget
+      const fit = options.conversationTools?.fitTools
+      if (budget && fit && live.mcpServers.some((server) => !makoMcp.includes(server))) {
+        const offered = live.mcpServers
+        const priority = [...offered.filter((server) => makoMcp.includes(server)), ...offered.filter((server) => !makoMcp.includes(server))]
+        const handed = new Set(await trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: workingDir, env: environmentForExecutable(executable, env) })))
+        live.mcpServers = offered.filter((server) => handed.has(server))
+      }
       const resume = forking ? await forking : options.resume
       if (forking) hostLog("acp", "forked natively", { harness, conversation: id, from: options.fork?.nativeId, session: resume })
       // A session the agent loads or forks keeps the instructions it opened with, so only a new one is asked about.

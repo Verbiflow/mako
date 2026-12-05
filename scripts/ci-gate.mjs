@@ -70,6 +70,7 @@ export const STEPS = [
   [0, "npm run test:steer-notices"],
   [1, "npm run test:fin-decisions"],
   [1, "npm run test:live-controls"],
+  [1, "npm run test:cloud-placement"],
   [2, "npm run test:prompt-delivery"],
   [4, "npm run test:live-prompt-delivery"],
   [2, "npm run test:control-cadence"],
@@ -103,13 +104,14 @@ export const STEPS = [
   [62, "MAKO_TEST_HARNESSES=opencode,devin npm run test:fin-fallback"],
   [59, "npm run test:handoff"],
   [31, "npm run test:orch-comms"],
+  // A lead Fin's Decision Packet, overlap with another Apex's queued and placed Fins, scope drift, role routing.
+  [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
   [4, "npx tsx scripts/test-harness-concepts.ts"],
   [17, "npm run test:provider-startup"],
   [4, "npx tsx scripts/test-opencode-resume.ts"],
   [17, "npx tsx scripts/test-fork-watches.ts"],
-  [1, "npx tsx --tsconfig tsconfig.app.json scripts/test-devin-fork.ts"],
   [2, "npm run test:native-routing"],
   [1, "npm run test:native-calls"],
   [2, "npm run test:primer"],
@@ -142,12 +144,12 @@ export const STEPS = [
   // Two Fins changing one file in one folder: their Apex hears it once a pair, never held, and not again after a restart.
   [8, "npm run test:fin-collisions"],
   // What comes back: a crash, a recovery or a Fin moved, with its queue kept through SIGKILL.
-  [40, "MAKO_TEST_HARNESSES=claude npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=codex npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=cursor npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=grok npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=opencode npm run test:fin-move"],
-  [40, "MAKO_TEST_HARNESSES=devin npm run test:fin-move"],
+  [40, "MAKO_TEST_HARNESSES=claude tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=codex tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=cursor tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=grok tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=opencode tsx scripts/test-fin-move.ts"],
+  [40, "MAKO_TEST_HARNESSES=devin tsx scripts/test-fin-move.ts"],
   // What that suite says as it runs: each part as it ends, and one that doesn't end by name (`saidParts`).
   [2, "tsx scripts/test-said-parts.ts"],
   [20, "npm run test:request-holds"],
@@ -245,7 +247,6 @@ export const STEPS = [
   [6, "npm run -s test:secrets-keychain"],
   [5, "npm run -s test:simulators-remote"],
   [6, "npm run -s test:skills"],
-  [4, "npm run -s test:telemetry"],
   [20, "npm run -s test:terminal"],
   [3, "npm run -s test:test-scratch"],
   [42, "npm run -s test:thread-app"],
@@ -278,7 +279,7 @@ export const STEPS = [
   [7, "node scripts/test-acp-provider-turn.mjs"],
   [27, "tsx scripts/test-app-capacity.ts"],
   [4, "tsx scripts/test-app-overview-reads.ts"],
-  [1, "esbuild scripts/test-app-probe-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-app-probe-view.mjs --log-level=warning"],
+  [1, "npm run -s build --workspace @mako/sessions && esbuild scripts/test-app-probe-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-app-probe-view.mjs --log-level=warning && node node_modules/.tmp/test-app-probe-view.mjs"],
   [1, "tsx scripts/test-app-sampler.ts"],
   [1, "tsx scripts/test-application-lifecycle.ts"],
   [2, "node scripts/test-application-runtime.mjs"],
@@ -402,7 +403,7 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
   [9, "node scripts/test-role-rules-window.mjs"],
-  [1, "esbuild scripts/test-room-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-room-view.mjs --log-level=warning"],
+  [1, "npm run -s build --workspace @mako/sessions && esbuild scripts/test-room-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-room-view.mjs --log-level=warning && node node_modules/.tmp/test-room-view.mjs"],
   [4, "tsx scripts/test-roster-turn-ends.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-row-heights.ts"],
   [1, "tsx scripts/test-run-output.ts"],
@@ -420,6 +421,8 @@ export const STEPS = [
   [4, "tsx scripts/test-store-formats-hosts.ts"],
   [1, "tsx scripts/test-store-formats.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-streaming-markdown.ts"],
+  // A rule field over words kept elsewhere takes newer ones untouched, keeps the person's while edited (`useSyncedText`).
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-synced-text.ts"],
   [1, "tsx scripts/test-thread-activity.ts"],
   [3, "tsx scripts/test-thread-environment.ts"],
   [5, "tsx scripts/test-thread-execution-host.ts"],
@@ -489,6 +492,10 @@ export const MAC_STEPS = [
  * embedded computer-use host, which is macOS-only.
  */
 const MAC_PARTS = [
+  // The Keychain's: on Linux each skips itself whole ("macOS only, skipped", or a body behind a darwin check), so it ran
+  // on every pull request and checked nothing.
+  /scripts\/test-(secrets-keychain|node-host-secrets|account-keychain|claude-credential-source)\.(ts|mjs)\b/,
+  /^npm run -s test:secrets-keychain$/,
   /scripts\/test-recovery-probe-scope\.ts\b/,
   /scripts\/test-thread-worktrees\.ts\b/,
   /scripts\/test-mcp\.ts\b/,
@@ -500,6 +507,39 @@ const MAC_PARTS = [
   // Starts the host as the packaged Mac app does, through Electron.app's own binary.
   /scripts\/test-host-exit-hold\.mjs\b/,
 ]
+
+/**
+ * Parts a pull request leaves to main (`--pr`), by the file each runs, which main runs after each merge: a failure there is fixed or
+ * reverted. Read from CI's runs of 2026-11-09 to 12-04 (about 2,100 pull request runs, every failed job's log).
+ */
+export const MAIN_ONLY = [
+  // 20 s or more, and failed no pull request in those four weeks, or one: about an hour of the gate's two.
+  /scripts\/test-(orch-crash|wake-queue|delivery-retry|limit-or-cut|question-skips-budget|fin-fallback|background-agents|orch-answer|orch-deliver)\.ts\b/,
+  /scripts\/test-(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet)\.ts\b/,
+  /^(?:\w+=\S+ )*npm run (?:-s )?test:(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet|orch-deliver|background-agents)$/,
+  /scripts\/test-(idle-helpers|recipe-proof|thread-moves|stop-provider-checks|roster-invariant|tree-watcher-fallback|source-retention|internal-native-agents|native-failures)\.(ts|mjs)\b/,
+  /scripts\/test-(host-socket-folder|cloud-returns|fin-pull-wake-crash|machine-runtime|git-helper|fin-pull-waits|record-reads|element-pick|recipe-authority|update-local-cli|on-demand-catalog)\.(ts|mjs)\b/,
+  /scripts\/test-(stop-outside-work|attribution-regressions|fin-decision-window|cloud-handoffs|fin-obligations|tree-poll|host-lifecycle|control-on-demand|recipe-places|person-rules)\.(ts|mjs)\b/,
+  /\btest\/observation-lifecycle\.mjs\b/,
+  // The Mac's: the same rule.
+  /scripts\/test-(thread-worktrees|computer-tools|claude-sdk-startup|fixture-desk|app-probe)\.(ts|mjs)\b/,
+]
+
+/**
+ * Splits of a harness matrix a pull request leaves to main, by the whole command: one split runs at review. Its
+ * splits failed together every time (held-digest 5, 5 and 5 runs; fin-move 3 to 4 on each of its six harnesses), so
+ * the rest added time and no finding.
+ */
+const MAIN_ONLY_SPLITS = [
+  /(?:^|\s)MAKO_TEST_HARNESSES=(?!claude )\S+ tsx scripts\/test-fin-move\.ts$/,
+  /^MAKO_TEST_HARNESSES=(?!claude,codex )\S+ npm run test:held-digest$/,
+]
+
+/** Whether a pull request leaves `unit` to main: `MAIN_ONLY` by what it runs, past the variables it's given. */
+function mainOnly({ command }) {
+  const runs = command.replace(/^(?:\w+=\S+ )+/, "")
+  return MAIN_ONLY.some((rule) => rule.test(runs)) || MAIN_ONLY_SPLITS.some((rule) => rule.test(command))
+}
 
 /** A step not yet measured. */
 const DEFAULT_SECONDS = 30
@@ -642,26 +682,78 @@ function workspaceParts(seconds, command, name) {
 }
 
 /** Every step's parts, each part once: a part two chains share runs in the first. */
+/** Splits by a test's own cases (`runCases`) or the variable it reads, each about half its time (measured 2026-12-05). */
+const CASE_SPLITS = {
+  // fin-move took 52 s for one harness: the moves and their reviews, then grants, pins, attaching, reading and the pairs.
+  ...Object.fromEntries(["claude", "codex", "cursor", "grok", "opencode", "devin"].map((harness) => [`MAKO_TEST_HARNESSES=${harness} tsx scripts/test-fin-move.ts`, ["CASES=onePath,refusals,landing,reviewed", "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair"]])),
+  // orch-comms took 63 s, plainThreads nearly half of it.
+  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
+  // cut-question took 69 s, an ending a host and a world of its own.
+  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
+}
+
 /**
  * Parts run as several, each with an environment its test reads (`CASES`, `MAKO_TEST_HARNESSES`), so one long test
  * spreads over shards: test-watch-backend's four native cases took 6, 14, 58 and 29 s, one part of 108 to 138 s.
  */
 const SPLITS = {
+  ...CASE_SPLITS,
   "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
+  // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
+  // test-cloud-account (75 s) in three shares of its tests (`lib/test-share.ts`), the rest of the scripts in thirds.
+  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [...["1/3", "2/3", "3/3"].map((share) => `MAKO_TEST_HOST_SCRIPTS=scripts/test-cloud-account.ts MAKO_TEST_SHARE=${share}`), ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts")).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)]])),
+}
+
+/** Parts run as several by the arguments the test takes: test-orch-recovery's scenarios (84 s whole), `raced` with one. */
+const ARG_SPLITS = {
+  "tsx scripts/test-orch-recovery.ts": ["loop raced", "apex quit power"],
+}
+
+/** The scripts `test-host.ts` runs, from its own list, but the Mac's Keychain test. */
+function hostScripts() {
+  const listed = /const TESTS = \[([^\]]*)\]/.exec(readFileSync(new URL("test-host.ts", import.meta.url), "utf8"))?.[1] ?? ""
+  return [...listed.matchAll(/"(scripts\/[\w./-]+)"/g)].map(([, script]) => script).filter((script) => script !== "scripts/test-keychain-safe-storage.ts")
+}
+
+/** `items` in three runs of about equal length, in order. */
+function thirds(items) {
+  const size = Math.ceil(items.length / 3)
+  return [0, 1, 2].map((at) => items.slice(at * size, (at + 1) * size)).filter((part) => part.length)
 }
 
 /** `unit` as the parts `SPLITS` makes of it; a test that doesn't read the variable runs once, as it is. */
 function split(unit) {
+  const args = ARG_SPLITS[unit.command]
+  if (args) return args.map((each) => ({ ...unit, command: `${unit.command} ${each}`, seconds: Math.round(unit.seconds / args.length) }))
   const ways = SPLITS[unit.command]
   if (!ways) return [unit]
   return ways.map((env) => ({ ...unit, command: `${scoped(`${env} `, unit.command)}${unit.command}`, seconds: Math.round(unit.seconds / ways.length) }))
+}
+
+/**
+ * What a part runs, however it's spelled, so a file two steps name runs once: `npx tsx` is `tsx`, an `npm run` of a
+ * script that is one command is that command, and a workspace's `cd packages/x && node test/y.mjs` is the same file
+ * named from the top. Its variables, tsconfig and arguments stay part of it. Compared by text alone, twelve files ran
+ * twice on every pull request (test-cloud-sign-ins, test-host-liveness, test-owned-files, test-package-links and others).
+ */
+function runKey(command) {
+  const [, env = "", rest] = /^((?:\w+=\S+ )*)(.*)$/.exec(command)
+  const script = /^npm run (?:-s )?([\w:-]+)$/.exec(rest)?.[1]
+  let run = script && scripts[script] && !scripts[script].includes(" && ") ? scripts[script] : rest
+  const workspace = /^cd (packages\/[\w-]+) && (\w+) (?:(--\S+ )*)(test\/\S+)(.*)$/.exec(run)
+  if (workspace) run = `${workspace[2]} ${workspace[3] ?? ""}${workspace[1]}/${workspace[4]}${workspace[5]}`
+  return `${env}${run.replace(/^npx tsx /, "tsx ")}`
 }
 
 export function units(steps, mac = false) {
   const seen = new Set()
   const own = (unit) => MAC_PARTS.some((rule) => rule.test(unit.command)) === mac
   const linux = STEPS.flatMap((step) => parts(step)).flatMap(split)
-  return (mac ? [...MAC_STEPS.flatMap((step) => parts(step)), ...linux.filter(own)] : linux.filter(own)).filter((unit) => !seen.has(unit.command) && seen.add(unit.command))
+  // A file test-host.ts runs under both runtimes runs there alone: test-cloud-account (75 s), test-file-open and
+  // test-git-push ran a third time as parts of their npm scripts.
+  for (const script of hostScripts()) seen.add(`tsx ${script}`)
+  const once = (unit) => !seen.has(runKey(unit.command)) && seen.add(runKey(unit.command))
+  return (mac ? [...MAC_STEPS.flatMap((step) => parts(step)), ...linux.filter(own)] : linux.filter(own)).filter(once)
     .map((unit) => (MEASURED[unit.command] === undefined ? unit : { ...unit, seconds: MEASURED[unit.command] }))
 }
 
@@ -687,8 +779,11 @@ export function shards(steps, count, start = []) {
   return load.map((shard) => ({ seconds: shard.seconds, steps: shard.picked.sort((a, b) => a - b).map((index) => steps[index]) }))
 }
 
-const mac = process.argv[2] === "--mac"
-const args = process.argv.slice(mac ? 3 : 2)
+const argv = process.argv.slice(2).filter((arg) => arg !== "--pr")
+/** A pull request's run, which leaves out `MAIN_ONLY`. */
+const pr = process.argv.includes("--pr")
+const mac = argv[0] === "--mac"
+const args = argv.slice(mac ? 1 : 0)
 if (args[0] === "--learn") {
   const learned = { ...MEASURED }
   for (const [, command, seconds] of readFileSync(0, "utf8").matchAll(/(?:passed|FAILED): (.+) in (\d+) s$/gm)) learned[command] = Number(seconds)
@@ -698,9 +793,12 @@ if (args[0] === "--learn") {
 const listed = mac ? MAC_STEPS : STEPS
 /**
  * Each shard runs `LANES` of its parts at once: most of them wait on timers and child processes rather than the CPU,
- * so two at a time on a 2-vCPU runner take about half as long. A part's output is printed whole when it ends.
+ * so two at a time on a 2-vCPU runner took about half as long. Linux runners have 4 vCPUs now, and three lanes there
+ * keep a pull request to 40 shards where two took 60: under load the runners, not the parts, were the wait (a probe's
+ * gate shards waited 84 s for a runner at the median, 2026-12-05). A Mac's 3 cores keep two. A part's output is printed
+ * whole when it ends.
  */
-const LANES = Number(process.env.CI_GATE_LANES ?? 2)
+const LANES = Number(process.env.CI_GATE_LANES ?? (mac ? 2 : 3))
 const isAlone = ({ command }) => ALONE.some((rule) => rule.test(command))
 /**
  * A shard's `ALONE` parts run first, one after another, before either lane starts, and the plan charges their time to
@@ -709,7 +807,7 @@ const isAlone = ({ command }) => ALONE.some((rule) => rule.test(command))
  * The first lane of each shard lists them, ahead of its own parts.
  */
 function lanesOf(count) {
-  const all = units(listed, mac)
+  const all = units(listed, mac).filter((unit) => !pr || !mainOnly(unit))
   const solo = shards(all.filter(isAlone), count)
   const lanes = shards(all.filter((unit) => !isAlone(unit)), count * LANES, solo.flatMap(({ seconds }) => Array(LANES).fill(seconds)))
   return lanes.map((lane, at) => (at % LANES === 0 ? { ...lane, steps: [...solo[at / LANES].steps, ...lane.steps] } : lane))
@@ -858,10 +956,13 @@ async function lane(steps) {
     results.push({ command, code, seconds })
   }
 }
-// The measuring parts first, alone, then the installs and the lanes side by side.
-await lane(first)
+// The measuring parts first, alone, then the installs and the lanes side by side. A measuring part that needs an install
+// goes last, still alone, so its install runs beside the lanes: run first, test-control-recording-idle held its Mac
+// shard idle 56 s while Homebrew installed FFmpeg (2026-12-05).
+await lane(first.filter((step) => !needOf(step)))
 for (const need of new Set(picked.map(needOf).filter(Boolean))) void install(need)
 await Promise.all(lanes.map(lane))
+await lane(first.filter((step) => needOf(step)))
 clearInterval(heartbeat)
 
 const failed = results.filter(({ code }) => code !== 0)

@@ -1,10 +1,11 @@
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CloudArchiver, type ArchiveInputs, type CloudArchivePlans } from "../contracts/cloud-archive.js"
 import type { CloudArchiveOutcome, CloudArchiveStep } from "../contracts/thread-lifecycle.js"
 import type { EncodedValue } from "../contracts/runtime-value.js"
 import type { CloudAccount } from "../usage/index.js"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -61,9 +62,7 @@ function filePlans(folder: string): CloudArchivePlans {
     read: (op) => readFile(join(folder, `${op}.json`), "utf8"),
     write: async (op, text) => {
       await mkdir(folder, { recursive: true })
-      const file = join(folder, `${op}.json`)
-      await writeFile(`${file}.tmp`, text)
-      await rename(`${file}.tmp`, file)
+      await writeFileAtomically(join(folder, `${op}.json`), text)
     },
     list: async () => (await readdir(folder)).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)),
   }

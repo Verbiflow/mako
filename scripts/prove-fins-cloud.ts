@@ -15,6 +15,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel } from "./scripted-model.ts"
+import { pinnedProof, type PinnedProof } from "./lib/pinned-proof.ts"
 
 /**
  * A Fin placed in the cloud, from a real Apex on a host of this checkout: the Apex's half of the proof that opens
@@ -34,7 +35,7 @@ import { scriptedModel } from "./scripted-model.ts"
  * - `digests`: the Apex's requests that carried its Fins' news, with their notices. `DIGESTS [...]`.
  * - `log <pattern>`: the host log's lines matching it. `LOG [...]`.
  * - `restart`: the host stopped and started again on the same data root, signed in as it was. `RESTARTED {ms}`.
- * - `dirty` / `clean`: an uncommitted file in the project, or none. `DIRTY`, `CLEAN`.
+ * - `dirty` / `clean`: an uncommitted file in the project, or none. `DIRTY`, `CLEAN`. With `--other`, in that repository.
  * - `quit`: everything stopped and signed out; the scratch home goes unless `--keep`.
  *
  * It runs against a staging gateway only, fenced twice before anything is made: `--cloud` must be one of the exact
@@ -46,13 +47,21 @@ import { scriptedModel } from "./scripted-model.ts"
  * group, then SIGKILL after `HOST_STOP_MS`), the model closed and the scratch home gone, so nothing stays enrolled.
  *
  *   MAKO_PROOF_CLOUDS=<staging origin> npx tsx --tsconfig tsconfig.scripts.json scripts/prove-fins-cloud.ts --root <empty folder> --cloud <staging origin>
- *     [--repository https://github.com/octocat/Hello-World] [--opencode <version>] [--keep]
+ *     [--repository https://github.com/octocat/Hello-World] [--other <repository>] [--opencode <version> | --pinned] [--keep]
+ *
+ * `--pinned`: the Apex's OpenCode is Mako's own pinned build (`pinnedProof`), never an npm install or the person's.
+ *
+ * `--other`: the project is a folder of two repositories, a clone of each at its default branch's tip side by side, and
+ * the Apex works in that folder, which is no repository itself: a cloud Fin starts from both (`CommittedFinSource.project`).
+ * Its folder is made at the same path on the Fin's machine, so `--root` must be under /Users or /home.
  */
 const { values } = parseArgs({
   options: {
     root: { type: "string" },
     cloud: { type: "string" },
     repository: { type: "string", default: "https://github.com/octocat/Hello-World" },
+    other: { type: "string" },
+    pinned: { type: "boolean", default: false },
     opencode: { type: "string" },
     keep: { type: "boolean", default: false },
   },
@@ -81,6 +90,7 @@ const SIGN_OUT_MS = 10_000
 const scratch = seedScratchHome(root, {}, { keep: values.keep })
 let model: Awaited<ReturnType<typeof scriptedModel>> | undefined
 let host: ChildProcess | undefined
+let pinned: PinnedProof | undefined
 let release: (() => Promise<void>) | undefined
 let signedInOnce = false
 const dataRoot = join(root, "host")
@@ -122,6 +132,7 @@ function end(): Promise<void> {
     }
     await stopHost().catch((error: Error) => console.error(`the host couldn't be stopped: ${error.message}`))
     await model?.close().catch(() => undefined)
+    await pinned?.remove().catch((error: Error) => console.error(`the pinned builds' scratch couldn't be removed: ${error.message}`))
     scratch.dispose()
     // The host's data root holds its sign-in and the Apex's store, and the home what the host's children wrote into it:
     // both go with the run unless it's kept.
@@ -142,14 +153,20 @@ try {
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
   await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "cloud-fins-proof" } } } }, null, 2))
 
-  // The project: a clone of the repository at its default branch's tip, committed and pushed as it stands.
-  const project = join(home, "projects", new URL(values.repository).pathname.split("/").at(-1) ?? "project")
+  // The project: a clone of the repository at its default branch's tip, committed and pushed as it stands; with
+  // `--other`, a folder holding a clone of each, by its name.
+  const named = (repository: string) => new URL(repository).pathname.split("/").at(-1) ?? "project"
+  const project = join(home, "projects", values.other ? "workspace" : named(values.repository))
   await mkdir(join(home, "projects"), { recursive: true })
-  await run("git", ["clone", "-q", values.repository, project], { env: scratch.env })
-  const commit = (await run("git", ["-C", project, "rev-parse", "HEAD"])).stdout.trim()
+  const clones = values.other ? [values.repository, values.other].map((repository) => ({ repository, at: join(project, named(repository)) })) : [{ repository: values.repository, at: project }]
+  for (const clone of clones) await run("git", ["clone", "-q", clone.repository, clone.at], { env: scratch.env })
+  const commits = Object.fromEntries(await Promise.all(clones.map(async (clone) => [clone.repository, (await run("git", ["-C", clone.at, "rev-parse", "HEAD"])).stdout.trim()] as const)))
+  const commit = commits[values.repository]!
   const DIRTY_FILE = "cloud-fins-proof-uncommitted.md"
+  const dirtyAt = clones.at(-1)!.at
 
-  const opencodeBin = values.opencode ? join(root, "opencode", "bin") : undefined
+  if (values.pinned) pinned = await pinnedProof(["opencode"])
+  const opencodeBin = values.opencode && !pinned ? join(root, "opencode", "bin") : undefined
   if (opencodeBin) {
     await scratchInstall("npm", ["install", "-g", "--prefix", join(root, "opencode"), "--allow-scripts=@opencode/cli", `@opencode/cli@${values.opencode}`], { env: { ...scratch.env } })
     const installed = (await run(join(opencodeBin, "opencode"), ["--version"], { env: { ...scratch.env } })).stdout.trim()
@@ -161,6 +178,8 @@ try {
   const hostEnv: NodeJS.ProcessEnv = {
     ...scratch.env,
     ...(opencodeBin && { PATH: [opencodeBin, scratch.env["PATH"]].filter(Boolean).join(delimiter) }),
+    // Mako's copy of OpenCode, named in the builds folder, and a `PATH` with no install of the person's on it.
+    ...(pinned && { ...pinned.env, PATH: process.env.PATH }),
     MAKO_CLOUD_URL: cloud.origin,
     MAKO_SCREENLESS: "1",
     MAKO_CLOUD_FIN_PROOF: "open",
@@ -214,7 +233,7 @@ try {
   const apex = await snapshot(conversation)
   if (!apex.sessionId || !apex.threadId) throw new Error("the Apex's conversation has no Thread")
   const caller = { kind: "agent", session: apex.sessionId }
-  say("READY", { gateway: cloud.origin, dataRoot, project, repository: values.repository, commit, apex: { conversation, session: apex.sessionId, thread: apex.threadId } })
+  say("READY", { gateway: cloud.origin, dataRoot, project, repository: values.repository, commit, commits, apex: { conversation, session: apex.sessionId, thread: apex.threadId } })
 
   /** The Apex's device's store, read only: its placings and its Fins' edges as they stand. */
   function readStore<Row>(sql: string): Row[] {
@@ -250,10 +269,10 @@ try {
         await signedIn(60_000)
         say("RESTARTED", { ms: Date.now() - began })
       } else if (word === "dirty") {
-        await writeFile(join(project, DIRTY_FILE), "not committed\n")
+        await writeFile(join(dirtyAt, DIRTY_FILE), "not committed\n")
         say("DIRTY", { file: DIRTY_FILE })
       } else if (word === "clean") {
-        await rm(join(project, DIRTY_FILE), { force: true })
+        await rm(join(dirtyAt, DIRTY_FILE), { force: true })
         say("CLEAN")
       } else say("UNKNOWN", { line })
     } catch (error) {

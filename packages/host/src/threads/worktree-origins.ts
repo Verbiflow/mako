@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import type { LinkedCheckout } from "../contracts/checkout-heads.js"
@@ -8,6 +7,7 @@ import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { projectEnd } from "../contracts/worktree-paths.js"
 import { gitDirPointer, pointedCheckout, spelledLike } from "../base/checkout-location.js"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 
 /** Worktrees remembered after they're gone, at most; the ones seen longest ago go first. */
 const REMEMBERED = 2_000
@@ -259,7 +259,6 @@ export class WorktreeOrigins {
    */
   private async save(): Promise<void> {
     const lock = `${this.file}.lock`
-    const temporary = `${this.file}.${randomUUID()}.tmp`
     let locked = false
     try {
       await mkdir(dirname(this.file), { recursive: true })
@@ -283,12 +282,10 @@ export class WorktreeOrigins {
       for (const [path, value] of Object.entries(raw.worktrees))
         if (!RememberedSchema.safeParse(value).success) worktrees[path] = value
       for (const [path, entry] of kept) worktrees[path] = { ...unknownFields(raw.worktrees[path], ["repoRoot", "seenAt"]), ...entry }
-      await writeFile(temporary, JSON.stringify({ ...raw.rest, worktrees }), { mode: 0o600 })
-      await rename(temporary, this.file)
+      await writeFileAtomically(this.file, JSON.stringify({ ...raw.rest, worktrees }), { mode: 0o600 })
     } catch {
       // Unsaved, the worktrees are still known in memory and found again on disk.
     } finally {
-      await rm(temporary, { force: true })
       if (locked) await rm(lock, { force: true })
     }
   }

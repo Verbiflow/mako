@@ -189,6 +189,10 @@ export const CONTRACT_PROOFS = {
   pinnedBuild: pinnedAtTested,
   cloudSignIn: (harness) => mentions(["test-cloud-sign-ins.ts", "test-cloud-key-sign-ins.ts"], harness),
   cloudMachine: (harness, host) => pinnedAtTested(harness, host) ?? (host.updateSources.get(harness)?.versions?.bundled ? "its bundled SDK, in Mako's lockfile" : undefined),
+  cloud: (harness, host) => {
+    const cloud = host.harnesses.get(harness)?.cloud
+    return cloud?.kind === "available" ? cloud.verified : undefined
+  },
 } as const satisfies Record<ContractKey, Proof>
 
 /**

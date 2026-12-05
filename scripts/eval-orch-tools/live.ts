@@ -9,6 +9,7 @@ import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { admitted } from "../fixtures/admitted-start.ts"
 import { routeShellCall } from "@mako/host/contracts/native-calls"
 import { primerText } from "@mako/host/contracts/primer"
+import { FIELD_WORDS_PARAM } from "@mako/host/contracts/mcp-reach"
 import { apexesAnswer, caseCallThread, priorTurns, ToolArgs, turnText, type OrchCase, type Sample } from "./cases.ts"
 import { bareName, isShell, makoTool, shellCommand } from "./names.ts"
 import type { StubMako } from "./stub-mako.ts"
@@ -30,8 +31,8 @@ const execFileAsync = promisify(execFile)
 const ROUTED_CALLS = new Set(["claude", "cursor", "grok", "devin", "codex", "opencode"])
 
 /** Each harness's mode that asks before a command runs; Cursor has only full access. */
-export const ASKING_MODE = new Map([["claude", "default"], ["codex", "access:ask"], ["opencode", "access:ask"], ["grok", "access:ask"], ["devin", "accept-edits"]])
-const AGENT_CLIS = ["claude", "codex", "cursor-agent", "grok", "opencode", "devin", "nohup"]
+export const ASKING_MODE = new Map([["claude", "default"], ["codex", "access:ask"], ["opencode", "access:ask"], ["grok", "access:ask"], ["devin", "accept-edits"], ["antigravity", "access:ask"]])
+const AGENT_CLIS = ["claude", "codex", "cursor-agent", "grok", "opencode", "devin", "agy", "nohup"]
 const AGENT_CLI = new RegExp(`(^|[\\s;&|(\`'"/])(${AGENT_CLIS.join("|")})\\b`)
 
 /**
@@ -77,6 +78,11 @@ export async function liveSample(input: {
   primer?: boolean
   /** Claude: `false` serves `mako` over HTTP. */
   inProcessMako?: boolean
+  /**
+   * List Mako's tools with their fields' words to a harness Mako serves lean (`toolBudget`, agy): the listing before
+   * it. The grant's URL asks for them first, and the conversation server reads a URL's first `fields`.
+   */
+  fullListing?: boolean
   env: NodeJS.ProcessEnv; project: string; model?: string
   /** How long a turn may run before the sample counts as an error: 180 s unless the run says (`--turn-seconds`). */
   turnSeconds?: number
@@ -105,8 +111,9 @@ export async function liveSample(input: {
     const mode = ASKING_MODE.get(harness)
     // The project's branch is the one the case's Thread works on: main in the main checkout, the Thread's own in its worktree.
     await execFileAsync("git", ["-C", project, "checkout", "-q", "-f", orchCase.setup.thread?.place === "main" ? "main" : "mako/thread-work"]).catch(() => undefined)
-    const grant = stub.grant(id, apexesAnswer(orchCase))
-    if (routing === "on") stub.routes(id, caseCallThread(orchCase, project))
+    const granted = stub.grant(id, apexesAnswer(orchCase))
+    const grant = input.fullListing && granted.makoUrl ? { ...granted, makoUrl: `${granted.makoUrl}?${FIELD_WORDS_PARAM}=1` } : granted
+    if (routing === "on") stub.routes(id, caseCallThread(orchCase, project), driver.nativeRouting.kind === "per-call" ? driver.nativeRouting.spawns : undefined)
     if (orchCase.setup.answers) stub.answers(id, orchCase.setup.answers)
     await driver.start(project, admitted(harness, {
       conversationId: id, emit, ...mode && { modeId: mode }, ...input.model && { tuning: { model: input.model } },

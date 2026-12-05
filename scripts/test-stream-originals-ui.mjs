@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // "Original" on a live conversation, against the mock bridge's streams scene
 // (`?mock&app=streams`), light and dark: an answer still streaming shows the
@@ -60,7 +61,7 @@ async function check() {
     const bounds = selector
       ? await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)} })()`)
       : undefined
-    await writeFile(join(root, name), (await page.capturePage(bounds)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, bounds)).toPNG())
   }
   const until = async (code, what = code, ms = 15_000) => {
     const end = Date.now() + ms

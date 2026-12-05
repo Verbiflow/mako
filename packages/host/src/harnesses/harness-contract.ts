@@ -103,7 +103,7 @@ function layerCell(support: LayerSupport<string>): Capability {
   return makoLacks(support.reason)
 }
 
-const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions" | "toolBudget">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
+const layer = (key: Exclude<keyof LayerCapabilities, "personSetup" | "serverInstructions" | "projectInstructions" | "toolBudget" | "ownAgents">) => ({ definition }: ContractInput) => layerCell(definition.live.layer[key])
 
 /** How Mako hands over the files a harness doesn't read itself (`InstructionHandover`), as the contract's cell ends. */
 const HANDOVER = {
@@ -487,6 +487,14 @@ export const HARNESS_CONTRACT = {
       : updates.pinned ? implemented(`It runs Mako's pinned build of ${updates.versions.tested}, as a device does.`)
         : updates.versions.bundled ? implemented(`It runs ${updates.versions.tested} in the SDK Mako bundles, as a device does.`)
           : byDefault(`The image installs ${updates.versions.tested}; a device runs the person's own install, which may be another build.`)),
+  },
+  cloud: {
+    area: "install", label: "Runs in the cloud",
+    asks: "A Mako Cloud machine runs it as the person: its build in the machine image, their sign-in carried, a session there proven. Every place that puts work in the cloud reads this (a cloud start, a move, a Fin placed or moved there, a fallback, an automation's cloud run) and never takes a harness without it. The expectation is yes: a harness without it is a gap to close.",
+    declared: "`cloud` (`cloudAvailable(via, verified)`, or `cloudMakoLacks`/`cloudHarnessLacks` with why)",
+    proof: "the run `cloud.verified` names",
+    read: ({ definition: { cloud } }) => cloud.kind === "available" ? implemented(`${cloud.via} Verified: ${cloud.verified}`)
+      : cloud.lacks === "harness" ? harnessLacks(cloud.reason) : makoLacks(cloud.reason),
   },
 } as const satisfies Record<string, ContractEntry>
 

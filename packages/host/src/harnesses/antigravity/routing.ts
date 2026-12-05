@@ -20,7 +20,8 @@ function swarmInstead(workers: number): string {
 const AGY_WORKFLOW_INSTEAD = `${WORKFLOW_INSTEAD} A script that starts no agent runs as well with run_command (python3).`
 
 /**
- * agy's tools that can start agents, as its hooks name them, and Mako's `agents_start` as agy names an MCP tool. Each
+ * agy's tools that can start agents, as its hooks name them, and Mako's `agents_start` as agy names an MCP tool; its
+ * `send_message`, which only messages its own agents, refused naming `agents_send`. Each
  * call that starts one is refused on every Thread with Mako's tools (its subagents' and workers' too, which post to
  * the same conversation). Read on agy 1.5.22 in a scratch home against the scripted
  * model (`test:native-routing-live`, 2026-12-02):
@@ -34,6 +35,9 @@ const AGY_WORKFLOW_INSTEAD = `${WORKFLOW_INSTEAD} A script that starts no agent 
  */
 export const AGY_SPAWNS: NativeSpawnTools = {
   start: `mcp_${MAKO_THREAD_SERVER}_agents_start`,
+  // Its prompt teaches `send_message` to a subagent's conversation ID. With none of its own here, its model still
+  // reached for it to pass the person's correction to a Fin (`fin:payments`, `eval:orch-tools:live` on 1.5.22, 2026-12-04).
+  messages: { tools: ["send_message"], send: `mcp_${MAKO_THREAD_SERVER}_agents_send` },
   tools: {
     invoke_subagent: () => ({}),
     swarm: (input) => {

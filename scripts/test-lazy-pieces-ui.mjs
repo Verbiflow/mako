@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Every piece the window reads as code of its own when it's needed says where it stands: while its code is on its way
@@ -61,7 +62,7 @@ async function check() {
   // What a failed check saw, beside the run and in CI's evidence (`MAKO_TEST_EVIDENCE`, which the job uploads).
   const keepEvidence = async (label) => {
     const kept = [root, ...(process.env.MAKO_TEST_EVIDENCE ? [join(process.env.MAKO_TEST_EVIDENCE, "lazy-pieces")] : [])]
-    const png = await page.capturePage().then((image) => image.toPNG(), () => undefined)
+    const png = await capturedPage(page).then((image) => image.toPNG(), () => undefined)
     const dom = await page.executeJavaScript("document.body.innerHTML.slice(0, 20000)").catch(() => "")
     const said = `${label}\n\nasks:\n${asks.join("\n")}\n\nconsole:\n${consoleLines.slice(-60).join("\n")}\n`
     for (const folder of kept) {
@@ -117,7 +118,7 @@ async function check() {
   }
   const capture = async (name) => {
     await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-    const png = (await page.capturePage()).toPNG()
+    const png = (await capturedPage(page)).toPNG()
     await writeFile(join(root, name), png)
     // A run's screenshots kept beyond its scratch folder, which goes when it passes.
     if (process.env.MAKO_UI_SHOTS) await writeFile(join(process.env.MAKO_UI_SHOTS, name), png)
@@ -204,323 +205,334 @@ async function check() {
     await notBroken(what)
   }
 
-  // The web desk's composer: its room held while its code arrives, a line with Retry and Reload if it can't.
-  await viewport(1440, 900)
-  const COMPOSER = "src/components/composer/composer.tsx"
+  // `MAKO_LAZY_PART` runs one part, as CI's UI shards do: `1`, the composer, Files and Changes and code past its
+  // patience; `2`, Show original and the phone's Agents sheet; `3`, the web app's screens, a laptop's browser and a
+  // preview. Unset, the whole check runs. Each part loads its own pages.
+  const part = process.env.MAKO_LAZY_PART
   const desk = "/scripts/web-desk.html?thread=apex&theme=dark"
-  const composerDrawn = "Boolean(document.querySelector('[data-composer]')) && !document.querySelector('[data-composer-pending]')"
-  await hold(COMPOSER)
-  await load(desk)
-  await held(COMPOSER)
-  await until("document.querySelector('[data-composer-pending][aria-busy=true] [data-code-loading]')?.innerText.includes('Loading the composer')", "the composer loading")
-  const pending = await evaluate("document.querySelector('[data-composer-pending]').getBoundingClientRect().height")
-  await capture("composer-loading.png")
-  await release(COMPOSER, "continue")
-  await until(composerDrawn, "the desk's composer")
-  const composer = await evaluate("document.querySelector('[data-composer]').getBoundingClientRect().height")
-  console.log(`composer: ${pending} px held, ${composer} px drawn`)
-  assert.ok(Math.abs(pending - composer) <= 8, `the composer's room (${pending} px) is its height (${composer} px), so the transcript doesn't move`)
-  await letGo()
-  await hold(COMPOSER)
-  await load(desk)
-  await held(COMPOSER)
-  await release(COMPOSER, "fail")
-  await until("document.querySelector('[data-composer-pending] [data-code-unavailable]')?.innerText.includes(\"The composer couldn't load\")", "the composer saying it couldn't load")
-  assert.ok(await evaluate("['Retry', 'Reload'].every((word) => [...document.querySelectorAll('[data-composer-pending] button')].some((button) => button.textContent.trim() === word))"), "the composer's Retry and Reload")
-  await capture("composer-unavailable.png")
-  await notBroken("the composer")
-  await recovers("the composer", composerDrawn, "[data-composer-pending]", async () => {
-    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk reloaded")
-  })
+  const phone = "/scripts/phone-apex.html?app=apex"
 
-  // Files and Changes: a loading line while their code arrives, never a blank layer.
-  for (const [what, pattern, open] of [
-    ["Changes", "src/web-client/desk-review.tsx", () => click("button[aria-label='Show the right sidebar']:not(:disabled)")],
-    ["Files", "src/web-client/files-screen.tsx", async () => {
+  if (!part || part === "1") {
+    // The web desk's composer: its room held while its code arrives, a line with Retry and Reload if it can't.
+    await viewport(1440, 900)
+    const COMPOSER = "src/components/composer/composer.tsx"
+    const composerDrawn = "Boolean(document.querySelector('[data-composer]')) && !document.querySelector('[data-composer-pending]')"
+    await hold(COMPOSER)
+    await load(desk)
+    await held(COMPOSER)
+    await until("document.querySelector('[data-composer-pending][aria-busy=true] [data-code-loading]')?.innerText.includes('Loading the composer')", "the composer loading")
+    const pending = await evaluate("document.querySelector('[data-composer-pending]').getBoundingClientRect().height")
+    await capture("composer-loading.png")
+    await release(COMPOSER, "continue")
+    await until(composerDrawn, "the desk's composer")
+    const composer = await evaluate("document.querySelector('[data-composer]').getBoundingClientRect().height")
+    console.log(`composer: ${pending} px held, ${composer} px drawn`)
+    assert.ok(Math.abs(pending - composer) <= 8, `the composer's room (${pending} px) is its height (${composer} px), so the transcript doesn't move`)
+    await letGo()
+    await hold(COMPOSER)
+    await load(desk)
+    await held(COMPOSER)
+    await release(COMPOSER, "fail")
+    await until("document.querySelector('[data-composer-pending] [data-code-unavailable]')?.innerText.includes(\"The composer couldn't load\")", "the composer saying it couldn't load")
+    assert.ok(await evaluate("['Retry', 'Reload'].every((word) => [...document.querySelectorAll('[data-composer-pending] button')].some((button) => button.textContent.trim() === word))"), "the composer's Retry and Reload")
+    await capture("composer-unavailable.png")
+    await notBroken("the composer")
+    await recovers("the composer", composerDrawn, "[data-composer-pending]", async () => {
+      await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk reloaded")
+    })
+
+    // Files and Changes: a loading line while their code arrives, never a blank layer.
+    for (const [what, pattern, open] of [
+      ["Changes", "src/web-client/desk-review.tsx", () => click("button[aria-label='Show the right sidebar']:not(:disabled)")],
+      ["Files", "src/web-client/files-screen.tsx", async () => {
+        await click("button[aria-label='Show the right sidebar']:not(:disabled)")
+        await press("[data-side-rail] [data-surface-id=files]")
+      }],
+    ]) {
+      await letGo()
+      await hold(pattern)
+      await load(desk)
+      await until("document.querySelectorAll('[data-thread-row]').length > 0", `the web desk, ${what}'s code held`)
+      await open()
+      await untilCheck(() => says(".rv-layer [data-code-loading]", `Loading ${what}`), `${what} loading`)
+      await capture(`${what.toLowerCase()}-loading.png`)
+      await release(pattern, "continue")
+      await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", `${what} drawn`)
+    }
+    await letGo()
+
+    // Code still on its way past its patience (a slow or stalled download) isn't a failure: the piece keeps its loading
+    // look, says "Still loading…" with Reload, and draws when the code lands. Only a read that fails says it couldn't.
+    const FILES = "src/web-client/files-screen.tsx"
+    const filesOpen = async (label) => {
+      await load(desk)
+      await until("document.querySelectorAll('[data-thread-row]').length > 0", label)
       await click("button[aria-label='Show the right sidebar']:not(:disabled)")
       await press("[data-side-rail] [data-surface-id=files]")
-    }],
-  ]) {
+      await held(FILES)
+    }
+    await hold(FILES)
+    await filesOpen("the web desk, Files' code slow")
+    await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "Files past its patience, still loading")
+    assert.ok(await hasButton(".rv-layer [data-code-loading-layer]", "Reload"), "Files' Reload while it's slow")
+    assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "slow is not a failure")
+    assert.equal(paused.get(FILES).length > 0, true, "its code still held, neither arrived nor failed")
+    await capture("files-slow.png")
+    await release(FILES, "continue")
+    await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", "Files drawn once its late code landed")
     await letGo()
-    await hold(pattern)
+    // Past its patience a read follows the network: offline it's a failure, and given up, so going back online starts a
+    // new read, which says it's still loading past its own patience. Handed back the stalled read, Retry would end on
+    // "This page won't fetch it again". The browser shares one in-flight fetch per module, so the new read joins the
+    // held request rather than asking again: the page's count of reads started (`noteReadStarted`) tells it apart.
+    const readsStarted = () => evaluate("Number(globalThis.__makoCodeReads ?? 0)")
+    /** How many listeners the window holds for `type`, as DevTools counts them. */
+    const windowListeners = async (type) => {
+      const { result } = await send("Runtime.evaluate", { expression: "window" })
+      const { listeners } = await send("DOMDebugger.getEventListeners", { objectId: result.objectId })
+      return listeners.filter((listener) => listener.type === type).length
+    }
+    const network = async (online) => {
+      await send("Network.enable")
+      await send("Network.emulateNetworkConditions", { offline: !online, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+    }
+    await hold(FILES)
+    await filesOpen("the web desk, Files' code slow, then the network gone")
+    await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "Files slow")
+    const watchingOffline = await windowListeners("offline")
+    await network(false)
+    await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Files couldn't load"), "Files slow, then offline: it couldn't load")
+    // Given up, the read stops watching the network: a module Safari leaves pending for good keeps no listeners.
+    assert.equal(await windowListeners("offline"), watchingOffline - 1, "the given-up read's offline listener is gone")
+    const filesReads = await readsStarted()
+    await network(true)
+    await untilCheck(async () => (await readsStarted()) > filesReads, "back online, a new read of Files' code started")
+    await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "back online, Files loading again in a new read")
+    assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "back online and loading, not a failure")
+    await release(FILES, "continue")
+    await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", "Files drawn from its new load")
+    await letGo()
+    // Changes (`lazyCode`): offline when its patience runs out is a failure, and back online its code is asked for anew.
+    const CHANGES = "src/web-client/desk-review.tsx"
+    await hold(CHANGES)
     await load(desk)
-    await until("document.querySelectorAll('[data-thread-row]').length > 0", `the web desk, ${what}'s code held`)
-    await open()
-    await untilCheck(() => says(".rv-layer [data-code-loading]", `Loading ${what}`), `${what} loading`)
-    await capture(`${what.toLowerCase()}-loading.png`)
-    await release(pattern, "continue")
-    await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", `${what} drawn`)
+    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, Changes' code held")
+    await click("button[aria-label='Show the right sidebar']:not(:disabled)")
+    await held(CHANGES)
+    await network(false)
+    await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Changes couldn't load"), "Changes offline past its patience: it couldn't load")
+    const changesReads = await readsStarted()
+    await network(true)
+    await untilCheck(async () => (await readsStarted()) > changesReads, "back online, a new read of Changes' code started")
+    await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Changes"), "back online, Changes loading again in a new read")
+    assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "back online and loading, not a failure")
+    await release(CHANGES, "continue")
+    await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-unavailable]') && !document.querySelector('.rv-layer [data-code-loading]')", "Changes drawn from its new load")
+    await letGo()
+    await hold(FILES)
+    await filesOpen("the web desk, Files' code failing")
+    await release(FILES, "fail")
+    await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Files couldn't load"), "Files' failed read saying it couldn't load")
+    await letGo()
   }
-  await letGo()
 
-  // Code still on its way past its patience (a slow or stalled download) isn't a failure: the piece keeps its loading
-  // look, says "Still loading…" with Reload, and draws when the code lands. Only a read that fails says it couldn't.
-  const FILES = "src/web-client/files-screen.tsx"
-  const filesOpen = async (label) => {
+  if (!part || part === "2") {
+    // Show original's dialog: a line while it opens, a line with Retry if it can't, never the window's error screen.
+    const DIALOG = "src/components/transcript/show-original-dialog.tsx"
+    const streams = "/?mock&app=streams"
+    const field = "[data-composer] textarea"
+    const answered = async () => {
+      await seen(field)
+      await run((target) => document.querySelector(target).focus(), field)
+      await send("Input.insertText", { text: "Find out why the session rail re-renders on every token" })
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+      await until("document.body.textContent.includes('The rail selected the entire store object')", "the streams scene's answer")
+    }
+    await load(streams)
+    await seen(field)
+    await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), showOriginals: true })); true`)
+    await hold(DIALOG)
+    await load(streams)
+    await answered()
+    await click("[data-show-original]")
+    await held(DIALOG)
+    await seen("[data-original-loading]")
+    await release(DIALOG, "fail")
+    await until("Boolean(document.querySelector('[data-original-unavailable]'))", "Show original saying it couldn't open")
+    assert.match(await evaluate("document.querySelector('[data-original-unavailable]').innerText"), /Couldn't open the original/)
+    assert.ok((await hasButton("[data-original-unavailable]", "Retry")) && (await hasButton("[data-original-unavailable]", "Reload")), "Show original's Retry and Reload")
+    await capture("original-unavailable.png")
+    await notBroken("Show original")
+    await letGo()
+    await clickText("[data-original-unavailable]", "Retry")
+    // This Chromium keeps a dynamic import it failed once, so a retry may meet the same failure: either way the window stands.
+    await until("Boolean(document.querySelector('[data-original-dialog]')) || Boolean(document.querySelector('[data-original-unavailable]'))", "Show original tried again")
+    await notBroken("Show original, tried again")
+    await load(streams)
+    await answered()
+    await click("[data-show-original]")
+    await seen("[data-original-dialog]")
+    // Its viewer's code slow: past its patience "Still opening the original…" with Retry and Reload, not a failure, and
+    // the dialog once the code lands.
+    await hold(DIALOG)
+    await load(streams)
+    await answered()
+    await click("[data-show-original]")
+    await held(DIALOG)
+    await untilCheck(() => says("[data-original-slow]", "Still opening the original"), "Show original past its patience, still opening")
+    assert.ok((await hasButton("[data-original-slow]", "Retry")) && (await hasButton("[data-original-slow]", "Reload")), "Show original's Retry and Reload while it's slow")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-original-unavailable]'))"), false, "slow is not a failure")
+    await notBroken("Show original, slow")
+    await release(DIALOG, "continue")
+    await seen("[data-original-dialog]")
+    await letGo()
+
+    // The phone's Agents sheet: a loading line while its roster's code arrives, a line with Retry and Reload if it can't.
+    await viewport(390, 844)
+    const PANEL = "src/components/inspector/agents-panel.tsx"
+    const openSheet = async () => {
+      await until("Boolean(document.querySelector('[data-thread][data-apex-row]'))", "the phone's list")
+      await click("[data-thread][data-apex-row]")
+      await click("[data-apex-count]")
+    }
+    const rosterDrawn = "Boolean(document.querySelector('[data-agents-sheet] [data-apex-fins]'))"
+    await hold(PANEL)
+    await load(phone)
+    await openSheet()
+    await held(PANEL)
+    await until("document.querySelector('[data-agents-sheet] [data-code-loading]')?.innerText.includes('Loading the agents')", "the Agents sheet loading")
+    await capture("agents-loading.png")
+    await release(PANEL, "fail")
+    await until("document.querySelector('[data-agents-sheet] [data-code-unavailable]')?.innerText.includes(\"The agents couldn't load\")", "the Agents sheet saying it couldn't load")
+    await capture("agents-unavailable.png")
+    await notBroken("the Agents sheet")
+    await recovers("the Agents sheet", rosterDrawn, "[data-agents-sheet]", openSheet)
+  }
+
+  if (!part || part === "3") {
+    // The web app's own screens (`?webapp` mounts `WebApp` on the desk fixture's client), as a phone draws them under a finger.
+    const phoneInput = async (on) => {
+      await send("Emulation.setEmulatedMedia", { features: on ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }, { name: "any-pointer", value: "coarse" }, { name: "any-hover", value: "none" }] : [] })
+      await send("Emulation.setTouchEmulationEnabled", on ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
+    }
+    const appPage = "/scripts/web-desk.html?webapp&theme=dark"
+    const listed = "document.querySelectorAll('[data-thread]').length > 0"
+    await viewport(390, 844)
+    await phoneInput(true)
+    // A Thread tapped before its screen's code arrived: its bar and title at once, over the transcript's loader.
+    const THREAD = "src/web-client/thread.tsx"
+    await letGo()
+    await hold(THREAD)
+    await load(appPage)
+    await until(listed, "the phone's list")
+    const title = await evaluate("document.querySelector('[data-thread] [data-thread-title], [data-thread]')?.innerText.split('\\n')[0]")
+    await click("[data-thread]")
+    await until("Boolean(document.querySelector('[data-thread-loading] h1')) && Boolean(document.querySelector('[data-thread-loading] [aria-busy]'))", "the Thread's shell")
+    assert.ok((await evaluate("document.querySelector('[data-thread-loading] h1').textContent")).length > 0, `the shell names the Thread (${title})`)
+    await capture("thread-shell.png")
+    await held(THREAD)
+    await release(THREAD, "continue")
+    await until("Boolean(document.querySelector('[data-thread-screen]')) && !document.querySelector('[data-thread-loading]')", "the Thread's own screen")
+    await letGo()
+    await hold(THREAD)
+    await load(appPage)
+    await until(listed, "the phone's list again")
+    await click("[data-thread]")
+    await held(THREAD)
+    await release(THREAD, "fail")
+    await until("document.querySelector('[data-thread-loading] [data-code-unavailable]')?.innerText.includes(\"This Thread couldn't load\")", "the Thread saying it couldn't load")
+    assert.ok(await evaluate("Boolean([...document.querySelectorAll('[data-thread-loading] button')].find((button) => button.textContent.trim() === 'Reload'))"), "the Thread's Reload")
+    await capture("thread-unavailable.png")
+    await notBroken("the Thread")
+    // New: its sheet at once, saying it's loading, then its form in the same sheet; a line with Retry if it can't.
+    const START = "src/web-client/new-thread.tsx"
+    await letGo()
+    await hold(START)
+    await load(appPage)
+    await until(listed, "the list, New's code held")
+    await click("button.web-fab[aria-label='New thread']")
+    await until("document.querySelector('.web-start-sheet [data-code-loading]')?.innerText.includes('Loading New')", "New's sheet loading")
+    await capture("new-loading.png")
+    await held(START)
+    await release(START, "continue")
+    await until("Boolean(document.querySelector('.web-start-sheet')) && !document.querySelector('.web-start-sheet [data-code-loading]') && document.querySelector('.web-start-sheet').innerText.trim().length > 0", "New's form in its sheet")
+    // Settings, read with React.lazy: a loading line, and on a failure a line with Reload, never the window's error screen.
+    const SETTINGS = "src/web-client/settings.tsx"
+    await letGo()
+    await hold(SETTINGS)
+    await load(appPage)
+    await until(listed, "the list, Settings' code held")
+    await click("button[aria-label='Settings']")
+    await until("document.querySelector('[data-code-loading]')?.innerText.includes('Loading Settings')", "Settings loading")
+    await held(SETTINGS)
+    await release(SETTINGS, "fail")
+    await until("document.querySelector('[data-screen-unavailable] [data-lazy-failed]')?.innerText.includes(\"Settings couldn't load\")", "Settings saying it couldn't load")
+    await capture("settings-unavailable.png")
+    await notBroken("Settings")
+    // Past their patience, still on their way: a Thread's code says "Still loading this Thread…" over its shell, and
+    // Settings (read with React.lazy, timing its own wait) "Still loading Settings…", each with Reload, then draws.
+    await letGo()
+    await hold(THREAD)
+    await load(appPage)
+    await until(listed, "the phone's list, a Thread's code slow")
+    await click("[data-thread]")
+    await held(THREAD)
+    await untilCheck(() => says("[data-thread-loading] [data-code-slow]", "Still loading this Thread"), "the Thread past its patience, still loading")
+    assert.ok(await hasButton("[data-thread-loading]", "Reload"), "the Thread's Reload while it's slow")
+    await capture("thread-slow.png")
+    await release(THREAD, "continue")
+    await until("Boolean(document.querySelector('[data-thread-screen]')) && !document.querySelector('[data-thread-loading]')", "the Thread's screen once its late code landed")
+    await letGo()
+    await hold(SETTINGS)
+    await load(appPage)
+    await until(listed, "the list, Settings' code slow")
+    await click("button[aria-label='Settings']")
+    await held(SETTINGS)
+    await untilCheck(() => says("[data-code-slow]", "Still loading Settings"), "Settings past its patience, still loading")
+    assert.ok(await hasButton("[data-code-loading-screen]", "Reload"), "Settings' Reload while it's slow")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-screen-unavailable]'))"), false, "slow is not a failure")
+    await release(SETTINGS, "continue")
+    await until("!document.querySelector('[data-code-loading-screen]') && !document.querySelector('[data-screen-unavailable]')", "Settings drawn once its late code landed")
+    await letGo()
+    await phoneInput(false)
+
+    // A laptop's browser: the desk is a chunk of its own, and the page says it's loading until it arrives.
+    await viewport(1440, 900)
+    const DESK = "src/web-client/desk.tsx"
+    await hold(DESK)
+    await load(appPage)
+    await until("document.querySelector('[data-code-loading]')?.innerText.includes('Loading Mako')", "the desk loading")
+    await held(DESK)
+    await release(DESK, "fail")
+    await until("document.querySelector('[data-screen-unavailable] [data-code-unavailable]')?.innerText.includes(\"Mako couldn't load\")", "the desk saying it couldn't load")
+    await capture("desk-unavailable.png")
+    await notBroken("the desk")
+    await letGo()
+    await load(appPage)
+    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
+
+    // A preview read with React.lazy (here Files' reader, `FileView`) still on its way past its patience: its own loading
+    // look with "Still loading the file…" and Reload, not a failure; drawn once its code lands.
+    const VIEW = "src/components/viewer/file-view.tsx"
+    await letGo()
+    await viewport(1440, 900)
+    await hold(VIEW)
     await load(desk)
-    await until("document.querySelectorAll('[data-thread-row]').length > 0", label)
+    await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, the file viewer's code held")
     await click("button[aria-label='Show the right sidebar']:not(:disabled)")
     await press("[data-side-rail] [data-surface-id=files]")
-    await held(FILES)
+    await untilCheck(() => hasButton(".rv-layer", "package.json"), "Files listing package.json")
+    await clickText(".rv-layer", "package.json")
+    await held(VIEW)
+    await untilCheck(() => says("[data-lazy-slow]", "Still loading the file"), "the file's preview past its patience, still loading")
+    assert.ok(await hasButton("[data-lazy-slow]", "Reload"), "the preview's Reload while it's slow")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-lazy-failed]'))"), false, "slow is not a failure")
+    await capture("preview-slow.png")
+    await release(VIEW, "continue")
+    await until("!document.querySelector('[data-lazy-slow]')", "the file's preview drawn once its late code landed")
+    await notBroken("the file's preview")
+    await letGo()
   }
-  await hold(FILES)
-  await filesOpen("the web desk, Files' code slow")
-  await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "Files past its patience, still loading")
-  assert.ok(await hasButton(".rv-layer [data-code-loading-layer]", "Reload"), "Files' Reload while it's slow")
-  assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "slow is not a failure")
-  assert.equal(paused.get(FILES).length > 0, true, "its code still held, neither arrived nor failed")
-  await capture("files-slow.png")
-  await release(FILES, "continue")
-  await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", "Files drawn once its late code landed")
-  await letGo()
-  // Past its patience a read follows the network: offline it's a failure, and given up, so going back online starts a
-  // new read, which says it's still loading past its own patience. Handed back the stalled read, Retry would end on
-  // "This page won't fetch it again". The browser shares one in-flight fetch per module, so the new read joins the
-  // held request rather than asking again: the page's count of reads started (`noteReadStarted`) tells it apart.
-  const readsStarted = () => evaluate("Number(globalThis.__makoCodeReads ?? 0)")
-  /** How many listeners the window holds for `type`, as DevTools counts them. */
-  const windowListeners = async (type) => {
-    const { result } = await send("Runtime.evaluate", { expression: "window" })
-    const { listeners } = await send("DOMDebugger.getEventListeners", { objectId: result.objectId })
-    return listeners.filter((listener) => listener.type === type).length
-  }
-  const network = async (online) => {
-    await send("Network.enable")
-    await send("Network.emulateNetworkConditions", { offline: !online, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
-  }
-  await hold(FILES)
-  await filesOpen("the web desk, Files' code slow, then the network gone")
-  await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "Files slow")
-  const watchingOffline = await windowListeners("offline")
-  await network(false)
-  await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Files couldn't load"), "Files slow, then offline: it couldn't load")
-  // Given up, the read stops watching the network: a module Safari leaves pending for good keeps no listeners.
-  assert.equal(await windowListeners("offline"), watchingOffline - 1, "the given-up read's offline listener is gone")
-  const filesReads = await readsStarted()
-  await network(true)
-  await untilCheck(async () => (await readsStarted()) > filesReads, "back online, a new read of Files' code started")
-  await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Files"), "back online, Files loading again in a new read")
-  assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "back online and loading, not a failure")
-  await release(FILES, "continue")
-  await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", "Files drawn from its new load")
-  await letGo()
-  // Changes (`lazyCode`): offline when its patience runs out is a failure, and back online its code is asked for anew.
-  const CHANGES = "src/web-client/desk-review.tsx"
-  await hold(CHANGES)
-  await load(desk)
-  await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, Changes' code held")
-  await click("button[aria-label='Show the right sidebar']:not(:disabled)")
-  await held(CHANGES)
-  await network(false)
-  await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Changes couldn't load"), "Changes offline past its patience: it couldn't load")
-  const changesReads = await readsStarted()
-  await network(true)
-  await untilCheck(async () => (await readsStarted()) > changesReads, "back online, a new read of Changes' code started")
-  await untilCheck(() => says(".rv-layer [data-code-slow]", "Still loading Changes"), "back online, Changes loading again in a new read")
-  assert.equal(await evaluate("Boolean(document.querySelector('.rv-layer [data-code-unavailable]'))"), false, "back online and loading, not a failure")
-  await release(CHANGES, "continue")
-  await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-unavailable]') && !document.querySelector('.rv-layer [data-code-loading]')", "Changes drawn from its new load")
-  await letGo()
-  await hold(FILES)
-  await filesOpen("the web desk, Files' code failing")
-  await release(FILES, "fail")
-  await untilCheck(() => says(".rv-layer [data-code-unavailable]", "Files couldn't load"), "Files' failed read saying it couldn't load")
-  await letGo()
-
-  // Show original's dialog: a line while it opens, a line with Retry if it can't, never the window's error screen.
-  const DIALOG = "src/components/transcript/show-original-dialog.tsx"
-  const streams = "/?mock&app=streams"
-  const field = "[data-composer] textarea"
-  const answered = async () => {
-    await seen(field)
-    await run((target) => document.querySelector(target).focus(), field)
-    await send("Input.insertText", { text: "Find out why the session rail re-renders on every token" })
-    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
-    await until("document.body.textContent.includes('The rail selected the entire store object')", "the streams scene's answer")
-  }
-  await load(streams)
-  await seen(field)
-  await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), showOriginals: true })); true`)
-  await hold(DIALOG)
-  await load(streams)
-  await answered()
-  await click("[data-show-original]")
-  await held(DIALOG)
-  await seen("[data-original-loading]")
-  await release(DIALOG, "fail")
-  await until("Boolean(document.querySelector('[data-original-unavailable]'))", "Show original saying it couldn't open")
-  assert.match(await evaluate("document.querySelector('[data-original-unavailable]').innerText"), /Couldn't open the original/)
-  assert.ok((await hasButton("[data-original-unavailable]", "Retry")) && (await hasButton("[data-original-unavailable]", "Reload")), "Show original's Retry and Reload")
-  await capture("original-unavailable.png")
-  await notBroken("Show original")
-  await letGo()
-  await clickText("[data-original-unavailable]", "Retry")
-  // This Chromium keeps a dynamic import it failed once, so a retry may meet the same failure: either way the window stands.
-  await until("Boolean(document.querySelector('[data-original-dialog]')) || Boolean(document.querySelector('[data-original-unavailable]'))", "Show original tried again")
-  await notBroken("Show original, tried again")
-  await load(streams)
-  await answered()
-  await click("[data-show-original]")
-  await seen("[data-original-dialog]")
-  // Its viewer's code slow: past its patience "Still opening the original…" with Retry and Reload, not a failure, and
-  // the dialog once the code lands.
-  await hold(DIALOG)
-  await load(streams)
-  await answered()
-  await click("[data-show-original]")
-  await held(DIALOG)
-  await untilCheck(() => says("[data-original-slow]", "Still opening the original"), "Show original past its patience, still opening")
-  assert.ok((await hasButton("[data-original-slow]", "Retry")) && (await hasButton("[data-original-slow]", "Reload")), "Show original's Retry and Reload while it's slow")
-  assert.equal(await evaluate("Boolean(document.querySelector('[data-original-unavailable]'))"), false, "slow is not a failure")
-  await notBroken("Show original, slow")
-  await release(DIALOG, "continue")
-  await seen("[data-original-dialog]")
-  await letGo()
-
-  // The phone's Agents sheet: a loading line while its roster's code arrives, a line with Retry and Reload if it can't.
-  await viewport(390, 844)
-  const PANEL = "src/components/inspector/agents-panel.tsx"
-  const phone = "/scripts/phone-apex.html?app=apex"
-  const openSheet = async () => {
-    await until("Boolean(document.querySelector('[data-thread][data-apex-row]'))", "the phone's list")
-    await click("[data-thread][data-apex-row]")
-    await click("[data-apex-count]")
-  }
-  const rosterDrawn = "Boolean(document.querySelector('[data-agents-sheet] [data-apex-fins]'))"
-  await hold(PANEL)
-  await load(phone)
-  await openSheet()
-  await held(PANEL)
-  await until("document.querySelector('[data-agents-sheet] [data-code-loading]')?.innerText.includes('Loading the agents')", "the Agents sheet loading")
-  await capture("agents-loading.png")
-  await release(PANEL, "fail")
-  await until("document.querySelector('[data-agents-sheet] [data-code-unavailable]')?.innerText.includes(\"The agents couldn't load\")", "the Agents sheet saying it couldn't load")
-  await capture("agents-unavailable.png")
-  await notBroken("the Agents sheet")
-  await recovers("the Agents sheet", rosterDrawn, "[data-agents-sheet]", openSheet)
-
-  // The web app's own screens (`?webapp` mounts `WebApp` on the desk fixture's client), as a phone draws them under a finger.
-  const phoneInput = async (on) => {
-    await send("Emulation.setEmulatedMedia", { features: on ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }, { name: "any-pointer", value: "coarse" }, { name: "any-hover", value: "none" }] : [] })
-    await send("Emulation.setTouchEmulationEnabled", on ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
-  }
-  const appPage = "/scripts/web-desk.html?webapp&theme=dark"
-  const listed = "document.querySelectorAll('[data-thread]').length > 0"
-  await viewport(390, 844)
-  await phoneInput(true)
-  // A Thread tapped before its screen's code arrived: its bar and title at once, over the transcript's loader.
-  const THREAD = "src/web-client/thread.tsx"
-  await letGo()
-  await hold(THREAD)
-  await load(appPage)
-  await until(listed, "the phone's list")
-  const title = await evaluate("document.querySelector('[data-thread] [data-thread-title], [data-thread]')?.innerText.split('\\n')[0]")
-  await click("[data-thread]")
-  await until("Boolean(document.querySelector('[data-thread-loading] h1')) && Boolean(document.querySelector('[data-thread-loading] [aria-busy]'))", "the Thread's shell")
-  assert.ok((await evaluate("document.querySelector('[data-thread-loading] h1').textContent")).length > 0, `the shell names the Thread (${title})`)
-  await capture("thread-shell.png")
-  await held(THREAD)
-  await release(THREAD, "continue")
-  await until("Boolean(document.querySelector('[data-thread-screen]')) && !document.querySelector('[data-thread-loading]')", "the Thread's own screen")
-  await letGo()
-  await hold(THREAD)
-  await load(appPage)
-  await until(listed, "the phone's list again")
-  await click("[data-thread]")
-  await held(THREAD)
-  await release(THREAD, "fail")
-  await until("document.querySelector('[data-thread-loading] [data-code-unavailable]')?.innerText.includes(\"This Thread couldn't load\")", "the Thread saying it couldn't load")
-  assert.ok(await evaluate("Boolean([...document.querySelectorAll('[data-thread-loading] button')].find((button) => button.textContent.trim() === 'Reload'))"), "the Thread's Reload")
-  await capture("thread-unavailable.png")
-  await notBroken("the Thread")
-  // New: its sheet at once, saying it's loading, then its form in the same sheet; a line with Retry if it can't.
-  const START = "src/web-client/new-thread.tsx"
-  await letGo()
-  await hold(START)
-  await load(appPage)
-  await until(listed, "the list, New's code held")
-  await click("button.web-fab[aria-label='New thread']")
-  await until("document.querySelector('.web-start-sheet [data-code-loading]')?.innerText.includes('Loading New')", "New's sheet loading")
-  await capture("new-loading.png")
-  await held(START)
-  await release(START, "continue")
-  await until("Boolean(document.querySelector('.web-start-sheet')) && !document.querySelector('.web-start-sheet [data-code-loading]') && document.querySelector('.web-start-sheet').innerText.trim().length > 0", "New's form in its sheet")
-  // Settings, read with React.lazy: a loading line, and on a failure a line with Reload, never the window's error screen.
-  const SETTINGS = "src/web-client/settings.tsx"
-  await letGo()
-  await hold(SETTINGS)
-  await load(appPage)
-  await until(listed, "the list, Settings' code held")
-  await click("button[aria-label='Settings']")
-  await until("document.querySelector('[data-code-loading]')?.innerText.includes('Loading Settings')", "Settings loading")
-  await held(SETTINGS)
-  await release(SETTINGS, "fail")
-  await until("document.querySelector('[data-screen-unavailable] [data-lazy-failed]')?.innerText.includes(\"Settings couldn't load\")", "Settings saying it couldn't load")
-  await capture("settings-unavailable.png")
-  await notBroken("Settings")
-  // Past their patience, still on their way: a Thread's code says "Still loading this Thread…" over its shell, and
-  // Settings (read with React.lazy, timing its own wait) "Still loading Settings…", each with Reload, then draws.
-  await letGo()
-  await hold(THREAD)
-  await load(appPage)
-  await until(listed, "the phone's list, a Thread's code slow")
-  await click("[data-thread]")
-  await held(THREAD)
-  await untilCheck(() => says("[data-thread-loading] [data-code-slow]", "Still loading this Thread"), "the Thread past its patience, still loading")
-  assert.ok(await hasButton("[data-thread-loading]", "Reload"), "the Thread's Reload while it's slow")
-  await capture("thread-slow.png")
-  await release(THREAD, "continue")
-  await until("Boolean(document.querySelector('[data-thread-screen]')) && !document.querySelector('[data-thread-loading]')", "the Thread's screen once its late code landed")
-  await letGo()
-  await hold(SETTINGS)
-  await load(appPage)
-  await until(listed, "the list, Settings' code slow")
-  await click("button[aria-label='Settings']")
-  await held(SETTINGS)
-  await untilCheck(() => says("[data-code-slow]", "Still loading Settings"), "Settings past its patience, still loading")
-  assert.ok(await hasButton("[data-code-loading-screen]", "Reload"), "Settings' Reload while it's slow")
-  assert.equal(await evaluate("Boolean(document.querySelector('[data-screen-unavailable]'))"), false, "slow is not a failure")
-  await release(SETTINGS, "continue")
-  await until("!document.querySelector('[data-code-loading-screen]') && !document.querySelector('[data-screen-unavailable]')", "Settings drawn once its late code landed")
-  await letGo()
-  await phoneInput(false)
-
-  // A laptop's browser: the desk is a chunk of its own, and the page says it's loading until it arrives.
-  await viewport(1440, 900)
-  const DESK = "src/web-client/desk.tsx"
-  await hold(DESK)
-  await load(appPage)
-  await until("document.querySelector('[data-code-loading]')?.innerText.includes('Loading Mako')", "the desk loading")
-  await held(DESK)
-  await release(DESK, "fail")
-  await until("document.querySelector('[data-screen-unavailable] [data-code-unavailable]')?.innerText.includes(\"Mako couldn't load\")", "the desk saying it couldn't load")
-  await capture("desk-unavailable.png")
-  await notBroken("the desk")
-  await letGo()
-  await load(appPage)
-  await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
-
-  // A preview read with React.lazy (here Files' reader, `FileView`) still on its way past its patience: its own loading
-  // look with "Still loading the file…" and Reload, not a failure; drawn once its code lands.
-  const VIEW = "src/components/viewer/file-view.tsx"
-  await letGo()
-  await viewport(1440, 900)
-  await hold(VIEW)
-  await load(desk)
-  await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, the file viewer's code held")
-  await click("button[aria-label='Show the right sidebar']:not(:disabled)")
-  await press("[data-side-rail] [data-surface-id=files]")
-  await untilCheck(() => hasButton(".rv-layer", "package.json"), "Files listing package.json")
-  await clickText(".rv-layer", "package.json")
-  await held(VIEW)
-  await untilCheck(() => says("[data-lazy-slow]", "Still loading the file"), "the file's preview past its patience, still loading")
-  assert.ok(await hasButton("[data-lazy-slow]", "Reload"), "the preview's Reload while it's slow")
-  assert.equal(await evaluate("Boolean(document.querySelector('[data-lazy-failed]'))"), false, "slow is not a failure")
-  await capture("preview-slow.png")
-  await release(VIEW, "continue")
-  await until("!document.querySelector('[data-lazy-slow]')", "the file's preview drawn once its late code landed")
-  await notBroken("the file's preview")
-  await letGo()
 
   console.log(`Lazy pieces UI: the composer, Files, Changes, Show original, the Agents sheet, a Thread, New, Settings, the desk and a preview each load, fail, run past their patience and come back without a blank or the error screen (${root})`)
   guard.done()

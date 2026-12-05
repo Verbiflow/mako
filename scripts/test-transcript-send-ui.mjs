@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A long Apex Thread (`?mock&app=apex&turns=260`, windowed rows, the Shiver card and the Fins' reports below them) on
@@ -156,7 +157,7 @@ async function sendOn(BrowserWindow, base, shots, { surface, path, width, height
     const deadline = Date.now() + (process.env.MAKO_SEND_DEADLINE ? Number(process.env.MAKO_SEND_DEADLINE) : 120_000)
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, `${surface}-timeout.png`), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, `${surface}-timeout.png`), (await capturedPage(page)).toPNG())
         const sent = await evaluate("window.__sent && (({ inTurn, answered, queued, still }) => ({ inTurn, answered, queued, still }))(window.__sent)").catch(() => undefined)
         throw new Error(`${surface}: timed out waiting for ${what}${sent ? ` (sent ${JSON.stringify(sent)})` : ""}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
@@ -192,7 +193,7 @@ async function sendOn(BrowserWindow, base, shots, { surface, path, width, height
     }
     requestAnimationFrame(look)
   })`)
-  await writeFile(join(shots, `${surface}-opened.png`), (await page.capturePage()).toPNG())
+  await writeFile(join(shots, `${surface}-opened.png`), (await capturedPage(page)).toPNG())
   await wait(600)
   await evaluate(WATCH)
   await wait(300)
@@ -207,7 +208,7 @@ async function sendOn(BrowserWindow, base, shots, { surface, path, width, height
   // Between turns the message starts one and its answer lands below it; mid-turn the running turn takes it as a steer,
   // or it waits in the queue above the composer. Either way the send is over when the painted turns hold still.
   await until(`(() => { const sent = window.__sent; return (${idle ? "sent.answered > 0" : "sent.inTurn > 0 || sent.queued > 0"}) && sent.still >= 30 })()`, "the sent message where it goes, and the transcript still")
-  await writeFile(join(shots, `${surface}-sent.png`), (await page.capturePage()).toPNG())
+  await writeFile(join(shots, `${surface}-sent.png`), (await capturedPage(page)).toPNG())
   const overlaps = (await evaluate("window.__overlaps")).slice(before)
   const frames = await evaluate("window.__frames")
   const sent = await evaluate("(({ inTurn, answered, queued }) => ({ inTurn, answered, queued }))(window.__sent)")

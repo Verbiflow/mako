@@ -178,6 +178,8 @@ export interface McpServerRecord extends McpServerDefinition {
   detail?: string
   /** On Mako's list: the secrets it names whose values aren't saved yet, so no launch gets it. */
   missing?: string[]
+  /** On Mako's list, a server that signs in with OAuth: whether the person has (`McpOAuth`). */
+  signIn?: "needed" | "signed-in"
 }
 
 /**
@@ -196,7 +198,8 @@ export type McpListServer = {
   project?: string
 } & (
   | { transport: "stdio"; command: string; args: string[] }
-  | { transport: "http" | "sse"; url: string }
+  /** `oauth`: it asks for a sign-in (a 401 to an unauthenticated request), which the person gives on its card (`McpOAuth`). */
+  | { transport: "http" | "sse"; url: string; auth?: "oauth" }
 )
 
 /** What Settings asks of Mako's list: add or replace one (`replaces` renames), switch one, remove one. */

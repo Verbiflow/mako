@@ -261,9 +261,12 @@ const StagedMarkSchema = z.object({ move: z.uuid(), sha256: z.string(), at: z.nu
 export const MoveStageInputSchema = z.lazy(() => z.object({
   move: z.uuid(),
   folder: z.string().min(1),
-  /** The checkout and each session's records as the device sent them ahead, while the Thread still runs there. */
+  /**
+   * The checkout and each session's records as the device sent them ahead, while the Thread still runs there. None for
+   * a new cloud Thread that brings its folder's changes: its clone takes the checkout before any session starts.
+   */
   checkpoint: MoveCheckpointSchema,
-  sessions: z.array(z.object({ harness: z.string().min(1), nativeId: z.string().min(1) })).min(1).max(256),
+  sessions: z.array(z.object({ harness: z.string().min(1), nativeId: z.string().min(1) })).max(256),
 }).strict())
 export type MoveStageInput = z.infer<typeof MoveStageInputSchema>
 

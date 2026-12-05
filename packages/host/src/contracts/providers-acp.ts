@@ -37,6 +37,8 @@ export interface HarnessDescriptor {
   features: import("./harness-features.js").HarnessFeatures
   /** What only this harness has, each with where Mako shows it or why it doesn't. */
   unique: readonly import("./harness-features.js").UniqueCapability[]
+  /** Whether a cloud machine runs it, or why not: every cloud surface reads this (`HarnessDefinition.cloud`). */
+  cloud: import("./cloud-placement.js").CloudPlacement
   /**
    * The access ladder a new session with this provider offers, known before
    * any process starts so the desk can take the choice with the first prompt.

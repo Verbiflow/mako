@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Mako Cloud in Settings › Account and the sidebar, against the production components and the mock bridge: an
@@ -91,7 +91,7 @@ async function checkWindow() {
   const capture = async (name, around, wait = true) => {
     if (wait) await settle()
     const rect = around ? await rectOf(around) : null
-    await writeFile(join(shots, `${name}.png`), (rect ? await page.capturePage(rect) : await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (rect ? await capturedPage(page, rect) : await capturedPage(page)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)
@@ -153,7 +153,7 @@ async function checkWindow() {
   await mkdir(sequence, { recursive: true })
   for (let frame = 0; frame < 33; frame++) {
     await frames()
-    await writeFile(join(sequence, `frame-${String(frame).padStart(3, "0")}.png`), (await page.capturePage(clip)).toPNG())
+    await writeFile(join(sequence, `frame-${String(frame).padStart(3, "0")}.png`), (await capturedPage(page, clip)).toPNG())
     await new Promise((resolveWait) => setTimeout(resolveWait, 400))
   }
   await until(`document.querySelector('[data-turn-on]')?.dataset.turnOn === 'ready'`, "ready while the rest goes")
@@ -210,9 +210,13 @@ async function checkWindow() {
 
   await open("&invited&turnon=private")
   said = await text()
-  assert.match(said, /mako is a private repository\nCloud Threads work with public GitHub repositories for now, so mako stays on this Mac\. Your first cloud Thread starts in api instead\./)
-  assert.equal(await evaluate(`document.querySelector('[data-turn-on-needs="private"] button')`), null, "nothing to press that would pretend to fix it")
+  assert.match(said, /mako is private\nA cloud machine reads it as your GitHub account, which can't read mako yet\. Once it can, cloud Threads clone it\. Your first cloud Thread starts in api instead\.\nOpen on GitHub/)
   await both("turn-on-13-private", [card])
+  // Never only "stays on this Mac": the repository on GitHub, where the person's own access is what's missing, and asked again on coming back.
+  await evaluate(`(() => { window.__opened = []; window.mako.openUrl = async (url) => void window.__opened.push(url); return true })()`)
+  await evaluate(`document.querySelector('[data-turn-on-fix="open-on-github"]').click(), true`)
+  assert.equal((await evaluate("window.__opened")).length, 1, "the repository's page, in the browser")
+  assert.match((await evaluate("window.__opened"))[0], /^https:\/\/github\.com\//)
 
   // A private project the cloud's GitHub App can be given: one button, to GitHub; back in Mako, it's asked again by itself.
   await open("&invited&turnon=private-access")
