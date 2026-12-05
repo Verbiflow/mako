@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /** One frame of a 60 Hz display, the most a compositor's scroll can run ahead of a main-thread read. */
 const DISPLAY_FRAME_MS = 1000 / 60
@@ -309,7 +310,7 @@ async function check() {
       await wait(50)
     }
   }
-  const shot = async (name) => writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
+  const shot = async (name) => writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG())
   // A page first: a window that has drawn nothing answers no debugger command, and crashes on emulation.
   await window.loadURL("about:blank")
   await page.debugger.sendCommand("Page.enable")
@@ -386,7 +387,7 @@ async function check() {
       await shot("released history restored")
       // Compare the painted paragraph, away from the scroller and fixture controls, across writes below the reader.
       const crop = { x: 40, y: 180, width: 900, height: 500 }
-      const pixels = async () => (await page.capturePage(crop)).toBitmap()
+      const pixels = async () => (await capturedPage(page, crop)).toBitmap()
       const before = await pixels()
       const duplicate = await incident("duplicateScrollEnd()")
       const streamed = await incident("stream()")
@@ -640,7 +641,7 @@ async function check() {
             const name = `${form} reader ${reader} leaving the end`
             try { await mkdir(evidence, { recursive: true }) } catch (error) { diagnosticFailure("directory", error) }
             try { await writeFile(join(evidence, `${name}.json`), JSON.stringify({ form, reader, away, input }, null, 2)) } catch (error) { diagnosticFailure("artifact", error) }
-            try { await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG()) } catch (error) { diagnosticFailure("screenshot", error) }
+            try { await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG()) } catch (error) { diagnosticFailure("screenshot", error) }
           }
         }
       }

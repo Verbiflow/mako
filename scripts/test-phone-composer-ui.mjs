@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`, the dock, the composer) on the mock bridge
@@ -88,7 +89,7 @@ async function checkPhone() {
   }
   const capture = async (name) => {
     await settled()
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const centre = (selector) => evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
   const box = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { width: r.width, height: r.height } })()`)

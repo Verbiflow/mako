@@ -4,6 +4,7 @@ import { writeFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -35,7 +36,7 @@ async function checkWindow() {
   const seed=async(harness='codex',id='newest')=>evaluate(`(async()=>{const {acpStore}=await import('/src/state/acp-state.ts'); const {threadsStore}=await import('/src/state/thread-store.ts'); threadsStore.set({composerHarness:${JSON.stringify(harness)}}); const state=acpStore.get(); const live=state.conversations[state.activeKey]; acpStore.set({conversations:{...state.conversations,[state.activeKey]:{...live,harness:${JSON.stringify(harness)},session:{...live.session,harness:${JSON.stringify(harness)},status:'failed',connection:'disconnected',error:'Selected model is at capacity.'},requests:[{id:'earlier',status:'failed',failure:'network',text:'Check the earlier change.',attachments:[],error:'Connection ended.'},{id:${JSON.stringify(id)},status:'failed',failure:'rate-limited',text:'Review my changes and help resolve the merge.',attachments:[],error:'Selected model is at capacity. Please try a different model.'}],pendingPrompts:[],sending:false,permission:null}}});return true})()`)
   const evidence=resolve(process.env.MAKO_RECOVERY_EVIDENCE ?? 'docs/audits/2026-09-22/recovery-notice-ui')
   await mkdir(evidence,{recursive:true})
-  const capture=async(name)=>{w.showInactive();await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.target instanceof Element && a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)");await writeFile(join(evidence,name),(await page.capturePage()).toPNG())}
+  const capture=async(name)=>{w.showInactive();await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.target instanceof Element && a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)");await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
   const timer=setTimeout(()=>{console.error('Timed out');app.exit(1)},360000)
   try {
     await w.loadURL(process.env.MAKO_RECOVERY_URL+'scripts/live-workflow.html')

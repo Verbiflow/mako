@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Changes, turn by turn, and test files folded out of its list, on `scripts/changes-steps.html`
@@ -63,7 +64,7 @@ async function check() {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
-        await writeFile(join(root, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${label}. Page: ${(await evaluate("document.body.innerText").catch(() => "")).slice(0, 600)}`)
       }
       await pause(50)
@@ -89,7 +90,7 @@ async function check() {
     await evaluate("document.activeElement?.blur(); true")
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
-    await writeFile(join(shots, name), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, name), (await capturedPage(page)).toPNG())
   }
   const steps = () => evaluate("document.querySelector('[data-turn-steps]')?.dataset.turnSteps ?? null")
   // The stream draws only the headers in view: every file folded, each header shows, then they open again.

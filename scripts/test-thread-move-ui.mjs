@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A Thread moving to the cloud, against the production components and the
@@ -792,7 +792,7 @@ async function checkWindow() {
   /** The whole window, and a crop around `around` when given. */
   const capture = async (name, around) => {
     await settle()
-    await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG())
     await writeFile(join(evidence, `${name}.json`), JSON.stringify(await evaluate(`({
       trace: window.moveTrace,
       calls: window.moveCalls,
@@ -810,7 +810,7 @@ async function checkWindow() {
       const y = Math.max(0, Math.floor(Math.min(...rects.map(r => r.top)) - pad))
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
-    if (rect) await writeFile(join(evidence, `${name}-crop.png`), (await page.capturePage(rect)).toPNG())
+    if (rect) await writeFile(join(evidence, `${name}-crop.png`), (await capturedPage(page, rect)).toPNG())
   }
   /**
    * The other theme, at once. Its colours would otherwise ease over a transition on every element, and each capture

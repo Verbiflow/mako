@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A turn's work as the live app draws it (`scripts/live-workflow.html` with its mock bridge), in dark and light,
 // written into <out> as <prefix><scene>-<theme>.png, each cropped to the turn:
@@ -188,7 +189,7 @@ async function shoot() {
       const box = await evaluate(`(() => { const r = ${turn}.getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x) - 20), y: Math.max(0, Math.floor(r.y) - 16), width: Math.ceil(r.width) + 40, height: Math.min(window.innerHeight - Math.max(0, Math.floor(r.y) - 16), Math.ceil(r.height) + 32) } })()`)
       const words = await evaluate(`${turn}.innerText.replace(/\\s+/g, " ").slice(0, 400)`)
       console.log(`${scene}-${theme}: ${words}`)
-      await writeFile(join(out, `${prefix}${scene}-${theme}.png`), (await page.capturePage(box)).toPNG())
+      await writeFile(join(out, `${prefix}${scene}-${theme}.png`), (await capturedPage(page, box)).toPNG())
     }
   }
   app.exit(0)

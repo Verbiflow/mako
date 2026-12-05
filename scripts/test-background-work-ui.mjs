@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The waiting-on-background-work state in production components: the line
 // at the transcript's end, the Agents panel, the status marks, in dark and
@@ -60,7 +61,7 @@ async function check() {
   }
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))).then(() => true)")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
 

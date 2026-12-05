@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * What an agent asks, one question at a time over the composer (`ask-stepper.tsx`), on the production components and
@@ -84,13 +84,13 @@ async function check() {
     // The fixture desk's own toasts (a plugin that didn't load) aren't what these pictures are of.
     await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach((button) => button.click()); true")
     await pause(260)
-    await writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code, ms = 20_000) => {
     const deadline = Date.now() + ms
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await pause(40)

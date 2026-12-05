@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The composer's `/` and `$` capability menu against a real host: discovery
@@ -49,7 +50,7 @@ async function check() {
     // Let the menu's entrance finish so the capture shows its settled paint.
     await new Promise((resolveTick) => setTimeout(resolveTick, 350))
     await evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, timeout = 30_000) => {
     const deadline = Date.now() + timeout

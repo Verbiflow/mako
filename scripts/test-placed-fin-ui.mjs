@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { KEPT, testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A Fin placed on another device, as every form draws it (decision D6), through production components on the mock
@@ -99,7 +100,7 @@ async function check() {
     const settle = () => evaluate("document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")
     const capture = async (name) => {
       await settle()
-      await writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+      await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
     }
     const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
     const both = async (name) => {

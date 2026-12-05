@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Quoting an earlier reply, through production components (`AcpPanel`, the
@@ -70,7 +71,7 @@ async function checkQuotes() {
   const capture = async (name) => {
     await frames(3)
     await evaluate("Promise.all([...document.querySelectorAll('[data-quote-toolbar]')].flatMap(node => node.getAnimations()).map(animation => animation.finished)).then(() => true)")
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const mouse = (type, point, extra = {}) =>
     page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, x: point.x, y: point.y, ...extra })

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // An Apex's Overview in the desk's right rail, on the mock bridge's Apex scene (`?mock&app=apex`): the twelve Fins
 // with every section filled (`&fins=overview`), the plain twelve, two hundred Fins (`&fincount=200`) folded to their
@@ -54,7 +55,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -66,7 +67,7 @@ async function shoot() {
     const box = selector
       ? await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()`)
       : undefined
-    await writeFile(join(out, name), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
   const open = async (query) => {
     await window.loadURL(`${base}?mock&app=apex&idle=1${query}`)

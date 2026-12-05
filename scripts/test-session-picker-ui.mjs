@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Which of a Thread's Sessions a message goes to, on every client, through the production pieces on the mock bridge
@@ -88,7 +89,7 @@ async function check() {
     }
     const capture = async (name) => {
       await settled()
-      await writeFile(join(evidence, `session-picker-${kind}-${name}.png`), (await page.capturePage()).toPNG())
+      await writeFile(join(evidence, `session-picker-${kind}-${name}.png`), (await capturedPage(page)).toPNG())
     }
     const until = async (code, label = code) => {
       const deadline = Date.now() + 15_000

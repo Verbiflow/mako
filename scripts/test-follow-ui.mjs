@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The newest turn stays in view while reports pour into a long Apex, on the desk, in a laptop's browser and on a phone,
@@ -59,7 +60,7 @@ async function check() {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
-        await writeFile(join(root, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${label}`)
       }
       await new Promise((done) => setTimeout(done, 50))

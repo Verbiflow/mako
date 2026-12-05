@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Appshots in the production desk with the fixture bridge (`?mock`): the
@@ -71,7 +71,7 @@ async function check() {
   const shots = []
   const capture = async (name) => {
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
     await writeFile(join(evidence, name.replace(/\.png$/, ".json")), JSON.stringify(await evaluate(`({ viewport: { width: innerWidth, height: innerHeight }, hover: window.__appshotHover ?? null, preview: document.querySelector('[aria-label="Capture of Electron"]')?.getBoundingClientRect().toJSON() })`), null, 2))
     shots.push(name)
   }

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // A harness that isn't installed installs from where the person first wants it, on the production components and the
 // mock bridge's install scene (`?install=devin`, whose installer is a stand-in that lands Devin's tested version, or
@@ -65,7 +65,7 @@ async function check() {
   }
   const shoot = async (name) => {
     await new Promise((done) => setTimeout(done, 300))
-    await writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const notice = "document.querySelector('[data-harness-install-step]')"
   const step = () => evaluate(`${notice}?.getAttribute('data-harness-install-step') ?? null`)

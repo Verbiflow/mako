@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A commit can land even between two frame callbacks, before that frame's ResizeObserver delivery. Require the
 // geometry itself to settle across frames; elapsed frames alone don't prove the row was measured and followed.
@@ -209,7 +210,7 @@ async function checkScroll() {
   const evaluate = (code) => page.executeJavaScript(code)
   const send = (method, params) => page.debugger.sendCommand(method, params)
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-  const capture = async (name) => writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+  const capture = async (name) => writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   const until = async (code, label = code) => {
     const deadline = Date.now() + 10_000
     while (!(await evaluate(code))) {

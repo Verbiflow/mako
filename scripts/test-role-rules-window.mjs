@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Settings › Fins' fields for the person's standing rules, the production section on the mock bridge, driven with
@@ -66,7 +67,7 @@ async function checkWindow() {
     const painted = await evaluate(`window.__painted ?? (window.__painted = 0, requestAnimationFrame(function paint() { window.__painted += 1; requestAnimationFrame(paint) }), 0)`)
     await until(`!document.getAnimations().some((animation) => animation.playState === "running") && window.__painted >= ${painted + 2}`, `${name}: its animations end and the window paints two frames`)
     step = `${name}: the window's capture`
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, what = code) => {
     step = what

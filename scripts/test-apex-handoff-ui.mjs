@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Both ends of a handoff between Apexes on the mock bridge (design §8.6, §33.3). In the sender's transcript, its
 // `agents_send` with kind handoff is one quiet divider, "Handed off to Backend", with its first words and task and
@@ -63,7 +64,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -90,7 +91,7 @@ async function shoot() {
     await into(selector)
     const rect = await box(selector)
     if (!rect || rect.width <= 0 || rect.height <= 0) throw new Error(`${selector} isn't on screen: ${JSON.stringify(rect)}`)
-    await writeFile(join(out, name), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, rect)).toPNG())
   }
   // Brought into view first: a turn off screen skips its rendering (`contain-turn`), and its text with it.
   const text = async (selector) => {

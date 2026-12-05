@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The composer's "What this agent loads" on the mock desk (scripts/live-workflow.html): from the + menu, Mako's own
 // words, the person's rules for this folder, the skills and the MCP servers the composer's harness reaches, each with
@@ -58,7 +59,7 @@ async function check() {
   }
   const capture = async (name) => {
     await new Promise((done) => setTimeout(done, 350))
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   try {
     for (const theme of ["dark", "light"]) {

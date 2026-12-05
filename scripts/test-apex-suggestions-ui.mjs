@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The Inbox's suggestions about Apexes, on the mock bridge's Apex scene (`?mock&app=apex&suggest`): "Make Release prep
 // an Apex?" with its drafted description, and "An Apex for web?" for an Apex whose Fins work in two projects, both in
@@ -54,7 +55,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -63,7 +64,7 @@ async function shoot() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(350)
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   const setTheme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ theme: ${JSON.stringify(next)} }))`)

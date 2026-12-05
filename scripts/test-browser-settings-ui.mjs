@@ -4,6 +4,7 @@ import { writeFile, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -34,7 +35,7 @@ async function checkWindow() {
   const click=async selector=>{const point=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);for(const type of ['mousePressed','mouseReleased'])await page.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point})}
   const evidence=resolve('docs/audits/2026-09-22/browser-settings-repair')
   await mkdir(evidence,{recursive:true})
-  const capture=async name=>{await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await writeFile(join(evidence,name),(await page.capturePage()).toPNG())}
+  const capture=async name=>{await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
   const timer=setTimeout(()=>app.exit(1),60000)
   try {
     await w.loadURL(process.env.MAKO_BROWSER_SETTINGS_URL+'scripts/browser-settings.html')
@@ -55,7 +56,7 @@ async function checkWindow() {
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
     await new Promise(r=>setTimeout(r,500))
     // The orb draws on a canvas its worker holds, which the page can't read back: what it shows is what the window shows there.
-    const orbShown=async()=>{const box=await evaluate("(()=>{const b=document.querySelector('.activity-orb').getBoundingClientRect();return {x:Math.floor(b.x),y:Math.floor(b.y),width:Math.ceil(b.width),height:Math.ceil(b.height)}})()");assert.ok(box.width>0&&box.height>0,'the orb has a size');return (await page.capturePage(box)).toPNG().toString('base64')}
+    const orbShown=async()=>{const box=await evaluate("(()=>{const b=document.querySelector('.activity-orb').getBoundingClientRect();return {x:Math.floor(b.x),y:Math.floor(b.y),width:Math.ceil(b.width),height:Math.ceil(b.height)}})()");assert.ok(box.width>0&&box.height>0,'the orb has a size');return (await capturedPage(page, box)).toPNG().toString('base64')}
     const stillFrame=await orbShown()
     await new Promise(r=>setTimeout(r,300))
     assert.equal(await orbShown(),stillFrame,'the orb is still under reduced motion')

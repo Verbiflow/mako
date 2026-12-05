@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The New Apex form and an Apex's description in its Overview, on the mock bridge's Apex scene (`?mock&app=apex`):
 // the fields it has (Name, What area does this own?, Folder, Starts on), the line that says an Apex owns an ongoing
@@ -63,7 +64,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -72,7 +73,7 @@ async function shoot() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(350)
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   // Types as the person does, so React sees each change.
   const type = async (selector, text) => {

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Mako Cloud in Settings › Account and the sidebar, against the production components and the mock bridge: an
@@ -91,7 +91,7 @@ async function checkWindow() {
   const capture = async (name, around, wait = true) => {
     if (wait) await settle()
     const rect = around ? await rectOf(around) : null
-    await writeFile(join(shots, `${name}.png`), (rect ? await page.capturePage(rect) : await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (rect ? await capturedPage(page, rect) : await capturedPage(page)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)
@@ -153,7 +153,7 @@ async function checkWindow() {
   await mkdir(sequence, { recursive: true })
   for (let frame = 0; frame < 33; frame++) {
     await frames()
-    await writeFile(join(sequence, `frame-${String(frame).padStart(3, "0")}.png`), (await page.capturePage(clip)).toPNG())
+    await writeFile(join(sequence, `frame-${String(frame).padStart(3, "0")}.png`), (await capturedPage(page, clip)).toPNG())
     await new Promise((resolveWait) => setTimeout(resolveWait, 400))
   }
   await until(`document.querySelector('[data-turn-on]')?.dataset.turnOn === 'ready'`, "ready while the rest goes")

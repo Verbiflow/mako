@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Production rail, search and viewing actions with an isolated bridge/profile.
 // Native internal-review metadata, never titles or a worker's selected role,
@@ -393,7 +394,7 @@ async function check() {
     assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing.ref.path"), "/fixture/worker.jsonl", "a known internal open cannot displace an unrelated worker")
     await evaluate("reviewFixture.t.applyThreadRef(reviewFixture.internal); true")
     assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing.ref.path"), "/fixture/worker.jsonl", "a late internal update cannot close another conversation")
-    await writeFile(join(root, "guardian-ui.png"), (await page.capturePage()).toPNG())
+    await writeFile(join(root, "guardian-ui.png"), (await capturedPage(page)).toPNG())
     console.log("PASS normal worker opens; internal history remains a host-owned record")
     const capped = await evaluate(`(() => {
       const f=reviewFixture;
@@ -408,7 +409,7 @@ async function check() {
     window.destroy()
     app.exit(0)
   } catch (error) {
-    await writeFile(join(root, "failure.png"), (await page.capturePage()).toPNG())
+    await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
     throw error
   }
 }

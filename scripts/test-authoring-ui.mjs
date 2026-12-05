@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Settings › Hooks and commands and › MCP servers over the authoring fixture,
@@ -62,7 +63,7 @@ async function review() {
   const screenshot = async (name) => {
     await evaluate("document.querySelector('[aria-label=\"Review the change\"]')?.scrollIntoView({ block: 'center' }); true")
     await settle()
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code) => {
     const deadline = Date.now() + 20_000

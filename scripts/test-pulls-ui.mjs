@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The Pull requests panel on the mock bridge (`?mock`), whose project holds three repositories: `acme/api` and
@@ -61,7 +62,7 @@ async function check() {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
-        await writeFile(join(root, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${label}`)
       }
       await new Promise((done) => setTimeout(done, 50))
@@ -147,7 +148,7 @@ async function check() {
   await key("1")
   await until("document.querySelectorAll('[data-pulls-panel] [data-pull]').length > 0", "back to pull requests")
 
-  await writeFile(join(root, "panel.png"), (await page.capturePage()).toPNG())
+  await writeFile(join(root, "panel.png"), (await capturedPage(page)).toPNG())
 
   // The page: the rail's row opens it over the conversation, across projects, the same sections; a row previews, Enter
   // opens the pull request as a tab, Escape goes back.
@@ -190,7 +191,7 @@ async function check() {
       await evaluate("document.fonts.ready.then(() => true)")
       await evaluate(paint)
       await new Promise((done) => setTimeout(done, 500))
-      await writeFile(join(shots, `pulls-page-${theme}.png`), (await page.capturePage()).toPNG())
+      await writeFile(join(shots, `pulls-page-${theme}.png`), (await capturedPage(page)).toPNG())
       await key("Escape")
       await until("!document.querySelector('[data-pulls-page]')", `the page away (${theme})`)
       await click("[data-side-rail] [data-surface-id=pulls]")
@@ -198,7 +199,7 @@ async function check() {
       await evaluate(paint)
       await new Promise((done) => setTimeout(done, 500))
       const box = await evaluate("(() => { const r = document.querySelector('[data-pulls-panel]').getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()")
-      await writeFile(join(shots, `pulls-panel-${theme}.png`), (await page.capturePage(box)).toPNG())
+      await writeFile(join(shots, `pulls-panel-${theme}.png`), (await capturedPage(page, box)).toPNG())
     }
     console.log(`Pull requests screenshots: ${shots}`)
   }

@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises"
 import { resolve, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const root = testScratch("mako-chat-preview-")
@@ -76,17 +77,17 @@ async function run() {
       // The caption over a running action, for review as the paused card is.
       if (outcome.said && !saidCapture) {
         saidCapture = true
-        await writeFile(join(root, "said.png"), (await viewer.webContents.capturePage()).toPNG())
+        await writeFile(join(root, "said.png"), (await capturedPage(viewer.webContents)).toPNG())
       }
       // The paused card is evidence for review; its look is a design decision.
       if (outcome.paused && !pausedCapture) {
         pausedCapture = true
         await new Promise((resolve) => setTimeout(resolve, 400))
-        await writeFile(join(root, "paused.png"), (await viewer.webContents.capturePage()).toPNG())
+        await writeFile(join(root, "paused.png"), (await capturedPage(viewer.webContents)).toPNG())
       } else if (pausedCapture === true && !outcome.paused) {
         pausedCapture = "resumed"
         await new Promise((resolve) => setTimeout(resolve, 400))
-        await writeFile(join(root, "resumed.png"), (await viewer.webContents.capturePage()).toPNG())
+        await writeFile(join(root, "resumed.png"), (await capturedPage(viewer.webContents)).toPNG())
       }
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
@@ -97,7 +98,7 @@ async function run() {
       )
       await writeFile(
         join(root, "failure.png"),
-        (await viewer.webContents.capturePage()).toPNG()
+        (await capturedPage(viewer.webContents)).toPNG()
       )
       console.log(root)
     }
@@ -168,14 +169,14 @@ async function run() {
       )
       if (cloudOutcome.stage && !shots.has(cloudOutcome.stage)) {
         shots.add(cloudOutcome.stage)
-        await writeFile(join(root, `cloud-${cloudOutcome.stage}.png`), (await viewer.webContents.capturePage()).toPNG())
+        await writeFile(join(root, `cloud-${cloudOutcome.stage}.png`), (await capturedPage(viewer.webContents)).toPNG())
       }
       if (cloudOutcome.status) break
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     console.log(cloudOutcome?.text)
     if (cloudOutcome?.status !== "passed")
-      await writeFile(join(root, "cloud-failure.png"), (await viewer.webContents.capturePage()).toPNG())
+      await writeFile(join(root, "cloud-failure.png"), (await capturedPage(viewer.webContents)).toPNG())
     assert.equal(cloudOutcome?.status, "passed", "Cloud preview video")
     assert.equal(
       await frontmost(),

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 import { shiverEvidencePlugin, SHIVER_EVIDENCE_PRELOAD, withShiverFailureEvidence, saveShiverInteraction } from "./lib/shiver-card-evidence.mjs"
 
 // The Shiver card (`shiver-card.tsx`) that replaces "Waiting on N agents" at the end of an Apex's own transcript once
@@ -159,7 +159,7 @@ async function checkPage({ window, page, shots, base }) {
     await settle()
     await writeFile(
       join(shots, `shiver-card-ui-${name}.png`),
-      (await page.capturePage()).toPNG()
+      (await capturedPage(page)).toPNG()
     )
   }
   const theme = (light) =>

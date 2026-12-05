@@ -8,6 +8,7 @@ import { promisify } from "node:util"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check()
@@ -149,7 +150,7 @@ async function check() {
     await evaluate(
       "document.fonts.ready.then(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))"
     )
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (source) => {
     const end = Date.now() + 30_000

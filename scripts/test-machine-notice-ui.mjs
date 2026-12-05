@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread interrupted when its machine is lost, as the person sees it, against the production components and the
@@ -88,7 +89,7 @@ async function checkWindow() {
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
     assert.ok(rect, `nothing to capture for ${name}`)
-    await writeFile(join(shots, `machine-loss-${name}.png`), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(shots, `machine-loss-${name}.png`), (await capturedPage(page, rect)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

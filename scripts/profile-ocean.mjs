@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) void profileElectron()
 else await buildAndProfile()
@@ -57,7 +58,7 @@ async function profileElectron() {
       await document.fonts.ready;
     })()`)
     console.log(await window.webContents.executeJavaScript(`JSON.stringify({scene:document.querySelector(".ocean-scene").getBoundingClientRect().toJSON(), animations:document.querySelector(".ocean-scene").getAnimations({subtree:true}).map(a=>({name:a.animationName,state:a.playState,time:a.currentTime}))})`))
-    await writeFile(process.env.MAKO_PROFILE_OUTPUT + ".png", (await window.webContents.capturePage()).toPNG())
+    await writeFile(process.env.MAKO_PROFILE_OUTPUT + ".png", (await capturedPage(window.webContents)).toPNG())
     const runs = []
     for (const mode of ["all", "none", "water", "fin", "grain", "all"]) {
       await window.webContents.executeJavaScript(`(() => {
@@ -70,7 +71,7 @@ async function profileElectron() {
         }
       })()`)
       await new Promise(resolve => setTimeout(resolve, 800))
-      if(mode === "all") await writeFile(process.env.MAKO_PROFILE_OUTPUT + ".png", (await window.webContents.capturePage()).toPNG())
+      if(mode === "all") await writeFile(process.env.MAKO_PROFILE_OUTPUT + ".png", (await capturedPage(window.webContents)).toPNG())
       trace = []
       await debug.sendCommand("Tracing.start", { categories: "devtools.timeline", transferMode: "ReportEvents" })
       const start = await debug.sendCommand("Performance.getMetrics")

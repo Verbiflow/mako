@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // File links in an answer from `scripts/file-references-check.html`
 // (src/dev/file-references-check.tsx), light and dark: found files link with
@@ -68,7 +69,7 @@ async function shoot() {
     await evaluate("document.fonts.ready")
     await pause(300)
     const box = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x) - 16), y: Math.max(0, Math.floor(r.y) - 16), width: Math.ceil(r.width) + 32, height: Math.ceil(r.height) + 32 } })()`)
-    await writeFile(join(out, name), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
   const links = () => evaluate(`[...document.querySelectorAll("[data-file-reference]")].map((el) => [el.textContent, el.dataset.fileReference, el.tagName, el.dataset.fileReason ?? ""])`)
   for (const theme of ["light", "dark"]) {

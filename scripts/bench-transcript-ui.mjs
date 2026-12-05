@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * What a long transcript costs on the desk, through the production panel on the mock bridge's Apex
@@ -158,7 +159,7 @@ async function once(BrowserWindow) {
   const opened = await evaluate(OPEN)
   if (process.env.MAKO_BENCH_PROFILE) await writeFile(`${process.env.MAKO_BENCH_PROFILE}-switch.cpuprofile`, JSON.stringify((await send("Profiler.stop")).profile))
   await wait(1000)
-  if (process.env.MAKO_BENCH_SHOT) await writeFile(process.env.MAKO_BENCH_SHOT, (await page.capturePage()).toPNG())
+  if (process.env.MAKO_BENCH_SHOT) await writeFile(process.env.MAKO_BENCH_SHOT, (await capturedPage(page)).toPNG())
 
   // Memory, once open and collected.
   await send("HeapProfiler.collectGarbage")

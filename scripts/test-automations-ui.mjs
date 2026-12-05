@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /** A value as a JavaScript literal safe to put in page code: JSON, with the characters JSON leaves bare that a script can't hold escaped too. */
 const UNSAFE = { "<": "\\u003C", ">": "\\u003E", "/": "\\u002F", "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0", "\u2028": "\\u2028", "\u2029": "\\u2029" }
@@ -81,7 +81,7 @@ async function checkWindow() {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
     await settle()
-    await writeFile(join(shots, name), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)

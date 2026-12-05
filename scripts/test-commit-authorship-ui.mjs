@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Who cloud commits and pull requests are authored as, in Settings › Git on the desktop (the fixture desk's own
@@ -90,7 +91,7 @@ async function checkWindow() {
       const x = Math.max(0, Math.floor(r.left - pad)), y = Math.max(0, Math.floor(r.top - pad))
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(r.width + pad * 2)), height: Math.min(innerHeight - y, Math.ceil(r.height + pad * 2)) }
     })()`)
-    await writeFile(join(root, `${name}.png`), (await (rect ? page.capturePage(rect) : page.capturePage())).toPNG())
+    await writeFile(join(root, `${name}.png`), (await (rect ? capturedPage(page, rect) : capturedPage(page))).toPNG())
   }
   const until = async (code, label = code) => {
     const deadline = Date.now() + 30_000

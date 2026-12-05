@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A turn's media as the transcript draws it, from `scripts/media-shelf-browser.html`
 // (src/dev/media-shelf-check.tsx): every scene in light and dark, the whole
@@ -89,7 +90,7 @@ async function shoot() {
         await pause(400)
       }
       const height = await evaluate(`Math.ceil(Math.max(...[...document.querySelectorAll("[data-exchange], .col")].map((el) => el.getBoundingClientRect().bottom)) + 32)`)
-      const image = await page.capturePage({ x: 0, y: 0, width, height: Math.min(height, 4000) })
+      const image = await capturedPage(page, { x: 0, y: 0, width, height: Math.min(height, 4000) })
       await writeFile(join(out, `${scene}-${theme}.png`), image.toPNG())
       console.log(`${scene}-${theme}.png ${height}px`)
     }
