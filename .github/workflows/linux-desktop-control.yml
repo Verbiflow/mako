@@ -3,9 +3,13 @@ name: Linux desktop control
 # Mako's computer control on a person's Linux desktop: the host's embedded driver, a task's CLI and the video helper
 # on X11, Sway (wlroots), GNOME Shell and KWin 5.27 and 6.7 (Wayland), each a private desktop in a container on an x64 runner
 # (scripts/linux-control/run-desktop.sh). One JSON report per desktop, with each operation's time, is the evidence.
+# The Linux desktop control runs after each merge to main whose paths reach it, and on a pull request for a change to this workflow:
+# it took 13.7 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 1 pull request
+# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - .github/workflows/linux-desktop-control.yml
       - native/video-linux/**
@@ -26,6 +30,9 @@ on:
       - vendor/spdx-licenses/**
       - scripts/driver-third-party-notices.mjs
       - scripts/package-control-driver-linux.mjs
+  pull_request:
+    paths:
+      - .github/workflows/linux-desktop-control.yml
 
 permissions:
   contents: read

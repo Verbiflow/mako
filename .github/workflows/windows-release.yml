@@ -4,11 +4,13 @@ name: Windows release
 # runner, launched, measured and uninstalled (scripts/smoke-windows-install.mjs). A version tag publishes the installer,
 # its blockmap and latest.yml to the release the Apple silicon job makes, the feed electron-updater reads on Windows as
 # it reads latest-mac.yml on a Mac.
+# The Windows app, packaged and installed, runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
+# it took 13.9 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 8 pull requests
+# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-  pull_request:
+    branches: [main]
     paths:
       - .github/workflows/windows-release.yml
       - .github/actions/install-dependencies/**
@@ -35,6 +37,17 @@ on:
       - scripts/build-windows-helper.mjs
       - package.json
       - package-lock.json
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/windows-release.yml
+      - build/installer.nsh
+      - scripts/package-windows.mjs
+      - scripts/smoke-windows-install.mjs
+      - native/video-windows/**
+      - native/windows-helper/**
+      - scripts/package-control-driver-windows.mjs
+      - scripts/build-windows-helper.mjs
 
 # Read-only by default; only `publish`, on a version tag, may write to the release.
 permissions:
