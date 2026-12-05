@@ -986,7 +986,11 @@
   gap: 8px;
 }
 .web-ask-legend {
-  @apply mb-0.5 text-ui font-medium text-foreground;
+  @apply mb-0.5 flex items-center gap-1.5 text-ui font-medium text-foreground;
+}
+/* "(Recommended)" in an answer's words, said as a quiet tag after them (`optionWords`). */
+.web-ask-recommended {
+  @apply ml-2 text-label font-normal whitespace-nowrap text-muted-foreground;
 }
 .web-ask-options {
   display: flex;
@@ -1026,10 +1030,11 @@
 }
 .web-ask-choice {
   @apply justify-start text-left;
+  line-height: 1.4;
 }
+/* The one picked is a clear step deeper than the rest and ticked; no outline, as every answer on the desk. */
 .web-ask-choice[data-selected] {
-  @apply bg-fill-selected;
-  box-shadow: inset 0 0 0 1.5px var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 15%, transparent);
 }
 .web-ask-input {
   @apply h-11 w-full bg-surface px-3 text-ui text-foreground outline-none placeholder:text-faint;
