@@ -127,11 +127,38 @@ async function checkWindow() {
     }
   }
   const move = (x, y) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+  // Where the target stands once it has held still for two frames, and what's on top there.
+  const aim = (selector) => evaluate(`(async () => {
+    const node = document.querySelector(${JSON.stringify(selector)})
+    if (!node) throw new Error('Missing click target ' + ${JSON.stringify(selector)})
+    node.scrollIntoView({ block: 'nearest' })
+    const frame = () => new Promise((done) => requestAnimationFrame(() => done(node.getBoundingClientRect())))
+    let before = await frame()
+    for (let frames = 0; frames < 60; frames++) {
+      const now = await frame()
+      if (now.x === before.x && now.y === before.y && now.width === before.width && now.height === before.height) break
+      before = now
+    }
+    const x = Math.round(before.x + before.width / 2), y = Math.round(before.y + before.height / 2)
+    const top = document.elementFromPoint(x, y)
+    return { x, y, under: node.contains(top) ? null : (top?.outerHTML.slice(0, 160) ?? 'nothing') }
+  })()`)
+  // A press lands on its target, as a person's does on what they see. The pointer goes there first, as a person's
+  // does, and the rail holds its order while it's inside; the press goes once the target holds still and nothing else
+  // is on top of it there. Aimed once before the pointer moved, "open boundary Session" pressed the Apex's Fin row
+  // 172 px under the Apex's (main, 2026-12-04 and 12-05: Push token refresh opened in its Apex, no Session tab).
   const click = async (selector) => {
-    const point = await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing click target ' + ${JSON.stringify(selector)}); node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+    const deadline = Date.now() + 15_000
+    let point = await aim(selector)
     await move(point.x, point.y)
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point })
+    while ((point = await aim(selector)).under) {
+      if (Date.now() > deadline) throw new Error(`Something else is on ${selector} at ${point.x},${point.y}: ${point.under}`)
+      await move(point.x, point.y)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 30))
+    }
+    await move(point.x, point.y)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x: point.x, y: point.y })
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: point.x, y: point.y })
   }
   const chord = async (key, code, modifiers) => {
     for (const type of ["rawKeyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: code, modifiers })
