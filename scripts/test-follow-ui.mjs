@@ -258,7 +258,11 @@ async function check() {
         await wait(100)
         assert.ok((await reading()).away > 96, `${form}: the wheel left the end`)
         for (let step = 0; step < 3; step += 1) await wheel(at.x, at.y, 300)
-        assert.ok((await reading()).away <= 1, `${form}: the wheel came back to the end`)
+        // As far back as it went up is the end, once the last wheel's scroll is applied: read straight after it, a runner
+        // at load read it short of the end (#1784's run, 2026-12-05), with nothing else moving the view before the burst.
+        let back = await reading()
+        for (const deadline = Date.now() + 1_000; back.away > 1 && Date.now() < deadline; back = await reading()) await wait(16)
+        assert.ok(back.away <= 1, `${form}: the wheel came back to the end (${back.away} px away)`)
         await wait(250)
       })
       // What a hand does: a trackpad at rest lets go of nothing, and a move on purpose lets go at once.

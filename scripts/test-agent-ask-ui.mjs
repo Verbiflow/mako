@@ -82,7 +82,14 @@ async function check() {
     await new Promise((done) => setTimeout(done, 300))
     const seen = await evaluate(`(() => { const box = document.querySelector('${selector}').getBoundingClientRect(); return { top: box.top, bottom: box.bottom, height: box.height, tall: innerHeight, opacity: getComputedStyle(document.querySelector('${selector}')).opacity } })()`)
     assert.ok(seen.height >= 24 && seen.top >= 0 && seen.bottom <= seen.tall && Number(seen.opacity) > 0.9, `${name}: the card isn't on screen: ${JSON.stringify(seen)}`)
-    await writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+    // A Mac runner's GPU process can be lost and restarted mid-check ("[Device] is lost", main 2026-12-05), which fails
+    // the capture under way with UnknownVizError: the picture is evidence, so it's taken again once the GPU is back.
+    const picture = await page.capturePage().catch(async (error) => {
+      if (!String(error).includes("UnknownVizError")) throw error
+      await new Promise((done) => setTimeout(done, 1_000))
+      return page.capturePage()
+    })
+    await writeFile(join(shots, `${name}.png`), picture.toPNG())
   }
   const answers = () => evaluate("window.apexScene.agentAsks()")
 
