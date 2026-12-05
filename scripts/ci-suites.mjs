@@ -83,6 +83,9 @@ const SUITES = [
   [8, "test:fins-fresh-on-return-ui", MAC],
   // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
   [10, "test:apex-adopt-ui", MAC],
+  // Its flakes are fixed: a frame that took a height from a page not laid out yet (#1670), a frame that listened for
+  // its page only after paint (`HtmlFrame`), and a record the check began after the page had reported.
+  [76, "test:page-fit-ui", MAC],
   [35, "test:cloud-start-ui", MAC],
   [30, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
@@ -115,8 +118,6 @@ const SUITES = [
   // 2 main commits and 1 pull request failed it, none since 2026-11-20.
   [45, "test:prose-settle-ui", MAIN],
   // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
-  // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
-  [76, "test:page-fit-ui", QUARANTINED],
   // checkpoints-ui: no flake but red on main since #1754 (b09e7caa51, 2026-12-04), "the project's switch is offered",
   // every run; until that is fixed, at review it would fail every pull request that reaches the UI.
   [46, "test:checkpoints-ui", QUARANTINED],

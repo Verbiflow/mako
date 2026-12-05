@@ -13,8 +13,33 @@ import { getMako } from "@/lib/bridge"
 import { prefsStore, bindTheme } from "@/state/prefs"
 import { installMockBridge } from "./mock-bridge"
 import { PAGE_FIT_FIXTURES, type PageFitFixture } from "./page-fit-fixtures"
-import { PAGE_FIT_SCRIPT } from "@mako/host/contracts/page-frame"
+import { PAGE_FIT_SCRIPT, PAGE_HEIGHT_MESSAGE } from "@mako/host/contracts/page-frame"
 import "../index.css"
+
+/**
+ * What the check reads (`window.__pageFit`): the page frame's height (its viewport, inside the hairline) each frame it
+ * changes, and each report the page posts, from before anything is drawn. Recorded by the check once the window had
+ * loaded, it missed a page that had already reported, and waited 20 s for a first report (Linux, 2026-12-05).
+ */
+interface PageFitTrace {
+  start: number
+  frames: { t: number; height: number | null }[]
+  reports: { t: number; height: number; fills?: boolean; frame?: number }[]
+}
+const trace: PageFitTrace = { start: performance.now(), frames: [], reports: [] }
+Object.assign(window, { __pageFit: trace })
+const since = () => Math.round(performance.now() - trace.start)
+const pageFrame = () => document.querySelector<HTMLElement>("[data-page-frame]")
+addEventListener("message", (event: MessageEvent<{ type?: string; height: number; fills?: boolean }>) => {
+  if (event.data?.type === PAGE_HEIGHT_MESSAGE) trace.reports.push({ t: since(), height: event.data.height, fills: event.data.fills, frame: pageFrame()?.clientHeight })
+})
+const sample = () => {
+  const height = pageFrame()?.clientHeight ?? null
+  const last = trace.frames.at(-1)
+  if (!last || last.height !== height) trace.frames.push({ t: since(), height })
+  requestAnimationFrame(sample)
+}
+requestAnimationFrame(sample)
 
 installMockBridge()
 const params = new URL(location.href).searchParams

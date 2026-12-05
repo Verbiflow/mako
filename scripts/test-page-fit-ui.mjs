@@ -75,21 +75,8 @@ async function check() {
       await pause(50)
     }
   }
-  // The page's viewport (the frame inside its hairline) every frame, and each report the page posts, from when the page is loaded.
-  const RECORD = `(() => {
-    const trace = { start: performance.now(), frames: [], reports: [] }
-    window.__pageFit = trace
-    addEventListener("message", (event) => { if (event.data?.type === "mako:page-height") trace.reports.push({ t: Math.round(performance.now() - trace.start), height: event.data.height, fills: event.data.fills, frame: document.querySelector("[data-page-frame]")?.clientHeight }) })
-    const sample = () => {
-      const frame = document.querySelector("[data-page-frame]")
-      const height = frame ? frame.clientHeight : null
-      const last = trace.frames.at(-1)
-      if (!last || last.height !== height) trace.frames.push({ t: Math.round(performance.now() - trace.start), height })
-      requestAnimationFrame(sample)
-    }
-    requestAnimationFrame(sample)
-    return true
-  })()`
+  // The page's viewport (the frame inside its hairline) every frame, and each report the page posts, as the fixture page
+  // records them from its start (`page-fit-check.tsx`): a page can report before the window's load reaches the check.
   const take = () => evaluate(`(() => { const trace = window.__pageFit; const taken = { frames: trace.frames.slice(), reports: trace.reports.slice() }; trace.frames.length = 0; trace.reports.length = 0; const frame = document.querySelector("[data-page-frame]"); trace.frames.push({ t: Math.round(performance.now() - trace.start), height: frame ? frame.clientHeight : null }); return taken })()`)
   // What the page's own content comes to, read inside its frame.
   const inside = async (code) => {
@@ -106,8 +93,7 @@ async function check() {
     for (const scrollbars of ["overlay", "drawn"]) {
       guard.at(`${name} ${scrollbars}`)
       await page.loadURL(`${base}/scripts/page-fit-browser.html?page=${name}${scrollbars === "drawn" ? "&scrollbars=drawn" : ""}`)
-      await evaluate(RECORD)
-      await until(`window.__pageFit.reports.length > 0`, `${name}: the first report`)
+      await until(`window.__pageFit?.reports.length > 0`, `${name}: the first report`)
       await pause(WATCH_MS)
       const inline = await take()
       const runs = [{ mode: `inline-${scrollbars}`, ...inline }]
