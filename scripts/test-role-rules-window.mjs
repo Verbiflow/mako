@@ -213,6 +213,40 @@ async function checkWindow() {
     await until(`window.mako.finDefaults().then((reading) => reading.policy.forLeads === "Ask me before starting more than four Fins. Or five.")`, "saved on the next blur")
     await until(`document.querySelector("[data-role-unsaved=forLeads]") === null`, "the mark goes once saved")
 
+    /* Newer rules from elsewhere (another device, an agent's approved proposal), as the host's fin-defaults event
+       brings them: an untouched field takes them, and leaving it saves nothing over them. */
+    const elsewhere = (role, words) => evaluate(`import("/src/state/fin-defaults.ts").then(async ({ finDefaultsStore }) => { finDefaultsStore.set({ reading: await window.mako.saveRoleRules(${JSON.stringify(role)}, ${JSON.stringify(words)}), failed: false }); return true })`)
+    const value = (role) => evaluate(`document.querySelector(${JSON.stringify(field(role))}).value`)
+    await elsewhere("forLeads", "Ask me before starting more than five Fins.")
+    await until(`document.querySelector(${JSON.stringify(field("forLeads"))}).value === "Ask me before starting more than five Fins."`, "the untouched field takes the newer rules")
+    await focusField("forLeads")
+    await leaveField()
+    await new Promise((done) => setTimeout(done, 200))
+    assert.equal((await saved()).forLeads, "Ask me before starting more than five Fins.", "leaving an untouched field saves nothing over newer rules")
+
+    /* A field being edited keeps the person's words; leaving it saves neither, and one line offers the choice. */
+    await focusField("forFins")
+    await page.debugger.sendCommand("Input.insertText", { text: " Lint too." })
+    await elsewhere("forFins", "Changed on the phone.")
+    await until(`document.querySelector("[data-role-newer=forFins]") !== null`, "the newer rules are offered")
+    assert.equal(await value("forFins"), "Run the tests you touch before you report.\nNever push to main. Lint too.", "the person's words stay")
+    await leaveField()
+    await new Promise((done) => setTimeout(done, 200))
+    assert.equal((await saved()).forFins, "Changed on the phone.", "leaving the field saves neither")
+    await capture("newer-dark.png", "[data-role-rules=forFins]")
+    await press("[data-role-newer=forFins] [data-newer-keep]")
+    await until(`window.mako.finDefaults().then((reading) => reading.policy.forFins === ${JSON.stringify("Run the tests you touch before you report.\nNever push to main. Lint too.")})`, "Keep yours saves the person's words")
+    await until(`document.querySelector("[data-role-newer=forFins]") === null`, "the line goes once they chose")
+    await focusField("forFins")
+    await page.debugger.sendCommand("Input.insertText", { text: " And types." })
+    await elsewhere("forFins", "Changed on the phone again.")
+    await until(`document.querySelector("[data-role-newer=forFins]") !== null`, "newer rules offered again")
+    await press("[data-role-newer=forFins] [data-newer-take]")
+    await until(`document.querySelector(${JSON.stringify(field("forFins"))}).value === "Changed on the phone again." && document.querySelector("[data-role-newer=forFins]") === null`, "Use the newer puts the newer rules in the field")
+    await leaveField()
+    await new Promise((done) => setTimeout(done, 200))
+    assert.equal((await saved()).forFins, "Changed on the phone again.", "and saves nothing of the discarded words")
+
     /* The phone: the same two rules, saved to the account they follow (every Mac hears them), with the same toggles. */
     window.setSize(390, 844)
     await window.loadURL(`${process.env.MAKO_ROLE_RULES_URL}scripts/phone-fins.html`)
@@ -245,7 +279,7 @@ async function checkWindow() {
     await press(`button[aria-expanded]`)
     await until(`document.querySelector("[data-role-preview=forFins]") !== null`)
     await capture("phone-light.png", phone("forFins"))
-    console.log("PASS: the kit's fields under the model rules, saved on blur, Escape discards, each toggle with only what the rules add, a save that fails keeps the words marked unsaved; the same on the phone; desk and phone captures in light and dark")
+    console.log("PASS: the kit's fields under the model rules, saved on blur, Escape discards, newer rules taken untouched and offered while edited, each toggle with only what the rules add, a save that fails keeps the words marked unsaved; the same on the phone; desk and phone captures in light and dark")
   } finally {
     clearTimeout(timer)
     window.destroy()
