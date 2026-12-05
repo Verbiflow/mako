@@ -1,7 +1,8 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostProbe } from "./host-command.js"
 import { errorMessage } from "./error-message.js"
 import type { HostJobs } from "./host-jobs.js"
@@ -268,8 +269,7 @@ export class CommandGroupLedger {
         void queue(async () => {
           if (!text) return rm(path, { force: true })
           await mkdir(this.folder, { recursive: true })
-          await writeFile(`${path}.tmp`, text)
-          await rename(`${path}.tmp`, path)
+          await writeFileAtomically(path, text)
         })
       },
       remove: () => {

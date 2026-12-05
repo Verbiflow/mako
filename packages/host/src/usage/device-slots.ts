@@ -7,6 +7,7 @@ import type { ChildProcess } from "node:child_process"
 import { z } from "zod"
 import { hostSpawn } from "../base/host-command.js"
 import type { HostLogFields } from "../base/host-log.js"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Capability } from "@mako/protocol/borrow"
 
 /**
@@ -180,9 +181,7 @@ export class DeviceSlots {
   /** The person turns taking Threads on or off here; kept, so it holds across restarts. Off, no slot is kept warm. */
   async set(on: boolean): Promise<SlotsSetting> {
     await mkdir(this.#deps.home, { recursive: true, mode: 0o700 })
-    const file = this.#settingFile()
-    await writeFile(`${file}.tmp`, JSON.stringify({ on }), { mode: 0o600 })
-    await rename(`${file}.tmp`, file)
+    await writeFileAtomically(this.#settingFile(), JSON.stringify({ on }), { mode: 0o600 })
     this.#chosen = on
     if (!on) for (const record of await this.#records()) if (record.want === "spare") await this.#closeSpare(record.id)
     this.#deps.log?.(on ? "this machine takes cloud Threads" : "this machine takes no cloud Threads", {})
@@ -559,9 +558,7 @@ export class DeviceSlots {
   }
 
   async #write(record: SlotRecord): Promise<void> {
-    const file = join(this.#folder(record.id), "slot.json")
-    await writeFile(`${file}.tmp`, JSON.stringify(record), { mode: 0o600 })
-    await rename(`${file}.tmp`, file)
+    await writeFileAtomically(join(this.#folder(record.id), "slot.json"), JSON.stringify(record), { mode: 0o600 })
   }
 }
 

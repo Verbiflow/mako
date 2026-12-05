@@ -20,7 +20,8 @@ import { z } from "zod"
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http"
 import { FRAME_KEY_HEADER, encodeFrameRecord } from "@mako/control-runtime/preview-contracts"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdir, chmod, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, chmod, readFile, rm } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { join } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
@@ -298,9 +299,8 @@ export async function startBrowserNativeHost(
       profileName ? `${browserProduct} · ${profileName}` : browserProduct
     ).slice(0, 100)
     registration = join(root, `${profile.family}-${profile.profileId}.json`)
-    const temporary = `${registration}.${process.pid}.tmp`
-    await writeFile(
-      temporary,
+    await writeFileAtomically(
+      registration,
       JSON.stringify({
         version: 1,
         extensionVersion: profile.extensionVersion,
@@ -313,36 +313,29 @@ export async function startBrowserNativeHost(
         endpoint,
         pid: process.pid,
       }),
-      { mode: 0o600, flag: "wx" }
+      { mode: 0o600 }
     )
-    await rename(temporary, registration)
     if (stopping) throw new Error("Browser extension disconnected")
     const registrationPath = registration
     updateProfile = async (profileName) => {
       const metadata = ExtensionRegistrationSchema.parse(
         JSON.parse(await readFile(registrationPath, "utf8"))
       )
-      const temporary = `${registrationPath}.${randomUUID()}.tmp`
-      try {
-        await writeFile(
-          temporary,
-          JSON.stringify({
-            ...metadata,
-            profileName,
-            profileDirectory: undefined,
-            name: `${browserProduct} · ${profileName}`.slice(0, 100),
-          }),
-          { mode: 0o600, flag: "wx" }
-        )
-        await rename(temporary, registrationPath)
-        send({
-          kind: "ready",
-          protocol: BROWSER_EXTENSION_PROTOCOL,
+      await writeFileAtomically(
+        registrationPath,
+        JSON.stringify({
+          ...metadata,
           profileName,
-        })
-      } finally {
-        await rm(temporary, { force: true })
-      }
+          profileDirectory: undefined,
+          name: `${browserProduct} · ${profileName}`.slice(0, 100),
+        }),
+        { mode: 0o600 }
+      )
+      send({
+        kind: "ready",
+        protocol: BROWSER_EXTENSION_PROTOCOL,
+        profileName,
+      })
     }
     send({ kind: "ready", protocol: BROWSER_EXTENSION_PROTOCOL, profileName })
     return { close, registration }

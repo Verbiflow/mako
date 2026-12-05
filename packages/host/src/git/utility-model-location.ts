@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { mkdir, readdir, rename, rm, rmdir, stat, utimes, writeFile, readFile } from "node:fs/promises"
+import { mkdir, readdir, rm, rmdir, stat, utimes, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { stageFile } from "@mako/lazy/atomic-file"
 import { userRootFor } from "../base/host-environment.js"
 import { utilityProviderSchema } from "./utility-models.js"
 
@@ -86,13 +86,12 @@ export async function migrateUtilityModels(
       continue
     }
     await mkdir(to, { recursive: true, mode: 0o700 })
-    const temporary = `${target}.${randomUUID()}.tmp`
+    const staged = await stageFile(target, await readFile(source), { mode: 0o600 })
     try {
-      await writeFile(temporary, await readFile(source), { mode: 0o600, flag: "wx" })
-      await utimes(temporary, sourceInfo.atime, sourceInfo.mtime)
-      await rename(temporary, target)
+      await utimes(staged.temporary, sourceInfo.atime, sourceInfo.mtime)
+      await staged.commit()
     } finally {
-      await rm(temporary, { force: true })
+      await staged.discard()
     }
     await rm(source, { force: true })
     ;(targetInfo ? result.replaced : result.moved).push(provider.data)

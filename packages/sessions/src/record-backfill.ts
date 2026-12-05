@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { ThreadRef } from "./format.js"
@@ -519,11 +520,9 @@ export class RecordBackfill {
 
   private async save(progress: BackfillProgress): Promise<void> {
     const path = join(this.store.folder, BACKFILL_PROGRESS)
-    const temporary = `${path}.${process.pid}.tmp`
     try {
       await mkdir(this.store.folder, { recursive: true })
-      await writeFile(temporary, JSON.stringify(progress))
-      await rename(temporary, path)
+      await writeFileAtomically(path, JSON.stringify(progress))
     } catch {
       // Progress is for reading; the stamps in the store are what a pass continues from.
     }

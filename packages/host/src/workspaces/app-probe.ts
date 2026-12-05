@@ -1,5 +1,6 @@
 import { hostCommand, hostProbe } from "../base/host-command.js"
-import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import { z } from "zod"
@@ -919,10 +920,7 @@ async function currentTrace(folder: string): Promise<Trace | undefined> {
 }
 
 async function saveTrace(folder: string, trace: Trace): Promise<void> {
-  const path = join(folder, TRACE)
-  const temporary = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-  await writeFile(temporary, JSON.stringify(trace), { mode: 0o600 })
-  await rename(temporary, path)
+  await writeFileAtomically(join(folder, TRACE), JSON.stringify(trace), { mode: 0o600 })
 }
 
 async function lsof(args: string[]): Promise<string> {

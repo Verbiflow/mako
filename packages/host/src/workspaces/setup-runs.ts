@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostCommand } from "../base/host-command.js"
 import { onWindows } from "../base/platform.js"
 import { RECIPE_PATH, RecipeSchema, recipeIssues, REFRESH_DEFAULT_SECONDS, type PrepareStep, type Recipe } from "./thread-recipe.js"
@@ -173,10 +174,7 @@ export class RecipeRefresh {
 
   async #keep(checkout: string, run: SetupRun): Promise<void> {
     await mkdir(this.#root, { recursive: true, mode: 0o700 })
-    const path = this.#file(checkout)
-    const temporary = `${path}.${process.pid}.tmp`
-    await writeFile(temporary, `${JSON.stringify({ ...run, checkout })}\n`, { mode: 0o600 })
-    await rename(temporary, path)
+    await writeFileAtomically(this.#file(checkout), `${JSON.stringify({ ...run, checkout })}\n`, { mode: 0o600 })
   }
 }
 

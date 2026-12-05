@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
 import type { WorktreeBranchPull, WorktreeLanding, WorktreeStartPoint, WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { hostWarn } from "../base/host-log.js"
@@ -280,13 +280,6 @@ export class WorktreeSummaryCache {
       points: Object.fromEntries(memory.points),
     })
     await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const pending = `${this.file}.${randomUUID()}.tmp`
-    try {
-      await writeFile(pending, body, { mode: 0o600 })
-      await rename(pending, this.file)
-    } catch (error) {
-      await rm(pending, { force: true })
-      throw error
-    }
+    await writeFileAtomically(this.file, body, { mode: 0o600 })
   }
 }

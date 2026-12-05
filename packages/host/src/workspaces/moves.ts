@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { accessTierInfo, type AccessTier } from "../contracts/access.js"
 import type { MoveHaste, MoveShares, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMoveRequest, WorkspaceMoves as WorkspaceMovesState } from "../contracts/workspace-moves.js"
 
@@ -327,10 +328,8 @@ export class WorkspaceMoves {
   }
 
   private remember(): void {
-    const temporary = `${this.deps.file}.${process.pid}.tmp`
     mkdirSync(dirname(this.deps.file), { recursive: true })
-    writeFileSync(temporary, JSON.stringify({ alwaysAllowed: this.alwaysAllowed }, null, 2))
-    renameSync(temporary, this.deps.file)
+    writeFileAtomicallySync(this.deps.file, JSON.stringify({ alwaysAllowed: this.alwaysAllowed }, null, 2))
   }
 }
 

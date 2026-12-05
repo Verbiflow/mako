@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto"
 import {
-  chmod,
   mkdir,
   readFile,
   readdir,
-  rename,
   rm,
-  writeFile,
 } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { onMac, onWindows } from "../base/platform.js"
 import { chromiumProfileRoots } from "../base/chromium-profiles.js"
@@ -51,9 +49,7 @@ async function publishExtension(
   for (const { path, body } of files) {
     const target = join(directory, path)
     await mkdir(dirname(target), { recursive: true })
-    const temporary = `${target}.${process.pid}.tmp`
-    await writeFile(temporary, body, { mode: 0o600 })
-    await rename(temporary, target)
+    await writeFileAtomically(target, body, { mode: 0o600 })
   }
 }
 function quote(value: string) {
@@ -102,15 +98,12 @@ export async function prepareBrowserExtension(
     return { directory, extensionId }
   }
   const helper = join(bin, "mako-browser-host")
-  const temporary = `${helper}.${process.pid}.tmp`
   const nodeExecutable = headlessNodeExecutable(executable)
-  await writeFile(
-    temporary,
+  await writeFileAtomically(
+    helper,
     `#!/bin/sh\nexec /usr/bin/env ELECTRON_RUN_AS_NODE=1 ${quote(nodeExecutable)} ${quote(join(appPath, "dist-electron", "browser-native-host-entry.js"))} "$@"\n`,
     { mode: 0o700 }
   )
-  await chmod(temporary, 0o700)
-  await rename(temporary, helper)
   const base =
     onMac()
       ? join(home, "Library", "Application Support")
@@ -123,20 +116,16 @@ export async function prepareBrowserExtension(
       .digest("hex")
       .slice(0, 16)
     const profileHelper = join(bin, `mako-browser-host-${profileKey}`)
-    const profileTemporary = `${profileHelper}.${process.pid}.tmp`
-    await writeFile(
-      profileTemporary,
+    await writeFileAtomically(
+      profileHelper,
       `#!/bin/sh\nexport MAKO_BROWSER_PRODUCT=${quote(product)}\nexport MAKO_BROWSER_ROOT=${quote(profile)}\nexec ${quote(helper)} "$@"\n`,
       { mode: 0o700 }
     )
-    await chmod(profileTemporary, 0o700)
-    await rename(profileTemporary, profileHelper)
     const hosts = join(profile, "NativeMessagingHosts")
     await mkdir(hosts, { recursive: true })
     const manifest = join(hosts, "dev.mako.browser.json")
-    const manifestTemporary = `${manifest}.${process.pid}.tmp`
-    await writeFile(
-      manifestTemporary,
+    await writeFileAtomically(
+      manifest,
       JSON.stringify(
         {
           name: "dev.mako.browser",
@@ -150,7 +139,6 @@ export async function prepareBrowserExtension(
       ),
       { mode: 0o600 }
     )
-    await rename(manifestTemporary, manifest)
   }
   await publishExtension(files, directory)
   return { directory, extensionId }

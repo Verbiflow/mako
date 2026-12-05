@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { z } from "zod"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { PRIOR_COST, type FinCost } from "./fin-capacity.js"
 
 /** One reading of a working Fin's processes: the cores they used over the reading's window and their resident memory. */
@@ -104,9 +105,7 @@ export class FinCostModel {
   save(): void {
     if (!this.#file || !this.#dirty) return
     mkdirSync(dirname(this.#file), { recursive: true })
-    const temporary = `${this.#file}.${process.pid}.tmp`
-    writeFileSync(temporary, `${JSON.stringify({ version: 1, harnesses: Object.fromEntries(this.#harnesses) })}\n`)
-    renameSync(temporary, this.#file)
+    writeFileAtomicallySync(this.#file, `${JSON.stringify({ version: 1, harnesses: Object.fromEntries(this.#harnesses) })}\n`)
     this.#dirty = false
   }
 }
