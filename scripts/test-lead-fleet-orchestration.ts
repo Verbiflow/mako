@@ -13,7 +13,7 @@ import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import { HostMethods } from "@mako/host/transport/methods"
 import { APEX_DECIDE, briefText, FROM_AGENTS, LEAD_BRIEF, mergeDecisionPacket } from "@mako/host/contracts/children"
-import { buildRolePreset, FinTuningSourceSchema, resolveFinTuning, resolveRoleTarget, type FinPolicy } from "@mako/host/contracts/fin-tuning"
+import { finPolicyNote, FinTuningSourceSchema, newRoleRule, roleRule, type FinPolicy } from "@mako/host/contracts/fin-tuning"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { digest, type Notice } from "@mako/host/conversations/agent-wakes"
@@ -24,11 +24,11 @@ import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
  * Lead Fins and what they carry, in the engine's test world (`AgentsWorld`, a scripted model on each harness's id):
- * - the guidance that sends a multi-Fin wave to one `role: "lead"` Fin, and a lead Fin reopened by a later message;
+ * - a lead Fin as an option, never the default, reopened by a later message;
  * - a brief's Decision Packet, merged into the briefs of the Fins its Fin starts, here and on a placed device;
  * - a start's `touches` against another Apex's queued, starting and placed Fins, a Fin writing into another Fin's
  *   touches (`scopeDrift`) and a done report's files outside its own (`outsideTouches`);
- * - opt-in role routing, kept as a rule's source on the edge so builds before it read the Fin, and `spend.byRole`.
+ * - the person's rules for roles: followed by themselves, `otherwise` for the rest, carried to a placed lead; `spend.byRole`.
  */
 
 const root = testScratch("mako-lead-fleet-")
@@ -59,14 +59,13 @@ const CODEX_MODELS: SessionModel[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Slice 1 & 2: Lead Wave Default + Decision Packet Verbatim Inheritance
+// A lead Fin as an option, and its Decision Packet
 // ---------------------------------------------------------------------------
 
-test("Slice 1 & 2: APEX_DECIDE & LEAD_BRIEF guide multi-Fin waves to lead Fins and mergeDecisionPacket preserves constraints", () => {
-  assert.match(APEX_DECIDE, /role: "lead"/)
-  assert.match(APEX_DECIDE, /brief\.packet/)
-  assert.match(APEX_DECIDE, /reopens on agents_send/)
-  assert.match(LEAD_BRIEF, /brief\.packet/)
+test("a lead Fin is an option, never the default; mergeDecisionPacket keeps the lead's constraints", () => {
+  // The person decided (2026-12-04): no guidance sends a multi-Fin wave to a lead Fin by default.
+  assert.doesNotMatch(APEX_DECIDE, /role: "lead"/)
+  assert.doesNotMatch(LEAD_BRIEF, /packet/)
 
   const parent = {
     goal: "Unify auth middleware across API and gateway",
@@ -98,7 +97,7 @@ test("Slice 1 & 2: APEX_DECIDE & LEAD_BRIEF guide multi-Fin waves to lead Fins a
   assert.match(prompt, /Source context \(pull via thread_history only if needed\): thread:claude:parent-1/)
 })
 
-test("Slice 1 & 2 (engine): lead Fin inherits packet verbatim to workers and reopens cleanly on revision", async () => {
+test("a lead Fin started as asked passes its packet to its workers and reopens on a later message", async () => {
   let leadChild: string | undefined
   let workerPrompt: string | undefined
   let leadTurns = 0
@@ -280,66 +279,33 @@ test("cross-Apex queued overlap, mid-flight scope drift and the outsideTouches a
 })
 
 // ---------------------------------------------------------------------------
-// Opt-in role routing and spend.byRole
+// The person's rules for roles, and spend.byRole
 // ---------------------------------------------------------------------------
 
-test("Slice 6 (unit): buildRolePreset, resolveRoleTarget, resolveFinTuning, FinDefaultsStore, and spendByRole", () => {
-  const available = [
-    { harness: "claude", models: CLAUDE_MODELS },
-    { harness: "codex", models: CODEX_MODELS },
-  ]
-  const balanced = buildRolePreset("balanced", available, "claude")
-  assert.equal(balanced.roles.lead?.settings?.model, "claude-opus-5-5")
-  assert.equal(balanced.roles.researcher?.settings?.model, "claude-haiku-4-5")
-  assert.equal(balanced.roles.worker?.settings?.model, "claude-sonnet-4-6")
-  assert.equal(balanced.roles.verifier?.harness, "codex", "verifier picks alternate model family")
-  assert.equal(balanced.strong?.settings?.model, "claude-opus-5-5")
+const ROLE_POLICY: FinPolicy = {
+  rules: [
+    { id: "words", when: "UI and CSS", target: { harness: "claude", settings: { model: "claude-sonnet-4-6" } } },
+    newRoleRule("r", "researcher", { harness: "claude", settings: { model: "claude-haiku-4-5" } }),
+    newRoleRule("v", "verifier", { harness: "codex", settings: { model: "gpt-5.4-codex" } }),
+  ],
+  otherwise: { harness: "claude", settings: { model: "claude-opus-5-5" } },
+}
 
-  const maxQuality = buildRolePreset("max-quality", available, "claude")
-  assert.equal(maxQuality.roles.worker?.settings?.model, "claude-opus-5-5")
-  assert.equal(maxQuality.roles.researcher?.settings?.model, "claude-haiku-4-5")
-  assert.equal(maxQuality.roles.verifier?.harness, "codex")
+test("a rule for a role: one per role, kept with the rules, said in the note, read by older builds as words", () => {
+  assert.equal(roleRule(ROLE_POLICY, "researcher")?.n, 2)
+  assert.equal(roleRule(ROLE_POLICY, "worker"), undefined)
+  assert.equal(roleRule(ROLE_POLICY, undefined), undefined)
+  const note = finPolicyNote(ROLE_POLICY, (target) => target.settings?.model ?? target.harness)
+  assert.match(note[0]!, /A rule for a role applies by itself to a Fin you start with that role\./)
+  assert.equal(note[2], "2. Fins started with role researcher → claude-haiku-4-5")
+  // Without one, the note is byte for byte what it was.
+  assert.doesNotMatch(finPolicyNote({ rules: [ROLE_POLICY.rules[0]!] }, () => "x")[0]!, /role/)
 
-  // Off by default -> resolves undefined
-  assert.equal(resolveRoleTarget({ roleRouting: { preset: "off", roles: balanced.roles } }, { role: "researcher" }), undefined)
-
-  const policy: FinPolicy = {
-    rules: [],
-    roleRouting: {
-      preset: "custom",
-      roles: balanced.roles,
-      strong: balanced.strong,
-      byApex: {
-        "payments-core": {
-          worker: { harness: "claude", settings: { model: "claude-opus-5-5" } },
-        },
-      },
-    },
-  }
-  assert.equal(resolveRoleTarget(policy, { role: "researcher" })?.target.settings?.model, "claude-haiku-4-5")
-  assert.equal(resolveRoleTarget(policy, { role: "worker", apexHandle: "internal-tools" })?.target.settings?.model, "claude-sonnet-4-6")
-  assert.equal(resolveRoleTarget(policy, { role: "worker", apexHandle: "payments-core" })?.target.settings?.model, "claude-opus-5-5", "per-Apex override wins")
-  assert.equal(resolveRoleTarget(policy, { role: "worker", tier: "strong", apexHandle: "internal-tools" })?.target.settings?.model, "claude-opus-5-5", "tier: strong escape hatch wins")
-
-  // A role's model is kept as a rule's source, which builds before role routing read (their enum has no "role").
-  const tuned = resolveFinTuning({
-    label: "Claude",
-    models: CLAUDE_MODELS,
-    asked: {},
-    role: { who: "Your researcher route", settings: { model: "claude-haiku-4-5" } },
-    apex: { model: "claude-opus-5-5" },
-  })
-  assert.ok(!("refused" in tuned))
-  assert.equal(tuned.source, "rule")
-  assert.equal(tuned.settings?.model, "claude-haiku-4-5")
-
-  // FinDefaultsStore persists roleRouting round-trip
   const store = new FinDefaultsStore(join(root, "fin-defaults.json"))
-  store.savePolicy(policy)
-  const reloaded = new FinDefaultsStore(join(root, "fin-defaults.json")).reading()
-  assert.deepEqual(reloaded.policy.roleRouting, policy.roleRouting)
+  store.savePolicy(ROLE_POLICY)
+  assert.deepEqual(new FinDefaultsStore(join(root, "fin-defaults.json")).reading().policy.rules, ROLE_POLICY.rules)
+  assert.throws(() => store.savePolicy({ rules: [...ROLE_POLICY.rules, newRoleRule("r2", "researcher", { harness: "codex" })] }), /one rule at most/)
 
-  // spendByRole groups cleanly
   const grouped = spendByRole([
     { role: "researcher", buckets: [{ model: "claude-haiku-4-5", harness: "claude", route: "api", usd: 0.02, tokens: 80_000, unpriced: 0 }] },
     { role: "worker", buckets: [{ model: "claude-sonnet-4-6", harness: "claude", route: "api", usd: 0.25, tokens: 40_000, unpriced: 0 }] },
@@ -351,51 +317,39 @@ test("Slice 6 (unit): buildRolePreset, resolveRoleTarget, resolveFinTuning, FinD
   ])
 })
 
-test("Slice 6 (engine): opt-in roleRouting routes researcher, worker, verifier, tier: strong, and preserves explicit model override", async () => {
-  const policy: FinPolicy = {
-    rules: [],
-    roleRouting: {
-      preset: "balanced",
-      roles: {
-        researcher: { harness: "claude", settings: { model: "claude-haiku-4-5" } },
-        worker: { harness: "claude", settings: { model: "claude-sonnet-4-6" } },
-        verifier: { harness: "codex", settings: { model: "gpt-5.4-codex" } },
-      },
-      strong: { harness: "claude", settings: { model: "claude-opus-5-5" } },
-    },
-  }
-
+test("a Fin started with a role follows its rule by itself; no role, or no rule for it, goes to otherwise; named wins", async () => {
   const w = new AgentsWorld({
-    root: join(root, "role-routing-engine"),
+    root: join(root, "role-rules-engine"),
     script: async () => "ok",
     catalogs: { claude: CLAUDE_MODELS, codex: CODEX_MODELS },
-    policy: () => policy,
+    policy: () => ROLE_POLICY,
   })
   try {
     const apex = await w.apex("claude", "full")
-
-    const res = await w.agents.start(apex.caller, { name: "r1", role: "researcher", cwd: w.root, brief: { objective: "Map call sites" }, clientKey: "rr-1" })
-    const bld = await w.agents.start(apex.caller, { name: "b1", role: "worker", cwd: w.root, brief: { objective: "Implement endpoint" }, clientKey: "rr-2" })
-    const ver = await w.agents.start(apex.caller, { name: "v1", role: "verifier", cwd: w.root, brief: { objective: "Verify PR" }, clientKey: "rr-3" })
-    const str = await w.agents.start(apex.caller, { name: "s1", role: "worker", tier: "strong", cwd: w.root, brief: { objective: "Concurrency lock refactor" }, clientKey: "rr-4" })
-    const exp = await w.agents.start(apex.caller, { name: "e1", role: "researcher", model: "claude-opus-5-5", cwd: w.root, brief: { objective: "Deep security audit" }, clientKey: "rr-5" })
-
-    assert.ok(!("refused" in res) && !("refused" in bld) && !("refused" in ver) && !("refused" in str) && !("refused" in exp))
-    const startedModel = (conv: string | undefined) => w.starts.find((s) => s.conversation === conv)?.tuning?.model
-    const startedHarness = (conv: string | undefined) => w.starts.find((s) => s.conversation === conv)?.harness
-    assert.equal(startedModel(res.conversation), "claude-haiku-4-5", "researcher routed to Haiku")
-    assert.equal(startedModel(bld.conversation), "claude-sonnet-4-6", "worker routed to Sonnet")
-    assert.equal(startedHarness(ver.conversation), "codex", "verifier routed to cross-family harness Codex")
-    assert.equal(startedModel(ver.conversation), "gpt-5.4-codex")
-    assert.equal(startedModel(str.conversation), "claude-opus-5-5", "tier: strong escalated to Opus")
-    assert.equal(startedModel(exp.conversation), "claude-opus-5-5", "explicit model overrides role routing")
-    // The edge says where its model came from in words every build reads: an older build sharing the store drops an
-    // edge whose source it can't parse, and the Fin with it.
-    const OLDER_SOURCES = ["asked", "rule", "fins", "apex", "used", "mako", "harness", "connection"]
-    assert.deepEqual(FinTuningSourceSchema.options, OLDER_SOURCES, "role routing adds no source an older build can't read")
-    const researcher = w.store.edges().of(res.child!)
+    const start = (name: string, extra: Record<string, unknown>) =>
+      w.agents.start(apex.caller, { name, cwd: w.root, brief: { objective: `Work ${name}` }, clientKey: `rr-${name}`, ...extra })
+    const res = await start("r1", { role: "researcher" })
+    const ver = await start("v1", { role: "verifier" })
+    const none = await start("n1", {})
+    const unruled = await start("w1", { role: "worker" })
+    const named = await start("e1", { role: "researcher", model: "claude-opus-5-5" })
+    const byWords = await start("u1", { role: "researcher", rule: 1 })
+    for (const each of [res, ver, none, unruled, named, byWords]) assert.ok(!("refused" in each), JSON.stringify(each))
+    const ran = (started: typeof res) => {
+      const at = w.starts.find((s) => s.conversation === (started as { conversation?: string }).conversation)
+      return `${at?.harness}/${at?.tuning?.model}`
+    }
+    assert.equal(ran(res), "claude/claude-haiku-4-5", "a researcher follows the rule for researchers")
+    assert.equal(ran(ver), "codex/gpt-5.4-codex", "a verifier follows the rule for verifiers")
+    assert.equal(ran(none), "claude/claude-opus-5-5", "a Fin with no role goes where no rule fits")
+    assert.equal(ran(unruled), "claude/claude-opus-5-5", "a role with no rule goes where no rule fits")
+    assert.equal(ran(named), "claude/claude-opus-5-5", "a model named wins over the role's rule")
+    assert.equal(ran(byWords), "claude/claude-sonnet-4-6", "a rule named wins over the role's rule")
+    // The edge says it as any rule's, in words every build reads: an older build drops an edge it can't parse.
+    assert.deepEqual(FinTuningSourceSchema.options, ["asked", "rule", "fins", "apex", "used", "mako", "harness", "connection"])
+    const researcher = w.store.edges().of((res as { child: string }).child)
+    assert.deepEqual(researcher?.tuned?.rule, { n: 2, when: "Fins started with role researcher" })
     assert.equal(researcher?.tuned?.source, "rule")
-    assert.equal(researcher?.tuned?.rule?.when, "Role · researcher")
   } finally {
     await w.close()
   }
@@ -495,31 +449,21 @@ test("two devices through the gateway: a placed lead's packet, touches and inher
   let holdCloudLead: (() => void) | undefined
 
   const macPolicy: FinPolicy = {
-    rules: [],
-    roleRouting: {
-      preset: "balanced",
-      roles: {
-        lead: { harness: "claude", settings: { model: "claude-opus-5-5" } },
-        researcher: { harness: "claude", settings: { model: "claude-haiku-4-5" } },
-        worker: { harness: "claude", settings: { model: "claude-sonnet-4-6" } },
-        verifier: { harness: "codex", settings: { model: "gpt-5.4-codex" } },
-      },
-      strong: { harness: "claude", settings: { model: "claude-opus-5-5" } },
-    },
+    rules: [newRoleRule("r", "researcher", { harness: "claude", settings: { model: "claude-haiku-4-5" } })],
   }
 
   const mac = await makeDevice("mac", async () => "ok", {
     catalogs: { claude: CLAUDE_MODELS, codex: CODEX_MODELS },
     policy: () => macPolicy,
   })
-  // Cloud host has NO local FinPolicy of its own: it must inherit `rules.roleRouting` from the Mac placement!
+  // The cloud host keeps no rules of its own: its lead starts by the role rules its placement carried (`roleRules`).
   const cloud = await makeDevice(
     "cloud-box",
     async (turn) => {
       if (turn.text.includes("Lead cloud wave")) {
         cloudLeadCaller = turn.caller
         cloudLeadPrompt = turn.text
-        // Cloud lead spawns a researcher sub-Fin on the cloud host: must inherit Decision Packet + roleRouting (Haiku)!
+        // Its researcher inherits the Decision Packet, and runs on the Mac's rule for researchers.
         const sub = await turn.world.agents.start(turn.caller, {
           name: "cloud-researcher",
           role: "researcher",
@@ -575,7 +519,7 @@ test("two devices through the gateway: a placed lead's packet, touches and inher
     assert.equal(
       cloud.world.starts.find((s) => s.conversation === cloudSubConv)?.tuning?.model,
       "claude-haiku-4-5",
-      "cloud lead routed its researcher sub-Fin to Haiku via inherited PlacedRules.roleRouting",
+      "the placed lead started its researcher by the rule for researchers it carried",
     )
 
     // Cross-Apex overlap catches a local start on Apex 2 overlapping Apex 1's running placed/cloud Fin!

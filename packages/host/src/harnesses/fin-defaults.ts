@@ -4,7 +4,7 @@ import { publishFileSync } from "../base/published-files.js"
 import { hostLog } from "../base/host-log.js"
 import { z } from "zod"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
-import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRoleRoutingSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
+import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPolicySchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, RunOutSchema, movesOnByItself, runOutOf, type RunOut, type FinCapacityReading, type FinChoicesReading, type FinDefaults, type FinPolicy, ROLE_RULES, type RoleRules } from "../contracts/fin-tuning.js"
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import { ROLE_PREFERENCE, type PreferenceName, type PreferenceValue } from "../contracts/preferences.js"
@@ -23,7 +23,7 @@ export interface FinPreferences {
 }
 
 /** The Fin settings that follow the account, as this file keeps them, in the shape `mirror` compares. */
-type Synced = { chosen: FinDefaults; rules: Pick<FinPolicy, "rules" | "otherwise" | "roleRouting">; ceiling?: number; onRunOut?: RunOut; moveOnLimit?: false } & Partial<Record<RoleRules, string>>
+type Synced = { chosen: FinDefaults; rules: Pick<FinPolicy, "rules" | "otherwise">; ceiling?: number; onRunOut?: RunOut; moveOnLimit?: false } & Partial<Record<RoleRules, string>>
 
 const HarnessSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
 /** One entry a newer Mako wrote in a shape this build doesn't read is left out, never a reason the others aren't. */
@@ -41,7 +41,6 @@ const StoredSchema = z
       .object({
         rules: z.array(FinRuleSchema.optional().catch(undefined)).catch([]),
         otherwise: FinTargetSchema.optional().catch(undefined),
-        roleRouting: FinRoleRoutingSchema.optional().catch(undefined),
         forFins: RoleRulesText.optional().catch(undefined),
         forLeads: RoleRulesText.optional().catch(undefined),
         forApexes: RoleRulesText.optional().catch(undefined),
@@ -78,12 +77,7 @@ function kept(entries: Readonly<Record<string, SessionSettings | undefined>>): R
 
 /** A policy as kept: an `otherwise` or rules for a role only when there is one, so an empty field reads as none. */
 function withoutEmpty(policy: FinPolicy): FinPolicy {
-  return {
-    rules: policy.rules,
-    ...(policy.otherwise && { otherwise: policy.otherwise }),
-    ...(policy.roleRouting && policy.roleRouting.preset !== "off" && { roleRouting: policy.roleRouting }),
-    ...roleTexts(policy),
-  }
+  return { rules: policy.rules, ...(policy.otherwise && { otherwise: policy.otherwise }), ...roleTexts(policy) }
 }
 
 const same = <Value>(left: Value, right: Value) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null)
@@ -137,7 +131,7 @@ export class FinDefaultsStore {
     const at = 0
     const file = this.#fileSynced()
     preferences.offer("fins.chosen", Object.keys(file.chosen).length ? file.chosen : undefined, at)
-    preferences.offer("fins.rules", file.rules.rules.length || file.rules.otherwise || file.rules.roleRouting ? file.rules : undefined, at)
+    preferences.offer("fins.rules", file.rules.rules.length || file.rules.otherwise ? file.rules : undefined, at)
     for (const role of ROLE_RULES) preferences.offer(ROLE_PREFERENCE[role], file[role], at)
     preferences.offer("fins.ceiling", file.ceiling, at)
     preferences.offer("limits.onRunOut", file.onRunOut, at)
@@ -203,8 +197,8 @@ export class FinDefaultsStore {
   /** The synced settings as this file keeps them. */
   #fileSynced(): Synced {
     const { chosen, policy, ceiling, onRunOut, moveOnLimit } = this.#read()
-    const { rules, otherwise, roleRouting } = policy
-    return { chosen, rules: { rules, ...(otherwise && { otherwise }), ...(roleRouting && roleRouting.preset !== "off" && { roleRouting }) }, ...roleTexts(policy), ...(ceiling !== undefined && { ceiling }), ...(onRunOut && { onRunOut }), ...(moveOnLimit === false && { moveOnLimit }) }
+    const { rules, otherwise } = policy
+    return { chosen, rules: { rules, ...(otherwise && { otherwise }) }, ...roleTexts(policy), ...(ceiling !== undefined && { ceiling }), ...(onRunOut && { onRunOut }), ...(moveOnLimit === false && { moveOnLimit }) }
   }
 
   #modified(): number | undefined {
@@ -308,28 +302,22 @@ export class FinDefaultsStore {
    * and where the rest go. Their standing rules for each role are saved on their own (`saveRoleRules`) and kept here.
    */
   savePolicy(policy: FinPolicy): FinChoicesReading {
-    const { rules, otherwise, roleRouting } = FinPolicySchema.parse(policy)
+    const { rules, otherwise } = FinPolicySchema.parse(policy)
     const ids = new Set(rules.map((rule) => rule.id))
     if (ids.size !== rules.length) throw new Error("Each rule has an id of its own.")
-    const roleTargets = roleRouting && roleRouting.preset !== "off"
-      ? [
-        ...Object.values(roleRouting.roles ?? {}),
-        ...(roleRouting.strong ? [roleRouting.strong] : []),
-        ...Object.values(roleRouting.byApex ?? {}).flatMap((targets) => Object.values(targets)),
-      ].filter((target): target is NonNullable<typeof target> => target !== undefined)
-      : []
-    for (const target of [...rules.map((rule) => rule.target), ...(otherwise ? [otherwise] : []), ...roleTargets]) {
+    const roles = rules.flatMap((rule) => (rule.role ? [rule.role] : []))
+    if (new Set(roles).size !== roles.length) throw new Error("A role has one rule at most.")
+    for (const target of [...rules.map((rule) => rule.target), ...(otherwise ? [otherwise] : [])]) {
       HarnessSchema.parse(target.harness)
       if (target.settings && !target.settings.model) throw new Error("A rule's model is named, or left to what the person uses.")
     }
-    const activeRoleRouting = roleRouting && roleRouting.preset !== "off" ? roleRouting : undefined
     if (this.#preferences) {
-      const next = { rules, ...(otherwise && { otherwise }), ...(activeRoleRouting && { roleRouting: activeRoleRouting }) }
-      if (!same(this.#synced().rules, next)) this.#preferences.change("fins.rules", next.rules.length || next.otherwise || next.roleRouting ? next : null)
+      const next = { rules, ...(otherwise && { otherwise }) }
+      if (!same(this.#synced().rules, next)) this.#preferences.change("fins.rules", next.rules.length || next.otherwise ? next : null)
       return this.reading()
     }
     const stored = this.#read()
-    const next = withoutEmpty({ ...stored.policy, rules, otherwise, roleRouting: activeRoleRouting })
+    const next = withoutEmpty({ ...stored.policy, rules, otherwise })
     if (!same(stored.policy, next)) this.#write({ ...stored, policy: next })
     return this.reading()
   }
@@ -366,11 +354,11 @@ export class FinDefaultsStore {
     if (modified === this.#readAt) return this.#stored
     try {
       const { chosen, used, policy, limit, ceiling, onRunOut, moveOnLimit, preferencesMirror, ...other } = StoredSchema.parse(JSON.parse(readFileSync(this.#file, "utf8")))
-      const { rules, otherwise, roleRouting, forFins, forLeads, forApexes, ...policyOther } = policy
+      const { rules, otherwise, forFins, forLeads, forApexes, ...policyOther } = policy
       this.#stored = {
         chosen: kept(chosen),
         used: kept(used),
-        policy: withoutEmpty({ rules: rules.filter((rule) => rule !== undefined), otherwise, roleRouting, forFins, forLeads, forApexes }),
+        policy: withoutEmpty({ rules: rules.filter((rule) => rule !== undefined), otherwise, forFins, forLeads, forApexes }),
         ...(limit !== undefined && { limit }),
         ...(ceiling !== undefined && { ceiling }),
         ...(onRunOut && { onRunOut }),

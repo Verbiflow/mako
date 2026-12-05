@@ -80,6 +80,7 @@ import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
+import { mockCloudStart } from "./mock-cloud-start"
 import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
@@ -123,6 +124,8 @@ import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_T
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
+import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
+import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** The repository's pull requests as the `#` menu finds them. */
@@ -311,6 +314,8 @@ let mockInstallFails = Boolean(mockInstallParam?.endsWith("-fails"))
 const mockInstallMs = Number(new URLSearchParams(globalThis.location?.search).get("install-ms") ?? 1_500)
 let mockInstalled = false
 /** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
+let mockGitHubLinked = false
+let mockDeviceAskedAt = 0
 let mockAccessGranted = false
 const mockInstallRuns: string[] = []
 if (mockInstallHarness) Object.assign(globalThis, { mockInstallRuns })
@@ -1600,9 +1605,9 @@ export function installMockBridge() {
       finChoices = { ...finChoices, chosen }
       return finChoices
     },
-    saveFinPolicy: async ({ rules, otherwise, roleRouting }) => {
+    saveFinPolicy: async ({ rules, otherwise }) => {
       const { forFins, forLeads, forApexes } = finChoices.policy
-      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(roleRouting && roleRouting.preset !== "off" && { roleRouting }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
+      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
       return finChoices
     },
     saveRoleRules: async (role, text) => {
@@ -2155,11 +2160,26 @@ export function installMockBridge() {
     },
     githubSignInCancel: async () => {},
     githubSignInAccount: async () => ({ signedIn: true as const }),
+    // `?github=cloud-unknown`: an account Mako knows no GitHub account of; Connect GitHub links one through the App's
+    // device flow, its code approved a few seconds after it's asked for, and the access is granted from then on.
+    githubConnect: async () => ({ connected: false as const, reason: "no-sign-in" as const }),
+    githubAccount: async () => (mockGitHubLinked ? { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const, linkedAt: new Date().toISOString() } : null),
+    githubDeviceStart: async () => {
+      mockDeviceAskedAt = Date.now()
+      return { flow: "6f0c9c46-0d4e-4a43-9d4b-4f1f4f1a2b3c", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000, intervalMs: 5_000 }
+    },
+    githubDevicePoll: async () => {
+      if (Date.now() - mockDeviceAskedAt < 8_000) return { state: "pending" as const, retryInMs: 5_000 }
+      mockGitHubLinked = true
+      Object.assign(globalThis, { __mockGitHubLinked: true })
+      return { state: "linked" as const, github: { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const } }
+    },
+    githubDeviceCancel: async () => {},
     githubStatus: async () => {
       const github = new URLSearchParams(globalThis.location?.search).get("github")
       if (github === "off") return { installed: true, authenticated: false }
       // A cloud machine whose account has no GitHub access for its repository (`?app=cloud-thread&github=cloud-off`).
-      if (github === "cloud-off") return { installed: true, authenticated: false, cloud: true as const, repo: "acme/shop" }
+      if (github === "cloud-off" || github === "cloud-unknown") return { installed: true, authenticated: false, cloud: true as const, repo: "acme/shop" }
       const user = github === "other" ? { login: "ada-work", userId: "9100224" } : { login: "you", userId: MOCK_GITHUB_USER_ID }
       return { installed: true, authenticated: true, ...user, repo: "you/mako", defaultBranch: "main" }
     },
@@ -2198,7 +2218,10 @@ export function installMockBridge() {
     openUrl: async (url: string) => {
       if (url.startsWith("https://github.com/apps/")) setTimeout(() => (mockAccessGranted = true), 3_000)
     },
-    githubAccess: async () => ({ state: mockAccessGranted ? "granted" as const : "not-installed" as const, ...!mockAccessGranted && { install: "https://github.com/apps/mako/installations/new" } }),
+    githubAccess: async () => {
+      if (new URLSearchParams(globalThis.location?.search).get("github") === "cloud-unknown" && !mockGitHubLinked) return { state: "no-github" as const }
+      return { state: mockAccessGranted || mockGitHubLinked ? "granted" as const : "not-installed" as const, ...!(mockAccessGranted || mockGitHubLinked) && { install: "https://github.com/apps/mako/installations/new" } }
+    },
     threads: async () => {
       const fixture = mockThreads()
       if (crowded) {
@@ -2325,6 +2348,7 @@ export function installMockBridge() {
     ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
+    cloudStartPlan: mockCloudStart().cloudStartPlan,
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),
@@ -4574,6 +4598,11 @@ function mockQuestions(session: LiveSessionState, request: LiveRequest): LivePer
   }
 }
 
+/** "Ask me about the wake barrier", or "Ask me one question": a question form as an agent words it (`mock-questions.ts`). */
+function mockAskedForm(session: LiveSessionState, request: LiveRequest, title: string, questions: LiveInputQuestion[]): LivePermissionRequest {
+  return { id: `questions-${request.id}`, sessionId: session.id, title, kind: "other", options: [], questions }
+}
+
 interface MockReply {
   updates: LiveUpdate[]
   permission?: LivePermissionRequest
@@ -4673,6 +4702,10 @@ function mockReply(
   const user: LiveUpdate = { kind: "user", requestId: request.id, text: request.text, ...request.attachments.length && { attachments: drawnAttachments(request.attachments) } }
   if (/ask me some questions/i.test(request.text))
     return { updates: [user, { kind: "text", text: "A few things before I change the retry logic." }], permission: mockQuestions(session, request) }
+  if (/ask me about the wake barrier/i.test(request.text))
+    return { updates: [user, { kind: "text", text: "Three decisions before I write the wake barrier." }], permission: mockAskedForm(session, request, WAKE_QUESTIONS_TITLE, WAKE_QUESTIONS) }
+  if (/ask me one question/i.test(request.text))
+    return { updates: [user, { kind: "text", text: "One thing first." }], permission: mockAskedForm(session, request, "Claude has a question", PORT_QUESTION) }
   if (/ask before running/i.test(request.text))
     return {
       updates: [user, { kind: "text", text: "I'll run the suite to check the retry change." }],

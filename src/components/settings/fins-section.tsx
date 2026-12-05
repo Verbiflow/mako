@@ -3,7 +3,6 @@ import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
 import { FinRules } from "./fin-rules"
-import { RoleRouting } from "./role-routing"
 import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, MinusIcon, PlusIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
@@ -39,7 +38,6 @@ export function FinsSection() {
   return (
     <div className="flex flex-col gap-8">
       <FinLimit />
-      <RoleRouting order={order} profiles={profiles} />
       <FinRules order={order} profiles={profiles} />
       <RoleRules target={(target) => targetLine(target, profiles)} />
       <section className="flex flex-col gap-3">

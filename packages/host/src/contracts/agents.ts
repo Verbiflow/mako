@@ -7,7 +7,7 @@ import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
 import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "./thread-identity.js"
-import { FinRoleRoutingSchema, FinTuningSourceSchema, ROLE_RULES_CHARS, type FinRoleRouting, type FinTuningWords } from "./fin-tuning.js"
+import { FIN_RULE_ROLES, FinRuleSchema, FinTuningSourceSchema, ROLE_RULES_CHARS, type FinRule, type FinTuningWords } from "./fin-tuning.js"
 import type { FallbackStep } from "./fin-fallback.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.js"
 
@@ -82,8 +82,8 @@ export const PlacedRulesSchema = z.lazy(() => z.object({
   forFins: z.string().max(ROLE_RULES_CHARS).optional(),
   /** Its Apex's FIN-RULES.md, at most a rule layer's length (`RULE_LAYER_CHARS`, 8,000) and a little over. */
   apexFins: z.string().max(8_192).optional(),
-  /** The person's opt-in role-based model routing (`FinPolicy.roleRouting`), so a cloud/remote lead routes sub-Fins the same way. */
-  roleRouting: FinRoleRoutingSchema.optional(),
+  /** The person's rules for roles (`roleRule`), so a lead Fin there starts its own Fins by them. */
+  roleRules: z.array(FinRuleSchema).max(FIN_RULE_ROLES.length).optional(),
 }))
 export type PlacedRules = z.infer<typeof PlacedRulesSchema>
 
@@ -174,10 +174,6 @@ export const DecisionPacketSchema = z.lazy(() => z.object({
 }))
 export type DecisionPacket = z.infer<typeof DecisionPacketSchema>
 
-/** Model capability tier hint for role-based routing escape hatch (`default` uses the role's route; `strong` escalates). */
-export const FinTierSchema = z.enum(["default", "strong"])
-export type FinTier = z.infer<typeof FinTierSchema>
-
 /** What a child is asked to do, readable two levels down: the parent's intent, and how it knows it's done. */
 export const BriefSchema = z.lazy(() => z.object({
   objective: z.string().min(1).max(200_000),
@@ -210,8 +206,6 @@ export const ChildSpecSchema = z.lazy(() => z.object({
   reasoning: z.string().min(1).max(64).optional(),
   fast: z.boolean().optional(),
   rule: z.number().int().positive().optional(),
-  /** Optional strong-tier escape hatch when opt-in role routing is enabled (`FinTier`). */
-  tier: FinTierSchema.optional(),
   /** At most the parent's tier (`childAccess`); absent means the parent's. */
   access: z.enum(ACCESS_TIER_NAMES).optional(),
   /** A `Place`, kept as the text it was asked as: a start's options carry it through the host call's generated schema. */
@@ -1382,8 +1376,6 @@ export interface AgentsPlaceInput {
   model?: string
   reasoning?: string
   fast?: boolean
-  /** Optional strong-tier escape hatch when opt-in role routing is enabled (`FinTier`). */
-  tier?: FinTier
   /** Repo-relative paths this placed/cloud Fin will edit, for `outsideTouches` audit and scope-drift checks. */
   touches?: string[]
   access: AccessTier
@@ -1395,10 +1387,10 @@ export interface AgentsPlaceInput {
   wake?: WakeOn
   queue?: boolean
   /**
-   * The person's rules for every Fin, the Apex's FIN-RULES.md, and opt-in role routing, as its device reads them
+   * The person's rules for every Fin, the Apex's FIN-RULES.md and their rules for roles, as its device reads them
    * (`PlacedRules`), so the Fin reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
    */
-  rules?: { forFins?: string; apexFins?: string; roleRouting?: FinRoleRouting }
+  rules?: { forFins?: string; apexFins?: string; roleRules?: FinRule[] }
   /**
    * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
    * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.

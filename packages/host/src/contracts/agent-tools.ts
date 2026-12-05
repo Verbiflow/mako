@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
-import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type FinTier, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
+import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
 import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
@@ -38,8 +38,6 @@ export interface AgentsStartInput extends DoorFilled {
   fast?: boolean
   /** The number of the person's rule this Fin follows (`finPolicyNote`): its harness and model unless the spawn names them. */
   rule?: number
-  /** Optional capability tier escape hatch (`strong` uses the strong-tier target when opt-in role routing is enabled). */
-  tier?: FinTier
   /** At most the caller's tier; absent means the caller's. */
   access?: AccessTier
   /** `here`, `device:<name>` or `cloud`, from what the person said; absent means where the caller runs. */
@@ -595,7 +593,7 @@ export interface StatusRoleSpend {
 export interface StatusSpend {
   usd: number
   models: StatusModelSpend[]
-  /** Spend grouped by role so role-based model routing savings are directly visible. */
+  /** The same spend by the role each Thread started with: what the person's rules for roles cost. */
   byRole?: StatusRoleSpend[]
   /** The Shiver's Threads whose spend this host holds, and those it doesn't: placed on another device, or never measured here. */
   threads: number
@@ -914,7 +912,7 @@ const START = [
   `Their words set the fields: "a cloud agent" → place cloud; "have Codex do it", "ask Grok" → harness; "on Opus 5.5" → model, on its maker's harness unless they named one (Claude's models: claude; GPT: codex; Grok: grok; Gemini: antigravity); "on high" → reasoning. Leave out what they didn't say.`,
   "Use it for background, parallel or long work, or another harness or model; not for a one-file change, a question you can answer, or work that needs this conversation. The brief is all it knows.",
   `It returns at once and its report wakes you: end your turn or keep working, never poll. Use mode wait only when your next step can't go on without its result: you get it here within ${WAIT_WORDS}, else it starts your next turn.`,
-  `Split only independent work worth 15+ minutes each, started in one turn: for 1–2 small independent pieces, start them directly; for a multi-${FIN_WORD} wave (3+ coordinated ${FIN_WORD}s, or a build→verify→fix loop), start one role: "lead" ${FIN_WORD} carrying a compact brief.packet (goal, decisions, rejected alternatives, sourceRef) so it coordinates the wave and reports once. "an API, then its dashboard" → the dashboard with after; "refactor auth and its call sites" or two fixes in one file → one ${FIN_WORD}; an ${APEX_WORD}'s area → agents_send to apex:<name>. Merge in after-order and check the whole before saying done.`,
+  `Split only independent work worth 15+ minutes each, started in one turn: "dark mode on web, iOS and Android" → three ${FIN_WORD}s; "an API, then its dashboard" → the dashboard with after; "refactor auth and its call sites" or two fixes in one file → one ${FIN_WORD}; an ${APEX_WORD}'s area → agents_send to apex:<name>. Merge in after-order and check the whole before saying done.`,
   `Don't start a ${FIN_WORD} and then do its work, run two on the same files, or run an agent CLI with nohup instead. To replace one, agents_move; to move this Thread itself to the cloud, thread_move.`,
   APEX_QUIET,
 ].join(" ")
@@ -957,7 +955,6 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
         reasoning: "Only a level the person said: low, medium, high, xhigh or max.",
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
-        tier: "Optional capability tier escape hatch: 'strong' escalates a tricky slice to the strong-tier target when role-based model routing is enabled.",
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
         place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"). Absent: where there's room, said in the answer.",

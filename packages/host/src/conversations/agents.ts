@@ -175,7 +175,7 @@ import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, type Price, type SpendBucket, type StatusFinFacts } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
-import { FIN_LIMIT, finPolicyNote, placeFull, resolveRoleTarget, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
+import { FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT, ASK_OPTIONS, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
 import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
@@ -785,7 +785,7 @@ const QueuedStartSchema = z.object({
 /** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
 function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
   const rules = PlacedRulesSchema.safeParse(input).data
-  return rules?.forFins?.trim() || rules?.apexFins?.trim() || (rules?.roleRouting && rules.roleRouting.preset !== "off") ? rules : undefined
+  return rules?.forFins?.trim() || rules?.apexFins?.trim() || rules?.roleRules?.length ? rules : undefined
 }
 
 /** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
@@ -1778,28 +1778,34 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * What a Fin this Apex places elsewhere reads there (`AgentsPlaceInput.rules`): the person's rules for every Fin, and
-   * the Apex's own FIN-RULES.md, as this device reads them now. Nothing when it has neither.
+   * What a Fin this Apex places elsewhere reads there (`AgentsPlaceInput.rules`): the person's rules for every Fin and
+   * for roles, and the Apex's own FIN-RULES.md, as this device reads them now, else as they reached this Apex when it
+   * was placed here. Nothing when it has none.
    */
   private rulesToPlace(apexThread: string): Pick<AgentsPlaceInput, "rules"> {
     const policy = this.deps.finPolicy?.()
     const inherited = this.store()?.edges().of(apexThread)?.remote?.rules
     const forFins = policy?.forFins ?? inherited?.forFins
     const apexFins = this.apexes?.finRulesOf(apexThread) ?? inherited?.apexFins
-    const roleRouting = (policy?.roleRouting && policy.roleRouting.preset !== "off" ? policy.roleRouting : undefined)
-      ?? (inherited?.roleRouting && inherited.roleRouting.preset !== "off" ? inherited.roleRouting : undefined)
-    return forFins || apexFins || roleRouting
-      ? { rules: { ...(forFins && { forFins }), ...(apexFins && { apexFins }), ...(roleRouting && { roleRouting }) } }
+    const own = policy?.rules.filter((rule) => rule.role)
+    const roleRules = own?.length ? own : inherited?.roleRules
+    return forFins || apexFins || roleRules?.length
+      ? { rules: { ...(forFins && { forFins }), ...(apexFins && { apexFins }), ...(roleRules?.length && { roleRules }) } }
       : {}
   }
 
-  /** Effective role routing policy for `apex`: local Settings first, else inherited from a remote/cloud parent placement. */
-  private roleRoutingPolicyOf(apex: Apex): Pick<FinPolicy, "roleRouting"> | undefined {
-    const local = this.deps.finPolicy?.()
-    if (local?.roleRouting && local.roleRouting.preset !== "off") return local
-    const inherited = this.store()?.edges().of(apex.thread)?.remote?.rules?.roleRouting
-    return inherited && inherited.preset !== "off" ? { roleRouting: inherited } : local
+  /**
+   * The person's rule for a Fin's role (`roleRule`), with its number: this device's rules, else the ones that reached
+   * this Apex when it was placed here (a cloud machine keeps none), which have no number here.
+   */
+  private roleRuleOf(apex: Apex, role: ChildRole | undefined, policy: FinPolicy | undefined): { rule: FinRule; n?: number } | undefined {
+    const own = roleRule(policy, role)
+    if (own) return own
+    const placed = this.store()?.edges().of(apex.thread)?.remote?.rules?.roleRules
+    const rule = role ? placed?.find((each) => each.role === role) : undefined
+    return rule && { rule }
   }
+
 
   /**
    * `whole`: its process hasn't heard a note before (new, compacted, a send failed), so every Fin is described. `forgot`:
@@ -2394,21 +2400,20 @@ export class Agents implements AgentOperations, ConversationChildren {
       return this.refuse(op, "unknown-rule", policy?.rules.length
         ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}: ${policy.rules.map((rule, index) => `${index + 1}. ${rule.when}`).join(" ")}`
         : "The person has no rules for Fins: leave rule out.")
-    const apexHandle = this.handleOf(this.rootOf(apex.thread))
-    const roleRouted = !followed && input.harness === undefined && input.model === undefined
-      ? resolveRoleTarget(this.roleRoutingPolicyOf(apex), { role: input.role, tier: input.tier, apexHandle })
-      : undefined
-    const otherwise = !followed && !roleRouted && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
+    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
+    const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
     const ruled: Ruled | undefined = followed
       ? { target: followed.target, who: `Your rule ${input.rule}`, rule: { n: input.rule!, when: followed.when } }
-      : otherwise ? { target: otherwise, who: "Your choice for work no rule fits", rule: { when: "No rule fit" } } : undefined
-    const asked = input.harness ?? ruled?.target.harness ?? roleRouted?.target.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
+      : byRole
+        ? { target: byRole.rule.target, who: byRole.n ? `Your rule ${byRole.n}` : `Your rule for ${input.role} Fins`, rule: { ...(byRole.n && { n: byRole.n }), when: byRole.rule.when } }
+        : otherwise ? { target: otherwise, who: "Your choice for work no rule fits", rule: { when: "No rule fit" } } : undefined
+    const asked = input.harness ?? ruled?.target.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
     if (!asked || !this.deps.harnesses().includes(asked))
       return this.refuse(op, "unknown-harness", `No harness named ${asked ?? "(none)"} runs here: ${this.deps.harnesses().join(", ")}.`)
     const own = this.tierOf(apex)
     const allowed = childAccess(own, input.access)
     if (!allowed) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
-    const fit = await this.fitAccess(apex, asked, allowed, own, input, ruled ?? (roleRouted ? { target: roleRouted.target, who: roleRouted.who, rule: { when: roleRouted.label } } : undefined))
+    const fit = await this.fitAccess(apex, asked, allowed, own, input, ruled)
     if ("refused" in fit) return this.refuse(op, "access", fit.refused)
     // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
     // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
@@ -2418,13 +2423,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return this.refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
-    const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled, roleRouted)
+    const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled)
     if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
     const note = [fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,
       ...(note && { note }),
-      ...(ruled ? { rule: ruled.rule } : roleRouted ? { rule: { when: roleRouted.label } } : {}),
+      ...(ruled && { rule: ruled.rule }),
     }
     const attached = this.threadRefs(apex, input.context)
     if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
@@ -2510,12 +2515,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)
       return this.refuse(op, "unknown-rule", policy?.rules.length ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}.` : "The person has no rules for Fins: leave rule out.")
-    const apexHandle = this.handleOf(this.rootOf(apex.thread))
-    const roleRouted = !followed && input.harness === undefined && input.model === undefined
-      ? resolveRoleTarget(this.roleRoutingPolicyOf(apex), { role: input.role, tier: input.tier, apexHandle })
-      : undefined
-    const otherwise = !followed && !roleRouted && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
-    const ruled = followed?.target ?? roleRouted?.target ?? otherwise
+    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
+    const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
+    const ruled = followed?.target ?? byRole?.rule.target ?? otherwise
     const harness = input.harness ?? ruled?.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
     if (!harness || !offers.harnesses.includes(harness))
       return this.refuse(op, "unknown-harness", `${name} runs no harness named ${harness ?? "(none)"}: it has ${offers.harnesses.join(", ") || "none"}.`)
@@ -2637,7 +2639,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.model && { model: input.model }),
       ...(input.reasoning && { reasoning: input.reasoning }),
       ...(input.fast !== undefined && { fast: input.fast }),
-      ...(input.tier && { tier: input.tier }),
       ...(input.touches?.length && { touches: input.touches }),
       access: tier,
       // A cloud Fin works in its machine's clone, at its committed source, verified there before its brief.
@@ -2725,7 +2726,6 @@ export class Agents implements AgentOperations, ConversationChildren {
         ...(input.reasoning && { reasoning: input.reasoning }),
         ...(input.fast !== undefined && { fast: input.fast }),
         ...(input.rule !== undefined && { rule: input.rule }),
-        ...(input.tier && { tier: input.tier }),
         access: placed.access,
         ...(input.place && { place: input.place }),
         ...(input.workspace && { workspace: input.workspace }),
@@ -2762,7 +2762,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.model && { model: input.model }),
       ...(input.reasoning && { reasoning: input.reasoning }),
       ...(input.fast !== undefined && { fast: input.fast }),
-      ...(input.tier && { tier: input.tier }),
       ...(input.touches?.length && { touches: input.touches }),
       access: tier,
       ...(input.mode && { mode: input.mode }),
@@ -5251,7 +5250,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.model && { model: input.model }),
       ...(input.reasoning && { reasoning: input.reasoning }),
       ...(input.fast !== undefined && { fast: input.fast }),
-      ...(input.tier && { tier: input.tier }),
       ...(input.touches?.length && { touches: input.touches }),
       access,
       // Its own worktree of this device's checkout, as a local Fin's; a folder made for it (a cloud Thread's clone) is its own already.
@@ -5535,7 +5533,6 @@ export class Agents implements AgentOperations, ConversationChildren {
         ...(input.reasoning && { reasoning: input.reasoning }),
         ...(input.fast !== undefined && { fast: input.fast }),
         ...(input.rule !== undefined && { rule: input.rule }),
-        ...(input.tier && { tier: input.tier }),
         access: tier,
         ...(input.place && { place: input.place }),
         ...(input.workspace && { workspace: input.workspace }),
@@ -5615,7 +5612,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * counts only on the Apex's harness. Its folder doesn't change the catalog,
    * so the Apex's is read.
    */
-  private async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "model" | "reasoning" | "fast">, ruled?: Ruled, roleRouted?: { target: FinTarget; who: string }): Promise<Tuned | { refused: string }> {
+  private async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "model" | "reasoning" | "fast">, ruled?: Ruled): Promise<Tuned | { refused: string }> {
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const choices: FinChoices = (cwd && await this.deps.finChoices?.(harness, cwd).catch((error) => {
       hostWarn("agents", "a Fin's catalog couldn't be read; its choice isn't held to it", { harness, error: errorMessage({ error }) })
@@ -5628,7 +5625,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       asked: { ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) },
       // A rule's model is for its own harness: one named instead, or a harness at its limit, runs on its own choices.
       ...(ruled?.target.settings && ruled.target.harness === harness && { rule: { who: ruled.who, settings: ruled.target.settings } }),
-      ...(roleRouted?.target.settings && roleRouted.target.harness === harness && { role: { who: roleRouted.who, settings: roleRouted.target.settings } }),
       ...(choices.chosen && { chosen: choices.chosen }),
       ...(apexSettings && { apex: apexSettings }),
       ...(choices.used && { used: choices.used }),

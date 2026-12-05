@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { buildRolePreset, cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, ROUTED_ROLES, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules, type RoutedRole } from "@mako/host/contracts/fin-tuning"
+import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { modelByIdentity, optionDefault, settingsWithVariant, type ModelOption, type SessionSettings, type SettingValue } from "@mako/sessions/settings"
@@ -53,9 +53,7 @@ function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesS
     ...local,
     chosen: held.has("fins.chosen") ? values["fins.chosen"] ?? {} : local.chosen,
     policy: {
-      ...(held.has("fins.rules")
-        ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }), ...(rules?.roleRouting && { roleRouting: rules.roleRouting }) }
-        : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }), ...(local.policy.roleRouting && { roleRouting: local.policy.roleRouting }) }),
+      ...(held.has("fins.rules") ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }) } : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }) }),
       ...roles,
     },
     ceiling: held.has("fins.ceiling") ? values["fins.ceiling"] ?? FIN_CEILING : local.ceiling ?? FIN_CEILING,
@@ -110,8 +108,7 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
     else delete chosen[harness]
     void preferences.set("fins.chosen", Object.keys(chosen).length ? chosen : null)
   }
-  const savePolicy = ({ rules, otherwise, roleRouting }: FinPolicy) =>
-    void preferences.set("fins.rules", rules.length || otherwise || (roleRouting && roleRouting.preset !== "off") ? { rules, ...(otherwise && { otherwise }), ...(roleRouting && roleRouting.preset !== "off" && { roleRouting }) } : null)
+  const savePolicy = ({ rules, otherwise }: FinPolicy) => void preferences.set("fins.rules", rules.length || otherwise ? { rules, ...(otherwise && { otherwise }) } : null)
   const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(ROLE_PREFERENCE[role], text.trim() || null)
   const setCeiling = (ceiling: number) => void preferences.set("fins.ceiling", ceiling === FIN_CEILING ? null : ceiling)
 
@@ -155,7 +152,6 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
           <Row label="Across every place" detail="A safety net over each place's own" end={<WebStepper label="Fins at once across every place" value={reading.ceiling ?? FIN_CEILING} most={FIN_CEILING_MAX} onChange={setCeiling} />} />
         </Group>
       ) : null}
-      {reading ? <RoleRoutingGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} /> : null}
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
@@ -324,87 +320,6 @@ function RoleRulesGroup({ role, description, placeholder, policy, target, onSave
 /** What people tend to write first: tapped, it opens as a new rule to edit. */
 const STARTERS = ["Anything that isn't frontend", "UI, CSS and visual polish", "Quick lookups and one-line fixes"]
 
-const WEB_ROLE_LABELS = {
-  lead: "Fins that start Fins",
-  researcher: "Researchers",
-  worker: "Builders",
-  reviewer: "Reviewers",
-  verifier: "Verifiers",
-} as const satisfies Record<RoutedRole, string>
-
-/** Opt-in role-based model routing in the web / cloud / phone client, synced via `fins.rules`. */
-function RoleRoutingGroup({ policy, profiles, signedIn, onSave }: {
-  policy: FinPolicy
-  profiles: Readonly<Record<string, HarnessProfile>>
-  signedIn: readonly string[]
-  onSave(policy: FinPolicy): void
-}) {
-  const routing = policy.roleRouting
-  const enabled = Boolean(routing && routing.preset !== "off")
-  const available = signedIn.map((harness) => ({
-    harness,
-    models: profiles[harness]?.models ?? [],
-    defaultSettings: profiles[harness]?.settings,
-  }))
-  const toggle = (on: boolean) => {
-    if (!on) {
-      onSave({ ...policy, roleRouting: undefined })
-      return
-    }
-    const built = buildRolePreset("balanced", available, signedIn[0])
-    onSave({ ...policy, roleRouting: { preset: "balanced", ...built, ...(routing?.byApex && { byApex: routing.byApex }) } })
-  }
-  const choosePreset = (preset: "balanced" | "max-quality") => {
-    const built = buildRolePreset(preset, available, signedIn[0])
-    onSave({ ...policy, roleRouting: { preset, ...built, ...(routing?.byApex && { byApex: routing.byApex }) } })
-  }
-  return (
-    <Group
-      title="Route Fins by role"
-      footer="Optional. Follows your account across every Mac and cloud machine."
-    >
-      <Row
-        label="Route by role"
-        detail={enabled ? `Preset: ${routing?.preset === "max-quality" ? "Max quality" : routing?.preset === "custom" ? "Custom" : "Balanced"}` : "Off (single model)"}
-        end={<Switch label="Route Fins by role" on={enabled} onChange={toggle} />}
-      />
-      {enabled && routing ? (
-        <>
-          <Row
-            label="Preset"
-            end={(
-              <span className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => choosePreset("balanced")}
-                  className={cn("px-2 py-1 text-label font-medium", routing.preset === "balanced" ? "bg-fill-selected text-foreground" : "bg-fill-hover text-muted-foreground")}
-                >
-                  Balanced
-                </button>
-                <button
-                  type="button"
-                  onClick={() => choosePreset("max-quality")}
-                  className={cn("px-2 py-1 text-label font-medium", routing.preset === "max-quality" ? "bg-fill-selected text-foreground" : "bg-fill-hover text-muted-foreground")}
-                >
-                  Max quality
-                </button>
-              </span>
-            )}
-          />
-          {ROUTED_ROLES.map((role) => (
-            <Row
-              key={role}
-              label={WEB_ROLE_LABELS[role]}
-              detail={routing.roles?.[role] ? targetWords(routing.roles[role], profiles) : "Same as you"}
-            />
-          ))}
-          {routing.strong ? <Row label="Strong-tier escape hatch" detail={targetWords(routing.strong, profiles)} /> : null}
-        </>
-      ) : null}
-    </Group>
-  )
-}
-
 /**
  * The person's rules on the phone: one row each, top first, its words and where it sends a Fin; a tap opens it in a
  * sheet to edit, move or remove; "When no rule fits" last. The desk's "How Fins are picked", in the touch layout.
@@ -416,19 +331,21 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   onSave: (policy: FinPolicy) => void
   opened?: string
 }) {
-  // A rule's id, `new` with the words it starts from, or `otherwise`.
-  const [open, setOpen] = useState<{ id: string; when?: string } | undefined>(opened ? { id: opened } : undefined)
-  const editing = open && open.id !== "new" && open.id !== "otherwise" ? policy.rules.find((rule) => rule.id === open.id) : undefined
+  // A rule's id, `new` with the words it starts from, `otherwise`, or a role's new rule.
+  const [open, setOpen] = useState<{ id: string; when?: string; role?: FinRuleRole } | undefined>(opened ? { id: opened } : undefined)
+  const editing = open && open.id !== "new" && open.id !== "otherwise" && !open.role ? policy.rules.find((rule) => rule.id === open.id) : undefined
+  // A role has one rule at most: the chips offer the roles that have none.
+  const unruled = FIN_RULE_ROLES.filter((role) => !policy.rules.some((rule) => rule.role === role))
   const index = editing ? policy.rules.indexOf(editing) : -1
   const firstHarness = policy.otherwise?.harness ?? webDefaultHarness(signedIn)
   const close = () => setOpen(undefined)
   return (
-    <Group title="How Fins are picked" footer="Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it on the Fin. A harness or model you name in chat still wins.">
+    <Group title="How Fins are picked" footer="Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it on the Fin. A rule for a role applies by itself to every Fin started with that role. A harness or model you name in chat still wins.">
       {policy.rules.map((rule, at) => (
         <button key={rule.id} type="button" data-fin-rule={at + 1} onClick={() => setOpen({ id: rule.id })} className="web-row flex min-h-14 w-full items-start gap-3 px-4 py-3 text-left">
           <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center bg-fill-selected text-label font-medium tabular">{at + 1}</span>
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-ui">{rule.when}</span>
+            <span className="line-clamp-2 text-ui">{rule.role ? roleRuleWords(rule.role) : rule.when}</span>
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-label text-faint">
               <WebHarnessIcon harness={rule.target.harness} className="size-3.5 shrink-0" />
               <span className="truncate">{targetWords(rule.target, profiles)}</span>
@@ -460,9 +377,31 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
               ))}
             </div>
           ) : null}
+          {unruled.length ? (
+            <div className="web-scroll flex gap-1.5 overflow-x-auto px-4 pb-3">
+              {unruled.map((role) => (
+                <button key={role} type="button" onClick={() => setOpen({ id: `role:${role}`, role })} className="web-chip web-chip-tab shrink-0">
+                  For {ROLE_RULE_LABELS[role].toLowerCase()}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
-      {open?.id === "otherwise" ? (
+      {open?.role ? (
+        <RuleSheet
+          title={roleRuleWords(open.role)}
+          done="Add"
+          target={{ harness: firstHarness }}
+          profiles={profiles}
+          signedIn={signedIn}
+          onDismiss={close}
+          onDone={(_, target) => {
+            if (target) onSave({ ...policy, rules: [...policy.rules, newRoleRule(crypto.randomUUID(), open.role!, target)] })
+            close()
+          }}
+        />
+      ) : open?.id === "otherwise" ? (
         <RuleSheet
           title="When no rule fits"
           target={policy.otherwise}
@@ -491,14 +430,14 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
         />
       ) : editing ? (
         <RuleSheet
-          title={`Rule ${index + 1}`}
-          when={editing.when}
+          title={editing.role ? roleRuleWords(editing.role) : `Rule ${index + 1}`}
+          {...(!editing.role && { when: editing.when })}
           target={editing.target}
           profiles={profiles}
           signedIn={signedIn}
           onDismiss={close}
           onDone={(when, target) => {
-            if (when && target) onSave({ ...policy, rules: policy.rules.map((rule) => (rule.id === editing.id ? { ...rule, when, target } : rule)) })
+            if ((when || editing.role) && target) onSave({ ...policy, rules: policy.rules.map((rule) => (rule.id === editing.id ? { ...rule, ...(!rule.role && { when }), target } : rule)) })
             close()
           }}
           {...(index > 0 && { onMoveUp: () => { onSave({ ...policy, rules: moved(policy.rules, index, -1) }); close() } })}
@@ -511,6 +450,11 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
       ) : null}
     </Group>
   )
+}
+
+/** A rule for a role in the person's words, in place of the words older builds read: "Every Fin started as researchers". */
+function roleRuleWords(role: FinRuleRole): string {
+  return `Every Fin started as ${ROLE_RULE_LABELS[role].toLowerCase()}`
 }
 
 function moved(rules: readonly FinRule[], index: number, by: number): FinRule[] {
