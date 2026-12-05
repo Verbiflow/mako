@@ -2,16 +2,10 @@ name: Host on Linux x64
 
 on:
   workflow_dispatch:
-  # Main keeps the computer-use driver's build for pull requests, whose own caches no other branch reads.
+  # Every change the host on Linux could feel, after it merges; main also keeps the computer-use driver's build for
+  # pull requests, whose own caches no other branch reads.
   push:
     branches: [main]
-    paths:
-      - .github/workflows/host-linux-x64.yml
-      - runtime/host/Dockerfile
-      - vendor/cua-driver/**
-      - vendor/spdx-licenses/**
-      - scripts/driver-third-party-notices.mjs
-  pull_request:
     paths:
       - .github/actions/install-dependencies/**
       - .github/workflows/host-linux-x64.yml
@@ -38,6 +32,21 @@ on:
       - vendor/cua-driver/release.patch
       - vendor/spdx-licenses/**
       - scripts/driver-third-party-notices.mjs
+      - runtime/host/Dockerfile
+      - vendor/cua-driver/**
+  # A pull request runs it only for what is Linux's own: the image and its kit, the driver it builds, the video helper
+  # it compiles, and the Linux tests. It ran on any packages/** change, 10 minutes of most pull requests' wait.
+  pull_request:
+    paths:
+      - .github/workflows/host-linux-x64.yml
+      - runtime/host/**
+      - vendor/cua-driver/**
+      - vendor/spdx-licenses/**
+      - scripts/driver-third-party-notices.mjs
+      - scripts/linux-host/**
+      - native/video-linux/**
+      - scripts/test-host-linux.mjs
+      - scripts/test-linux-locks.mjs
 
 permissions:
   contents: read
