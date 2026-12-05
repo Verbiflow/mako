@@ -19,6 +19,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { digest, type Notice } from "@mako/host/conversations/agent-wakes"
 import { spendByRole } from "@mako/host/conversations/agent-status"
 import type { SessionModel } from "@mako/sessions/settings"
+import type { AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { AgentsWorld, HARNESSES, type Script, type WorldOptions } from "./lib/agents-world.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -326,17 +327,19 @@ test("a Fin started with a role follows its rule by itself; no role, or no rule 
   })
   try {
     const apex = await w.apex("claude", "full")
-    const start = (name: string, extra: Record<string, unknown>) =>
-      w.agents.start(apex.caller, { name, cwd: w.root, brief: { objective: `Work ${name}` }, clientKey: `rr-${name}`, ...extra })
+    const start = async (name: string, extra: Pick<AgentsStartInput, "role" | "model" | "rule">) => {
+      const started = await w.agents.start(apex.caller, { name, cwd: w.root, brief: { objective: `Work ${name}` }, clientKey: `rr-${name}`, ...extra })
+      assert.ok(!("refused" in started), JSON.stringify(started))
+      return started
+    }
     const res = await start("r1", { role: "researcher" })
     const ver = await start("v1", { role: "verifier" })
     const none = await start("n1", {})
     const unruled = await start("w1", { role: "worker" })
     const named = await start("e1", { role: "researcher", model: "claude-opus-5-5" })
     const byWords = await start("u1", { role: "researcher", rule: 1 })
-    for (const each of [res, ver, none, unruled, named, byWords]) assert.ok(!("refused" in each), JSON.stringify(each))
     const ran = (started: typeof res) => {
-      const at = w.starts.find((s) => s.conversation === (started as { conversation?: string }).conversation)
+      const at = w.starts.find((s) => s.conversation === started.conversation)
       return `${at?.harness}/${at?.tuning?.model}`
     }
     assert.equal(ran(res), "claude/claude-haiku-4-5", "a researcher follows the rule for researchers")
@@ -347,7 +350,8 @@ test("a Fin started with a role follows its rule by itself; no role, or no rule 
     assert.equal(ran(byWords), "claude/claude-sonnet-4-6", "a rule named wins over the role's rule")
     // The edge says it as any rule's, in words every build reads: an older build drops an edge it can't parse.
     assert.deepEqual(FinTuningSourceSchema.options, ["asked", "rule", "fins", "apex", "used", "mako", "harness", "connection"])
-    const researcher = w.store.edges().of((res as { child: string }).child)
+    assert.ok(res.child)
+    const researcher = w.store.edges().of(res.child)
     assert.deepEqual(researcher?.tuned?.rule, { n: 2, when: "Fins started with role researcher" })
     assert.equal(researcher?.tuned?.source, "rule")
   } finally {
