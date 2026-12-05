@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A Thread that leads Fins but isn't a deliberate Apex, on the mock bridge: it keeps a plan and rules from its first
 // Fin, so its Overview shows its Plan as a deliberate Apex's does, and offers nothing to promote it for. Light and
@@ -55,7 +56,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -69,7 +70,7 @@ async function shoot() {
     await pause(150)
     const rect = selector ? await box(selector) : undefined
     if (rect && (rect.width <= 0 || rect.height <= 0)) throw new Error(`${selector} isn't on screen: ${JSON.stringify(rect)}`)
-    await writeFile(join(out, name), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, rect)).toPNG())
   }
   // Scrolled to first: a transcript's turn off screen skips its layout, and reads as no text.
   const text = async (selector) => {

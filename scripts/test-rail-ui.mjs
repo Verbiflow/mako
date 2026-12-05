@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail against the production components and the fixture catalogue:
@@ -72,9 +72,9 @@ async function checkWindow() {
     // Evidence shows rows where they land, not mid-glide.
     await evaluate(`Promise.all([...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].flatMap(node => node.getAnimations()).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
     await frames()
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
     const rail = await evaluate(`(() => { const r = document.querySelector('.thread-jump-scope').getBoundingClientRect(); return {x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height)} })()`)
-    await writeFile(join(root, name.replace(".png", "-rail.png")), (await page.capturePage(rail)).toPNG())
+    await writeFile(join(root, name.replace(".png", "-rail.png")), (await capturedPage(page, rail)).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)

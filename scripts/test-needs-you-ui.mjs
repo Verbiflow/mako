@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // A Fin that waits on the person says on what wherever "Needs you" shows, and one click reaches the answer: on the
 // mock bridge's Apex scene (`?mock&app=apex`), at a 1352 × 847 desk window, each asking Fin's rail row carries its
@@ -63,13 +63,13 @@ async function check() {
     const deadline = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await new Promise((done) => setTimeout(done, 40))
     }
   }
-  const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await page.capturePage()).toPNG())
+  const shoot = async (name) => writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   /** The rail row of the asking Fin whose title starts `title`. */
   const row = (title) => `[...document.querySelectorAll('[data-asking-fin]')].find((node) => node.innerText.startsWith(${JSON.stringify(title)}))`
 

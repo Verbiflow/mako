@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 const nativeStores = new NativeStores(false)
 
@@ -190,7 +191,7 @@ async function run() {
   const capture = async name => {
     if (!page) return
     await new Promise(resolve=>setTimeout(resolve,350))
-    await writeFile(join(evidence,name+'.png'),(await page.capturePage()).toPNG())
+    await writeFile(join(evidence,name+'.png'),(await capturedPage(page)).toPNG())
   }
   if (process.env.MAKO_NATIVE_APPROVAL_URL) {
     const preload = join(root,'native-approval.cjs')

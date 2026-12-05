@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) void card()
 else {
@@ -49,7 +50,7 @@ async function card() {
     assert.equal(await run(`document.getElementById("hint-text").textContent`), "Raycast came to the front too. It may also use ⌃⇧2.")
     const fits = await run(`(() => { const card = document.getElementById("card").getBoundingClientRect(); const hint = document.getElementById("hint").getBoundingClientRect(); return hint.bottom <= card.bottom + 0.5 })()`)
     assert.ok(fits, "the hint fits inside the card")
-    await writeFile(join(evidence, "05-card-hint.png"), (await window.webContents.capturePage()).toPNG())
+    await writeFile(join(evidence, "05-card-hint.png"), (await capturedPage(window.webContents)).toPNG())
     // The × asks to dismiss the hint; the card's own click (open Mako) isn't asked for.
     await run(`document.getElementById("hint-close").click(); true`)
     await new Promise((done) => setTimeout(done, 100))
@@ -58,7 +59,7 @@ async function card() {
     assert.equal(await run(`document.getElementById("hint").classList.contains("in")`), false, "dismissed, the hint goes")
     window.setSize(380, 104)
     await new Promise((done) => setTimeout(done, 200))
-    await writeFile(join(evidence, "05b-card-dismissed.png"), (await window.webContents.capturePage()).toPNG())
+    await writeFile(join(evidence, "05b-card-dismissed.png"), (await capturedPage(window.webContents)).toPNG())
     console.log(`Appshot card: the hint shows under the receipt, fits the card, and its × asks only to dismiss it. Screenshots in ${evidence}`)
     app.exit(0)
   } catch (error) {

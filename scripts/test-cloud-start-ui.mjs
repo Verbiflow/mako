@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A new Thread's Cloud choice saying what its start starts from and what stays here, against the production components
@@ -94,7 +94,7 @@ async function checkWindow() {
   const capture = async (name, around) => {
     await settle()
     const rect = around ? await rectOf(around) : null
-    await writeFile(join(shots, `${name}.png`), (rect ? await page.capturePage(rect) : await page.capturePage()).toPNG())
+    await writeFile(join(shots, `${name}.png`), (rect ? await capturedPage(page, rect) : await capturedPage(page)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
   const root = testScratch('mako-reload-ui-')
@@ -35,7 +36,7 @@ async function review() {
   }
   async function capture(name) {
     window.showInactive(); await sleep(350)
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const timeout = setTimeout(() => app.exit(1), 120000)
   const results = []

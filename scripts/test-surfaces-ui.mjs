@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The Apex surfaces on the mock bridge: Between Apexes in an Apex's Overview (below its Fins, a row a message, which
 // way, with whom, the kind, its first words or task and where it stands, no borders and no Retry); a message from
@@ -57,7 +58,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -71,7 +72,7 @@ async function shoot() {
     await pause(150)
     const rect = selector ? await box(selector) : undefined
     if (rect && (rect.width <= 0 || rect.height <= 0)) throw new Error(`${selector} isn't on screen: ${JSON.stringify(rect)}`)
-    await writeFile(join(out, name), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, rect)).toPNG())
   }
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
   const bordered = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${selector}, ${selector} *`)})].filter((n) => ['Top','Bottom','Left','Right'].some((side) => parseFloat(getComputedStyle(n)['border' + side + 'Width']) > 0)).length`)

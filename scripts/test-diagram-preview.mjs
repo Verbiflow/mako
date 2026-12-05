@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().then(async () => {
@@ -59,7 +60,7 @@ async function check() {
     await until(`document.querySelector('img[alt="Diagram"]')?.naturalWidth > 0`)
     console.log(`Exact diagram renders, remounts, and recovers after invalid source ${query ? 'without intersection notifications' : 'normally'}`)
   }
-  await writeFile(join(process.env.MAKO_DIAGRAM_TEST_ROOT, "diagram.png"), (await page.capturePage()).toPNG())
+  await writeFile(join(process.env.MAKO_DIAGRAM_TEST_ROOT, "diagram.png"), (await capturedPage(page)).toPNG())
   clearTimeout(watchdog)
   window.destroy()
 }

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Settings › Account's Sync against the production components and the mock
@@ -77,7 +77,7 @@ async function checkWindow() {
   /** The whole window, and a crop around `around` when given. */
   const capture = async (name, around) => {
     await settle()
-    await writeFile(join(root, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(root, `${name}.png`), (await capturedPage(page)).toPNG())
     if (!around) return
     const rect = await evaluate(`(() => {
       const nodes = ${JSON.stringify(around)}.flatMap(selector => [...document.querySelectorAll(selector)])
@@ -88,7 +88,7 @@ async function checkWindow() {
       const y = Math.max(0, Math.floor(Math.min(...rects.map(r => r.top)) - pad))
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
-    if (rect) await writeFile(join(root, `${name}-crop.png`), (await page.capturePage(rect)).toPNG())
+    if (rect) await writeFile(join(root, `${name}-crop.png`), (await capturedPage(page, rect)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

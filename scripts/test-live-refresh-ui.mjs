@@ -4,7 +4,7 @@ import { writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -37,7 +37,7 @@ async function check() {
     w.showInactive()
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
     await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)")
-    await writeFile(join(evidence,name),(await page.capturePage()).toPNG())
+    await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())
   }
   const timer=setTimeout(()=>app.exit(1),90000)
   try {

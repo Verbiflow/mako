@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Shared stores a newer Mako changed, in the window, against the mock bridge, light and dark:
 //
@@ -69,7 +69,7 @@ async function check() {
       await pause(25)
     await evaluate("document.fonts.ready")
     await frame()
-    await writeFile(join(root, name), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, rect)).toPNG())
   }
   const until = async (code, what = code, ms = 15_000) => {
     guard.at(what)

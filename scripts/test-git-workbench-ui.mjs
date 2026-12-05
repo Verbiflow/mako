@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().catch(async (error) => {
@@ -78,12 +79,12 @@ async function check() {
       "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))"
     )
     const rectangle = sidebar ? await evaluate("(() => { const aside=document.querySelector('aside'); const r=aside.getBoundingClientRect(); const last=aside.querySelector('fieldset')?.getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(Math.min(r.height,(last?.bottom ?? r.bottom)-r.y+8))} })()") : undefined
-    await writeFile(join(root, name), (await page.capturePage(rectangle)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, rectangle)).toPNG())
   }
   const captureElement = async (name, selector) => {
     await evaluate("document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))")
     const bounds = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)} })()`)
-    await writeFile(join(root, name), (await page.capturePage(bounds)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, bounds)).toPNG())
   }
   const until = async (code) => {
     const end = Date.now() + 15000

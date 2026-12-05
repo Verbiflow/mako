@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A text file and a picture attached to a message on the mock desk (`?mock`), sent, drawn once each in the person's
@@ -63,7 +64,7 @@ async function check() {
   }
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const click = async (selector) => {
     const point = await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`)

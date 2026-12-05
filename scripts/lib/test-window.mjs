@@ -62,3 +62,20 @@ export async function navigate(window, url) {
 
 /** Each window's loads so far, for `MAKO_TEST_KILL_LOADS`. */
 const loads = new WeakMap()
+
+/**
+ * `target.capturePage(...args)` (a WebContents or a BrowserWindow), taken again once when the GPU process was lost under
+ * it: a Mac runner's GPU can be lost and restarted mid-check ("[Device] is lost", exit 8704), which fails the capture
+ * under way with UnknownVizError, though the page is whole once Chromium has brought it back (agent-ask-ui on main,
+ * 2026-12-05). Any other failure, or a second, stands.
+ */
+export async function capturedPage(target, ...args) {
+  try {
+    return await target.capturePage(...args)
+  } catch (error) {
+    if (!String(error).includes("UnknownVizError")) throw error
+    console.warn(`capturePage: the GPU process went (${String(error)}); taking it again once it's back`)
+    await new Promise((done) => setTimeout(done, 1_000))
+    return target.capturePage(...args)
+  }
+}

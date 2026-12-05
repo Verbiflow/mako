@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * An Apex's Fins are current the moment the person comes back to its Thread (`npm run test:fins-fresh-on-return-ui`):
@@ -76,13 +76,13 @@ async function check() {
     const deadline = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "fins-fresh-timeout.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "fins-fresh-timeout.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await new Promise((done) => setTimeout(done, 40))
     }
   }
-  const capture = async (name) => writeFile(join(shots, `fins-fresh-${name}.png`), (await page.capturePage()).toPNG())
+  const capture = async (name) => writeFile(join(shots, `fins-fresh-${name}.png`), (await capturedPage(page)).toPNG())
   /** The page's own: opens a Thread by its row's title. */
   const OPEN = "window.__open = (title) => { [...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes(title)).click(); return true }; true"
 

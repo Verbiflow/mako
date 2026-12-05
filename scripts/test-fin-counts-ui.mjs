@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /*
  * Every surface that counts an Apex's Fins, drawn from one roster, says the same numbers in the same words: the
@@ -157,7 +157,7 @@ async function check() {
   assert.ok(both.ringInDot && both.fins, `still its status dot's: ${JSON.stringify(both)}`)
   assert.match(both.label, /^(?!3 Fins).+ · 3 Fins working$/, `its words say both: ${both.label}`)
   assert.equal(both.tip[1], both.label, "and its tip")
-  await page.capturePage().then((image) => writeFile(join(root, "shots", "apex-and-fins-working.png"), image.toPNG()))
+  await capturedPage(page).then((image) => writeFile(join(root, "shots", "apex-and-fins-working.png"), image.toPNG()))
   await evaluate("window.apexScene.setRunning(false); true")
   await until("Boolean(document.querySelector('[data-shiver]'))", "the Shiver card again")
 
@@ -189,7 +189,7 @@ async function check() {
     agrees("the stop card", await text("[data-stop-apex] > div"), truth)
     await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true")
   }
-  await page.capturePage().then((image) => writeFile(join(root, "shots", "desktop.png"), image.toPNG()))
+  await capturedPage(page).then((image) => writeFile(join(root, "shots", "desktop.png"), image.toPNG()))
 
   // The phone's list, on the fixture's twelve Fins, counts them as the desktop's rail does on the same roster.
   await window.loadURL(`${base}?mock&app=apex`)

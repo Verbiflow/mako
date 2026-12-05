@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Every piece the window reads as code of its own when it's needed says where it stands: while its code is on its way
@@ -61,7 +62,7 @@ async function check() {
   // What a failed check saw, beside the run and in CI's evidence (`MAKO_TEST_EVIDENCE`, which the job uploads).
   const keepEvidence = async (label) => {
     const kept = [root, ...(process.env.MAKO_TEST_EVIDENCE ? [join(process.env.MAKO_TEST_EVIDENCE, "lazy-pieces")] : [])]
-    const png = await page.capturePage().then((image) => image.toPNG(), () => undefined)
+    const png = await capturedPage(page).then((image) => image.toPNG(), () => undefined)
     const dom = await page.executeJavaScript("document.body.innerHTML.slice(0, 20000)").catch(() => "")
     const said = `${label}\n\nasks:\n${asks.join("\n")}\n\nconsole:\n${consoleLines.slice(-60).join("\n")}\n`
     for (const folder of kept) {
@@ -117,7 +118,7 @@ async function check() {
   }
   const capture = async (name) => {
     await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-    const png = (await page.capturePage()).toPNG()
+    const png = (await capturedPage(page)).toPNG()
     await writeFile(join(root, name), png)
     // A run's screenshots kept beyond its scratch folder, which goes when it passes.
     if (process.env.MAKO_UI_SHOTS) await writeFile(join(process.env.MAKO_UI_SHOTS, name), png)

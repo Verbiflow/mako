@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The right rail and the title bar's right cluster on the mock bridge, in light and dark: each panel of the rail
 // (Changes, Pull requests and Issues, Files, Control, Setup, an Apex's Overview), the title bar with a turn running and
@@ -59,7 +60,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -74,7 +75,7 @@ async function shoot() {
     await pause(450)
     let area = selector ? await box(selector) : undefined
     if (area && pad) area = { ...area, ...pad(area) }
-    await writeFile(join(out, `${name}-${theme}.png`), (await page.capturePage(area)).toPNG())
+    await writeFile(join(out, `${name}-${theme}.png`), (await capturedPage(page, area)).toPNG())
   }
   const open = async (query) => {
     await window.loadURL(`${base}?mock${query}`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })

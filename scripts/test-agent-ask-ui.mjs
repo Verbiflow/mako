@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // What an agent asked below full access through Mako's tools, on the production components and the mock bridge's Apex
 // scene with an ask in its conversation (`&ask=move`): the desk's card above the composer and the phone's in the dock
@@ -82,14 +82,7 @@ async function check() {
     await new Promise((done) => setTimeout(done, 300))
     const seen = await evaluate(`(() => { const box = document.querySelector('${selector}').getBoundingClientRect(); return { top: box.top, bottom: box.bottom, height: box.height, tall: innerHeight, opacity: getComputedStyle(document.querySelector('${selector}')).opacity } })()`)
     assert.ok(seen.height >= 24 && seen.top >= 0 && seen.bottom <= seen.tall && Number(seen.opacity) > 0.9, `${name}: the card isn't on screen: ${JSON.stringify(seen)}`)
-    // A Mac runner's GPU process can be lost and restarted mid-check ("[Device] is lost", main 2026-12-05), which fails
-    // the capture under way with UnknownVizError: the picture is evidence, so it's taken again once the GPU is back.
-    const picture = await page.capturePage().catch(async (error) => {
-      if (!String(error).includes("UnknownVizError")) throw error
-      await new Promise((done) => setTimeout(done, 1_000))
-      return page.capturePage()
-    })
-    await writeFile(join(shots, `${name}.png`), picture.toPNG())
+    await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const answers = () => evaluate("window.apexScene.agentAsks()")
 

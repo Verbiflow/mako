@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The phone's and the tablet's list in the desk's rail's anatomy (`src/dev/phone-rail-check.tsx`), by trusted touch at
@@ -80,7 +81,7 @@ async function checkRail() {
   // A hidden window's transitions crawl: each one that ends is taken to its end before a picture, as on screen.
   const capture = async (name) => {
     await page.executeJavaScript("document.getAnimations().forEach((animation) => { if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish() }), true")
-    await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code, ms = 10_000) => {
     const deadline = Date.now() + ms

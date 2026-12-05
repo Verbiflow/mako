@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Done · needs you, on the production components and the mock bridge's Apex scene with two Fins that finished with a
 // decision (`?mock&app=apex&fins=decisions`): Thread list swipe leaves the person "Merge #371 into main?", Pull to
@@ -78,7 +78,7 @@ async function check() {
       const rect = await evaluate(`(() => { const node = document.querySelector('${selector}'); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
       await settle()
       const file = join(shots, `${name}-${light ? "light" : "dark"}.png`)
-      await writeFile(file, (await page.capturePage(rect)).toPNG())
+      await writeFile(file, (await capturedPage(page, rect)).toPNG())
       files.push(file)
     }
     await theme(false)

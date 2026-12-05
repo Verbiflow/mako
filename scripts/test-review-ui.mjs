@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Code review in the window, against the mock bridge: `/review` in the `/`
 // menu, the picker's targets and keys, a review on each kind of harness —
@@ -86,7 +87,7 @@ async function check() {
     const bounds = selector
       ? await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const pad = 12; return {x:Math.max(0,Math.round(r.x)-pad),y:Math.max(0,Math.round(r.y)-pad),width:Math.round(r.width)+pad*2,height:Math.round(r.height)+pad*2} })()`)
       : undefined
-    await writeFile(join(root, name), (await page.capturePage(bounds)).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page, bounds)).toPNG())
     shots.push(name)
   }
   const until = async (code, what = code, ms = 15000) => {

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 if (!process.versions.electron) {
   const { build } = await import("esbuild")
   const built = await build({
@@ -77,14 +78,14 @@ if (!process.versions.electron) {
       )
       await writeFile(
         join(root, "cursor.png"),
-        (await window.webContents.capturePage()).toPNG()
+        (await capturedPage(window.webContents)).toPNG()
       )
       await window.webContents.executeJavaScriptInIsolatedWorld(42, [
         { code: "window.makoCursor({clear:true})" },
       ])
       await writeFile(
         join(root, "cleared.png"),
-        (await window.webContents.capturePage()).toPNG()
+        (await capturedPage(window.webContents)).toPNG()
       )
       console.log(
         `Cursor isolation, pointer transparency and clear passed. Visual evidence: ${root}`

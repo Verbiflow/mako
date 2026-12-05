@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A turn's tool rows never draw over one another, in the Mac's conversation at a laptop's size and in the phone's
@@ -123,7 +123,7 @@ async function checkRows() {
   const send = (method, params) => page.debugger.sendCommand(method, params)
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const capture = async (name, measured) => {
-    await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG())
     const state = await evaluate(`({
       viewport: { width: innerWidth, height: innerHeight, scale: devicePixelRatio },
       streaming: window.toolRows?.streaming,

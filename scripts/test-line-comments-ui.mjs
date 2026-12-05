@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Comments on picked lines, through the production file viewer, the Changes
 // panel's diff, its Review stream and a commit's diff in the center, with
@@ -62,7 +63,7 @@ async function check() {
   const capture = async (name) => {
     await evaluate("Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))")
     await frames()
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code) => {
     const end = Date.now() + 15_000

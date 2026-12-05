@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -99,7 +100,7 @@ async function checkClipboard() {
     await paste(target)
     await preview(target)
     assert.equal(await value(target), await value(source), "Cross-window paste preserves the text and references")
-    await writeFile(join(root, "cross-window.png"), (await target.capturePage()).toPNG())
+    await writeFile(join(root, "cross-window.png"), (await capturedPage(target)).toPNG())
     await select(target)
     target.cut()
     await until(target, "document.querySelector('.composer-input').value === '' && !document.querySelector('[aria-label=\"Attachments\"]')")
@@ -148,7 +149,7 @@ async function checkClipboard() {
     await select(selectedQuestion)
     await paste(selectedQuestion)
     await preview(selectedQuestion)
-    await writeFile(join(root, "question-selection.png"), (await selectedQuestion.capturePage()).toPNG())
+    await writeFile(join(root, "question-selection.png"), (await capturedPage(selectedQuestion)).toPNG())
     const plain = await createPage()
     clipboard.writeText(copiedText)
     await select(plain)
@@ -205,7 +206,7 @@ async function checkClipboard() {
       const pixels = await realTarget.executeJavaScript("(() => {const image=document.querySelector('[data-slot=\"popover-content\"] img'); const canvas=document.createElement('canvas'); canvas.width=image.naturalWidth;canvas.height=image.naturalHeight; const context=canvas.getContext('2d');context.drawImage(image,0,0);return {width:canvas.width,height:canvas.height,pixel:[...context.getImageData(0,0,1,1).data]};})()")
       assert.deepEqual(pixels, {width:80,height:60,pixel:[255,255,255,255]})
       await realTarget.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
-      await writeFile(join(root, "real-host-preview.png"), (await realTarget.capturePage()).toPNG())
+      await writeFile(join(root, "real-host-preview.png"), (await capturedPage(realTarget)).toPNG())
       await new Promise(resolve => {realTarget.once('did-finish-load', resolve);realTarget.reload()})
       await until(realTarget, "Boolean(document.querySelector('.composer-input:not([readonly])'))")
       await preview(realTarget)
@@ -213,7 +214,7 @@ async function checkClipboard() {
       console.log("PASS: real host stages the native screenshot, another window reloads the exact pixels, the enlarged preview opens, and the pasted draft survives reload; no provider prompt sent")
     }
   } catch (error) {
-    for (const [index, window] of windows.entries()) await writeFile(join(root, `failure-${index}.png`), (await window.webContents.capturePage()).toPNG())
+    for (const [index, window] of windows.entries()) await writeFile(join(root, `failure-${index}.png`), (await capturedPage(window.webContents)).toPNG())
     throw error
   } finally {
     clearTimeout(watchdog)

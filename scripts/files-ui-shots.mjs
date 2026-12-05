@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /*
  * Screenshots of the Files view and the file viewer from a running `scripts/files-ui.mjs`, in a hidden window at
@@ -69,7 +70,7 @@ async function shoot() {
   const capture = async (name) => {
     await evaluate("Promise.all(document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))).then(() => true)")
     await settle()
-    await writeFile(join(config.out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(config.out, name), (await capturedPage(page)).toPNG())
     console.log(`  ${name}`)
   }
   const press = async (key, code = key, windowsVirtualKeyCode) => {

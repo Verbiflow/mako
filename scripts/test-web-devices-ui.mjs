@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { literal } from "./lib/page-code.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The web app's Settings › Account › Devices (`src/dev/web-devices-check.tsx`: `WebDevices`, the desktop's own `Devices`, on an
@@ -115,7 +115,7 @@ async function check() {
       await evaluate("document.fonts.ready.then(() => true)")
       for (let frame = 0; frame < 3; frame++) await frames()
     } else await settle()
-    await writeFile(join(evidence, `${name}.png`), (await page.capturePage()).toPNG())
+    await writeFile(join(evidence, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const theme = (next) => evaluate(`import('/src/web-client/theme.ts').then(({ applyTheme }) => (applyTheme(${literal(next)}), true))`)
   const both = async (name, working = false) => {

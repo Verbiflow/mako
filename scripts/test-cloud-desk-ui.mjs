@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A Thread already in the cloud on the desk (`?mock&app=cloud-thread`), against the production components:
@@ -97,7 +98,7 @@ async function checkWindow() {
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
     assert.ok(rect, `nothing to capture for ${name}`)
-    await writeFile(join(shots, `cloud-desk-${name}.png`), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(shots, `cloud-desk-${name}.png`), (await capturedPage(page, rect)).toPNG())
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * An agent's questions over the composer (`question-form.tsx`) and on the phone (`dock.tsx`), on the production
@@ -86,7 +86,7 @@ async function check() {
     const deadline = Date.now() + ms
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
-        await writeFile(join(shots, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${what}${errors.length ? `; the page said: ${errors.join(" | ")}` : ""}`)
       }
       await pause(40)
@@ -100,7 +100,7 @@ async function check() {
     await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach((button) => button.click()); true")
     await pause(200)
     const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const x = Math.max(0, Math.floor(r.x) - 16), y = Math.max(0, Math.floor(r.y) - 16); return { x, y, width: Math.min(innerWidth - x, Math.ceil(r.width) + 32), height: Math.min(innerHeight - y, Math.ceil(r.height) + 32) } })()`)
-    await writeFile(join(shots, `${name}.png`), (await page.capturePage(rect)).toPNG())
+    await writeFile(join(shots, `${name}.png`), (await capturedPage(page, rect)).toPNG())
   }
   const press = async (key, { meta = false } = {}) => {
     const digit = /^[0-9]$/.test(key)

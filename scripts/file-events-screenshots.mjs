@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // macOS's file-change service on the desk, from the mock bridge's scenes:
 // the notice a degraded fseventsd raises with its numbers,
@@ -83,7 +84,7 @@ async function shoot() {
         return { x: Math.max(0, Math.floor(r.x) - 16), y: Math.max(0, Math.floor(r.y) - 16), width: Math.ceil(r.width) + 32, height: Math.ceil(r.height) + 32 }
       }, selector)
       : undefined
-    await writeFile(join(out, name), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
   const settings = (section) => call((detail) => window.dispatchEvent(new CustomEvent("mako:settings", { detail })), section)
   const closeSettings = () => evaluate(`window.dispatchEvent(new CustomEvent("mako:close-settings"))`)

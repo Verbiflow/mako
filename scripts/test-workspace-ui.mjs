@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkWindow().catch(async (error) => {
@@ -77,7 +78,7 @@ async function checkWindow() {
     await evaluate(`Promise.all([...document.querySelectorAll('[data-slot="popover-content"]')].flatMap(node => node.getAnimations()).map(animation => animation.finished.catch(() => {})))`)
     await evaluate("Promise.all([...document.images].map(image => image.decode().catch(() => {}))).then(() => true)")
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code) => {
     const deadline = Date.now() + 15_000
@@ -87,7 +88,7 @@ async function checkWindow() {
         // Where CI keeps evidence (the job uploads it on failure), and what the composer and focus were, in the log.
         if (process.env.MAKO_TEST_EVIDENCE) {
           await mkdir(join(process.env.MAKO_TEST_EVIDENCE, "workspace-ui"), { recursive: true })
-          await writeFile(join(process.env.MAKO_TEST_EVIDENCE, "workspace-ui", "failure.png"), (await page.capturePage()).toPNG())
+          await writeFile(join(process.env.MAKO_TEST_EVIDENCE, "workspace-ui", "failure.png"), (await capturedPage(page)).toPNG())
         }
         const seen = await evaluate(`JSON.stringify({ composer: document.querySelector('.composer-input')?.value, focus: document.activeElement ? document.activeElement.tagName + ' ' + [...document.activeElement.attributes].map(a => a.name + '=' + a.value.slice(0, 40)).join(' ').slice(0, 240) : null, focused: document.hasFocus() })`).catch(() => "unreadable")
         throw new Error(`UI condition timed out: ${code}; the page had ${seen}`)

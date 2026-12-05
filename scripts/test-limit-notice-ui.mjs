@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
 // on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
@@ -86,7 +87,7 @@ async function check() {
       // Measured once the scroll has settled: a list that lays out again as it scrolls moves what was measured first.
       const rect = await evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
       const file = join(shots, `${name}-${light ? "light" : "dark"}.png`)
-      await writeFile(file, (await page.capturePage(rect)).toPNG())
+      await writeFile(file, (await capturedPage(page, rect)).toPNG())
       files.push(file)
     }
     await theme(false)
@@ -108,7 +109,7 @@ async function check() {
       await setTheme(light)
       await settle()
       const file = join(shots, `${name}-${light ? "light" : "dark"}.png`)
-      await writeFile(file, (await page.capturePage()).toPNG())
+      await writeFile(file, (await capturedPage(page)).toPNG())
       files.push(file)
     }
     await setTheme(false)
@@ -181,7 +182,7 @@ async function check() {
       await settle()
       const rect = await evaluate(`(() => { const rows = ${ROWS}; const boxes = rows.map((each) => each.getBoundingClientRect()); const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y)); return { x: Math.max(0, Math.floor(x - 12)), y: Math.max(0, Math.floor(y - 12)), width: Math.ceil(Math.max(...boxes.map((b) => b.right)) - x + 24), height: Math.ceil(Math.max(...boxes.map((b) => b.bottom)) - y + 24) } })()`)
       const file = join(shots, `apex-moves-${light ? "light" : "dark"}.png`)
-      await writeFile(file, (await page.capturePage(rect)).toPNG())
+      await writeFile(file, (await capturedPage(page, rect)).toPNG())
       console.log(`SHOTS ${file}`)
     }
     await theme(false)
@@ -212,7 +213,7 @@ async function check() {
       await settle()
       const rect = await evaluate(`(() => { const node = document.querySelector('[data-limit-test=line]'); const r = node.getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - 12)), y: Math.max(0, Math.floor(r.y - 12)), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) } })()`)
       const file = join(shots, `thread-line-${light ? "light" : "dark"}.png`)
-      await writeFile(file, (await page.capturePage(rect)).toPNG())
+      await writeFile(file, (await capturedPage(page, rect)).toPNG())
       console.log(`SHOTS ${file}`)
     }
     await theme(false)
@@ -405,7 +406,7 @@ async function check() {
       const reads = await evaluate("window.apexScene.shiverReads()")
       await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => { const state = accountsStore.get(); accountsStore.set({ accounts: state.accounts.map(account => ({ ...account })) }); window.apexScene.setChildren(window.apexScene.children().map(agent => agent.child?.limitNotice ? { ...agent, title: agent.title + ' update', child: { ...agent.child } } : agent)); return true })")
       await settle()
-      await page.capturePage()
+      await capturedPage(page)
       assert.equal(await evaluate("window.apexScene.shiverReads()"), reads, `${name}: unrelated roster narration does not read capacity again`)
       await evaluate("window.apexScene.setChildren(window.apexScene.children().map(agent => agent.child?.limitNotice ? { ...agent, child: { ...agent.child, limitNotice: { ...agent.child.limitNotice, waiting: { ...agent.child.limitNotice.waiting, version: crypto.randomUUID() } } } } : agent)); true")
       await until(`window.apexScene.shiverReads() > ${reads}`, `${name}: a newer exact wait refreshes its action`)

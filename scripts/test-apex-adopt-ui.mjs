@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Move into Apex by a drag, and Remove from Apex from a Fin's menu, on the mock desk's Apex (`?mock&app=apex`), every
@@ -69,7 +70,7 @@ async function check() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    const png = (await page.capturePage()).toPNG()
+    const png = (await capturedPage(page)).toPNG()
     await writeFile(join(root, name), png)
     if (shots) {
       await mkdir(shots, { recursive: true })

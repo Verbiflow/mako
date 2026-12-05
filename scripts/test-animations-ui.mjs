@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Every mark of work in progress moves for as long as its work runs, in
 // production components on the isolated live workflow fixture: the sweep
@@ -24,7 +24,7 @@ if (process.versions.electron) {
       if (window) {
         const out = join(process.env.MAKO_TEST_EVIDENCE ?? process.env.MAKO_ANIMATIONS_UI_ROOT, "animations")
         await mkdir(out, { recursive: true })
-        await writeFile(join(out, "failure.png"), (await window.webContents.capturePage()).toPNG())
+        await writeFile(join(out, "failure.png"), (await capturedPage(window.webContents)).toPNG())
         await writeFile(join(out, "failure.json"), JSON.stringify(await window.webContents.executeJavaScript(`({
           samples: window.animationSamples,
           visibility: document.visibilityState,
@@ -155,7 +155,7 @@ async function check() {
     const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()`)
     const seen = new Set()
     for (let index = 0; index < count; index++) {
-      seen.add((await page.capturePage(rect)).toBitmap().toString("base64"))
+      seen.add((await capturedPage(page, rect)).toBitmap().toString("base64"))
       await pause(150)
     }
     return seen.size

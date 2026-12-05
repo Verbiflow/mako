@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { checkInboxNavigation } from "./lib/inbox-navigation-ui.mjs"
 
 /**
@@ -107,7 +107,7 @@ async function checkWindow() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await frames()
-    await writeFile(join(root, name), (await page.capturePage()).toPNG())
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code) => {
     guard.at(label)
@@ -121,7 +121,7 @@ async function checkWindow() {
         if (process.env.MAKO_TEST_EVIDENCE) {
           const kept = join(process.env.MAKO_TEST_EVIDENCE, "inbox-ui")
           await mkdir(kept, { recursive: true })
-          await writeFile(join(kept, "failure.png"), (await page.capturePage()).toPNG())
+          await writeFile(join(kept, "failure.png"), (await capturedPage(page)).toPNG())
         }
         throw new Error(`UI condition timed out: ${label}`)
       }

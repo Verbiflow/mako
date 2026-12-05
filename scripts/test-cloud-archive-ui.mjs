@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread archived from the sidebar, and restored, against the production components and the fixture desk
@@ -75,7 +76,7 @@ async function checkWindow() {
   }
   const capture = async (name, around) => {
     await settle()
-    if (!around) return save(name, await page.capturePage())
+    if (!around) return save(name, await capturedPage(page))
     const rect = await evaluate(`(() => {
       const nodes = ${JSON.stringify(around)}.flatMap(selector => [...document.querySelectorAll(selector)])
       if (!nodes.length) return null
@@ -85,7 +86,7 @@ async function checkWindow() {
       const y = Math.max(0, Math.floor(Math.min(...rects.map(r => r.top)) - pad))
       return { x, y, width: Math.min(innerWidth - x, Math.ceil(Math.max(...rects.map(r => r.right)) + pad - x)), height: Math.min(innerHeight - y, Math.ceil(Math.max(...rects.map(r => r.bottom)) + pad - y)) }
     })()`)
-    await save(name, rect ? await page.capturePage(rect) : await page.capturePage())
+    await save(name, rect ? await capturedPage(page, rect) : await capturedPage(page))
   }
   const theme = async (next) => {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(next)}}))`)

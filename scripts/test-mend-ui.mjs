@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A failure says what happened in plain words beside the one action that mends it, and never the raw cause or the
@@ -65,7 +65,7 @@ async function check() {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
-        await writeFile(join(root, "failure.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out waiting for ${label}`)
       }
       await new Promise((done) => setTimeout(done, 50))

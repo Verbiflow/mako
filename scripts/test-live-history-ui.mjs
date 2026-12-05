@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 async function check() {
 app.setPath('userData', join(process.env.MAKO_HISTORY_ROOT, 'browser'))
@@ -21,7 +22,7 @@ const capture = async name => {
   // Chromium may have committed DOM/layout before its visible compositor has
   // presented that frame. Capture the settled frame, not the previous fixture.
   await new Promise(resolve => setTimeout(resolve, 350))
-  await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
+  await writeFile(join(evidence, name), (await capturedPage(page)).toPNG())
 }
 const deadline = setTimeout(() => app.exit(1), 90000)
 try {

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Open project against the production components and the mock desk's home folder (`src/dev/mock-projects.ts`):
@@ -70,7 +70,7 @@ async function checkWindow() {
     // Evidence shows rows where they land, not mid-glide.
     await evaluate(`Promise.all([...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].flatMap(node => node.getAnimations()).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
     await frames()
-    await writeFile(join(shots, name), (await page.capturePage()).toPNG())
+    await writeFile(join(shots, name), (await capturedPage(page)).toPNG())
   }
   const until = async (code, label = code, ms = 15_000) => {
     guard.at(label)

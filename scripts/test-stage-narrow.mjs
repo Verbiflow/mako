@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A window too narrow for a Thread and the right sidebar side by side (1024 × 768, where the stage is 768 wide and the
 // two need 791), on the mock bridge's desk (`?mock`). At launch the sidebar the person last used is restored only
@@ -63,7 +64,7 @@ async function shoot() {
       const end = Date.now() + 20_000
       while (!(await read(code))) {
         if (Date.now() > end) {
-          await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+          await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
           throw new Error(`Timed out: ${what}`)
         }
         await pause(50)
@@ -72,7 +73,7 @@ async function shoot() {
     const capture = async (name) => {
       await read("document.fonts.ready.then(() => true)")
       await pause(400)
-      await writeFile(join(out, name), (await page.capturePage()).toPNG())
+      await writeFile(join(out, name), (await capturedPage(page)).toPNG())
     }
     await window.loadURL(`${base}?mock&idle=1&theme=dark`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0 && Boolean(document.querySelector('[data-workbench]'))", "the desk")

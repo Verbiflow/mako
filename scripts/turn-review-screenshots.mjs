@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Changes › Turn and "Undo this turn" from `scripts/turn-review.html`
 // (src/dev/turn-review-check.tsx), light and dark: the scope menu's turns,
@@ -77,7 +78,7 @@ async function shoot() {
     const box = selector
       ? await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x) - 24), y: Math.max(0, Math.floor(r.y) - 24), width: Math.ceil(r.width) + 48, height: Math.ceil(r.height) + 48 } })()`)
       : undefined
-    await writeFile(join(out, name), (await page.capturePage(box)).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
   /** The stream scrolled so `path`'s header is at its top. */
   const scrollTo = async (path) => {

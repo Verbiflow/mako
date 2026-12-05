@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Settings › Memory on the mock bridge's Apex scene with `&memory` (`?mock&app=apex&memory`): the account's rules, the
 // person's everywhere and in two folders, the lessons agents saved, and the Apex's notes with what it learned. It checks
@@ -59,7 +60,7 @@ async function shoot() {
     const end = Date.now() + 20_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
-        await writeFile(join(out, "timed-out.png"), (await page.capturePage()).toPNG())
+        await writeFile(join(out, "timed-out.png"), (await capturedPage(page)).toPNG())
         throw new Error(`Timed out: ${what}`)
       }
       await pause(50)
@@ -68,7 +69,7 @@ async function shoot() {
   const capture = async (name) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
-    await writeFile(join(out, name), (await page.capturePage()).toPNG())
+    await writeFile(join(out, name), (await capturedPage(page)).toPNG())
   }
   // A row's words without its Edit and Forget, which are drawn (faded until focus) beside its title.
   const UNACTIONED = "(node) => [...node.querySelectorAll('[data-memory-entry]')].concat(node.matches('[data-memory-entry]') ? [node] : []).reduce((words, row) => words.replace(row.querySelector('[data-memory-edit]')?.parentElement?.innerText ?? '\\u0000', ''), node.innerText).replace(/\\s+/g, ' ').trim()"
