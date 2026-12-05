@@ -292,6 +292,24 @@ re-links and is handed the prompt at 1.4 to 1.7 s. The re-link is the cut:
 
 The target is the prompt delivered within 1 s of the send, and the first output within 3 s on every harness.
 
+**Measured again, 2026-12-05** (the wake bench on the service's staging, a harness answering from a stand-in model,
+times from the Thread hearing the prompt). Before: the resume was asked at about 100 ms, the host heard of the wake
+130 to 350 ms after the resume, its old link's probe failed 40 to 140 ms later, and only then did a new link open,
+in 440 to 600 ms; the prompt was delivered at 1.06 to 1.39 s. Since then:
+
+- The Thread wakes its machine as the call arrives, beside the call's admission rather than after it: the resume is
+  asked at 17 to 33 ms.
+- The machine's agent tells the host of the wake before anything else it does on the wake.
+- The host opens its new link at the wake, beside the probe of the old one (`CloudLink.reconnect`), and runs nothing on
+  it until the old one is known gone, so a link that survived a pause is still never replaced.
+- A woken link whose first try fails, as one can while the machine's network comes back, tries again a quarter second
+  later rather than a second.
+
+After: the prompt is delivered at 0.98 to 1.30 s (median 1.03 s, five sends). What is left is the new link itself, 410 to
+500 ms from the wake, about 200 ms of which the cloud's edge takes for any WebSocket upgrade, and the resume, 0.4 to
+0.6 s. A person who types first doesn't wait on either: the composer's first keystroke resumes the machine
+(`mako:live-prewarm`), so a message written for a second or more reaches a machine already awake.
+
 ## Scale: many projects, many Threads
 
 The person asked: "if we're keeping backups for everything, how does that affect things if a user has many projects,
