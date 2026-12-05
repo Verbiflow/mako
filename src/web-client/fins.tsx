@@ -5,6 +5,7 @@ import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
 import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
+import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { modelByIdentity, optionDefault, settingsWithVariant, type ModelOption, type SessionSettings, type SettingValue } from "@mako/sessions/settings"
 import { cn } from "@/lib/utils"
@@ -284,8 +285,16 @@ function RoleRulesGroup({ role, description, placeholder, policy, target, onSave
   onSave: (role: RoleRules, text: string) => void
 }) {
   const saved = policy[role] ?? ""
-  const [text, setText] = useState(saved)
+  // Kept current as the desk's are: untouched it takes newer rules, being edited it keeps the person's words and
+  // offers the newer ones (`useSyncedText`).
+  const field = useSyncedText(saved)
+  const text = field.text
   const [open, setOpen] = useState(false)
+  const save = (next: string) => {
+    field.saving(next)
+    onSave(role, next)
+    field.saved()
+  }
   const shown = roleRulesPreview(role, { ...policy, [role]: text.trim() || undefined }, target).join("\n")
   const label = roleLabel(role)
   return (
@@ -297,10 +306,26 @@ function RoleRulesGroup({ role, description, placeholder, policy, target, onSave
         rows={2}
         maxLength={ROLE_RULES_CHARS}
         placeholder={placeholder}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={() => text.trim() !== saved && onSave(role, text.trim())}
+        onChange={(event) => field.change(event.target.value)}
+        onBlur={() => {
+          // Newer rules came while they wrote: the line under the field decides, and leaving it saves neither.
+          if (!field.edited || field.newer !== undefined) return
+          if (text.trim() === saved) field.saved()
+          else save(text.trim())
+        }}
         className="min-h-14 w-full resize-none rounded-none bg-transparent px-4 py-3 text-ui leading-snug outline-none [field-sizing:content] placeholder:text-faint"
       />
+      {field.newer !== undefined ? (
+        <div data-role-newer={role} className="flex items-center gap-1 px-4 pb-2 text-label text-faint">
+          <span className="min-w-0 flex-1">Changed elsewhere while you were writing.</span>
+          <button type="button" data-newer-keep onPointerDown={(event) => event.preventDefault()} onClick={() => { field.keepMine(); save(text.trim()) }} className="h-9 px-2 text-muted-foreground">
+            Keep yours
+          </button>
+          <button type="button" data-newer-take onPointerDown={(event) => event.preventDefault()} onClick={field.reset} className="h-9 px-2 text-muted-foreground">
+            Use the newer
+          </button>
+        </div>
+      ) : null}
       {shown ? (
         <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)} className="web-row flex h-11 w-full items-center gap-3 px-4 text-left text-label text-faint">
           <span className="flex-1">What {ROLE_READERS[role]} reads</span>

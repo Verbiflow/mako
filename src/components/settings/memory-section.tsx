@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react"
 import { toast } from "sonner"
 import {
   learnedItems,
@@ -23,6 +23,8 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { cn } from "@/lib/utils"
 import { forgetMemory, putMemory, readRemembered, saveRule, useApexes } from "@/state/apexes"
 import { loadFinDefaults, saveRoleRules, useFinDefaults } from "@/state/fin-defaults"
+import { useSyncedText } from "@/lib/synced-text"
+import { NewerWords } from "./newer-words"
 
 /*
  * Settings › Memory: everything agents are told to remember, in one place, by who reads it. The person's rules that
@@ -190,15 +192,21 @@ function MemoryRow({ entry }: { entry: Entry }) {
 function MemoryEditor({ entry, done }: { entry: Entry; done: () => void }) {
   const edit = entry.edit
   const [topic, setTopic] = useState(edit.kind === "lesson" ? edit.topic : "")
-  const [text, setText] = useState(entry.text)
-  const save = async () => {
+  // The words as kept now: untouched they follow a newer save (another device, an agent's approved proposal), and
+  // being edited they're the person's until they choose (`useSyncedText`).
+  const field = useSyncedText(entry.text)
+  const text = field.text
+  const newerId = useId()
+  const write = async (words: string) => {
     if (edit.kind === "lesson") {
-      if (!topic.trim() || !text.trim()) return
-      if ((topic.trim() === edit.topic && text.trim() === entry.text.trim()) || (await edit.save(topic.trim(), text.trim()))) done()
+      if (!topic.trim() || !words.trim()) return
+      if ((topic.trim() === edit.topic && !field.edited) || (await edit.save(topic.trim(), words.trim()))) done()
       return
     }
-    if (text.trim() === entry.text.trim() || (await edit.save(text.trim()))) done()
+    if (!field.edited || words.trim() === entry.text.trim() || (await edit.save(words.trim()))) done()
   }
+  // With newer words pending, Save waits on the line that offers them.
+  const save = () => (field.newer === undefined ? write(text) : Promise.resolve())
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
       event.preventDefault()
@@ -220,11 +228,24 @@ function MemoryEditor({ entry, done }: { entry: Entry; done: () => void }) {
         value={text}
         maxLength={edit.kind === "lesson" ? MEMORY_LESSON_CHARS : edit.max}
         placeholder={edit.kind === "text" ? edit.placeholder : "The lesson, in a sentence or two"}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => field.change(event.target.value)}
         onKeyDown={keys}
         aria-label={entry.title}
+        aria-describedby={field.newer !== undefined ? newerId : undefined}
         className={cn(FIELD, "h-auto min-h-16 resize-none py-2 leading-snug [field-sizing:content]")}
       />
+      {field.newer !== undefined ? (
+        <NewerWords
+          id={newerId}
+          marker={{ "data-memory-newer": entry.key }}
+          newer={field.newer}
+          keep={() => {
+            field.keepMine()
+            void write(text)
+          }}
+          take={field.reset}
+        />
+      ) : null}
       <div className="flex items-center gap-1 text-label text-faint">
         <span>⌘↩ saves · Esc puts it back</span>
         <span className="flex-1" />
