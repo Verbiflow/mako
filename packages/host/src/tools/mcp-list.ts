@@ -63,7 +63,7 @@ export class McpList {
 
   /** Each server on the list that signs in with OAuth, and whether the person has. */
   async signIns(): Promise<Map<string, "needed" | "signed-in">> {
-    const servers = (await this.servers().catch(() => [])).filter((server) => server.transport !== "stdio" && server.auth === "oauth")
+    const servers = (await this.listed().catch(() => [])).filter((server) => server.transport !== "stdio" && server.auth === "oauth")
     return new Map(await Promise.all(servers.map(async (server) => [server.name, (await this.signedIn?.(this.signInKey(server.name))) ? "signed-in" as const : "needed" as const] as const)))
   }
   /** Writes queue behind each other, each on the list the last one left. */
@@ -99,9 +99,29 @@ export class McpList {
     return `${this.#prefix}${name}`
   }
 
+  /**
+   * On a cloud machine: the servers the person's account lists (`mcp.list`, read-only through the machine's link),
+   * which its Threads get as a Mac's do, beside any the machine's own file holds (that one wins a name). Nothing of them
+   * is written here, and their values never come: one that needs a value waits for it.
+   */
+  followed?: () => readonly McpListServer[]
+
+  /** Every server this list serves: its file's, then the account's it follows by names the file doesn't hold. */
+  #with(own: readonly McpListServer[]): McpListServer[] {
+    const followed = this.followed?.() ?? []
+    if (!followed.length) return [...own]
+    const names = new Set(own.map((server) => server.name))
+    return [...own, ...followed.filter((server) => !names.has(server.name))]
+  }
+
+  /** Every server this list serves, as `servers` reads its file, with those it follows (`followed`). */
+  async listed(): Promise<McpListServer[]> {
+    return this.#with(await this.servers())
+  }
+
   /** The server named `name`, as last read. */
   async server(name: string): Promise<McpListServer | undefined> {
-    return (await this.servers()).find((server) => server.name === name)
+    return (await this.listed()).find((server) => server.name === name)
   }
 
   /**
@@ -132,7 +152,7 @@ export class McpList {
    */
   served(cwd?: string): McpListServer[] {
     const project = cwd === undefined ? undefined : this.#projectsNow.get(cwd)
-    return this.#current.filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, project))
+    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, project))
   }
 
   /**
@@ -159,7 +179,7 @@ export class McpList {
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
   async missing(): Promise<Map<string, string[]>> {
-    const servers = (await this.servers().catch(() => [])).filter((server) => server.secrets.length > 0)
+    const servers = (await this.listed().catch(() => [])).filter((server) => server.secrets.length > 0)
     if (!servers.length) return new Map()
     const saved = await this.#savedNames()
     return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix)))]))
@@ -180,9 +200,9 @@ export class McpList {
 
   /** Each server a Thread in `cwd` reaches, as the registry reads a harness's own, with this file as its origin. */
   async definitions(cwd?: string): Promise<McpDiscoveredDefinition[]> {
-    const servers = await this.servers().catch((error: Error) => {
+    const servers = await this.listed().catch((error: Error) => {
       hostWarn("tools", "Mako's MCP server list wasn't read", { problem: errorMessage({ error }).slice(0, 200) })
-      return []
+      return this.#with([])
     })
     const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
     return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({

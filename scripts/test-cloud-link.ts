@@ -179,14 +179,20 @@ await heartbeatDeadline()
 /**
  * A machine's link as it wakes (`reconnect`): a connection that survived the pause is kept the moment its ping is
  * answered; one the far end reset is replaced at once, not a backoff step later; one that never answers is replaced
- * when the probe runs out. Each says how the link came back, which the wake's chores wait for.
+ * when the probe runs out. Its successor is opened beside the probe, at the wake, and nothing runs on it (it isn't
+ * attached) until the probed connection is known gone, so a connection that survived is never replaced; a successor
+ * not needed closes unused. Each says how the link came back, which the wake's chores wait for.
  */
 async function wakeProbe(): Promise<void> {
   const original = globalThis.WebSocket
   type Answer = "pong" | "reset" | "silent"
+  /** How long the far end takes to reset a connection the pause ended (on staging, 40 to 140 ms), or to answer one that survived. */
+  const RESET_MS = 40
+  const PONG_MS = 20
   class Socket extends EventTarget {
     static readonly OPEN = 1
     static readonly CONNECTING = 0
+    static readonly CLOSING = 2
     static readonly CLOSED = 3
     static readonly all: Socket[] = []
     readyState = Socket.CONNECTING
@@ -194,12 +200,16 @@ async function wakeProbe(): Promise<void> {
     constructor() {
       super()
       Socket.all.push(this)
-      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+      queueMicrotask(() => {
+        if (this.readyState !== Socket.CONNECTING) return
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      })
     }
     send(data: string): void {
       if (data !== PING || this.answer === "silent") return
-      if (this.answer === "pong") return void queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: PONG })))
-      queueMicrotask(() => this.close())
+      if (this.answer === "pong") return void setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: PONG })), PONG_MS)
+      setTimeout(() => this.close(), RESET_MS)
     }
     close(): void {
       if (this.readyState === Socket.CLOSED) return
@@ -212,50 +222,77 @@ async function wakeProbe(): Promise<void> {
   mock.method(Math, "random", () => 0.5)
   Reflect.set(globalThis, "WebSocket", Socket)
   const logged: string[] = []
+  const attached: unknown[] = []
   const link = new CloudLink({
     name: "runtime", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture",
-    refused() {}, removed() {}, signedIn: () => true, onState() {}, attach: () => ({ close() {} }), log: (message) => logged.push(message),
+    refused() {}, removed() {}, signedIn: () => true, onState() {}, attach: (socket) => (attached.push(socket), { close() {} }), log: (message) => logged.push(message),
   })
   try {
     link.start()
     await advance(0)
+    assert.equal(attached.length, 1)
     const heard: string[] = []
+    /** The connection the link runs on now: the fixture's socket it attached last. */
+    const current = () => {
+      const socket = Socket.all.find((each) => each === attached.at(-1))
+      assert.ok(socket)
+      return socket
+    }
     const woke = async (answer: Answer) => {
-      Socket.all.at(-1)!.answer = answer
+      current().answer = answer
       void link.reconnect().then((how) => heard.push(how))
-      // The answer comes in a microtask; a reset's successor is set for 0 ms after it.
       await advance(0)
       await advance(0)
     }
 
     await woke("pong")
+    await advance(PONG_MS)
     assert.deepEqual(heard, ["kept"], "an answered ping keeps the connection at once")
-    assert.equal(Socket.all.length, 1, "nothing replaced a connection that survived")
+    assert.equal(attached.length, 1, "nothing replaced a connection that survived")
+    assert.equal(Socket.all.length, 2, "its successor was opened beside the probe")
+    assert.equal(Socket.all[1]!.readyState, Socket.CLOSED, "and closed unused once the probe was answered")
 
+    const beforeReset = Socket.all.length
     await woke("reset")
-    assert.equal(Socket.all.length, 2, "a reset connection is replaced at once, without the backoff's quarter second")
-    assert.deepEqual(heard, ["kept", "replaced"], "and the wake hears it came back as its successor opened")
+    const spare = Socket.all[beforeReset]!
+    assert.equal(spare.readyState, Socket.OPEN, "the successor opens at the wake, before the reset is known")
+    assert.equal(attached.length, 1, "and nothing runs on it while the probed connection may have survived")
+    await advance(RESET_MS)
+    assert.deepEqual(heard, ["kept", "replaced"], "a reset connection is replaced by the successor opened already")
+    assert.equal(attached.at(-1), spare, "which is the link's connection now")
+    assert.equal(Socket.all.length, beforeReset + 1, "with no connection opened after the reset")
     assert.ok(logged.some((line) => line.endsWith("connection closed")))
 
+    const beforeSilent = Socket.all.length
     await woke("silent")
     await advance(1_499)
-    assert.equal(Socket.all.length, 2, "an unanswered connection is given the probe's whole 1.5 s")
-    assert.deepEqual(heard, ["kept", "replaced"])
+    assert.deepEqual(heard, ["kept", "replaced"], "an unanswered connection is given the probe's whole 1.5 s")
+    assert.equal(attached.length, 2, "and its successor waits unattached all that while")
     await advance(1)
-    assert.equal(Socket.all.length, 3, "then replaced")
-    assert.deepEqual(heard, ["kept", "replaced", "replaced"])
+    assert.deepEqual(heard, ["kept", "replaced", "replaced"], "then it's replaced")
+    assert.equal(attached.at(-1), Socket.all[beforeSilent], "by the successor opened at the wake")
+    assert.equal(Socket.all.length, beforeSilent + 1)
 
-    // A wake asked again while one probes settles the first as down; the second carries on.
-    Socket.all.at(-1)!.answer = "silent"
+    // A wake asked again while one probes settles the first as down, and its successor closes; the second carries on.
+    const probed = current()
+    probed.answer = "silent"
     void link.reconnect().then((how) => heard.push(how))
+    await advance(0)
+    const firstSpare = Socket.all.at(-1)!
     await woke("pong")
+    await advance(PONG_MS)
     assert.deepEqual(heard.slice(3), ["down", "kept"])
+    assert.equal(firstSpare.readyState, Socket.CLOSED, "the superseded wake's successor closed unused")
+    assert.equal(attached.at(-1), probed, "and the connection that answered is still the link's")
 
     void link.reconnect().then((how) => heard.push(`stopped ${how}`))
-    Socket.all.at(-1)!.answer = "silent"
+    probed.answer = "silent"
+    await advance(0)
+    const stoppedSpare = Socket.all.at(-1)!
     link.stop()
     await advance(0)
     assert.ok(heard.includes("stopped down"), "a stop settles a wake that waited")
+    assert.equal(stoppedSpare.readyState, Socket.CLOSED, "and closes its successor")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
