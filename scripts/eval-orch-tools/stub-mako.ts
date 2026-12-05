@@ -11,7 +11,10 @@ import { AFTER_APEX } from "@mako/host/contracts/apexes"
 import { PROPOSED_NEXT } from "@mako/host/base/config-proposals"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import type { CallThread } from "@mako/host/contracts/native-calls"
-import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
+import { callGateAnswer, HookCall, namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import type { NativeSpawnTools } from "@mako/host/contracts/native-routing"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerWorkspaceTools, type WorkspaceTools } from "@mako/host/workspaces/tools"
 import { registerEnvironmentTools, type EnvironmentTools } from "@mako/host/workspaces/environment-tools"
@@ -34,8 +37,11 @@ import { harnessFaces } from "../../src/dev/harness-faces.ts"
 export interface StubMako {
   /** The grant one launch's agent gets (`ConversationTools`), with the person's other Apexes its `scope: apexes` lists. */
   grant(conversation: string, apexes?: AgentsApexes): { token: string; computerUrl: string; makoUrl?: string }
-  /** The Thread a conversation's hooks are answered for at the `/calls` gate, as routing reads it. */
-  routes(conversation: string, thread: CallThread): void
+  /**
+   * The Thread a conversation's hooks are answered for at the `/calls` gate, as routing reads it, and the harness's
+   * own agent tools its named hook (agy's) refuses, as the host reads them from its `nativeRouting`.
+   */
+  routes(conversation: string, thread: CallThread, spawns?: NativeSpawnTools): void
   /** A case's own answers to Mako's tools, over `FAMILY_ANSWERS`. */
   answers(conversation: string, answers: Record<string, string>): void
   /** The `agents_*` and `thread_move` calls so far, by bare tool name. */
@@ -215,6 +221,10 @@ export async function startStubMako(): Promise<StubMako> {
   const threads = new Map<string, CallThread>()
   const caseAnswers = new Map<string, Map<string, string>>()
   const others = new Map<string, AgentsApexes>()
+  const spawned = new Map<string, NativeSpawnTools>()
+  const notes = new CallNotes()
+  const pending = new PendingNotes()
+  const holds = new WriteHolds()
   const record = (conversation: string, tool: string, args: ToolArgs) => calls.set(conversation, [...calls.get(conversation) ?? [], { tool, args }])
   const servers = await startConversationMcp(
     { authorizeAgent() {} },
@@ -246,9 +256,13 @@ export async function startStubMako(): Promise<StubMako> {
       },
       caller: () => ({ kind: "agent", session: conversationId() }),
     })],
-    (conversation, event, body) => {
+    (conversation, event, body, binding) => {
       const thread = threads.get(conversation)
-      return thread && event !== "hook" ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
+      // A hook that names its event (agy's) is answered as the host answers it: nothing lets the call go, where `{}`
+      // would deny it. So its model's calls of Mako's tools reach the stub, and its own agent tools are refused.
+      const spawns = spawned.get(conversation)
+      if (event === "hook") return thread ? namedHookAnswer(body, { thread, conversation, binding, notes, pending, holds, ...spawns && { spawns } }) : undefined
+      return thread ? callGateAnswer(event, HookCall.safeParse(body).data, thread, conversation) : {}
     },
   )
   const grants = new Map<string, ReturnType<typeof servers.mint>>()
@@ -259,7 +273,10 @@ export async function startStubMako(): Promise<StubMako> {
       if (apexes) others.set(conversation, apexes)
       return grant
     },
-    routes: (conversation, thread) => { threads.set(conversation, thread) },
+    routes: (conversation, thread, spawns) => {
+      threads.set(conversation, thread)
+      if (spawns) spawned.set(conversation, spawns)
+    },
     answers: (conversation, answers) => { caseAnswers.set(conversation, new Map(Object.entries(answers))) },
     calls: (conversation) => calls.get(conversation) ?? [],
     async describe() {

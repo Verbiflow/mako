@@ -41,10 +41,19 @@ export function compactSchema(schema: JsonSchema, root = true, fieldWords = true
   return compact
 }
 
+/**
+ * The fields whose words stay in a listing without field words, as a model can't tell from the name what their value
+ * does (agy's Gemini, `eval:orch-tools:live`, 2026-12-04): told nothing of `clientKey`, it filled one made-up key
+ * (`mako-antigravity-key`) into every call, and a repeated key is the same call, so a second message to a Fin went
+ * nowhere; told nothing of `rule`, it saved "always run lint before committing here" as a lesson, not the folder's
+ * standing rule (memory_save), and it's how agents_start picks the person's rule for a Fin.
+ */
+export const KEPT_FIELD_WORDS: ReadonlySet<string> = new Set(["clientKey", "rule"])
+
 /** An object's `properties`, each field compacted; their names are never words to drop. */
 function propertiesOf(properties: JsonSchema, fieldWords: boolean): JsonSchema {
   const fields = SchemaObject.safeParse(properties)
-  return fields.success ? Object.fromEntries(Object.entries(fields.data).map(([name, field]) => [name, compactSchema(field, false, fieldWords)])) : properties
+  return fields.success ? Object.fromEntries(Object.entries(fields.data).map(([name, field]) => [name, compactSchema(field, false, fieldWords || KEPT_FIELD_WORDS.has(name))])) : properties
 }
 
 /** An `anyOf` whose branches are each one literal of the same type (or none named), as that type and its values. */
@@ -64,7 +73,7 @@ const ListedTools = z.looseObject({ tools: z.array(z.looseObject({ inputSchema: 
  * Lists `server`'s tools with compact input schemas (`compactSchema`). Call before registering any tool: the server
  * installs its tools/list handler with its first tool, and that handler is the one wrapped here, so a listing is the
  * SDK's own with each schema compacted. Calls are still validated against the registered schemas. `fieldWords: false`
- * leaves out every field's description (`withoutFieldWords`).
+ * leaves out every field's description (`withoutFieldWords`) but those of `KEPT_FIELD_WORDS`.
  */
 export function compactToolLists(server: McpServer, options: { fieldWords?: boolean } = {}): McpServer {
   const inner = server.server

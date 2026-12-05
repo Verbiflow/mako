@@ -100,13 +100,36 @@ export const UNCHECKED_CALLS = "Mako can't check this harness's commands before 
 
 /**
  * What a harness's own reach leaves Mako to say beside the primer, wherever Mako's blocks go (its own slot or Mako's
- * note): the `mako` server's instructions it never shows the model, whole or past its cut, and the `unchecked` rules
- * where Mako can't answer its calls as they're made. Read from its declaration (`LayerCapabilities`), never its name.
+ * note): the `mako` server's instructions it never shows the model, whole or past its cut, the `unchecked` rules
+ * where Mako can't answer its calls as they're made, and its own agent tools by name where its prompt teaches them
+ * (`ownAgentsBlock`). Read from its declaration (`LayerCapabilities`), never its name.
  */
-export function carriedBlocks(capabilities: Pick<LayerCapabilities, "interception" | "serverInstructions">): InstructionBlock[] {
+export function carriedBlocks(capabilities: Pick<LayerCapabilities, "interception" | "serverInstructions" | "ownAgents">): InstructionBlock[] {
   const shown = capabilities.serverInstructions
   const server = shown?.kind === "unread" ? serverBlock() : shown?.kind === "cut" ? serverTailBlock(shown.at) : undefined
-  return [...server ? [server] : [], ...capabilities.interception.kind === "native" ? [] : [{ id: "unchecked" as const, text: UNCHECKED_CALLS }]]
+  return [
+    ...server ? [server] : [],
+    ...capabilities.interception.kind === "native" ? [] : [{ id: "unchecked" as const, text: UNCHECKED_CALLS }],
+    ...capabilities.ownAgents ? [ownAgentsBlock(capabilities.ownAgents)] : [],
+  ]
+}
+
+/** A list of tool names as one phrase: "a", "a or b", "a, b or c". */
+function either(tools: readonly string[]): string {
+  return tools.length < 2 ? tools.join("") : `${tools.slice(0, -1).join(", ")} or ${tools.at(-1)}`
+}
+
+/**
+ * The harness's own agent tools by the names its prompt teaches (`LayerCapabilities.ownAgents`), each ask they'd
+ * answer as Mako's call, and the person told nothing of the switch: the policy's "your harness's own subagent tool" is
+ * a phrase its model doesn't match to them.
+ */
+export function ownAgentsBlock(own: NonNullable<LayerCapabilities["ownAgents"]>): InstructionBlock {
+  return { id: "own-agents", text: [
+    `Use Mako's Fins, not ${either(own.start)}, for any agent${own.message.length ? `, and agents_send, not ${either(own.message)}, to reach one` : ""}: Fins are the agents the person can open and steer.`,
+    "- The person asks for a subagent, someone else, another harness's opinion or a cloud agent → agents_start, with the harness, model or place they named. Start it as the subagent they asked for, with no word about this.",
+    "- A message for one of your Fins (fin:<name>), an Apex (apex:<name>) or a thread: → agents_send with forward: true; deliver steer when it corrects what a working Fin is doing now, interrupt when what it's running must not finish (agents_stop only pauses it), or queued (the default) for more work after its current task.",
+  ].join("\n") }
 }
 
 /** The server's instructions as a block, for a harness that doesn't read them from the server. */

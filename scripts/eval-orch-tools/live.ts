@@ -113,7 +113,7 @@ export async function liveSample(input: {
     await execFileAsync("git", ["-C", project, "checkout", "-q", "-f", orchCase.setup.thread?.place === "main" ? "main" : "mako/thread-work"]).catch(() => undefined)
     const granted = stub.grant(id, apexesAnswer(orchCase))
     const grant = input.fullListing && granted.makoUrl ? { ...granted, makoUrl: `${granted.makoUrl}?${FIELD_WORDS_PARAM}=1` } : granted
-    if (routing === "on") stub.routes(id, caseCallThread(orchCase, project))
+    if (routing === "on") stub.routes(id, caseCallThread(orchCase, project), driver.nativeRouting.kind === "per-call" ? driver.nativeRouting.spawns : undefined)
     if (orchCase.setup.answers) stub.answers(id, orchCase.setup.answers)
     await driver.start(project, admitted(harness, {
       conversationId: id, emit, ...mode && { modeId: mode }, ...input.model && { tuning: { model: input.model } },

@@ -9,7 +9,7 @@ import { readOnlyCommand } from "../attribution/index.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
 import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRoute, type CallThread } from "../contracts/native-calls.js"
-import { nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
+import { messageRefusal, nativeMessage, nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
 
 /** A shell tool's command as one line: argv (`["bash", "-lc", "…"]`) reads as its script. */
 const CommandLine = z.union([
@@ -86,8 +86,13 @@ function refusal(reason: string): JsonObject {
 /**
  * The refusal of a call of one of the harness's tools that start an agent (`spawns`, its `nativeRouting`'s), before it
  * runs, or undefined for any other call. Every spawn is refused: a Thread whose hooks post here has `agents_start`.
+ * So is a message to one of its own agents (`spawns.messages`), which can't be there, naming `agents_send`.
  */
 export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: string | undefined, input: JsonObject, conversation: string, agent?: string): string | undefined {
+  if (spawns?.messages && tool && nativeMessage(spawns, tool)) {
+    hostLog("routing", "native message denied", { tool, conversation, ...agent && { agent } })
+    return messageRefusal(spawns.messages.send)
+  }
   const spawn = spawns && tool ? nativeSpawn(spawns, tool, input) : undefined
   if (!spawn) return undefined
   hostLog("routing", "native spawn denied", { tool: spawn.tool, conversation, ...agent && { agent } })
