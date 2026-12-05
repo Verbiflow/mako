@@ -158,9 +158,9 @@ const PART_SECONDS = {
  * and its seconds on a Mac: the transcript's rows took 263 s whole, follow-ui 209, the limit notice 202 and lazy-pieces 180.
  */
 const SPLITS = {
-  "test:transcript-rows-ui": [[119, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [149, "MAKO_TRANSCRIPT_ROWS=crossings"]],
-  "test:follow-ui": [[85, "MAKO_FOLLOW_PART=desk"], [125, "MAKO_FOLLOW_PART=rest"]],
-  "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": [[115, "MAKO_LIMIT_NOTICE_PART=first"], [90, "MAKO_LIMIT_NOTICE_PART=later"]],
+  "test:transcript-rows-ui": [[119, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [92, "MAKO_TRANSCRIPT_ROWS=crossings"], [57, "MAKO_TRANSCRIPT_ROWS=painted"]],
+  "test:follow-ui": [[85, "MAKO_FOLLOW_PART=desk"], [104, "MAKO_FOLLOW_PART=rest"], [21, "MAKO_FOLLOW_PART=long"]],
+  "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": [[58, "MAKO_LIMIT_NOTICE_PART=first"], [58, "MAKO_LIMIT_NOTICE_PART=middle"], [90, "MAKO_LIMIT_NOTICE_PART=later"]],
   "test:lazy-pieces-ui": [[94, "MAKO_LAZY_PART=1"], [29, "MAKO_LAZY_PART=2"], [58, "MAKO_LAZY_PART=3"]],
 }
 

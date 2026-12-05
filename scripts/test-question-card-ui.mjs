@@ -148,7 +148,7 @@ async function check() {
     assert.equal(rows[0].left, rows[1].left, "the words of every answer start at one edge")
     assert.ok(["left", "start"].includes(rows[0].align), `an answer's words are left-aligned: ${rows[0].align}`)
     assert.ok(rows[0].height > 40, "a long answer wraps onto more lines")
-    assert.ok(rows[0].recommended && !rows[0].text.includes("(Recommended)") && /Recommended$/.test(rows[0].text.trim()), `the recommendation is a tag, not its words: ${rows[0].text}`)
+    assert.ok(rows[0].recommended && !rows[0].text.includes("(Recommended)") && rows[0].text.trim().endsWith("Recommended"), `the recommendation is a tag, not its words: ${rows[0].text}`)
     assert.ok(rows.every((row) => row.cap === "none"), "the number keys are quiet caps with no edge")
     await shoot(`${theme}-1-three-questions`, cardSelector)
     await press("1")
