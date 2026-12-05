@@ -1,5 +1,8 @@
 import { runSuite } from "./lib/run-suite.mjs"
 import { appendFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
 
 /**
  * The npm test scripts that draw a window, on a Mac, where the tests' Electron runs: every suite in turn however the
@@ -92,10 +95,12 @@ if (!Number.isInteger(shard) || !Number.isInteger(shards) || shard < 1 || shard 
   process.exit(2)
 }
 
+if (process.platform === "linux") process.env.ELECTRON_OVERRIDE_DIST_PATH = softwareGlElectron(join(process.env.RUNNER_TEMP ?? tmpdir(), "mako-electron-software-gl"))
+const TRIAL = process.env.CI_SUITE ? [process.env.CI_SUITE] : null
 const run = (suite) => runSuite("npm", ["run", "-s", suite], { limitMs: SUITE_MS, quietMs: QUIET_MS })
 
 const results = []
-for (const suite of SUITES.filter((_, index) => index % shards === shard - 1)) {
+for (const suite of TRIAL ?? SUITES.filter((_, index) => index % shards === shard - 1)) {
   console.log(`::group::${suite}`)
   const began = Date.now()
   const code = await run(suite)
