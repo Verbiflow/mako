@@ -305,10 +305,21 @@ in 440 to 600 ms; the prompt was delivered at 1.06 to 1.39 s. Since then:
 - A woken link whose first try fails, as one can while the machine's network comes back, tries again a quarter second
   later rather than a second.
 
-After: the prompt is delivered at 0.98 to 1.30 s (median 1.03 s, five sends). What is left is the new link itself, 410 to
-500 ms from the wake, about 200 ms of which the cloud's edge takes for any WebSocket upgrade, and the resume, 0.4 to
-0.6 s. A person who types first doesn't wait on either: the composer's first keystroke resumes the machine
-(`mako:live-prewarm`), so a message written for a second or more reaches a machine already awake.
+After those: the prompt was delivered at 0.98 to 1.30 s (median 1.03 s, five sends). What was left was the new link
+itself, 410 to 500 ms from the wake, about 200 ms of which the cloud's edge takes for any WebSocket upgrade.
+
+**The prompt no longer waits for the link.** The machine's agent is up as soon as the machine runs, so the Thread hands
+it what waits, and the agent hands it to the host on its own channel (`carried`, machine agent protocol 16). The host
+runs it as it runs one from the link, behind the same generation fence, and once by its operation id, so the link's
+delivery of the same operation joins that run (`CarriedOperations`). Only an operation whose repeat reaches the same
+end (`repeatable`) is carried, the queue's first ones in order; nothing passes them on the link until each is
+answered, and one the agent didn't answer goes on the link. The link comes back beside it, for the answer's stream.
+
+Measured on the service's staging, five sends to a paused machine: the prompt delivered and answered at 0.56 to 0.79 s
+(it was 0.98 to 1.30 s), the first output at 1.3 to 1.7 s (it was 2.0 to 2.3 s); each ran once. What is left is the
+resume, about 0.3 s, and the machine's first moments after it. A person who types first waits on neither: the
+composer's first keystroke resumes the machine (`mako:live-prewarm`), so a message written for a second or more reaches
+a machine already awake.
 
 ## Scale: many projects, many Threads
 
