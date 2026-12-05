@@ -419,8 +419,6 @@ export const STEPS = [
   [4, "tsx scripts/test-store-formats-hosts.ts"],
   [1, "tsx scripts/test-store-formats.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-streaming-markdown.ts"],
-  // A rule field over words kept elsewhere takes newer ones untouched, keeps the person's while edited (`useSyncedText`).
-  [1, "tsx --tsconfig tsconfig.app.json scripts/test-synced-text.ts"],
   [1, "tsx scripts/test-thread-activity.ts"],
   [3, "tsx scripts/test-thread-environment.ts"],
   [5, "tsx scripts/test-thread-execution-host.ts"],

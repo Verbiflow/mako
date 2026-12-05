@@ -5,9 +5,7 @@ import { ROLE_READERS, ROLE_RULES_CHARS, roleRulesPreview, type FinPolicy, type 
 import { FIELD } from "@/components/ui/kit"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { cn } from "@/lib/utils"
-import { useSyncedText } from "@/lib/synced-text"
 import { saveRoleRules, useFinDefaults } from "@/state/fin-defaults"
-import { NewerWords } from "./newer-words"
 
 /** The person's standing rules for every Fin, every Thread that starts Fins and every Apex, in their own words, each with what it adds to an agent's note. */
 export function RoleRules({ target }: { target: (target: FinTarget) => string }) {
@@ -27,45 +25,30 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
   target: (target: FinTarget) => string
 }) {
   const saved = policy[role] ?? ""
-  // Read when the field opened and kept current: untouched it takes newer rules from another device or an agent's
-  // approved proposal, and being edited it keeps the person's words and offers the newer ones (`useSyncedText`).
-  const field = useSyncedText(saved)
-  const text = field.text
+  const [text, setText] = useState(saved)
   const [preview, setPreview] = useState(false)
   // Words a save didn't keep stay where they were typed, marked, until a save keeps them or Escape puts back the saved.
   const [unsaved, setUnsaved] = useState(false)
   // Escape's blur runs before the reverted text renders, so the blur it causes must not save what it reverted.
   const cancelled = useRef(false)
   const id = `role-rules-${role}`
-  const save = (next: string) => {
-    field.saving(next)
-    const attempt = () => saveRoleRules(role, next).then(() => {
-      setUnsaved(false)
-      field.saved()
-    })
-    void attempt().catch((error: Error) => {
-      setUnsaved(true)
-      notSaved("Your rules weren't saved", { error }, { retry: attempt, kept: true })
-    })
-  }
   const commit = () => {
     if (cancelled.current) {
       cancelled.current = false
       return
     }
-    // Newer rules came while they wrote: they choose on the line under the field, and leaving it saves neither.
-    if (!field.edited || field.newer !== undefined) return
     const next = text.trim()
-    if (next === saved) {
-      field.saved()
-      return
-    }
-    save(next)
+    if (next === saved) return
+    const save = () => saveRoleRules(role, next).then(() => setUnsaved(false))
+    void save().catch((error: Error) => {
+      setUnsaved(true)
+      notSaved("Your rules weren't saved", { error }, { retry: save, kept: true })
+    })
   }
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Escape") {
       cancelled.current = true
-      field.reset()
+      setText(saved)
       setUnsaved(false)
       event.currentTarget.blur()
     }
@@ -83,27 +66,13 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
         rows={2}
         maxLength={ROLE_RULES_CHARS}
         placeholder={placeholder}
-        onChange={(event) => field.change(event.target.value)}
+        onChange={(event) => setText(event.target.value)}
         onBlur={commit}
         onKeyDown={keys}
-        aria-describedby={field.newer !== undefined ? `${id}-newer` : unsaved ? `${id}-unsaved` : undefined}
+        aria-describedby={unsaved ? `${id}-unsaved` : undefined}
         className={cn(FIELD, "h-auto min-h-14 resize-none py-2.5 leading-snug [field-sizing:content]")}
       />
-      {field.newer !== undefined ? (
-        <NewerWords
-          id={`${id}-newer`}
-          marker={{ "data-role-newer": role }}
-          newer={field.newer}
-          keep={() => {
-            field.keepMine()
-            save(text.trim())
-          }}
-          take={() => {
-            field.reset()
-            setUnsaved(false)
-          }}
-        />
-      ) : unsaved ? (
+      {unsaved ? (
         <p id={`${id}-unsaved`} data-role-unsaved={role} className="-mt-1.5 text-label text-caution">
           Not saved yet. Leave the field to try again, or press Escape for what's saved.
         </p>
