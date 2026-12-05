@@ -247,7 +247,14 @@ export class CloudLink {
     const spare = waking.spare
     waking.spare = undefined
     void this.#nextOpen().then(waking.done)
-    if (!spare || !this.#running || spare.socket.readyState === WebSocket.CLOSING || spare.socket.readyState === WebSocket.CLOSED) return this.#reconnect(0)
+    if (!spare || !this.#running || spare.socket.readyState === WebSocket.CLOSING || spare.socket.readyState === WebSocket.CLOSED) {
+      this.#reconnect(0)
+      // The wake's own try isn't a failure the backoff counts. Right after a resume the machine's network may not be up
+      // for a moment (staging, 2026-12-05: a woken link's first try failed 33 ms in, and its next waited the backoff's
+      // second step, a whole second), so one that fails tries again at the first step.
+      this.#attempt = 0
+      return
+    }
     clearTimeout(this.#reconnectTimer)
     this.#open = spare
     this.#options.log?.(`cloud ${this.#options.name}: its connection after the pause was opened beside the probe`, { opened: spare.opened, sinceAskedMs: Date.now() - waking.asked })

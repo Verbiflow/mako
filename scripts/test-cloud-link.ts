@@ -195,13 +195,18 @@ async function wakeProbe(): Promise<void> {
     static readonly CLOSING = 2
     static readonly CLOSED = 3
     static readonly all: Socket[] = []
+    /** How many of the next connections fail before they open, as one can right after a resume. */
+    static failing = 0
     readyState = Socket.CONNECTING
     answer: Answer = "pong"
     constructor() {
       super()
       Socket.all.push(this)
+      const fails = Socket.failing > 0
+      if (fails) Socket.failing -= 1
       queueMicrotask(() => {
         if (this.readyState !== Socket.CONNECTING) return
+        if (fails) return this.close()
         this.readyState = Socket.OPEN
         this.dispatchEvent(new Event("open"))
       })
@@ -285,8 +290,23 @@ async function wakeProbe(): Promise<void> {
     assert.equal(firstSpare.readyState, Socket.CLOSED, "the superseded wake's successor closed unused")
     assert.equal(attached.at(-1), probed, "and the connection that answered is still the link's")
 
+    // Right after a resume the network may not be up: the successor and the try after the reset both fail before they
+    // open, and the next try comes at the backoff's first step, not its second.
+    const beforeFailing = Socket.all.length
+    Socket.failing = 2
+    await woke("reset")
+    await advance(RESET_MS)
+    assert.equal(Socket.all.length, beforeFailing + 2, "the successor and the try after the reset")
+    await advance(249)
+    assert.equal(Socket.all.length, beforeFailing + 2)
+    await advance(1)
+    assert.equal(Socket.all.length, beforeFailing + 3, "tried again a quarter second later")
+    assert.equal(heard.at(-1), "down", "the wake hears its link didn't come back at once")
+    assert.equal(attached.at(-1), Socket.all.at(-1), "and the link runs on the next try")
+    const back = current()
+
     void link.reconnect().then((how) => heard.push(`stopped ${how}`))
-    probed.answer = "silent"
+    back.answer = "silent"
     await advance(0)
     const stoppedSpare = Socket.all.at(-1)!
     link.stop()
