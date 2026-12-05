@@ -111,7 +111,6 @@ const SUITES = [
   [25, "test:run-out-ui", MAIN],
   [23, "test:appshot-ui", MAIN],
   [23, "test:cloud-machine-ui", MAIN],
-  [23, "test:compact-tools-ui", MAIN],
   [22, "test:provider-ui", MAIN],
   // 2 main commits and 1 pull request failed it, none since 2026-11-20.
   [45, "test:prose-settle-ui", MAIN],

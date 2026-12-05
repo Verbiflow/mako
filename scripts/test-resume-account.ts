@@ -8,7 +8,7 @@ import { checkoutSince } from "@mako/host/base/checkout-since"
 import { resumeAccountLine, resumeAccountText, savedResumeAccount } from "@mako/host/contracts/resume-account"
 import { RunCallLog, resumeWords, type StreamedCall } from "@mako/host/harnesses/cursor/sdk/resumed-calls"
 import { continuedFrom, responseSections, toExchanges, turnRequest } from "../src/lib/exchanges.ts"
-import { stillDrawn } from "../src/lib/turn-fold.ts"
+import { stillDrawn } from "../src/lib/turn-rows.ts"
 import type { ChatMessage } from "../src/lib/types.ts"
 
 /**

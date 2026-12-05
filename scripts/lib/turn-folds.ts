@@ -1,10 +1,11 @@
-import type { ChatMessage } from "@/lib/types"
-import type { PlacedSection } from "@/lib/exchanges"
-import { stillDrawn, turnRows } from "@/lib/turn-rows"
-
-export { stillDrawn }
+import type { ChatMessage } from "../../src/lib/types.ts"
+import type { PlacedSection } from "../../src/lib/exchanges.ts"
+import { turnRows } from "../../src/lib/turn-rows.ts"
 
 /**
+ * The tests' view of `turnRows`' folds, by section index: no window draws from it (it was `src/lib/turn-fold.ts`, which
+ * nothing in the app imported), but it states a settled turn's folds compactly enough to assert on.
+ *
  * What a settled turn folds away: everything it did on the way to its
  * answer, behind one row ("Worked for 3m 12s"), with the answer itself left
  * in view. A steer starts a new stretch, folded on its own ("Continued for
