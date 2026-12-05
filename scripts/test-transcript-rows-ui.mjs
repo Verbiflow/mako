@@ -318,6 +318,8 @@ async function check() {
   // `MAKO_TRANSCRIPT_ROWS` runs one half, as CI's UI shards do: `history-and-forms`, everything before the crossings,
   // or `crossings`, the rest. Unset, the whole check runs.
   const half = process.env.MAKO_TRANSCRIPT_ROWS
+  // Each half writes its frames there, the crossings' too.
+  await mkdir(evidence, { recursive: true })
   if (half !== "crossings") {
     // Released payloads change a measured row's height. Corrections and their scrollend must retain the intended
     // paragraph, while even a half-pixel external scroll supplies a new anchor. The existing CI entry runs this first.
