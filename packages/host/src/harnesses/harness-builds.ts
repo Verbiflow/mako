@@ -53,47 +53,47 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "codex": {
-      "version": "0.174.0",
+      "version": "0.173.0",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-darwin-arm64.tgz",
-          "sha256": "e5a1b67b210b12e19e9c4b2e6d4718900bf11c2807e893f50e18c7fec930c543",
-          "size": 138086783,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-darwin-arm64.tgz",
+          "sha256": "43c3ae2fe6a79054c6f89588653abe3c132d33ba688ac81d129d30dfbdbef9ff",
+          "size": 142846956,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-apple-darwin/bin/codex"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-darwin-x64.tgz",
-          "sha256": "c84f3b855c2b282f98830944bab6bf26af89bcc446e296c384f21c4bfe0f1a4b",
-          "size": 148885797,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-darwin-x64.tgz",
+          "sha256": "bc275fd5103aca2a8ecd03f4e08766846a5edc58fb362c2cefedf3cdd1b664f4",
+          "size": 154146129,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-apple-darwin/bin/codex"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-x64.tgz",
-          "sha256": "8e5c8e15326c377a93e4fc713120dfe3c3bb0f29582ec89d053ac8c36fb29052",
-          "size": 152999284,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-linux-x64.tgz",
+          "sha256": "5e39afd7defd0a5b685fa2f44768a9d6df2ea758eb5e77a28acdf8e2cc465137",
+          "size": 157470258,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-arm64.tgz",
-          "sha256": "f31e3687226ad881b746dae00d8398c00883c694c69b5f8672bcf1ef0534b4f2",
-          "size": 155233583,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-linux-arm64.tgz",
+          "sha256": "76d632d9a13ff76b37c88ec220d8601da26f23ac6aee4ca698d87c7f92f2994c",
+          "size": 159893168,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-unknown-linux-musl/bin/codex"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-win32-x64.tgz",
-          "sha256": "75476ea16558f31a44873c515d70b0fdd8296b524f9ab9fbe417677da7969ffa",
-          "size": 162219372,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-win32-x64.tgz",
+          "sha256": "dccb3715301f80b6dd810594bd360a76a947a8eaa184dbc2ad2e188de4d5ee8f",
+          "size": 169433459,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-win32-arm64.tgz",
-          "sha256": "358e10e2ea4ece575204ed7468f0ddadccf19f95ca3fc68af8ea650e75da0ed5",
-          "size": 150854672,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-win32-arm64.tgz",
+          "sha256": "de467b91fc61187c613d358e41a2b7dbd2e6079ecff3b282dad46178fb05449b",
+          "size": 157617193,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-pc-windows-msvc/bin/codex.exe"
         }

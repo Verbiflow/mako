@@ -50,7 +50,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
 - Claude Code, versions: tested 2.1.336, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.174.0, oldest 0.142.0
+- Codex, versions: tested 0.173.0, oldest 0.142.0
 - Cursor, versions: tested 1.5.3, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.4.4, oldest 2.0.0
 - Grok, versions: tested 1.0.100, oldest 0.2.97

@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.174.0"
+    "version": "0.173.0"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-39-01a2418b-eddf-7f82-945c-0054fc61ca3e.jsonl",
+      "path": ".codex/sessions/2026/12/02/rollout-2026-12-02T20-49-43-01a23a3c-a67b-7fa0-9085-8b5bbf83ece3.jsonl",
       "known": []
     }
   ]
