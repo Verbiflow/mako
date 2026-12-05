@@ -94,9 +94,14 @@ class HeldCheck {
   }
 }
 
+/** Each ending is its own host and world, so `MAKO_CUT_ENDINGS` (comma-separated) runs some, as CI's shards do. */
+const ENDINGS = ["continued", "asked", "verified", "unverified"] as const
+const named = process.env.MAKO_CUT_ENDINGS?.split(",").filter(Boolean)
+const unknown = named?.filter((each) => !ENDINGS.some((ending) => ending === each)) ?? []
+if (unknown.length) throw new Error(`MAKO_CUT_ENDINGS names no ending ${unknown.join(", ")}; there are ${ENDINGS.join(", ")}`)
 const base = mkdtempSync(join(tmpdir(), "mako-cut-question-"))
 try {
-  for (const ending of ["continued", "asked", "verified", "unverified"] as const) {
+  for (const ending of ENDINGS.filter((each) => !named?.length || named.includes(each))) {
     const root = join(base, ending)
     const child = spawn(process.execPath, ["--import", "tsx", import.meta.filename, "--host", root], { stdio: "ignore" })
     const signal = await new Promise<NodeJS.Signals | null>((resolve) => child.once("exit", (_code, killed) => resolve(killed)))

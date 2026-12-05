@@ -166,3 +166,7 @@ try {
 } finally {
   mock.restoreAll()
 }
+
+// Passed: the file watcher's child (Linux's, which the first part started) is let go only after its idle 30 s, which this
+// check doesn't measure; waiting it out made 2 s of checks take 62 in CI.
+process.exit(0)
