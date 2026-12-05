@@ -396,7 +396,7 @@ export function finPolicyNote(policy: FinPolicy, target: (target: FinTarget) => 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 
 /** Where a Fin's model came from, most specific first; `connection` is a connection's model its harness's account ran out for. */
-export const FinTuningSourceSchema = z.enum(["asked", "rule", "role", "fins", "apex", "used", "mako", "harness", "connection"])
+export const FinTuningSourceSchema = z.enum(["asked", "rule", "fins", "apex", "used", "mako", "harness", "connection"])
 export type FinTuningSource = z.infer<typeof FinTuningSourceSchema>
 
 /** What a spawn named, as the person said it through its Apex. */
@@ -452,7 +452,8 @@ export function resolveFinTuning(input: FinTuningInput): FinTuning {
   } else {
     const layers: [FinTuningSource, SessionSettings | undefined, string][] = [
       ["rule", input.rule?.settings, input.rule?.who ?? "Your rule"],
-      ["role", input.role?.settings, input.role?.who ?? "Your role routing"],
+      // Role routing is kept as a rule's source, which every build reads: the edge's `tuned.rule.when` names the role.
+      ["rule", input.role?.settings, input.role?.who ?? "Your role routing"],
       ["fins", input.chosen, `Your Fins default for ${label}`],
       ["apex", input.apex, "The model of the Thread that started it"],
       ["used", input.used, `Your last model on ${label}`],

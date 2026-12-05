@@ -17,11 +17,11 @@ import { saveFinPolicy, useFinDefaults } from "@/state/fin-defaults"
 import { TargetPicker } from "./fin-rules"
 
 const ROLE_META = {
-  lead: { label: "Mission Lead", detail: "Decomposes multi-Fin waves, owns contract v2 pivots, merges" },
-  researcher: { label: "Researcher", detail: "High input context, read-only repo synthesis" },
-  worker: { label: "Builder (Worker)", detail: "High output tokens, narrow well-specified slice" },
-  reviewer: { label: "Reviewer", detail: "Code and design review against the Decision Packet" },
-  verifier: { label: "Verifier", detail: "Independent end-to-end check (best on an alternate model family)" },
+  lead: { label: "Fins that start Fins", detail: "Split the work, start Fins of their own, merge and check the whole" },
+  researcher: { label: "Researchers", detail: "Read and sum up, change nothing" },
+  worker: { label: "Builders", detail: "Make the change they're given" },
+  reviewer: { label: "Reviewers", detail: "Review a change" },
+  verifier: { label: "Verifiers", detail: "Check the whole works, best on another model's family" },
 } as const satisfies Record<RoutedRole, { label: string; detail: string }>
 
 const PRESET_OPTIONS: { value: Exclude<FinRolePreset, "off">; label: string }[] = [
@@ -153,8 +153,8 @@ export function RoleRouting({ order, profiles }: {
         <div className="min-w-0 flex-1">
           <h3 className="text-ui font-medium">Route Fins by role</h3>
           <p className="mt-0.5 text-label text-muted-foreground">
-            Optional. Keep one model everywhere by default, or assign cheaper fast models to Researchers and Builders
-            while keeping Frontier models on Leads and cross-family Verifiers.
+            Off by default. Pick a model for each kind of Fin: a fast one for researchers and builders, your strongest
+            for Fins that start Fins.
           </p>
         </div>
         <Segmented
@@ -199,7 +199,7 @@ export function RoleRouting({ order, profiles }: {
             <div role="listitem" data-role-route="strong" className="flex items-center gap-3 bg-shell/55 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="text-ui font-medium">Strong-tier escape hatch</p>
-                <p className="truncate text-label text-faint">Used when a Lead requests tier: "strong" for a tricky slice</p>
+                <p className="truncate text-label text-faint">For a Fin started with tier strong, on the hardest part</p>
               </div>
               <TargetPicker
                 target={routing.strong}
@@ -264,7 +264,7 @@ export function RoleRouting({ order, profiles }: {
                   </IconAction>
                 </div>
                 <div className="flex items-center justify-between gap-3 bg-raised px-2.5 py-2">
-                  <span className="text-label text-muted-foreground">Builder (Worker)</span>
+                  <span className="text-label text-muted-foreground">Builders</span>
                   <TargetPicker
                     target={targets.worker}
                     profiles={profiles}
@@ -274,7 +274,7 @@ export function RoleRouting({ order, profiles }: {
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3 bg-raised px-2.5 py-2">
-                  <span className="text-label text-muted-foreground">Verifier</span>
+                  <span className="text-label text-muted-foreground">Verifiers</span>
                   <TargetPicker
                     target={targets.verifier}
                     profiles={profiles}

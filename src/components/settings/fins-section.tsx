@@ -148,7 +148,6 @@ function Stepper({ label, value, most, onChange }: { label: string; value: numbe
 const SOURCE_WORDS = {
   asked: () => "as asked",
   rule: () => "your rule",
-  role: () => "your role routing",
   fins: () => "your choice for Fins",
   apex: () => STARTED_IT,
   used: () => "your last here",

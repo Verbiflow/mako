@@ -103,6 +103,8 @@ export const STEPS = [
   [62, "MAKO_TEST_HARNESSES=opencode,devin npm run test:fin-fallback"],
   [59, "npm run test:handoff"],
   [31, "npm run test:orch-comms"],
+  // A lead Fin's Decision Packet, overlap with another Apex's queued and placed Fins, scope drift, role routing.
+  [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
   [4, "npx tsx scripts/test-harness-concepts.ts"],

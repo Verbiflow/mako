@@ -324,16 +324,12 @@ function RoleRulesGroup({ role, description, placeholder, policy, target, onSave
 /** What people tend to write first: tapped, it opens as a new rule to edit. */
 const STARTERS = ["Anything that isn't frontend", "UI, CSS and visual polish", "Quick lookups and one-line fixes"]
 
-/**
- * The person's rules on the phone: one row each, top first, its words and where it sends a Fin; a tap opens it in a
- * sheet to edit, move or remove; "When no rule fits" last. The desk's "How Fins are picked", in the touch layout.
- */
 const WEB_ROLE_LABELS = {
-  lead: "Mission Lead",
-  researcher: "Researcher",
-  worker: "Builder (Worker)",
-  reviewer: "Reviewer",
-  verifier: "Verifier",
+  lead: "Fins that start Fins",
+  researcher: "Researchers",
+  worker: "Builders",
+  reviewer: "Reviewers",
+  verifier: "Verifiers",
 } as const satisfies Record<RoutedRole, string>
 
 /** Opt-in role-based model routing in the web / cloud / phone client, synced via `fins.rules`. */
@@ -409,6 +405,10 @@ function RoleRoutingGroup({ policy, profiles, signedIn, onSave }: {
   )
 }
 
+/**
+ * The person's rules on the phone: one row each, top first, its words and where it sends a Fin; a tap opens it in a
+ * sheet to edit, move or remove; "When no rule fits" last. The desk's "How Fins are picked", in the touch layout.
+ */
 function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   policy: FinPolicy
   profiles: Readonly<Record<string, HarnessProfile>>
