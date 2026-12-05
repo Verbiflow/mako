@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.3"
   },
   "about": "Run `grep -q Monday notes.md` in the shell and tell me from its exit code whether notes.md mentions Monday. A shell command that exits non-zero, which the harness may report as completed.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-d51a7f2550a028e7c4fd2c451834a1e6debaab69fcff787bdfe527c96d804e7e/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-e7c93f386c4498d5f7fc0166bc7040d1058badde4992bb5c56b223a6a1c38034/store.db",
       "known": []
     }
   ]

@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.3"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-f103abaa21446a0f8f067e048542143fc12835e0b13f27b15d91356518418b67/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-6bf348c04a18554d0a03b7fbd2131ad331714d4bd1b87ea3071bfa0f6803ee57/store.db",
       "known": []
     }
   ]

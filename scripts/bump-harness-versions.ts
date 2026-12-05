@@ -75,8 +75,6 @@ interface Declared {
   file: string
   /** Where Mako installs it from, which says whether its tested build is still published. */
   install: readonly HarnessUpdateCommand[]
-  /** Whether Mako ships its own build of it (`updates.pinned`); Cursor runs on the SDK Mako bundles, so it has none. */
-  pinned: boolean
 }
 
 interface Reading extends Declared {
@@ -97,7 +95,7 @@ function declarations(): Declared[] {
     if (!source.versions) return []
     const file = join(REPO, "packages/host/src/harnesses", source.provider, "versions.ts")
     if (!existsSync(file)) throw new Error(`${source.provider} declares its versions outside ${file}, where the bump can't move them`)
-    return [{ provider: source.provider, versions: source.versions, file, install: source.install, pinned: source.pinned !== undefined }]
+    return [{ provider: source.provider, versions: source.versions, file, install: source.install }]
   })
 }
 
@@ -443,7 +441,7 @@ if (options.keep) {
     // Mako's own copy moves with tested (docs/pinned-harness-builds.md): its manifest entry, read in a fresh process
     // that reads the new declaration. This one loaded the manifest before the move, so it still names the build replaced.
     const replaced = pinnedArtifact(provider)
-    if (reading.pinned && run(`${provider} ${tested}'s builds pinned`, "npx", ["tsx", "scripts/pin-harness-builds.ts", provider], steps) && replaced && replaced.version !== tested) {
+    if (run(`${provider} ${tested}'s builds pinned`, "npx", ["tsx", "scripts/pin-harness-builds.ts", provider], steps) && replaced && replaced.version !== tested) {
       // Mako's copy shares the person's home folders: the build it replaces, as an older install of theirs, must still
       // read them once the new one has run there.
       run(`${replaced.version} still reads a home ${tested} ran in`, "npx", ["tsx", "scripts/measure-shared-home.ts", provider, replaced.version, tested], steps, { ...process.env, OLDER_ARTIFACT: JSON.stringify(replaced.artifact) })

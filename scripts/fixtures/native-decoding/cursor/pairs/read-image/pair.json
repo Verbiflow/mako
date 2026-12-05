@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.3"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-bcc0ef3ca796d1bb13f4841788d983f4106efd0b7f569ff896e739847906880c/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-364b8d48bfdd0aaa853c0ae762fdbfe179b94996a0d2c330605e76484a8a4b4f/store.db",
       "known": []
     }
   ]
