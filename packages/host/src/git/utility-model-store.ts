@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { JsonObjectSchema, type JsonObject } from "@mako/sessions/store-format"
 import { legacyNamesIn, type LegacyFiles, type Secrets } from "../base/secrets.js"
 import type { UtilityConnection, UtilityConnectionInput, UtilityCredentialInput, UtilityModelSettings, UtilityProvider } from "../contracts/utility-models.js"
@@ -206,13 +206,7 @@ export class UtilityModelStore {
         else if (stored[key] !== undefined) delete next[key]
       }
       await mkdir(this.directory, { recursive: true, mode: 0o700 })
-      const temporary = `${this.choicesPath()}.${randomUUID()}.tmp`
-      try {
-        await writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: "wx" })
-        await rename(temporary, this.choicesPath())
-      } finally {
-        await rm(temporary, { force: true })
-      }
+      await writeFileAtomically(this.choicesPath(), JSON.stringify(next), { mode: 0o600 })
     })
     this.writes = write.catch(() => {})
     return write

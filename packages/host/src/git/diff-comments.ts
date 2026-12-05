@@ -1,9 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostWarn } from "../base/host-log.js"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import {
@@ -135,9 +136,7 @@ export class DiffComments {
       if (!changed) return
       await mkdir(this.#root, { recursive: true })
       const path = join(this.#root, `${key}.json`)
-      const temporary = `${path}.${process.pid}.tmp`
-      await writeFile(temporary, `${JSON.stringify({ version: 1, owner, comments: changed })}\n`)
-      await rename(temporary, path)
+      await writeFileAtomically(path, `${JSON.stringify({ version: 1, owner, comments: changed })}\n`)
       this.#hold(key, changed)
       this.#emit({ type: "diff-comments-changed", owner })
     })

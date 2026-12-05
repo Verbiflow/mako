@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
@@ -114,9 +115,7 @@ export class ThreadScratch {
 
   async #publish(path: string, value: Record | ThreadScratchSettings): Promise<void> {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    const temporary = `${path}.${randomUUID()}.tmp`
-    try { await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 }); await rename(temporary, path) }
-    finally { await rm(temporary, { force: true }) }
+    await writeFileAtomically(path, JSON.stringify(value), { mode: 0o600 })
   }
 
   async #record(thread: ThreadId): Promise<Record | undefined> {

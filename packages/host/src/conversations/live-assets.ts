@@ -7,13 +7,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  renameSync,
-  rmSync,
   utimesSync,
-  writeFileSync,
 } from "node:fs"
 import { chmod, copyFile, mkdir, open, rename, rm, stat, utimes, type FileHandle } from "node:fs/promises"
 import { join, relative, isAbsolute } from "node:path"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import type { AttachmentContent } from "@mako/sessions"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
@@ -271,13 +269,7 @@ export class LiveAssets {
       const now = new Date()
       utimesSync(path, now, now)
     } else {
-      const temporary = join(this.root, `${randomUUID()}.tmp`)
-      try {
-        writeFileSync(temporary, bytes)
-        renameSync(temporary, path)
-      } finally {
-        rmSync(temporary, { force: true })
-      }
+      writeFileAtomicallySync(path, bytes)
     }
     return {
       type: "attachment",

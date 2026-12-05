@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { contentRef, type Partition, type PartitionFile } from "../attribution/index.js"
 import { atHead, own } from "./thread-checkpoint.js"
 import { MovePlanSchema, onDisk, resumeMove, rewriteInPlace, sidesOf, type InPlaceFile, type MoveLedger } from "./worktree-move.js"
@@ -155,8 +156,7 @@ export class CheckoutLeave {
     const path = join(plans, `${id}.json`)
     if (!plan || plan.step === "done") return rm(path, { force: true })
     await mkdir(plans, { recursive: true })
-    await writeFile(`${path}.tmp`, JSON.stringify(plan))
-    await rename(`${path}.tmp`, path)
+    await writeFileAtomically(path, JSON.stringify(plan))
   }
 
   async #readStayed(): Promise<z.infer<typeof StayedSchema>> {
@@ -169,8 +169,6 @@ export class CheckoutLeave {
     if (paths.length) kept.threads[thread] = { paths: [...paths], at: Date.now() }
     else delete kept.threads[thread]
     await mkdir(this.#folder, { recursive: true })
-    const path = join(this.#folder, "stayed.json")
-    await writeFile(`${path}.tmp`, JSON.stringify(kept))
-    await rename(`${path}.tmp`, path)
+    await writeFileAtomically(join(this.#folder, "stayed.json"), JSON.stringify(kept))
   }
 }

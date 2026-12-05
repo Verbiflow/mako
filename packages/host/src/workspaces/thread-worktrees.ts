@@ -1,4 +1,5 @@
 import { inSlices } from "@mako/sessions/slices"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -2677,10 +2678,7 @@ export class ThreadWorktreeService {
 
   private async savePlan(plan: MovePlan): Promise<void> {
     await mkdir(this.plans(), { recursive: true, mode: 0o700 })
-    const target = join(this.plans(), `${plan.id}.json`)
-    const pending = `${target}.${randomUUID()}.tmp`
-    await writeFile(pending, JSON.stringify(plan), { mode: 0o600 })
-    await rename(pending, target)
+    await writeFileAtomically(join(this.plans(), `${plan.id}.json`), JSON.stringify(plan), { mode: 0o600 })
   }
 
   private async readPlan(id: string): Promise<MovePlan | undefined> {
@@ -2790,10 +2788,7 @@ export class ThreadWorktreeService {
 
   private async save(receipt: Receipt): Promise<void> {
     await mkdir(this.receipts(), { recursive: true, mode: 0o700 })
-    const target = join(this.receipts(), `${receipt.conversation}.json`)
-    const pending = `${target}.${randomUUID()}.tmp`
-    await writeFile(pending, JSON.stringify(receipt), { mode: 0o600 })
-    await rename(pending, target)
+    await writeFileAtomically(join(this.receipts(), `${receipt.conversation}.json`), JSON.stringify(receipt), { mode: 0o600 })
   }
 
   private async create(conversationId: string, cwd: string, name: string | undefined, from: WorktreeFrom, onStep?: (step: WorktreeStep) => void, branch?: string): Promise<Receipt> {

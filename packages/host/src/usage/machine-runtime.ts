@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, rename, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { Socket } from "node:net"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import {
   Payload,
   PROTOCOL_VERSION,
@@ -1060,8 +1061,7 @@ class FileNumbers implements LocalSeqStore {
     const text = JSON.stringify(Object.fromEntries(this.#reserved))
     const write = this.#writing.then(async () => {
       await mkdir(dirname(this.#path), { recursive: true, mode: 0o700 })
-      await writeFile(`${this.#path}.tmp`, text, { mode: 0o600 })
-      await rename(`${this.#path}.tmp`, this.#path)
+      await writeFileAtomically(this.#path, text, { mode: 0o600 })
     })
     this.#writing = write.catch(() => {})
     return write

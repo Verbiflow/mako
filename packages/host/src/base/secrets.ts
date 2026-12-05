@@ -17,7 +17,7 @@ import {
 import { basename, dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { borrowSealContext, type Borrower, type Lease, type Refusal } from "@mako/protocol/borrow"
-import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from "./atomic-file.js"
+import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from "@mako/lazy/atomic-file"
 import { hostWarn } from "./host-log.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 

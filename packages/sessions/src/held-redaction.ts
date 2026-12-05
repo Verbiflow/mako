@@ -1,5 +1,6 @@
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { hiddenValue, REDACT_MIN_CHARS, VARIABLE_NAME } from "@mako/protocol/variables"
@@ -344,9 +345,7 @@ export class HeldPrintsWriter {
       if (sameKept(kept, next)) return
       this.#kept = Promise.resolve(next)
       await mkdir(this.#folder, { recursive: true, mode: 0o700 })
-      const temporary = `${this.#file}.${process.pid}.tmp`
-      await writeFile(temporary, JSON.stringify({ version: 1, prints: next }), { mode: 0o600 })
-      await rename(temporary, this.#file)
+      await writeFileAtomically(this.#file, JSON.stringify({ version: 1, prints: next }))
     })
     this.#writing = write.catch(() => {})
     return write

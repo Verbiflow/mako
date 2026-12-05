@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import {
   closeSync,
   chmodSync,
@@ -6,10 +6,8 @@ import {
   openSync,
   readdirSync,
   readSync,
-  renameSync,
   rmSync,
   watch,
-  writeFileSync,
   type FSWatcher,
 } from "node:fs"
 import { homedir } from "node:os"
@@ -19,6 +17,7 @@ import {
   processRegistrationStartedAt,
   registeredProcessIsCurrentAsync,
 } from "@mako/control-runtime/desktop"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import type { HostJobs } from "../base/host-jobs.js"
 
 const FILE_NAME = "dev-renderer.json"
@@ -181,15 +180,9 @@ export function publishDevRendererRegistration(
   mkdirSync(root, { recursive: true, mode: 0o700 })
   chmodSync(root, 0o700)
   const path = join(root, `${FILE_NAME.slice(0, -5)}-${identity}-${pid}.json`)
-  const temporary = `${path}.${registration.pid}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify(registration)}\n`, {
-      mode: 0o600,
-    })
-    renameSync(temporary, path)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomicallySync(path, `${JSON.stringify(registration)}\n`, {
+    mode: 0o600,
+  })
   return () => {
     const current = readPath(path)
     if (

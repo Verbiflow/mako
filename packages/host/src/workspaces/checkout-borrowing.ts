@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { createHash } from "node:crypto"
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir } from "node:fs/promises"
 import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
@@ -340,9 +341,7 @@ export class CheckoutBorrowing {
       return
     }
     await mkdir(join(folder, "placed"), { recursive: true, mode: 0o700 })
-    const temporary = join(folder, "placed", `.${lease}.${randomUUID()}.tmp`)
-    await writeFile(temporary, JSON.stringify(manifest), { mode: 0o600 })
-    await rename(temporary, join(folder, "placed", `${lease}.json`))
+    await writeFileAtomically(join(folder, "placed", `${lease}.json`), JSON.stringify(manifest), { mode: 0o600 })
   }
 
   async #readManifest(lease: string): Promise<Owned[]> {
@@ -438,11 +437,7 @@ export class CheckoutBorrowing {
     const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
     const { keep, value } = await change(placed)
     if (!folder) this.#memory = keep
-    else {
-      const temporary = join(folder, `.placed.${process.pid}.${randomUUID()}.tmp`)
-      await writeFile(temporary, JSON.stringify(keep), { mode: 0o600 })
-      await rename(temporary, join(folder, "placed.json"))
-    }
+    else await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
 }

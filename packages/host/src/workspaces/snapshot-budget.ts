@@ -1,6 +1,6 @@
-import { readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { readFile, readdir } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { randomUUID } from "node:crypto"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { SnapshotBudgetSettingsSchema, type SnapshotBudgetEntry, type SnapshotBudgetReport, type SnapshotBudgetSettings, type SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { snapshotPayloadBytes } from "./snapshot-git.js"
@@ -81,9 +81,7 @@ export class SnapshotBudget {
       await this.settings()
       await this.#pass
       if (next.mode === "evict") await this.#inventory()
-      const path = join(this.#deps.root, "budget.json"), temporary = `${path}.${randomUUID()}.tmp`
-      try { await writeFile(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 }); await rename(temporary, path) }
-      finally { await rm(temporary, { force: true }) }
+      await writeFileAtomically(join(this.#deps.root, "budget.json"), JSON.stringify(next), { mode: 0o600 })
       this.#settings = next
     }).finally(() => { this.#configuring-- })
     this.#writes = write.catch(() => undefined)
@@ -95,7 +93,7 @@ export class SnapshotBudget {
     for (const entry of await readdir(this.#deps.root, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) throw new Error("Linked checkpoint storage needs review before budget enforcement.")
       if (entry.isFile()) {
-        if (!["snapshots.sqlite", "snapshots.sqlite-wal", "snapshots.sqlite-shm", "budget.json"].includes(entry.name) && !/^budget\.json\.[0-9a-f-]{36}\.tmp$/.test(entry.name)) untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name)))
+        if (!["snapshots.sqlite", "snapshots.sqlite-wal", "snapshots.sqlite-shm", "budget.json"].includes(entry.name) && !/^budget\.json\..+\.tmp$/.test(entry.name)) untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name)))
         continue
       }
       if (!entry.isDirectory()) throw new Error("Unknown checkpoint storage needs review before budget enforcement.")

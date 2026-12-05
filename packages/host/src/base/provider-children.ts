@@ -1,9 +1,10 @@
 import type { ChildProcess } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { open } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "./host-log.js"
 import {
   processExecutableMatches,
@@ -82,13 +83,11 @@ export class ProviderChildren {
       const foreign = this.read().filter(
         (entry) => entry.host !== this.hostPid && !this.retired.has(childRecordId(entry))
       )
-      const draft = `${this.path}.${this.hostPid}.tmp`
-      writeFileSync(
-        draft,
+      writeFileAtomicallySync(
+        this.path,
         JSON.stringify({ children: [...foreign, ...this.records] }),
         { mode: 0o600 }
       )
-      renameSync(draft, this.path)
     } catch (error) {
       hostWarn("children", "registry write failed", {
         error: error instanceof Error ? error.message : String(error),

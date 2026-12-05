@@ -1,6 +1,7 @@
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
@@ -401,7 +402,8 @@ export class ReadingCopies {
     if (ref.title) header.title = ref.title
     if (ref.cwd) header.cwd = ref.cwd
     if (ref.model) header.model = ref.model
-    const temporary = `${file}.${process.pid}.tmp`
+    // Its own name, streamed into and then placed (`writeCopy`, `placeCopy`): two copies at once shared `<file>.<pid>.tmp`.
+    const temporary = `${file}.${randomUUID()}.${process.pid}.tmp`
     // A slice of entries at a time, as the view keeps them, the thread free between slices: a 146 MB copy written in
     // one go held it 1 to 7 s. A view written again meanwhile is closed under the copy, which then waits for the next
     // look, whose stamp is the new one's. What the copy before already holds isn't written again (`writeCopy`).
@@ -566,9 +568,7 @@ export class FolderCopyStore implements CopyStore {
 
   async #write(file: string, bytes: Uint8Array): Promise<void> {
     await mkdir(dirname(file), { recursive: true })
-    const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`
-    await writeFile(temporary, bytes)
-    await rename(temporary, file)
+    await writeFileAtomically(file, bytes)
   }
 }
 
