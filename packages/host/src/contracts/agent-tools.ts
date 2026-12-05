@@ -415,7 +415,7 @@ export interface WaitSubscription {
   state: "registered" | "claimed" | "unsupported" | "unavailable" | "inactive"
   why?: string
 }
-export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[] } | AgentRefused
+export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
 
 /** Silent exact disposition; this never sends a reply, wakes a Fin, or grants approval. */
 export interface AgentsSettleInput {
@@ -582,9 +582,19 @@ export interface StatusModelSpend {
   billed?: BilledUnits
 }
 
+/** What the Shiver spent grouped by Fin role (`lead`, `researcher`, `worker`, `reviewer`, `verifier`, or `apex`). */
+export interface StatusRoleSpend {
+  role: ChildRole | "apex"
+  usd: number
+  tokens: number
+  fins: number
+}
+
 export interface StatusSpend {
   usd: number
   models: StatusModelSpend[]
+  /** The same spend by the role each Thread started with: what the person's rules for roles cost. */
+  byRole?: StatusRoleSpend[]
   /** The Shiver's Threads whose spend this host holds, and those it doesn't: placed on another device, or never measured here. */
   threads: number
   unread?: number
@@ -948,7 +958,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries).",
+        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own Fins).",
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",

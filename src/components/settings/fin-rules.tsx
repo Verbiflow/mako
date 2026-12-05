@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
-import { FIN_RULE_CHARS, FIN_RULES_LIMIT, finPolicyNote, finTuningLine, finTuningWords, type FinPolicy, type FinRule, type FinTarget } from "@mako/host/contracts/fin-tuning"
+import { FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finPolicyNote, finTuningLine, finTuningWords, newRoleRule, ROLE_RULE_LABELS, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
 import { IconAction } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
@@ -51,6 +51,9 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
     setFresh(rule.id)
     save({ ...policy, rules: [...policy.rules, rule] })
   }
+  // A role has one rule at most: the menu offers the roles that have none.
+  const unruled = FIN_RULE_ROLES.filter((role) => !policy.rules.some((rule) => rule.role === role))
+  const addForRole = (role: FinRuleRole) => save({ ...policy, rules: [...policy.rules, newRoleRule(crypto.randomUUID(), role, newRule("").target)] })
   const note = finPolicyNote(policy, (target) => targetLine(target, profiles))
   const full = policy.rules.length + (draft ? 1 : 0) >= FIN_RULES_LIMIT
 
@@ -60,7 +63,8 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
         <h3 className="text-ui font-medium">How Fins are picked</h3>
         <p className="mt-0.5 text-label text-muted-foreground">
           Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it
-          on the Fin. A harness or model you name in chat still wins.
+          on the Fin. A rule for a role applies by itself to every Fin started with that role. A harness or model you
+          name in chat still wins.
         </p>
       </div>
       <div role="list" className="flex flex-col gap-px">
@@ -118,6 +122,27 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
           <PlusIcon className="size-3.5" />
           {full ? `${FIN_RULES_LIMIT} rules at most` : "Add a rule"}
         </button>
+        {unruled.length && !full ? (
+          <Menu>
+            <MenuTrigger asChild>
+              <button
+                type="button"
+                className="pressable flex h-7 items-center gap-1.5 bg-fill-hover px-2.5 text-ui font-medium text-foreground/85 transition-colors duration-150 hover:bg-fill-selected"
+              >
+                <PlusIcon className="size-3.5" />
+                A rule for a role
+              </button>
+            </MenuTrigger>
+            <MenuContent align="start">
+              <MenuLabel>Every Fin started as</MenuLabel>
+              {unruled.map((role) => (
+                <MenuItem key={role} onSelect={() => addForRole(role)}>
+                  {ROLE_RULE_LABELS[role]}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        ) : null}
         {policy.rules.length === 0
           ? STARTERS.map((starter) => (
               <button
@@ -185,7 +210,11 @@ function RuleRow({ index, rule, last, focus, profiles, signedIn, onChange, onMov
   return (
     <div role="listitem" data-fin-rule={index + 1} className="group/rule flex items-start gap-3 bg-raised px-3 py-2.5 transition-colors duration-150 focus-within:bg-fill-hover">
       <span aria-hidden className="mt-1 flex size-5 shrink-0 items-center justify-center bg-fill-selected text-label font-medium text-foreground/80 tabular">{index + 1}</span>
-      <textarea
+      {rule.role ? (
+        <span className="mt-0.5 min-w-0 flex-1 py-0.5 text-ui leading-snug text-foreground">
+          Every Fin started as {ROLE_RULE_LABELS[rule.role].toLowerCase()}
+        </span>
+      ) : <textarea
         aria-label={`Rule ${index + 1}: what work it's for`}
         value={text}
         rows={1}
@@ -196,7 +225,7 @@ function RuleRow({ index, rule, last, focus, profiles, signedIn, onChange, onMov
         onBlur={commit}
         onKeyDown={keys}
         className="mt-0.5 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-0.5 text-ui leading-snug text-foreground outline-none [field-sizing:content] placeholder:text-faint"
-      />
+      />}
       <div className="flex shrink-0 items-center gap-0.5">
         <span className="flex items-center opacity-0 transition-opacity duration-150 group-focus-within/rule:opacity-100 group-hover/rule:opacity-100">
           <IconAction size="xs" label="Move up" disabled={index === 0} onClick={() => onMove(-1)}>

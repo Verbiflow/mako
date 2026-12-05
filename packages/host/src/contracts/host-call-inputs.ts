@@ -803,6 +803,7 @@ const inputs = {
             })
             .optional(),
           awaits: z.literal(true).optional(),
+          outsideTouches: z.array(z.string()).optional(),
         }),
         standing: z
           .object({
@@ -841,6 +842,15 @@ const inputs = {
           doneWhen: z.array(z.string()).optional(),
           boundaries: z.array(z.string()).optional(),
           output: z.string().optional(),
+          packet: z
+            .object({
+              goal: z.string().optional(),
+              decisions: z.array(z.string()).optional(),
+              rejected: z.array(z.string()).optional(),
+              patterns: z.array(z.string()).optional(),
+              sourceRef: z.string().optional(),
+            })
+            .optional(),
         }),
         name: z.string(),
         title: z.string().optional(),
@@ -857,6 +867,7 @@ const inputs = {
         model: z.string().optional(),
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
+        touches: z.array(z.string()).optional(),
         access: z.union([
           z.literal("ask"),
           z.literal("auto"),
@@ -1076,6 +1087,37 @@ const inputs = {
           .object({
             forFins: z.string().optional(),
             apexFins: z.string().optional(),
+            roleRules: z
+              .array(
+                z.object({
+                  id: z.string(),
+                  when: z.string(),
+                  target: z.object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  }),
+                  role: z
+                    .union([
+                      z.literal("lead"),
+                      z.literal("worker"),
+                      z.literal("reviewer"),
+                      z.literal("verifier"),
+                      z.literal("researcher"),
+                    ])
+                    .optional(),
+                })
+              )
+              .optional(),
           })
           .optional(),
         home: z
@@ -1260,6 +1302,15 @@ const inputs = {
           doneWhen: z.array(z.string()).optional(),
           boundaries: z.array(z.string()).optional(),
           output: z.string().optional(),
+          packet: z
+            .object({
+              goal: z.string().optional(),
+              decisions: z.array(z.string()).optional(),
+              rejected: z.array(z.string()).optional(),
+              patterns: z.array(z.string()).optional(),
+              sourceRef: z.string().optional(),
+            })
+            .optional(),
         }),
         name: z.string().optional(),
         harness: z.string().optional(),
@@ -2428,6 +2479,15 @@ const inputs = {
                 })
                 .optional(),
             }),
+            role: z
+              .union([
+                z.literal("lead"),
+                z.literal("worker"),
+                z.literal("reviewer"),
+                z.literal("verifier"),
+                z.literal("researcher"),
+              ])
+              .optional(),
           })
         ),
         otherwise: z
@@ -3088,6 +3148,15 @@ const inputs = {
                 doneWhen: z.array(z.string()).optional(),
                 boundaries: z.array(z.string()).optional(),
                 output: z.string().optional(),
+                packet: z
+                  .object({
+                    goal: z.string().optional(),
+                    decisions: z.array(z.string()).optional(),
+                    rejected: z.array(z.string()).optional(),
+                    patterns: z.array(z.string()).optional(),
+                    sourceRef: z.string().optional(),
+                  })
+                  .optional(),
               }),
               harness: z.string().optional(),
               model: z.string().optional(),
@@ -3135,9 +3204,9 @@ const inputs = {
                 name: z.union([
                   z.literal("apex"),
                   z.literal("handoff"),
+                  z.literal("goal"),
                   z.literal("workspace"),
                   z.literal("turn-wait"),
-                  z.literal("goal"),
                   z.literal("catalog"),
                   z.literal("migration"),
                   z.literal("auto-continue"),
@@ -3165,6 +3234,37 @@ const inputs = {
                   .object({
                     forFins: z.string().optional(),
                     apexFins: z.string().optional(),
+                    roleRules: z
+                      .array(
+                        z.object({
+                          id: z.string(),
+                          when: z.string(),
+                          target: z.object({
+                            harness: z.string(),
+                            settings: z
+                              .object({
+                                model: z.string().optional(),
+                                options: z
+                                  .record(
+                                    z.string(),
+                                    z.union([z.boolean(), z.string()])
+                                  )
+                                  .optional(),
+                              })
+                              .optional(),
+                          }),
+                          role: z
+                            .union([
+                              z.literal("lead"),
+                              z.literal("worker"),
+                              z.literal("reviewer"),
+                              z.literal("verifier"),
+                              z.literal("researcher"),
+                            ])
+                            .optional(),
+                        })
+                      )
+                      .optional(),
                   })
                   .optional(),
               })

@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULES_LIMIT, finTuningLine, finTuningWords, resolveFinTuning, ROLE_READERS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -356,19 +356,21 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
   onSave: (policy: FinPolicy) => void
   opened?: string
 }) {
-  // A rule's id, `new` with the words it starts from, or `otherwise`.
-  const [open, setOpen] = useState<{ id: string; when?: string } | undefined>(opened ? { id: opened } : undefined)
-  const editing = open && open.id !== "new" && open.id !== "otherwise" ? policy.rules.find((rule) => rule.id === open.id) : undefined
+  // A rule's id, `new` with the words it starts from, `otherwise`, or a role's new rule.
+  const [open, setOpen] = useState<{ id: string; when?: string; role?: FinRuleRole } | undefined>(opened ? { id: opened } : undefined)
+  const editing = open && open.id !== "new" && open.id !== "otherwise" && !open.role ? policy.rules.find((rule) => rule.id === open.id) : undefined
+  // A role has one rule at most: the chips offer the roles that have none.
+  const unruled = FIN_RULE_ROLES.filter((role) => !policy.rules.some((rule) => rule.role === role))
   const index = editing ? policy.rules.indexOf(editing) : -1
   const firstHarness = policy.otherwise?.harness ?? webDefaultHarness(signedIn)
   const close = () => setOpen(undefined)
   return (
-    <Group title="How Fins are picked" footer="Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it on the Fin. A harness or model you name in chat still wins.">
+    <Group title="How Fins are picked" footer="Rules in your own words, top first. When a Thread starts a Fin, it follows the first one that fits and names it on the Fin. A rule for a role applies by itself to every Fin started with that role. A harness or model you name in chat still wins.">
       {policy.rules.map((rule, at) => (
         <button key={rule.id} type="button" data-fin-rule={at + 1} onClick={() => setOpen({ id: rule.id })} className="web-row flex min-h-14 w-full items-start gap-3 px-4 py-3 text-left">
           <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center bg-fill-selected text-label font-medium tabular">{at + 1}</span>
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-ui">{rule.when}</span>
+            <span className="line-clamp-2 text-ui">{rule.role ? roleRuleWords(rule.role) : rule.when}</span>
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-label text-faint">
               <WebHarnessIcon harness={rule.target.harness} className="size-3.5 shrink-0" />
               <span className="truncate">{targetWords(rule.target, profiles)}</span>
@@ -400,9 +402,31 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
               ))}
             </div>
           ) : null}
+          {unruled.length ? (
+            <div className="web-scroll flex gap-1.5 overflow-x-auto px-4 pb-3">
+              {unruled.map((role) => (
+                <button key={role} type="button" onClick={() => setOpen({ id: `role:${role}`, role })} className="web-chip web-chip-tab shrink-0">
+                  For {ROLE_RULE_LABELS[role].toLowerCase()}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
-      {open?.id === "otherwise" ? (
+      {open?.role ? (
+        <RuleSheet
+          title={roleRuleWords(open.role)}
+          done="Add"
+          target={{ harness: firstHarness }}
+          profiles={profiles}
+          signedIn={signedIn}
+          onDismiss={close}
+          onDone={(_, target) => {
+            if (target) onSave({ ...policy, rules: [...policy.rules, newRoleRule(crypto.randomUUID(), open.role!, target)] })
+            close()
+          }}
+        />
+      ) : open?.id === "otherwise" ? (
         <RuleSheet
           title="When no rule fits"
           target={policy.otherwise}
@@ -431,14 +455,14 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
         />
       ) : editing ? (
         <RuleSheet
-          title={`Rule ${index + 1}`}
-          when={editing.when}
+          title={editing.role ? roleRuleWords(editing.role) : `Rule ${index + 1}`}
+          {...(!editing.role && { when: editing.when })}
           target={editing.target}
           profiles={profiles}
           signedIn={signedIn}
           onDismiss={close}
           onDone={(when, target) => {
-            if (when && target) onSave({ ...policy, rules: policy.rules.map((rule) => (rule.id === editing.id ? { ...rule, when, target } : rule)) })
+            if ((when || editing.role) && target) onSave({ ...policy, rules: policy.rules.map((rule) => (rule.id === editing.id ? { ...rule, ...(!rule.role && { when }), target } : rule)) })
             close()
           }}
           {...(index > 0 && { onMoveUp: () => { onSave({ ...policy, rules: moved(policy.rules, index, -1) }); close() } })}
@@ -451,6 +475,11 @@ function RulesGroup({ policy, profiles, signedIn, onSave, opened }: {
       ) : null}
     </Group>
   )
+}
+
+/** A rule for a role in the person's words, in place of the words older builds read: "Every Fin started as researchers". */
+function roleRuleWords(role: FinRuleRole): string {
+  return `Every Fin started as ${ROLE_RULE_LABELS[role].toLowerCase()}`
 }
 
 function moved(rules: readonly FinRule[], index: number, by: number): FinRule[] {

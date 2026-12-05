@@ -221,6 +221,8 @@ export interface WorldOptions {
   heldPulls?: AgentsDeps["heldPulls"]
   /** The engine's clock (`AgentsDeps.now`), for a case that needs two moments to read the same. */
   now?: () => number
+  /** Repo-relative files a Fin changed (e.g. git status in its worktree). */
+  changedFiles?: AgentsDeps["changedFiles"]
   /**
    * What makes a retired worktree again for a conversation about to run in a folder that's gone, as the host wires
    * `ThreadWorktreeService.restoreRetired` to both the live engine's starts and the engine's deliveries.
@@ -473,6 +475,7 @@ export class AgentsWorld {
         ...(this.options.runOut && { runOut: this.options.runOut }),
       }),
       ...(this.options.now && { now: this.options.now }),
+      ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.order && { harnessOrder: async () => this.options.order! }),
       ...(this.options.policy && { finPolicy: this.options.policy }),
       ...(this.options.movePending && { movePending: this.options.movePending }),
@@ -501,6 +504,7 @@ export class AgentsWorld {
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
+      ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),

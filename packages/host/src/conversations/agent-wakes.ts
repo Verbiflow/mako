@@ -3,7 +3,7 @@ import { errorMessage } from "../base/error-message.js"
 import { decisionWords, FIN_WORD, reportAsk, reportPhase, reportWord, UNFINISHED_WORDS, waitingWords, type Notice, type Report } from "../contracts/agents.js"
 import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contracts/fin-reports.js"
 import { FROM_AGENTS } from "../contracts/children.js"
-import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, WAKE_COALESCE_MS } from "../contracts/children.js"
+import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { namedUuid } from "./cloud-moves.js"
 
@@ -104,7 +104,7 @@ function asksApex(notice: Notice): boolean {
  */
 function asksNothing(notice: Notice): boolean {
   const { report } = notice
-  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision
+  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
 /**
@@ -480,10 +480,11 @@ const DECIDES = new Set<Report["status"]>(["blocked", "needs-input"])
 export function digest(notices: readonly Notice[], counts: string): string {
   const results = notices.filter((notice) => notice.settledOnly)
   const replies = notices.filter((notice) => notice.reply)
-  const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision)
+  const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift)
   const quiets = notices.filter((notice) => notice.quiet && !notice.settledOnly && !notice.reply)
   const unanswered = notices.filter((notice) => notice.unanswered && !notice.settledOnly && !notice.reply)
   const collisions = notices.filter((notice) => notice.collision && !notice.settledOnly && !notice.reply)
+  const drifts = notices.filter((notice) => notice.scopeDrift && !notice.settledOnly && !notice.reply)
   const asks = fins.filter((notice) => DECIDES.has(notice.report.status))
   const decided = fins.filter((notice) => notice.decision)
   const decisions = [...asks.filter((notice) => notice.report.for !== "person"), ...decided.filter((notice) => notice.decision === "lead")]
@@ -508,6 +509,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} ${reportWord(report)}:`, ...text.split("\n").map((line) => `    ${line}`))
       cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
       for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
+      auditLines(lines, report)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
     }
   }
@@ -571,6 +573,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} ${reportWord(report)}: ${finishedLine(report)}`)
       cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
       artifactLines(lines, report)
+      auditLines(lines, report)
     }
   }
   if (unfinished.length) {
@@ -643,8 +646,17 @@ export function digest(notices: readonly Notice[], counts: string): string {
     }
     lines.push(`  Neither was told. Keep them apart (a new ${FIN_WORD}'s workspace, or agents_send one to worktree_move) or have one wait for the other; nothing to do if you meant it.`)
   }
+  if (drifts.length) {
+    lines.push(`${drifts.length} ${drifts.length === 1 ? `${FIN_WORD}` : `${FIN_WORD}s`} edited files outside declared touches that belong to another active ${FIN_WORD}:`)
+    for (const notice of drifts) {
+      const words = scopeDriftLine(notice.scopeDrift!)
+      lines.push(`  • ${notice.label} ${words}`)
+      cards.push(card(notice, words))
+    }
+    lines.push("  Steer or re-scope with agents_send if this wasn't intended.")
+  }
   lines.push(counts)
-  lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length
+  lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
     : "agents_read gives a report in full. Reply to the person, start more work, or end your turn.")
   return appendFinReports(lines.join("\n"), cards)
@@ -683,6 +695,14 @@ function opening(summary: string): string {
 
 function artifactLines(lines: string[], report: Report): void {
   for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
+}
+
+function auditLines(lines: string[], report: Report): void {
+  if (report.outsideTouches?.length) {
+    const shown = report.outsideTouches.slice(0, 5).join(", ")
+    const more = report.outsideTouches.length - 5
+    lines.push(`    also edited ${report.outsideTouches.length} ${report.outsideTouches.length === 1 ? "file" : "files"} outside touches: ${shown}${more > 0 ? ` and ${more} more` : ""}`)
+  }
 }
 
 /**

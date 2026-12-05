@@ -1,3 +1,4 @@
+import type { ChildRole } from "./agents.js"
 import { z } from "zod"
 import {
   modelByIdentity,
@@ -41,11 +42,45 @@ export const FIN_RULE_CHARS = 280
 export const FinTargetSchema = z.lazy(() => z.object({ harness: z.string().min(1).max(64), settings: SessionSettingsSchema.optional() }))
 export type FinTarget = z.infer<typeof FinTargetSchema>
 
-/** One of the person's rules, in their own words: work like `when` goes to `target`. */
+/** The roles a rule can be for: every role a Fin starts with (`ChildRole`). */
+export const FIN_RULE_ROLES = ["lead", "researcher", "worker", "reviewer", "verifier"] as const satisfies readonly ChildRole[]
+export type FinRuleRole = ChildRole
+
+/**
+ * What a rule for a role says in words, which a build from before rules for roles reads and shows as any rule's: its
+ * Apex follows it by its words there, and it drops `role` on its next save, leaving the words.
+ */
+export const ROLE_RULE_WHEN = {
+  lead: "Fins started with role lead, to start Fins of their own",
+  researcher: "Fins started with role researcher",
+  worker: "Fins started with role worker",
+  reviewer: "Fins started with role reviewer",
+  verifier: "Fins started with role verifier",
+} as const satisfies Record<ChildRole, string>
+
+/** A rule for a role as Settings › Fins names it, in place of its words. */
+export const ROLE_RULE_LABELS = {
+  lead: "Fins that start Fins",
+  researcher: "Researchers",
+  worker: "Builders",
+  reviewer: "Reviewers",
+  verifier: "Verifiers",
+} as const satisfies Record<ChildRole, string>
+
+/** A new rule for `role`, to `target`. */
+export function newRoleRule(id: string, role: ChildRole, target: FinTarget): FinRule {
+  return { id, role, when: ROLE_RULE_WHEN[role], target }
+}
+
+/**
+ * One of the person's rules, in their own words: work like `when` goes to `target`. One with a `role` is for every Fin
+ * started with that role (`roleRule`), which follows it by itself unless its start names a harness, model or rule.
+ */
 export const FinRuleSchema = z.lazy(() => z.object({
   id: z.string().min(1).max(64),
   when: z.string().trim().min(1).max(FIN_RULE_CHARS),
   target: FinTargetSchema,
+  role: z.enum(FIN_RULE_ROLES).optional(),
 }))
 export type FinRule = z.infer<typeof FinRuleSchema>
 
@@ -66,6 +101,16 @@ export const FinPolicySchema = z.lazy(() => z.object({
   forLeads: z.string().trim().max(ROLE_RULES_CHARS).optional(),
 }))
 export type FinPolicy = z.infer<typeof FinPolicySchema>
+
+/**
+ * The rule for `role` a Fin started with that role and nothing else named follows by itself, with its number: one rule
+ * per role at most, and a Fin with no role goes on to `otherwise` as before.
+ */
+export function roleRule(policy: Pick<FinPolicy, "rules"> | undefined, role: FinRuleRole | undefined): { rule: FinRule; n: number } | undefined {
+  if (!role || !policy) return undefined
+  const index = policy.rules.findIndex((rule) => rule.role === role)
+  return index < 0 ? undefined : { rule: policy.rules[index]!, n: index + 1 }
+}
 
 /**
  * The person's standing rules for one role, as `FinPolicy` keeps them: `forFins` every Fin reads; `forLeads` every
@@ -249,8 +294,9 @@ export function movesOnByItself(onRunOut: RunOut | undefined, moveOnLimit: boole
  */
 export function finPolicyNote(policy: FinPolicy, target: (target: FinTarget) => string): string[] {
   if (!policy.rules.length && !policy.otherwise) return []
+  const byRole = policy.rules.some((rule) => rule.role) ? " A rule for a role applies by itself to a Fin you start with that role." : ""
   return [
-    "The person's rules for picking a Fin's harness and model, first fit wins. Pass its number as agents_start's rule, and leave harness, model, reasoning and fast out unless the person named them:",
+    `The person's rules for picking a Fin's harness and model, first fit wins. Pass its number as agents_start's rule, and leave harness, model, reasoning and fast out unless the person named them:${byRole}`,
     ...policy.rules.map((rule, index) => `${index + 1}. ${oneLine(rule.when)} → ${target(rule.target)}`),
     policy.otherwise ? `None fits: ${target(policy.otherwise)} (leave rule out).` : "None fits: your own harness (leave rule out).",
   ]

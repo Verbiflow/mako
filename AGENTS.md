@@ -536,7 +536,13 @@ does a task before that (`APEX_DECIDE`): another Apex's area goes to it, small
 work is its own turn. `agents_start`'s description says it short, with worked
 examples and what not to do. In the 14 days to 2026-11-26 none of 23 Fins
 started with `after`. The person's card of a brief leaves those lines out
-(`agentWords`, `test:orch-comms`).
+(`agentWords`, `test:orch-comms`). A lead Fin is an option, never the
+default (the person's decision of 2026-12-04): no guidance sends a wave of
+Fins to one. A brief may carry a Decision Packet (`brief.packet`: goal,
+decisions, rejected alternatives, patterns, `sourceRef`, the starting
+conversation by default), which a Fin starting its own Fins passes on merged
+into each of their briefs, each list at most 32 (`mergeDecisionPacket`,
+`Agents.inheritedBrief`); a placed device from before it drops it.
 Several Apexes in one repository: a new deliberate Apex starts in its own
 worktree (its integration branch, from a spare when one is ready), so its Fins
 branch from it and merge into it (`homeOf`) and the person's checkout stays
@@ -544,7 +550,9 @@ theirs; a folder that isn't a checkout runs in place (`ApexesDeps.worktrees`,
 `plannedCheckout`). A start's `touches` meet what another Apex's open Fins on
 this device said they'd touch and what they changed, in the same repository,
 and the refusal names that Apex to ask (`agents_send to apex:<handle>`), its
-branch to stack on, or `proceed` (`startOverlap`, `OverlapMate.apex`). A Fin
+branch to stack on, or `proceed` (`startOverlap`, `OverlapMate.apex`); they
+meet another Apex's queued and starting Fins' `touches` too, and what its Fins
+placed elsewhere said they'd touch (`touches` crosses `mako:agents-place`). A Fin
 stacked on another's branch (`workspace.base`) is told once a tip, queued
 after its turn, when that branch moved under it: new commits, or a rebase or
 force-push (`baseStanding`, `Agents.baseMoved`, read from Git's refs when the
@@ -948,7 +956,11 @@ the pair's later files ride its next digest and wake nobody, and only under
 the default `wake`. Neither Fin is told. Both rows say "Also editing
 agents.ts with tests" (`child.sharing`, `sharingWords`) while both are open,
 from what this host saw (`test:fin-collisions`). What a shell command wrote
-names no file and isn't counted. A pull request is its
+names no file and isn't counted. A Fin that named its `touches` and states a
+write inside another open Fin's is said once a pair in its Apex's digest
+(`scopeDrift`, `scopeDriftLine`), never stopped; its done report carries the
+files it edited outside its touches, from its stated writes and its worktree's
+`git status` (`outsideTouches`), one line of the digest. A pull request is its
 repository's (`owner/name`, from its URL) and number (`pullRef`, `pullKey`),
 never its number alone, since a Thread can hold several repositories; a bare
 `#12` is the Fin's one repository's, or stays unqualified when it has several,
@@ -1054,7 +1066,15 @@ an Apex of its own with its brief. `agents_start`'s `rule` names the one a
 Fin follows: its harness and model apply unless the spawn names them (a
 model only on the rule's own harness), a spawn with no rule, harness or
 model goes to `otherwise`, a missing rule is refused (`unknown-rule`), and
-the Fin's row and strip say the rule (`ThreadParent.tuned.rule`). Beside
+the Fin's row and strip say the rule (`ThreadParent.tuned.rule`). A rule
+may be for a role instead of words (`FinRule.role`, one per role): a Fin
+started with that role and no rule, harness or model named follows it by
+itself (`roleRule`), and one with no role, or a role with none, goes to
+`otherwise` as before (the person's decision of 2026-12-04, in place of a
+separate routing switch). It keeps words an older build shows and its Apexes
+follow (`ROLE_RULE_WHEN`), its edge says `rule` as its source, and a placed
+lead carries the rules for roles for its own Fins there (`PlacedRules.roleRules`).
+`agents_status` sums spend by role too (`spend.byRole`). Beside
 them the person keeps standing rules in their own words for every Fin and
 every Apex (`forFins`, `forApexes`, at most `ROLE_RULES_CHARS`; empty is
 none, and then briefs and notes are byte for byte as before). Each is saved
