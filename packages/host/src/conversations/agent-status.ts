@@ -1,7 +1,7 @@
 import { bindingWindow, resetWords, spentUntil, windowsAt, type BillingRoute, type HarnessStanding } from "../contracts/account-usage.js"
 import type { UsageWindow } from "../contracts/accounts.js"
-import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStatus, type StatusFin, type StatusHarness, type StatusModelSpend, type StatusWait } from "../contracts/agent-tools.js"
-import { queuedWords, reportWord, type ChildState, type FinPullRequest } from "../contracts/agents.js"
+import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStatus, type StatusFin, type StatusHarness, type StatusModelSpend, type StatusRoleSpend, type StatusWait } from "../contracts/agent-tools.js"
+import { queuedWords, reportWord, type ChildRole, type ChildState, type FinPullRequest } from "../contracts/agents.js"
 import { CHILD_GROUPS, childGroup, type ChildGroup, type Rollup } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import type { LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
@@ -219,10 +219,28 @@ export function harnessRow(harness: string, standing: HarnessStanding, working: 
 export interface StatusFacts {
   fins: readonly StatusFinFacts[]
   room: AgentsStatus["room"]
-  spend: { models: StatusModelSpend[]; threads: number; unread: number }
+  spend: { models: StatusModelSpend[]; byRole?: StatusRoleSpend[]; threads: number; unread: number }
   harnesses: StatusHarness[]
   context?: Pick<LiveSessionState, "usage">["usage"]
   next?: string
+}
+
+/** Sums per-thread spend buckets grouped by role (`apex`, `lead`, `researcher`, `worker`, `reviewer`, `verifier`). */
+export function spendByRole(entries: readonly { role: ChildRole | "apex"; buckets: readonly SpendBucket[] }[]): StatusRoleSpend[] {
+  const sums = new Map<ChildRole | "apex", StatusRoleSpend>()
+  for (const entry of entries) {
+    const usd = entry.buckets.reduce((sum, bucket) => sum + bucket.usd, 0)
+    const tokens = entry.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0)
+    if (!usd && !tokens) continue
+    const row = sums.get(entry.role) ?? { role: entry.role, usd: 0, tokens: 0, fins: 0 }
+    row.usd += usd
+    row.tokens += tokens
+    row.fins += 1
+    sums.set(entry.role, row)
+  }
+  return [...sums.values()]
+    .sort((left, right) => right.usd - left.usd || right.tokens - left.tokens)
+    .map((row) => ({ ...row, usd: round(row.usd) }))
 }
 
 /** The answer: counts of every Fin, the ones worth naming, and the rest as numbers. */
@@ -251,6 +269,7 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
     spend: {
       usd: round(facts.spend.models.reduce((sum, model) => sum + model.usd, 0)),
       models: facts.spend.models,
+      ...(facts.spend.byRole?.length && { byRole: facts.spend.byRole }),
       threads: facts.spend.threads,
       ...(facts.spend.unread && { unread: facts.spend.unread }),
       basis: STATUS_SPEND_BASIS,

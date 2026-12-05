@@ -246,6 +246,8 @@ export interface ConversationsDeps {
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
   /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
   deviceWork?(conversation: string): readonly { key: string; words: string }[]
+  /** Optional pre-wake deterministic `quick` check runner wired from the host's recipe runner. */
+  runQuickCheck?(conversation: string, cwd: string): Promise<{ ok: boolean; summary?: string } | undefined>
   telemetry: HostTelemetry
   /** This host's start on its data root, which its epoch carries (`takeHostStart`). */
   start?: import("../base/host-start.js").HostStart
@@ -670,6 +672,18 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
+      changedFiles: async (child, cwd) => {
+        const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
+        if (!tree) return undefined
+        const out = await deps.git.output(tree.path || cwd, ["status", "--porcelain", "-uall"]).catch(() => "")
+        if (!out) return []
+        return out
+          .split("\n")
+          .map((line) => line.slice(3).trim())
+          .filter(Boolean)
+          .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
+      },
+      ...(deps.runQuickCheck && { runQuickCheck: deps.runQuickCheck }),
       ...(away && { away }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.

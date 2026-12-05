@@ -52,20 +52,157 @@ export type FinRule = z.infer<typeof FinRuleSchema>
 /** The longest standing rules a person writes for one role: every agent of that role reads them whole. */
 export const ROLE_RULES_CHARS = 2000
 
+/** Opt-in role-based model routing preset (Settings › Fins): off keeps single-model / rules behavior. */
+export const FinRolePresetSchema = z.enum(["off", "balanced", "max-quality", "custom"])
+export type FinRolePreset = z.infer<typeof FinRolePresetSchema>
+
+/** Per-role harness and model targets for Fins when role-based routing is enabled. */
+export const FinRoleTargetsSchema = z.lazy(() => z.object({
+  lead: FinTargetSchema.optional(),
+  researcher: FinTargetSchema.optional(),
+  worker: FinTargetSchema.optional(),
+  reviewer: FinTargetSchema.optional(),
+  verifier: FinTargetSchema.optional(),
+}))
+export type FinRoleTargets = z.infer<typeof FinRoleTargetsSchema>
+
+/** The Fin roles that can be routed independently in Settings › Fins. */
+export const ROUTED_ROLES = ["lead", "researcher", "worker", "reviewer", "verifier"] as const
+export type RoutedRole = (typeof ROUTED_ROLES)[number]
+
+/**
+ * Opt-in role-based model routing (Settings › Fins): routes each Fin role (lead, researcher, worker, reviewer,
+ * verifier) to a configured harness and model, with an optional strong-tier escape hatch (`strong`) and per-Apex
+ * overrides (`byApex`). Off by default (`preset: "off"` or absent).
+ */
+export const FinRoleRoutingSchema = z.lazy(() => z.object({
+  preset: FinRolePresetSchema,
+  roles: FinRoleTargetsSchema.optional(),
+  /** Escape-hatch target used when a lead starts a tricky Fin with `tier: "strong"`. */
+  strong: FinTargetSchema.optional(),
+  /** Per-Apex handle overrides (e.g. Frontier builders on `payments-core`). */
+  byApex: z.record(z.string().min(1).max(64), FinRoleTargetsSchema).optional(),
+}))
+export type FinRoleRouting = z.infer<typeof FinRoleRoutingSchema>
+
 /**
  * How the person wants an Apex to pick its Fins' harness and model (Settings › Fins): rules in their own words, first
  * fit wins, read by every Apex as it starts a Fin and named on the Fin it chose, and where the rest go (`otherwise`;
- * absent, the Apex's own harness). `forFins`, `forLeads` and `forApexes` are their standing rules for every agent of each
- * role (`ROLE_READERS`), in their own words; absent or empty, there are none.
+ * absent, the Apex's own harness). `roleRouting` is an opt-in role-based routing table applied deterministically by
+ * role, per-Apex override, or `tier: "strong"`. `forFins`, `forLeads` and `forApexes` are their standing rules for
+ * every agent of each role (`ROLE_READERS`), in their own words; absent or empty, there are none.
  */
 export const FinPolicySchema = z.lazy(() => z.object({
   rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT),
   otherwise: FinTargetSchema.optional(),
+  roleRouting: FinRoleRoutingSchema.optional(),
   forFins: z.string().trim().max(ROLE_RULES_CHARS).optional(),
   forApexes: z.string().trim().max(ROLE_RULES_CHARS).optional(),
   forLeads: z.string().trim().max(ROLE_RULES_CHARS).optional(),
 }))
 export type FinPolicy = z.infer<typeof FinPolicySchema>
+
+/**
+ * Resolves the opt-in role-based target for a Fin start: returns undefined when role routing is off or unset.
+ * Order: `tier: "strong"` → per-Apex role override → global role target.
+ */
+export function resolveRoleTarget(
+  policy: Pick<FinPolicy, "roleRouting"> | undefined,
+  input: { role?: RoutedRole; tier?: "default" | "strong"; apexHandle?: string },
+): { target: FinTarget; who: string; label: string } | undefined {
+  const routing = policy?.roleRouting
+  if (!routing || routing.preset === "off") return undefined
+  if (input.tier === "strong" && routing.strong) {
+    return { target: routing.strong, who: "Your strong-tier model", label: "Strong tier" }
+  }
+  const role: RoutedRole = input.role ?? "worker"
+  const apexTarget = input.apexHandle ? routing.byApex?.[input.apexHandle]?.[role] : undefined
+  if (apexTarget) {
+    return { target: apexTarget, who: `Your ${input.apexHandle} ${role} route`, label: `${input.apexHandle} · ${role}` }
+  }
+  const globalTarget = routing.roles?.[role]
+  if (globalTarget) {
+    return { target: globalTarget, who: `Your ${role} route`, label: `Role · ${role}` }
+  }
+  return undefined
+}
+
+/** The role targets and strong-tier target computed by `buildRolePreset`. */
+export interface BuiltRolePreset {
+  roles: FinRoleTargets
+  strong?: FinTarget
+}
+
+/**
+ * Builds a one-click role routing preset from the user's available harnesses and catalogs:
+ * - `balanced`: Frontier for lead, cheap/fast high-context for researcher, fast coding model for worker,
+ *   alternate model/harness for reviewer & verifier, frontier for `strong`.
+ * - `max-quality`: Frontier for lead & worker, fast/cheap for researcher, cross-family frontier for reviewer & verifier.
+ */
+export function buildRolePreset(
+  preset: "balanced" | "max-quality",
+  available: readonly { harness: string; models: readonly SessionModel[]; defaultSettings?: SessionSettings }[],
+  preferredHarness?: string,
+): BuiltRolePreset {
+  const usable = available.filter((entry) => entry.models.some((model) => !model.unavailable))
+  if (!usable.length) return { roles: {} }
+  const ordered = preferredHarness
+    ? [...usable.filter((entry) => entry.harness === preferredHarness), ...usable.filter((entry) => entry.harness !== preferredHarness)]
+    : usable
+  const primary = ordered[0]!
+  const alternate = ordered.find((entry) => entry.harness !== primary.harness) ?? primary
+
+  const isCheap = (model: SessionModel) => /\b(mini|haiku|flash|lite|nano|fast|small|spark)\b/i.test(`${model.id} ${model.label}`)
+  const isFrontier = (model: SessionModel) => /\b(opus|max|high|o3|neon|ultra|frontier)\b/i.test(`${model.id} ${model.label}`) && !isCheap(model)
+  const isMid = (model: SessionModel) => /\b(sonnet|codex|pro|medium|standard|4o|gemini)\b/i.test(`${model.id} ${model.label}`) && !isCheap(model) && !isFrontier(model)
+
+  const pickFrom = (
+    entry: { harness: string; models: readonly SessionModel[]; defaultSettings?: SessionSettings },
+    predicate: (model: SessionModel) => boolean,
+    fallback: "first" | "last" = "first",
+  ): FinTarget | undefined => {
+    const live = entry.models.filter((model) => !model.unavailable)
+    const found = live.find(predicate) ?? (fallback === "last" ? live.at(-1) : live[0])
+    if (!found) return entry.defaultSettings?.model ? { harness: entry.harness, settings: entry.defaultSettings } : { harness: entry.harness }
+    return { harness: entry.harness, settings: { model: found.id } }
+  }
+
+  const pickAny = (predicate: (model: SessionModel) => boolean): FinTarget | undefined => {
+    for (const entry of ordered) {
+      const live = entry.models.filter((model) => !model.unavailable)
+      const found = live.find(predicate)
+      if (found) return { harness: entry.harness, settings: { model: found.id } }
+    }
+    return undefined
+  }
+
+  const frontier = pickFrom(primary, isFrontier, "first")
+  const cheap = pickAny(isCheap) ?? pickFrom(primary, () => true, "last")
+  const fastBuilder = pickFrom(primary, isMid, "first") ?? frontier
+  const altVerifier = alternate.harness !== primary.harness
+    ? pickFrom(alternate, isFrontier, "first") ?? pickFrom(alternate, () => true, "first")
+    : pickFrom(primary, (model) => !isCheap(model) && model.id !== fastBuilder?.settings?.model, "first") ?? frontier
+
+  if (preset === "max-quality") {
+    return {
+      roles: {
+        ...(frontier && { lead: frontier, worker: frontier }),
+        ...(cheap && { researcher: cheap }),
+        ...(altVerifier && { reviewer: altVerifier, verifier: altVerifier }),
+      },
+      ...(frontier && { strong: frontier }),
+    }
+  }
+  return {
+    roles: {
+      ...(frontier && { lead: frontier }),
+      ...(cheap && { researcher: cheap }),
+      ...(fastBuilder && { worker: fastBuilder }),
+      ...(altVerifier && { reviewer: altVerifier, verifier: altVerifier }),
+    },
+    ...(frontier && { strong: frontier }),
+  }
+}
 
 /**
  * The person's standing rules for one role, as `FinPolicy` keeps them: `forFins` every Fin reads; `forLeads` every
@@ -259,7 +396,7 @@ export function finPolicyNote(policy: FinPolicy, target: (target: FinTarget) => 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 
 /** Where a Fin's model came from, most specific first; `connection` is a connection's model its harness's account ran out for. */
-export const FinTuningSourceSchema = z.enum(["asked", "rule", "fins", "apex", "used", "mako", "harness", "connection"])
+export const FinTuningSourceSchema = z.enum(["asked", "rule", "role", "fins", "apex", "used", "mako", "harness", "connection"])
 export type FinTuningSource = z.infer<typeof FinTuningSourceSchema>
 
 /** What a spawn named, as the person said it through its Apex. */
@@ -278,6 +415,8 @@ export interface FinTuningInput {
   asked: FinAsked
   /** The person's rule the Apex followed, or their `otherwise`, on this harness: who it is in a note, and its model. */
   rule?: { who: string; settings: SessionSettings }
+  /** Opt-in role-based routing target (`resolveRoleTarget`) on this harness, when no explicit model or rule was named. */
+  role?: { who: string; settings: SessionSettings }
   /** Settings › Fins for this harness. */
   chosen?: SessionSettings
   /** The Apex's model now, when the Fin runs on the Apex's harness. */
@@ -313,6 +452,7 @@ export function resolveFinTuning(input: FinTuningInput): FinTuning {
   } else {
     const layers: [FinTuningSource, SessionSettings | undefined, string][] = [
       ["rule", input.rule?.settings, input.rule?.who ?? "Your rule"],
+      ["role", input.role?.settings, input.role?.who ?? "Your role routing"],
       ["fins", input.chosen, `Your Fins default for ${label}`],
       ["apex", input.apex, "The model of the Thread that started it"],
       ["used", input.used, `Your last model on ${label}`],

@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
-import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
+import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type FinTier, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
 import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
@@ -38,6 +38,8 @@ export interface AgentsStartInput extends DoorFilled {
   fast?: boolean
   /** The number of the person's rule this Fin follows (`finPolicyNote`): its harness and model unless the spawn names them. */
   rule?: number
+  /** Optional capability tier escape hatch (`strong` uses the strong-tier target when opt-in role routing is enabled). */
+  tier?: FinTier
   /** At most the caller's tier; absent means the caller's. */
   access?: AccessTier
   /** `here`, `device:<name>` or `cloud`, from what the person said; absent means where the caller runs. */
@@ -217,6 +219,8 @@ export interface AgentStrip {
   waiting?: string
   /** Its Apex's questions it still owes an answer past their reminder, which its Apex was told of (`Agents.owedOf`). */
   owes?: number
+  /** Its worktree's branch, when it has one, or the contract version its lead assigned (`Brief.contractVersion` / `AgentsSendInput.contractVersion`). */
+  contractVersion?: number
   /** Seconds since its last activity, while it isn't working (`idleFor`). */
   idleFor?: number
   /** Its open pull requests, from what the host holds (`finPullRequests`). */
@@ -415,7 +419,7 @@ export interface WaitSubscription {
   state: "registered" | "claimed" | "unsupported" | "unavailable" | "inactive"
   why?: string
 }
-export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[] } | AgentRefused
+export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
 
 /** Silent exact disposition; this never sends a reply, wakes a Fin, or grants approval. */
 export interface AgentsSettleInput {
@@ -452,6 +456,10 @@ export interface AgentsSendInput {
   reply?: "none"
   /** A question it owes an answer to, not only a result: progress settles it only when it names it in `answers`. */
   expects?: "answer"
+  /** Lead-owned contract version update (e.g. 2 for v2): defaults `deliver` to `steer` and records the Fin's contract version. */
+  contractVersion?: number
+  /** Concise delta explaining what changed in this contract version (paired with `contractVersion`). */
+  contractChanges?: string
   /** Threads this message refers to, each attached as a person's chip attaches one. */
   context?: AgentContextInput[]
   /** A repeat with the same key is the same message. */
@@ -582,9 +590,19 @@ export interface StatusModelSpend {
   billed?: BilledUnits
 }
 
+/** What the Shiver spent grouped by Fin role (`lead`, `researcher`, `worker`, `reviewer`, `verifier`, or `apex`). */
+export interface StatusRoleSpend {
+  role: ChildRole | "apex"
+  usd: number
+  tokens: number
+  fins: number
+}
+
 export interface StatusSpend {
   usd: number
   models: StatusModelSpend[]
+  /** Spend grouped by role so role-based model routing savings are directly visible. */
+  byRole?: StatusRoleSpend[]
   /** The Shiver's Threads whose spend this host holds, and those it doesn't: placed on another device, or never measured here. */
   threads: number
   unread?: number
@@ -902,7 +920,7 @@ const START = [
   `Their words set the fields: "a cloud agent" → place cloud; "have Codex do it", "ask Grok" → harness; "on Opus 5.5" → model, on its maker's harness unless they named one (Claude's models: claude; GPT: codex; Grok: grok; Gemini: antigravity); "on high" → reasoning. Leave out what they didn't say.`,
   "Use it for background, parallel or long work, or another harness or model; not for a one-file change, a question you can answer, or work that needs this conversation. The brief is all it knows.",
   `It returns at once and its report wakes you: end your turn or keep working, never poll. Use mode wait only when your next step can't go on without its result: you get it here within ${WAIT_WORDS}, else it starts your next turn.`,
-  `Split only independent work worth 15+ minutes each, started in one turn: "dark mode on web, iOS and Android" → three ${FIN_WORD}s; "an API, then its dashboard" → the dashboard with after; "refactor auth and its call sites" or two fixes in one file → one ${FIN_WORD}; an ${APEX_WORD}'s area → agents_send to apex:<name>. Merge in after-order and check the whole before saying done.`,
+  `Split only independent work worth 15+ minutes each, started in one turn: for 1–2 small independent pieces, start them directly; for a multi-${FIN_WORD} wave (3+ coordinated ${FIN_WORD}s, or a build→verify→fix loop), start one role: "lead" ${FIN_WORD} carrying a compact brief.packet (goal, decisions, rejected alternatives, sourceRef) so it coordinates the wave and reports once. "an API, then its dashboard" → the dashboard with after; "refactor auth and its call sites" or two fixes in one file → one ${FIN_WORD}; an ${APEX_WORD}'s area → agents_send to apex:<name>. Merge in after-order and check the whole before saying done.`,
   `Don't start a ${FIN_WORD} and then do its work, run two on the same files, or run an agent CLI with nohup instead. To replace one, agents_move; to move this Thread itself to the cloud, thread_move.`,
   APEX_QUIET,
 ].join(" ")
@@ -939,12 +957,13 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries).",
+        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef — inherited verbatim by sub-Fins), contractVersion (v1, v2… for lead-managed contracts).",
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
         reasoning: "Only a level the person said: low, medium, high, xhigh or max.",
         rule: "The number of the person's rule in Mako's note that fits; then leave harness, model, reasoning and fast out unless the person named them.",
+        tier: "Optional capability tier escape hatch: 'strong' escalates a tricky slice to the strong-tier target when role-based model routing is enabled.",
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
         place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"). Absent: where there's room, said in the answer.",
@@ -1135,6 +1154,8 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         why: `steer to an ${APEX_WORD} or a thread:: what in its current work breaks yours.`,
         reply: "none: needs no reply; failures and questions still reach you.",
         expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
+        contractVersion: `Lead-owned contract version (e.g. 2 for v2): propagates a mid-flight pivot to this affected ${FIN_WORD} alone and defaults deliver to steer.`,
+        contractChanges: "Concise delta explaining what changed in this contract version (paired with contractVersion).",
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
         clientKey: "Your key for this message: a repeat sends it once.",
       },

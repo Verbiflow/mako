@@ -803,6 +803,8 @@ const inputs = {
             })
             .optional(),
           awaits: z.literal(true).optional(),
+          outsideTouches: z.array(z.string()).optional(),
+          checkSummary: z.string().optional(),
         }),
         standing: z
           .object({
@@ -841,6 +843,16 @@ const inputs = {
           doneWhen: z.array(z.string()).optional(),
           boundaries: z.array(z.string()).optional(),
           output: z.string().optional(),
+          packet: z
+            .object({
+              goal: z.string().optional(),
+              decisions: z.array(z.string()).optional(),
+              rejected: z.array(z.string()).optional(),
+              patterns: z.array(z.string()).optional(),
+              sourceRef: z.string().optional(),
+            })
+            .optional(),
+          contractVersion: z.number().optional(),
         }),
         name: z.string(),
         title: z.string().optional(),
@@ -1196,6 +1208,8 @@ const inputs = {
         why: z.string().optional(),
         reply: z.literal("none").optional(),
         expects: z.literal("answer").optional(),
+        contractVersion: z.number().optional(),
+        contractChanges: z.string().optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
         clientKey: z.string(),
       }),
@@ -1245,6 +1259,16 @@ const inputs = {
           doneWhen: z.array(z.string()).optional(),
           boundaries: z.array(z.string()).optional(),
           output: z.string().optional(),
+          packet: z
+            .object({
+              goal: z.string().optional(),
+              decisions: z.array(z.string()).optional(),
+              rejected: z.array(z.string()).optional(),
+              patterns: z.array(z.string()).optional(),
+              sourceRef: z.string().optional(),
+            })
+            .optional(),
+          contractVersion: z.number().optional(),
         }),
         name: z.string().optional(),
         harness: z.string().optional(),
@@ -1252,6 +1276,7 @@ const inputs = {
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
         rule: z.number().optional(),
+        tier: z.union([z.literal("default"), z.literal("strong")]).optional(),
         access: z
           .union([
             z.literal("ask"),
@@ -2427,6 +2452,200 @@ const inputs = {
               .optional(),
           })
           .optional(),
+        roleRouting: z
+          .object({
+            preset: z.union([
+              z.literal("custom"),
+              z.literal("off"),
+              z.literal("balanced"),
+              z.literal("max-quality"),
+            ]),
+            roles: z
+              .object({
+                lead: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                researcher: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                worker: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                reviewer: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+                verifier: z
+                  .object({
+                    harness: z.string(),
+                    settings: z
+                      .object({
+                        model: z.string().optional(),
+                        options: z
+                          .record(
+                            z.string(),
+                            z.union([z.boolean(), z.string()])
+                          )
+                          .optional(),
+                      })
+                      .optional(),
+                  })
+                  .optional(),
+              })
+              .optional(),
+            strong: z
+              .object({
+                harness: z.string(),
+                settings: z
+                  .object({
+                    model: z.string().optional(),
+                    options: z
+                      .record(z.string(), z.union([z.boolean(), z.string()]))
+                      .optional(),
+                  })
+                  .optional(),
+              })
+              .optional(),
+            byApex: z
+              .record(
+                z.string(),
+                z.object({
+                  lead: z
+                    .object({
+                      harness: z.string(),
+                      settings: z
+                        .object({
+                          model: z.string().optional(),
+                          options: z
+                            .record(
+                              z.string(),
+                              z.union([z.boolean(), z.string()])
+                            )
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                    .optional(),
+                  researcher: z
+                    .object({
+                      harness: z.string(),
+                      settings: z
+                        .object({
+                          model: z.string().optional(),
+                          options: z
+                            .record(
+                              z.string(),
+                              z.union([z.boolean(), z.string()])
+                            )
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                    .optional(),
+                  worker: z
+                    .object({
+                      harness: z.string(),
+                      settings: z
+                        .object({
+                          model: z.string().optional(),
+                          options: z
+                            .record(
+                              z.string(),
+                              z.union([z.boolean(), z.string()])
+                            )
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                    .optional(),
+                  reviewer: z
+                    .object({
+                      harness: z.string(),
+                      settings: z
+                        .object({
+                          model: z.string().optional(),
+                          options: z
+                            .record(
+                              z.string(),
+                              z.union([z.boolean(), z.string()])
+                            )
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                    .optional(),
+                  verifier: z
+                    .object({
+                      harness: z.string(),
+                      settings: z
+                        .object({
+                          model: z.string().optional(),
+                          options: z
+                            .record(
+                              z.string(),
+                              z.union([z.boolean(), z.string()])
+                            )
+                            .optional(),
+                        })
+                        .optional(),
+                    })
+                    .optional(),
+                })
+              )
+              .optional(),
+          })
+          .optional(),
         forFins: z.string().optional(),
         forApexes: z.string().optional(),
         forLeads: z.string().optional(),
@@ -3066,12 +3285,25 @@ const inputs = {
                 doneWhen: z.array(z.string()).optional(),
                 boundaries: z.array(z.string()).optional(),
                 output: z.string().optional(),
+                packet: z
+                  .object({
+                    goal: z.string().optional(),
+                    decisions: z.array(z.string()).optional(),
+                    rejected: z.array(z.string()).optional(),
+                    patterns: z.array(z.string()).optional(),
+                    sourceRef: z.string().optional(),
+                  })
+                  .optional(),
+                contractVersion: z.number().optional(),
               }),
               harness: z.string().optional(),
               model: z.string().optional(),
               reasoning: z.string().optional(),
               fast: z.boolean().optional(),
               rule: z.number().optional(),
+              tier: z
+                .union([z.literal("default"), z.literal("strong")])
+                .optional(),
               access: z
                 .union([
                   z.literal("ask"),
@@ -3113,9 +3345,9 @@ const inputs = {
                 name: z.union([
                   z.literal("apex"),
                   z.literal("handoff"),
+                  z.literal("goal"),
                   z.literal("workspace"),
                   z.literal("turn-wait"),
-                  z.literal("goal"),
                   z.literal("catalog"),
                   z.literal("migration"),
                   z.literal("auto-continue"),
@@ -3164,6 +3396,7 @@ const inputs = {
                 source: z.union([
                   z.literal("apex"),
                   z.literal("harness"),
+                  z.literal("role"),
                   z.literal("rule"),
                   z.literal("fins"),
                   z.literal("mako"),

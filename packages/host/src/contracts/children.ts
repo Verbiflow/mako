@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
-import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState } from "./agents.js"
+import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState, type DecisionPacket } from "./agents.js"
 import type { Block } from "./conversation-session.js"
 import { CHILDREN_BINDING, isProviderWork, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
@@ -210,15 +210,66 @@ const EARLIER_SPLIT_WORK = "Split only what's independent and big: pieces that d
  */
 export const SPLIT_WORK = `Independent means different files, no decision one needs from another, and separately testable: start those in the same turn, each in its own worktree, naming each one's files in touches. A piece that needs another's output waits with after; one on the same files as another goes in that ${FIN_WORD}, or stacks on its branch (workspace base: its branch) and merges after it. Depth doesn't split: one feature, bug or refactor is one ${FIN_WORD} however long. Breadth does: separate repos, modules, questions, reviews, platforms. When results come back, merge them in after-order, one at a time, running the checks that cover what both touched; after the last, run the whole affected suite yourself or with a verifier ${FIN_WORD}, and only then tell the person it's done. When the person asks for ${FIN_WORD}s, start them as asked.`
 
+/** A scope-drift warning as its Apex's digest says it: another active Fin's declared `touches` were edited outside this Fin's own `touches`. */
+export function scopeDriftLine(drift: { with: string; files: readonly string[]; more: number }): string {
+  return `edited files outside its touches that belong to ${drift.with}: ${drift.files.join(", ")}${drift.more ? ` and ${drift.more} more` : ""}.`
+}
+
+/** Formats a lead-owned contract version update banner (`v1 → v2`) prepended to a targeted `agents_send`. */
+export function formatContractUpdate(version: number, previous: number | undefined, changes: string | undefined, text: string): string {
+  const from = previous !== undefined && previous !== version ? ` (was v${previous})` : ""
+  const delta = changes?.trim() ? ` — ${changes.trim()}` : ""
+  const header = `[Contract v${version} update${from}${delta}]`
+  return text.trim() ? `${header}\n\n${text}` : header
+}
+
+/**
+ * Merges a parent Fin's Decision Packet into a child's brief packet so children inherit the parent's Goal, Decisions,
+ * Rejected Alternatives, Reference Patterns, and Source Ref verbatim without dropping constraints across hops.
+ */
+export function mergeDecisionPacket(
+  parent: DecisionPacket | undefined,
+  child: DecisionPacket | undefined,
+  defaultSourceRef?: string,
+): DecisionPacket | undefined {
+  if (!parent && !child) return undefined
+  const mergeList = (a?: readonly string[], b?: readonly string[]): string[] | undefined => {
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const item of [...(a ?? []), ...(b ?? [])]) {
+      const trimmed = item.trim()
+      if (!trimmed || seen.has(trimmed)) continue
+      seen.add(trimmed)
+      out.push(trimmed)
+      if (out.length >= 32) break
+    }
+    return out.length ? out : undefined
+  }
+  const goal = child?.goal ?? parent?.goal
+  const decisions = mergeList(parent?.decisions, child?.decisions)
+  const rejected = mergeList(parent?.rejected, child?.rejected)
+  const patterns = mergeList(parent?.patterns, child?.patterns)
+  const sourceRef = child?.sourceRef ?? parent?.sourceRef ?? defaultSourceRef
+  if (!goal && !decisions && !rejected && !patterns && !sourceRef) return undefined
+  return {
+    ...(goal && { goal }),
+    ...(decisions && { decisions }),
+    ...(rejected && { rejected }),
+    ...(patterns && { patterns }),
+    ...(sourceRef && { sourceRef }),
+  }
+}
+
 /** Who does a task, decided before acting on it: in a deliberate Apex's role line (`apexRole`), with how it splits. */
-export const APEX_DECIDE = `Before acting on a task, decide who does it. Another ${APEX_WORD}'s area (its description covers it, or its ${FIN_WORD}s own those files): send it to that ${APEX_WORD}; don't half-do it. In nobody's area but recurring: do it, then tell the person in a line that it could be an ${APEX_WORD}'s. Yours and small (under ~15 minutes, one area of files, or a question): do it in your turn. Yours and big: one ${FIN_WORD} per independent piece, the rest in your turn. ${SPLIT_WORK}`
+export const APEX_DECIDE = `Before acting on a task, decide who does it. Another ${APEX_WORD}'s area (its description covers it, or its ${FIN_WORD}s own those files): send it to that ${APEX_WORD}; don't half-do it. In nobody's area but recurring: do it, then tell the person in a line that it could be an ${APEX_WORD}'s. Yours and small (under ~15 minutes, one area of files, or a question): do it in your turn. Yours and 1–2 independent pieces: start those ${FIN_WORD}s directly. Yours and a multi-${FIN_WORD} wave (3+ coordinated ${FIN_WORD}s, or a build→verify→fix loop): compile a compact Decision Packet in brief.packet (goal, decisions, rejected alternatives, patterns, sourceRef) and start one role: "lead" ${FIN_WORD} to own the wave's contract, coordinate its workers, verify the whole, and report once (it settles normally and reopens on agents_send if revisions come later). ${SPLIT_WORK}`
 
 /** How an Apex answers its Fins' reports: the person hears what needs them, together, and nothing else. */
 export const APEX_QUIET = "On a report that changes nothing for the person, end your turn without a word; tell them what needs them in one message."
-/** Beneath a lead Fin's brief, for it alone: it leads Fins of its own. */
-export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`
+/** Beneath a lead Fin's brief, for it alone: it leads Fins of its own and owns its mission contract. */
+export const LEAD_BRIEF = `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. Your Decision Packet (brief.packet) is inherited verbatim by every ${FIN_WORD} you start. If a worker discovers a better direction mid-flight, version the contract (agents_send with contractVersion and contractChanges) only to the affected ${FIN_WORD}s — never broadcast to unrelated peers — and agents_stop any obsolete ${FIN_WORD}. ${SPLIT_WORK} ${APEX_QUIET}`
 /** `LEAD_BRIEF` as earlier builds wrote it: kept briefs still hold it, and a card leaves it out as it leaves out this one. */
 const EARLIER_LEAD_BRIEFS: ReadonlySet<string> = new Set([
+  `You lead ${FIN_WORD}s of your own: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each independent piece of this work worth 15 minutes or more, and do the rest yourself. ${SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${EARLIER_SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: start ${FIN_WORD}s for the pieces of this work with agents_start. To split work, first map the files each piece touches. Start every independent piece in the same turn, never one after another; a piece that needs another's result waits for it with after, and one that edits the same lines as another goes on that Fin's branch (workspace base: its branch) and merges after it. ${APEX_QUIET}`,
@@ -256,6 +307,16 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
     "",
     brief.objective,
   ]
+  if (brief.contractVersion !== undefined) lines.push("", `Contract version: v${brief.contractVersion}`)
+  if (brief.packet) {
+    const packetLines: string[] = []
+    if (brief.packet.goal) packetLines.push(`Goal: ${brief.packet.goal}`)
+    if (brief.packet.decisions?.length) packetLines.push("Decisions & why:", ...brief.packet.decisions.map((item) => `- ${item}`))
+    if (brief.packet.rejected?.length) packetLines.push("Rejected alternatives (do not re-introduce):", ...brief.packet.rejected.map((item) => `- ${item}`))
+    if (brief.packet.patterns?.length) packetLines.push("Reference patterns / non-goals:", ...brief.packet.patterns.map((item) => `- ${item}`))
+    if (brief.packet.sourceRef) packetLines.push(`Source context (pull via thread_history only if needed): ${brief.packet.sourceRef}`)
+    if (packetLines.length) lines.push("", "Decision Packet (inherited verbatim):", ...packetLines)
+  }
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
   if (edits?.files.length) lines.push("", instructionEditsLine(edits))

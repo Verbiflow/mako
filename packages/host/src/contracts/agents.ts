@@ -154,6 +154,28 @@ export const PlacedSchema = z.lazy(() => z.object({
 }))
 export type Placed = z.infer<typeof PlacedSchema>
 
+/**
+ * Compact, structured Decision Packet compiled from the parent conversation and inherited verbatim by sub-Fins so
+ * workers never lose product intent or re-introduce explicitly rejected alternatives.
+ */
+export const DecisionPacketSchema = z.lazy(() => z.object({
+  /** What we are trying to achieve and the user's framing. */
+  goal: z.string().min(1).max(4_000).optional(),
+  /** Key architectural, UX, or product decisions made in the parent conversation and why. */
+  decisions: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Alternatives explicitly rejected and why — prevents workers from reinventing ruled-out paths. */
+  rejected: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Exact reference files/components to imitate or non-goals not to touch. */
+  patterns: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  /** Parent Thread/turn pointer for pull-on-demand `thread_history` lookups (never pushed in bulk). */
+  sourceRef: z.string().min(1).max(512).optional(),
+}))
+export type DecisionPacket = z.infer<typeof DecisionPacketSchema>
+
+/** Model capability tier hint for role-based routing escape hatch (`default` uses the role's route; `strong` escalates). */
+export const FinTierSchema = z.enum(["default", "strong"])
+export type FinTier = z.infer<typeof FinTierSchema>
+
 /** What a child is asked to do, readable two levels down: the parent's intent, and how it knows it's done. */
 export const BriefSchema = z.lazy(() => z.object({
   objective: z.string().min(1).max(200_000),
@@ -161,6 +183,10 @@ export const BriefSchema = z.lazy(() => z.object({
   boundaries: z.array(z.string().min(1).max(2_000)).max(32).optional(),
   /** What its report must carry. */
   output: z.string().max(2_000).optional(),
+  /** Structured Decision Packet from the parent conversation; inherited verbatim by sub-Fins unless replaced. */
+  packet: DecisionPacketSchema.optional(),
+  /** Contract version when a lead versions a mission contract (v1, v2…). */
+  contractVersion: z.number().int().positive().max(999).optional(),
 }))
 export type Brief = z.infer<typeof BriefSchema>
 
@@ -184,6 +210,8 @@ export const ChildSpecSchema = z.lazy(() => z.object({
   reasoning: z.string().min(1).max(64).optional(),
   fast: z.boolean().optional(),
   rule: z.number().int().positive().optional(),
+  /** Optional strong-tier escape hatch when opt-in role routing is enabled (`FinTier`). */
+  tier: FinTierSchema.optional(),
   /** At most the parent's tier (`childAccess`); absent means the parent's. */
   access: z.enum(ACCESS_TIER_NAMES).optional(),
   /** A `Place`, kept as the text it was asked as: a start's options carry it through the host call's generated schema. */
@@ -728,6 +756,10 @@ export const ReportSchema = z.lazy(() => z.object({
    * for; the same wait narrated again stays quiet. Host-owned.
    */
   awaits: z.literal(true).optional(),
+  /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */
+  outsideTouches: z.array(z.string().max(1_024)).max(64).optional(),
+  /** Host-owned audit: concise quick-check failure summary when a report passed after exhausting auto-bounces. */
+  checkSummary: z.string().max(2_000).optional(),
   /** The child owner's generation when it was written: a report from a stale owner is refused. */
   ownerGeneration: z.number().int().positive(),
   at: z.number(),
@@ -770,6 +802,11 @@ export const NoticeSchema = z.lazy(() => z.object({
    * Said once a pair. Its report is the digest's words alone, kept nowhere, and changes how the Fin reads in nothing.
    */
   collision: z.object({ mate: z.string(), with: z.string().max(400).optional(), files: z.array(z.string().max(4096)).max(8), more: z.number().int().nonnegative() }).optional(),
+  /**
+   * Not a report: this Fin edited files outside its own declared `touches` that belong to another active Fin's
+   * declared `touches` (even across separate worktrees). Soft warning to the lead, never hard-blocking edits.
+   */
+  scopeDrift: z.object({ with: z.string().max(400), files: z.array(z.string().max(4096)).max(8), more: z.number().int().nonnegative() }).optional(),
 }))
 export type Notice = z.infer<typeof NoticeSchema>
 
@@ -1519,6 +1556,8 @@ export type AgentRefusalReason =
   | "unsupported"
   /** It would edit files another of the caller's Fins at work edits, or the caller changed (`AgentsStartInput.touches`). */
   | "overlap"
+  /** Pre-wake deterministic `quick` check failed before waking the lead: the Fin fixes and reports again. */
+  | "check-failed"
 export interface AgentRefused {
   refused: AgentRefusalReason
   why: string

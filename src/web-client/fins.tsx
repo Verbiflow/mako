@@ -53,7 +53,9 @@ function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesS
     ...local,
     chosen: held.has("fins.chosen") ? values["fins.chosen"] ?? {} : local.chosen,
     policy: {
-      ...(held.has("fins.rules") ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }) } : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }) }),
+      ...(held.has("fins.rules")
+        ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }), ...(rules?.roleRouting && { roleRouting: rules.roleRouting }) }
+        : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }), ...(local.policy.roleRouting && { roleRouting: local.policy.roleRouting }) }),
       ...roles,
     },
     ceiling: held.has("fins.ceiling") ? values["fins.ceiling"] ?? FIN_CEILING : local.ceiling ?? FIN_CEILING,
@@ -108,7 +110,8 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
     else delete chosen[harness]
     void preferences.set("fins.chosen", Object.keys(chosen).length ? chosen : null)
   }
-  const savePolicy = ({ rules, otherwise }: FinPolicy) => void preferences.set("fins.rules", rules.length || otherwise ? { rules, ...(otherwise && { otherwise }) } : null)
+  const savePolicy = ({ rules, otherwise, roleRouting }: FinPolicy) =>
+    void preferences.set("fins.rules", rules.length || otherwise || (roleRouting && roleRouting.preset !== "off") ? { rules, ...(otherwise && { otherwise }), ...(roleRouting && roleRouting.preset !== "off" && { roleRouting }) } : null)
   const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(ROLE_PREFERENCE[role], text.trim() || null)
   const setCeiling = (ceiling: number) => void preferences.set("fins.ceiling", ceiling === FIN_CEILING ? null : ceiling)
 

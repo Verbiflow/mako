@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
+import { FinCeilingSchema, FinDefaultsSchema, FinRoleRoutingSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 import type { McpListServer } from "./mcp-skills-integrations.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
@@ -35,8 +35,8 @@ export const PREFERENCE_SCHEMAS = {
   theme: z.enum(["system", "light", "dark"]),
   /** Settings › Fins, by harness: what Fins on each run on. */
   "fins.chosen": FinDefaultsSchema,
-  /** The person's rules for which work goes where, in their order, and where the rest go. */
-  "fins.rules": z.object({ rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT), otherwise: FinTargetSchema.optional() }),
+  /** The person's rules for which work goes where, in their order, where the rest go, and opt-in role routing. */
+  "fins.rules": z.object({ rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT), otherwise: FinTargetSchema.optional(), roleRouting: FinRoleRoutingSchema.optional() }),
   /** Standing rules for every Fin, every Thread that starts Fins, and every Apex, in the person's own words (`ROLE_RULES`). */
   "fins.forFins": z.string().trim().max(ROLE_RULES_CHARS),
   "fins.forLeads": z.string().trim().max(ROLE_RULES_CHARS),

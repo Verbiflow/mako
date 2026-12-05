@@ -1600,9 +1600,9 @@ export function installMockBridge() {
       finChoices = { ...finChoices, chosen }
       return finChoices
     },
-    saveFinPolicy: async ({ rules, otherwise }) => {
+    saveFinPolicy: async ({ rules, otherwise, roleRouting }) => {
       const { forFins, forLeads, forApexes } = finChoices.policy
-      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
+      finChoices = { ...finChoices, policy: { rules, ...(otherwise && { otherwise }), ...(roleRouting && roleRouting.preset !== "off" && { roleRouting }), ...(forFins && { forFins }), ...(forLeads && { forLeads }), ...(forApexes && { forApexes }) } }
       return finChoices
     },
     saveRoleRules: async (role, text) => {

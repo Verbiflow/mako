@@ -3,7 +3,7 @@ import { errorMessage } from "../base/error-message.js"
 import { decisionWords, FIN_WORD, reportAsk, reportPhase, reportWord, UNFINISHED_WORDS, waitingWords, type Notice, type Report } from "../contracts/agents.js"
 import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contracts/fin-reports.js"
 import { FROM_AGENTS } from "../contracts/children.js"
-import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, WAKE_COALESCE_MS } from "../contracts/children.js"
+import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { namedUuid } from "./cloud-moves.js"
 
@@ -11,6 +11,8 @@ export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS
 
 /** A result the Apex waited for goes after this: the Apex asked for it, so only what settles with it joins it. */
 export const RESULT_COALESCE_MS = 250
+/** How long a digest parked behind an open person question stays held until the person answers. */
+export const PERSON_BARRIER_MS = 24 * 60 * 60_000
 /** The most of a waited-for result its wake carries; `agents_read` gives the rest. */
 const RESULT_CHARS = 8_000
 /** What a decision's report says beside its question, at most: the rest is `agents_read`'s. */
@@ -46,6 +48,11 @@ export interface AgentWakesDeps {
   onNews?(conversation: string): boolean
   /** Whether a wait its Apex armed names this notice's Fin (a turn wait): its result is what that wait is for. */
   waitedFor?(notice: Notice): boolean
+  /**
+   * Whether the Apex's conversation currently waits on a structured decision from the person (harness permission,
+   * native question tool, or Mako MCP ask — never plain-text heuristics). Routine completions stay parked until cleared.
+   */
+  awaitingPerson?(conversation: string): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
   unsent(conversation: string): OpenDigest[]
   /** Whether a digest in the Apex's queue, sent or not, carries this notice: its receipt, read again after a crash. */
@@ -104,7 +111,7 @@ function asksApex(notice: Notice): boolean {
  */
 function asksNothing(notice: Notice): boolean {
   const { report } = notice
-  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision
+  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
 /**
@@ -144,6 +151,8 @@ export class AgentWakes {
   private readonly focusing = new Set<string>()
   /** Notices of reports a previous host left unheard, until this host first queues them (`leftOver`). */
   private readonly leftOvers = new Set<string>()
+  /** Conversations with a routine digest parked behind an open structured person question (`awaitingPerson`). */
+  private readonly personBarrier = new Set<string>()
   private stopped = false
 
   constructor(deps: AgentWakesDeps) {
@@ -173,10 +182,10 @@ export class AgentWakes {
     if (ready === "steer" && !notice.settledOnly && !notice.wake) {
       if (asksApex(notice)) {
         // What was held for the others waits no longer: it goes at this turn's end, or with the ask if the turn refuses it.
-        this.release(conversation, "a Fin asks")
+        if (!this.deps.awaitingPerson?.(conversation)) this.release(conversation, "a Fin asks")
         return this.steerIn(conversation, notice)
       }
-      this.armFocus(conversation)
+      if (!this.blockedOnPerson(conversation, notice)) this.armFocus(conversation)
     }
     const open = this.open(conversation)
     if (open) return this.join(conversation, open, notice)
@@ -203,8 +212,20 @@ export class AgentWakes {
       this.narrow(conversation, open, rest)
       hostLog("agents", "stale end not reported", { conversation, reports: open.notices.filter((notice) => !rest.includes(notice)).map((notice) => notice.report.id).join(" ") })
     }
-    // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
-    if (held && !this.deps.working?.(conversation)) this.release(conversation, "none of its Fins is at work")
+    // Routine completions parked behind an open structured person question release once the person answers.
+    if (held && !this.deps.awaitingPerson?.(conversation)) {
+      if (this.personBarrier.delete(conversation)) {
+        this.release(conversation, "the person answered")
+      } else if (!this.deps.working?.(conversation)) {
+        // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
+        this.release(conversation, "none of its Fins is at work")
+      }
+    }
+  }
+
+  /** Whether a routine completion should stay parked because the Apex is waiting on a structured person question/approval. */
+  private blockedOnPerson(conversation: string, notice: Notice): boolean {
+    return asksNothing(notice) && this.deps.awaitingPerson?.(conversation) === true
   }
 
   /**
@@ -245,7 +266,7 @@ export class AgentWakes {
    */
   settled(conversation: string, own = false): void {
     this.refresh(conversation)
-    if (own) this.release(conversation, "a turn of its own ended")
+    if (own && !this.deps.awaitingPerson?.(conversation)) this.release(conversation, "a turn of its own ended")
   }
 
   /** Takes back a notice its Apex heard another way (a `wait` start that answers its result), from whichever unsent digest has it; false when none does. */
@@ -311,6 +332,7 @@ export class AgentWakes {
     for (const timer of this.focus.values()) clearTimeout(timer)
     this.focus.clear()
     this.leftOvers.clear()
+    this.personBarrier.clear()
   }
 
   private now(): number {
@@ -322,9 +344,8 @@ export class AgentWakes {
    * digest, the store's claim, its receipt) are each idempotent and read again on recovery (`carried`).
    */
   private join(conversation: string, open: OpenDigest, notice: Notice): void {
-    // A digest held for the Fins still at work stays held only while what joins it waits for them too: a failure, a
-    // question, a waited-for result or the last Fin's result frees it, and they go together.
-    const free = open.held !== undefined && !this.waitsForOthers(conversation, notice)
+    // A digest held for the Fins still at work or an open person question stays held while what joins it is routine too.
+    const free = open.held !== undefined && !this.waitsForOthers(conversation, notice) && !this.blockedOnPerson(conversation, notice)
     // A digest carries at most `FIN_REPORTS_MAX`; past that the notice starts the next one, held with it or going behind it.
     if (open.notices.length >= FIN_REPORTS_MAX) {
       if (free) this.release(conversation, "a report that isn't held")
@@ -376,11 +397,21 @@ export class AgentWakes {
     // within `HOLD_RESULTS_MS`, a result that asks nothing is held for the Fins still at work, while it's idle or in a
     // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
+    const forPerson = notices.every((notice) => this.blockedOnPerson(conversation, notice))
     // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    const since = heldSince ?? (last !== undefined && now - last < bound && notices.every(asksNothing) &&
+    const since = heldSince ?? (forPerson ? now : (last !== undefined && now - last < bound && notices.every(asksNothing) &&
       (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
-      notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
-    const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
+      notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined))
+    const hold = ready === "paused"
+      ? "paused"
+      : forPerson && since !== undefined
+        ? { at: since + PERSON_BARRIER_MS, since }
+        : since !== undefined
+          ? { at: since + bound, since }
+          : ready === "idle" && due > now
+            ? { at: due }
+            : undefined
+    if (forPerson && since !== undefined && ready !== "paused") this.personBarrier.add(conversation)
     const lines = this.deps.takeLines?.(conversation) ?? []
     try {
       if (!notices[0]!.wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
@@ -480,10 +511,11 @@ const DECIDES = new Set<Report["status"]>(["blocked", "needs-input"])
 export function digest(notices: readonly Notice[], counts: string): string {
   const results = notices.filter((notice) => notice.settledOnly)
   const replies = notices.filter((notice) => notice.reply)
-  const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision)
+  const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift)
   const quiets = notices.filter((notice) => notice.quiet && !notice.settledOnly && !notice.reply)
   const unanswered = notices.filter((notice) => notice.unanswered && !notice.settledOnly && !notice.reply)
   const collisions = notices.filter((notice) => notice.collision && !notice.settledOnly && !notice.reply)
+  const drifts = notices.filter((notice) => notice.scopeDrift && !notice.settledOnly && !notice.reply)
   const asks = fins.filter((notice) => DECIDES.has(notice.report.status))
   const decided = fins.filter((notice) => notice.decision)
   const decisions = [...asks.filter((notice) => notice.report.for !== "person"), ...decided.filter((notice) => notice.decision === "lead")]
@@ -508,6 +540,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} ${reportWord(report)}:`, ...text.split("\n").map((line) => `    ${line}`))
       cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
       for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
+      auditLines(lines, report)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
     }
   }
@@ -571,6 +604,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} ${reportWord(report)}: ${finishedLine(report)}`)
       cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
       artifactLines(lines, report)
+      auditLines(lines, report)
     }
   }
   if (unfinished.length) {
@@ -643,8 +677,17 @@ export function digest(notices: readonly Notice[], counts: string): string {
     }
     lines.push(`  Neither was told. Keep them apart (a new ${FIN_WORD}'s workspace, or agents_send one to worktree_move) or have one wait for the other; nothing to do if you meant it.`)
   }
+  if (drifts.length) {
+    lines.push(`${drifts.length} ${drifts.length === 1 ? `${FIN_WORD}` : `${FIN_WORD}s`} edited files outside declared touches that belong to another active ${FIN_WORD}:`)
+    for (const notice of drifts) {
+      const words = scopeDriftLine(notice.scopeDrift!)
+      lines.push(`  • ${notice.label} ${words}`)
+      cards.push(card(notice, words))
+    }
+    lines.push("  Steer or re-scope with agents_send if this wasn't intended.")
+  }
   lines.push(counts)
-  lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length
+  lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
     : "agents_read gives a report in full. Reply to the person, start more work, or end your turn.")
   return appendFinReports(lines.join("\n"), cards)
@@ -683,6 +726,17 @@ function opening(summary: string): string {
 
 function artifactLines(lines: string[], report: Report): void {
   for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
+}
+
+function auditLines(lines: string[], report: Report): void {
+  if (report.outsideTouches?.length) {
+    const shown = report.outsideTouches.slice(0, 5).join(", ")
+    const more = report.outsideTouches.length - 5
+    lines.push(`    also edited ${report.outsideTouches.length} ${report.outsideTouches.length === 1 ? "file" : "files"} outside touches: ${shown}${more > 0 ? ` and ${more} more` : ""}`)
+  }
+  if (report.checkSummary) {
+    lines.push(`    quick check still failing: ${report.checkSummary}`)
+  }
 }
 
 /**
