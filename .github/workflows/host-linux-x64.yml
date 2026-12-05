@@ -94,7 +94,11 @@ jobs:
           key: cua-driver-linux-x64-${{ hashFiles('vendor/cua-driver/release.json', 'vendor/cua-driver/release.patch', 'runtime/host/Dockerfile', 'scripts/driver-third-party-notices.mjs', 'vendor/spdx-licenses/**') }}
       - name: The host with no Electron, its first look and every harness
         run: npm run test:host-linux -- --evidence "$PWD/evidence" --measure --driver "$RUNNER_TEMP/cua-driver"
-      - if: steps.driver.outputs.cache-hit != 'true' && hashFiles(format('{0}/cua-driver/bin/cua-driver', runner.temp)) != ''
+      # hashFiles() sees only the workspace, so the shell says whether the build kept a driver.
+      - id: kept
+        if: steps.driver.outputs.cache-hit != 'true'
+        run: if [ -x "$RUNNER_TEMP/cua-driver/bin/cua-driver" ]; then echo "driver=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.kept.outputs.driver == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cua-driver
