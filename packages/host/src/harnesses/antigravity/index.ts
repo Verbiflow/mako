@@ -6,6 +6,7 @@ import { onWindows } from "../../base/platform.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { makosOwn, TOOL_ROWS } from "../../contracts/harness-features.js"
+import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
 import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks, notBuilt } from "../harness-definition.js"
@@ -81,6 +82,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
       // A project's `.agents/skills` loads, `~/.agents/skills` doesn't (agy 1.5.22, `npm run harness:skills`, 2026-12-03).
       workspaceFolder: ".gemini", targetUserRoot: () => skillRoot("config"), readsUniversalRoot: false, readsUniversalWorkspace: true },
     skillEditing: { provider: acp.provider, route: "skill-registry", operations: ["import", "remove"] },
+    cloud: cloudAvailable("Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."),
     hooks: notBuilt("Mako does not edit Antigravity hooks."),
     commands: notBuilt("Antigravity supplies commands to the running session."),
     toolEditing: lacks("The runtime supplies native tools."),

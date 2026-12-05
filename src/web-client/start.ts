@@ -12,7 +12,9 @@ import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { whileBusy } from "./busy"
 import { CONSOLE_LOG, type Gateway } from "./gateway"
-import { WEB_HARNESSES } from "./labels"
+import { WEB_HARNESSES, webHarnessLabel } from "./labels"
+import { webHarnessCloud } from "./harness-cloud"
+import { cloudUnavailableLine, nearestCloudHarness } from "@mako/host/contracts/cloud-placement"
 import { answered, macPlace, reachLog, threadPlace } from "./reach"
 
 /** What a host call needs of the gateway: its client session, which every call goes through. */
@@ -43,6 +45,8 @@ export interface OfferedHarness {
   /** The model it starts on when none is chosen: the person's configured one there, else the harness's own. */
   defaultModel?: string
   error?: string
+  /** A cloud machine doesn't run it (`HarnessDefinition.cloud`): the nearest harness that does, which the sheet offers. */
+  instead?: string
 }
 
 /** What a place offers a new Thread: its harnesses, in the person's order there. */
@@ -98,12 +102,19 @@ export function macCatalog(gateway: Gateway, webDeviceId: string, deviceId: stri
  */
 export function cloudCatalog(harnesses: readonly string[], mac: Catalog | undefined): Catalog {
   const known = new Map(mac?.harnesses.map((each) => [each.harness, each]))
+  const order = mac?.order ?? savedOrder(webPreference("harnessOrder") ?? [], WEB_HARNESSES)
   return {
-    harnesses: harnesses.map((harness) => {
+    // A harness the image carries that a machine doesn't run (its declaration) is listed with why, never started there.
+    harnesses: harnesses.map((harness): OfferedHarness => {
+      const standing = webHarnessCloud(harness)
+      if (standing.kind === "unavailable") {
+        const instead = nearestCloudHarness([...order, ...harnesses], webHarnessCloud, harness, (each) => harnesses.includes(each))
+        return { harness, available: false, pending: false, models: [], error: `${cloudUnavailableLine(webHarnessLabel(harness))}: ${standing.reason}`, ...(instead && { instead }) }
+      }
       const listed = known.get(harness)
       return listed ? { ...listed, available: true, pending: false } : { harness, available: true, pending: false, models: [] }
     }),
-    order: mac?.order ?? savedOrder(webPreference("harnessOrder") ?? [], WEB_HARNESSES),
+    order,
   }
 }
 

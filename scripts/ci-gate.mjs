@@ -70,6 +70,7 @@ export const STEPS = [
   [0, "npm run test:steer-notices"],
   [1, "npm run test:fin-decisions"],
   [1, "npm run test:live-controls"],
+  [1, "npm run test:cloud-placement"],
   [2, "npm run test:prompt-delivery"],
   [4, "npm run test:live-prompt-delivery"],
   [2, "npm run test:control-cadence"],

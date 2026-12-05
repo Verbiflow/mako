@@ -1,3 +1,4 @@
+import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -14,7 +15,7 @@ import { capabilityText, harnessLacks, liveCapabilities, makoLacks, LIVE_CAPABIL
 import { HARNESS_USAGE_KEYS } from "@mako/host/contracts/harness-usage"
 import { HARNESS_FEATURE_KEYS, HARNESS_FEATURES, makosOwn, native, shownAs, TOOL_ROWS, type FeatureDeclarations } from "@mako/host/contracts/harness-features"
 import type { ProviderRegistry, ProviderCapability } from "@mako/host/harnesses/registry"
-import { FACES_PATH, GENERATED_PATH, IDS_PATH, renderHarnessDescriptors, renderHarnessFaces, renderHarnessIds } from "./harness-descriptors.ts"
+import { CLOUD_PATH, FACES_PATH, GENERATED_PATH, IDS_PATH, renderHarnessCloud, renderHarnessDescriptors, renderHarnessFaces, renderHarnessIds } from "./harness-descriptors.ts"
 import { GENERATED_PATH as CHECKLIST_PATH, missingSteps, renderHarnessChecklist } from "./harness-checklist.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
@@ -76,6 +77,7 @@ const harnesses = providerHost.harnesses.list()
 assert.equal(readFileSync(GENERATED_PATH, "utf8"), renderHarnessDescriptors(providerHost), "src/dev/harness-descriptors.ts is behind the definitions; run npm run harness:descriptors")
 assert.equal(readFileSync(FACES_PATH, "utf8"), renderHarnessFaces(providerHost), "src/dev/harness-faces.ts is behind the definitions; run npm run harness:descriptors")
 assert.equal(readFileSync(IDS_PATH, "utf8"), renderHarnessIds(providerHost), "src/dev/harness-ids.ts is behind the definitions; run npm run harness:descriptors")
+assert.equal(readFileSync(CLOUD_PATH, "utf8"), renderHarnessCloud(providerHost), "src/dev/harness-cloud.ts is behind the definitions; run npm run harness:descriptors")
 assert.deepEqual(new Set(readableHarnesses()), new Set(harnesses.map((entry) => entry.provider)), "every installed harness has a saved-history reader in @mako/sessions, and every reader a harness")
 assert.ok(harnesses.length > 0)
 assert.equal(new Set(harnesses.map((entry) => entry.provider)).size, harnesses.length)
@@ -159,8 +161,25 @@ const definition: HarnessDefinition = {
   artifactPreview: lacks("test"),
   features: ownless,
   unique: [],
+  cloud: cloudMakoLacks("test"),
 }
 assert.throws(() => installHarness(host, definition), /example's live capability is filed under codex/)
+
+// Whether a cloud machine runs it is every harness's to say: left out, without words, or claimed with nothing for a
+// machine to run or sign in as, the definition is refused before anything installs.
+{
+  const { cloud: _cloud, ...cloudless } = definition
+  // SAFETY: a definition from an older build, before `cloud` was required: what `installHarness` must refuse.
+  assert.throws(() => installHarness(host, cloudless as HarnessDefinition), /doesn't say whether a cloud machine runs it/)
+  assert.throws(() => installHarness(host, { ...definition, cloud: cloudMakoLacks(" ") }), /must say why a cloud machine doesn't run it/)
+  assert.throws(() => installHarness(host, { ...definition, cloud: cloudAvailable("test", "") }), /must say how a cloud machine runs it and where that was proven/)
+  assert.throws(() => installHarness(host, { ...definition, cloud: cloudAvailable("test", "test") }), /names no tested build for the machine image/)
+  assert.throws(() => installHarness(host, { ...definition, updates: providerHost.updateSources.get("codex")!, cloud: cloudAvailable("test", "test") }), /sign-in doesn't reach one/)
+  for (const { provider, cloud, contract } of providerHost.harnesses.list()) {
+    assert.ok(cloud, `${provider} declares whether a cloud machine runs it`)
+    assert.equal(contract.cloud.state === "implemented", cloud.kind === "available", `${provider}'s contract reads its cloud declaration`)
+  }
+}
 
 assert.deepEqual(HARNESS_FEATURE_KEYS, Object.keys(HARNESS_FEATURES), "the feature list is the catalog, in its order")
 // Shared features are declared under Mako's names, and a declaration the

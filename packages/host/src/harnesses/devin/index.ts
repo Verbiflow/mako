@@ -6,6 +6,7 @@ import { createDevinHooks, createDevinMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
 import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
+import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createDevinAccountCapability } from "./accounts.js"
 import { createDevinAcpSource } from "./acp.js"
 import { devinMcpSource } from "./mcp.js"
@@ -76,6 +77,7 @@ export const installDevin: ProviderModule = (host, context) => {
       },
     },
     unique: [],
+    cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Devin credentials reach the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
     hooks: createDevinHooks(),
     commands: lacks("Devin's slash commands are its skills, under Skills; 3000.10.23 reads no command folder"),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

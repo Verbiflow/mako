@@ -101,8 +101,8 @@ export function listedApexOf(row: Pick<ListedSession, "thread" | "session">, row
  * What a quiet device's row says of Continue in the cloud, by every client's one rule: whether its Thread may continue
  * now, given the account's whole list (`rows`) and its quiet devices, and the continue the account carries of it.
  */
-export function listedContinueChoice(row: ListedSession, rows: readonly ListedSession[], quiet: readonly QuietDevice[]): ListedContinueChoice {
-  const refusal = continueRefusal(row, rows, quiet)
+export function listedContinueChoice(row: ListedSession, rows: readonly ListedSession[], quiet: readonly QuietDevice[], runsInCloud?: (harness: string) => boolean): ListedContinueChoice {
+  const refusal = continueRefusal(row, rows, quiet, runsInCloud)
   // With the tree a refusal is for (`open-fins`, `fin`), so its words can say how many Fins, or whose Fin.
   const tree = refusal === "open-fins" || refusal === "fin" ? continueTreeCut(row, rows) : undefined
   // Said beside an offer only: the words of a continue from a checkpoint older than the turn the list says ran.

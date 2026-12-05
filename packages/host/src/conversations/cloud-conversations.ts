@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
+import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
@@ -221,6 +222,12 @@ const ControlActivityEventSchema = z.object({ type: z.literal("control-activity"
 export type CloudConversationsOptions = {
   /** The Mako account, once its domain is loaded. */
   account(): CloudAccount | undefined
+  /**
+   * Whether a cloud machine runs a harness (`HarnessDefinition.cloud`), its name, and the person's harnesses in their
+   * order: a cloud start, a new tab or a switch on a cloud Thread takes only one that runs there, refused with why and
+   * the nearest that does. Absent (a test's world), nothing is held back.
+   */
+  harnessCloud?: { of(harness: string): CloudPlacement; label(harness: string): string; order(): readonly string[] }
   /** Where how this Mac's following of other devices' work goes is kept, for Diagnostics' Sync. */
   readings?: SyncRecorder
   /** A traced update from another device heard here, for the cloud's telemetry (`sync.live-lag`). */
@@ -566,6 +573,12 @@ export class CloudConversations {
         this.#follow(entry)
       }
       if (channel === "mako:live-fork") return { handled: true, value: await this.#fork(entry, args) }
+      // A cloud Thread's conversation goes on on another harness only where its machine runs that one.
+      if (channel === "mako:live-transfer" && !entry.runtime) {
+        // SAFETY: the dispatcher parsed this call's arguments with `mako:live-transfer`'s schema before routing it.
+        const [, input] = args as [string, { provider: string }]
+        this.#cloudTakes(input.provider)
+      }
       return { handled: true, value: await this.#call(entry, channel, args) }
     } catch (error) {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
@@ -796,6 +809,8 @@ export class CloudConversations {
    */
   async #startAway(away: { threads: AwayThreads; sibling: Entry; session: SessionId }, harness: string, cwd: string, options: LiveStartOptions): Promise<EncodedValue> {
     const { threads, sibling, session } = away
+    // A tab of a Thread in the cloud runs on its machine; one of another device's Thread runs on that device.
+    if (!sibling.runtime) this.#cloudTakes(harness)
     const placed = threads.sessionPlacement(session)
     if (!placed) throw new Error("That tab's Session isn't in a Thread any more.")
     let entry = this.#entries.get(options.conversationId)
@@ -947,7 +962,10 @@ export class CloudConversations {
    * With `launch`, once the machine is ready, the conversation is started there too, its harness running before the
    * message comes (`#startAhead`).
    */
-  async prepare(folder: string, composingMs: number, launch?: CloudPrepareLaunch): Promise<CloudPrepareOutcome> {
+  async prepare(folder: string, composingMs: number, composed?: CloudPrepareLaunch): Promise<CloudPrepareOutcome> {
+    // A harness a machine doesn't run isn't started ahead: the send refuses it (`#cloudTakes`).
+    const placement = composed && this.#options.harnessCloud?.of(composed.harness)
+    const launch = placement && !runsInCloud(placement) ? undefined : composed
     await this.start()
     const account = this.#options.account()
     if (!account || !(await account.deviceId())) return "none"
@@ -1171,7 +1189,24 @@ export class CloudConversations {
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-start-step", conversationId, step, project: projectName(repository) }))
   }
 
+  /** Whether a cloud machine runs a harness, by its declaration; every harness, where nothing declares (a test's world). */
+  readonly #runsInCloud = (harness: string): boolean => {
+    const placement = this.#options.harnessCloud?.of(harness)
+    return !placement || runsInCloud(placement)
+  }
+
+  /** Refuses `harness` for a cloud Thread, in the person's words, when a cloud machine doesn't run it. */
+  #cloudTakes(harness: string): void {
+    const cloud = this.#options.harnessCloud
+    const placement = cloud?.of(harness)
+    if (!cloud || placement?.kind !== "unavailable") return
+    const nearest = nearestCloudHarness(cloud.order(), cloud.of, harness)
+    hostLog("cloud-conversations", "a harness a cloud machine doesn't run was refused for the cloud", { harness, ...(nearest && { nearest }) })
+    throw new Error(cloudStartRefusal(cloud.label(harness), placement, nearest && cloud.label(nearest)))
+  }
+
   async #start(harness: string, folder: string, options: LiveStartOptions): Promise<EncodedValue> {
+    this.#cloudTakes(harness)
     await this.start()
     let entry = this.#entries.get(options.conversationId) ?? [...this.#entries.values()].find((known) => known.startedAs === options.conversationId)
     let step: CloudStartStep = "preparing"
@@ -2039,7 +2074,7 @@ export class CloudConversations {
         continue
       }
       const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow), this.#placedName(row))
-      if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet)
+      if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet, this.#runsInCloud)
       // What its change says, by the rule the account's notices use: only of a row heard here before (the first
       // listing is where things stand, which a window marks without announcing), never of an archive's rows (listed
       // at rest, not finished) nor of a quiet device's (nothing there runs).

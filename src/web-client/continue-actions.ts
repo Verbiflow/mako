@@ -5,6 +5,7 @@ import { whileBusy } from "./busy"
 import type { WebClient } from "./client"
 import { useAccountList } from "./account-list"
 import { CONSOLE_LOG, GatewayError, type Gateway } from "./gateway"
+import { webRunsInCloud } from "./harness-cloud"
 import type { MoveMac } from "./move-actions"
 import { endMove, movesStore, putMove, settledEnd } from "./moves"
 import type { WebSession, WebThread } from "./threads"
@@ -25,7 +26,7 @@ export type ContinueChoice = { offer: true; mac: MoveMac } | { offer: false; why
  */
 export function continueChoice(session: WebSession, rows: readonly ListedSession[], quiet: ReadonlyMap<string, string>, continues: ReadonlySet<string>): ContinueChoice {
   const devices = [...quiet].map(([deviceId, since]) => quietDevice(deviceId, since, continues.has(deviceId)))
-  const why = continueRefusal(session.row, rows, devices)
+  const why = continueRefusal(session.row, rows, devices, webRunsInCloud)
   if (why) return { offer: false, why, text: continueRefusalText(why, session.where, continueTreeCut(session.row, rows)) }
   if (session.row.runsOn.kind !== "device") return { offer: false, why: "cloud", text: continueRefusalText("cloud", session.where) }
   return { offer: true, mac: { deviceId: session.row.runsOn.deviceId, name: session.where } }

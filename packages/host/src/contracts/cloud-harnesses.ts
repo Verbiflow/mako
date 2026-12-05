@@ -68,3 +68,8 @@ export type ThreadHarnessCheck =
    * popover says `refusal` in place of the offer.
    */
   | { kind: "kept"; tree: TreeCut; refusal: string }
+  /**
+   * A Session of it is on a harness a cloud machine doesn't run (`HarnessDefinition.cloud`): it stays here, `refusal`
+   * saying why, and `instead` names the nearest harness that runs there, which the popover offers to switch to.
+   */
+  | { kind: "harness"; harness: string; refusal: string; instead?: string }

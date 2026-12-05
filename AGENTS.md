@@ -370,6 +370,23 @@ the order to build in, every entry with the field that declares it and what
 proves it, and where each harness stands; `npm run harness:doctor -- <harness>`
 prints each entry's words.
 
+Whether a cloud machine runs a harness is one required field of its definition, `cloud`
+(`contracts/cloud-placement.ts`): `cloudAvailable(via, verified)` once its build is in the machine
+image, its sign-in reaches a machine and a session there was proven (`installHarness` refuses
+available without a tested build and `cloudSignIn`), else `cloudMakoLacks`/`cloudHarnessLacks` with
+why. The contract's `cloud` entry reads it, and the checklist counts unavailable as a gap whoever
+lacks it. Every cloud place reads that field and nothing else: a Fin placed there (`admitAway`,
+`placeByFacts`; one named is refused with why and the nearest harness that runs there, one only
+inherited goes to that harness), every Fin on a cloud machine (its `harnesses()` are those that run
+there, so a start, a move and a fallback there alike), a cloud start, prepare, new tab and harness
+switch (`CloudConversations.#cloudTakes`), a move (`HarnessKeepsError`, `ThreadHarnessCheck` kind
+`harness` with `instead`), a continue (`continueRefusal`'s `harness`, from the clients that hold the
+declarations), an automation's cloud run (`AutomationStartPorts.cloud`), `agents_status`'s and
+`mako:agents-capabilities`' `cloud`, the composer's Cloud line and harness picker
+(`cloudHarnessBlock`), and the web client's cloud catalog (generated `src/dev/harness-cloud.ts`).
+Cursor says unavailable: its model runs behind Cursor's own service, so no sealed run proves it on a
+machine. `npm run test:cloud-placement`.
+
 Whether a harness is installed is what its driver's `available` says:
 `npx tsx scripts/harnesses-installed.ts`. Never `which`: Devin's CLI ships
 inside `Devin.app` and isn't on PATH, and Cursor runs through its SDK package.

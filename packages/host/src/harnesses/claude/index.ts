@@ -2,6 +2,7 @@ import { claudePinnedBuild } from "./pinned-build.js"
 import { installHarness, lacks } from "../harness-definition.js"
 import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
+import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createClaudeCommands, createClaudeHooks, createClaudeMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
 import { createClaudeLiveDriver } from "./live-driver.js"
@@ -76,6 +77,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
     },
   },
   unique: [],
+  cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Claude sign-in reaches the machine, refresh token withheld (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
   hooks: createClaudeHooks(),
   commands: createClaudeCommands(),
   toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),
