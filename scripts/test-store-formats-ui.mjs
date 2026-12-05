@@ -90,6 +90,17 @@ async function check() {
     await mouse("mousePressed", point)
     await mouse("mouseReleased", point)
   }
+  // Opens the footer's "N to resolve" lines by a press, pressed again while its trigger still says it's closed: as the
+  // first check on a loaded Mac runner, a press on the footer just drawn opened nothing, and the line never came.
+  const openIssues = async () => {
+    const trigger = "document.querySelector('[data-rail-issues]')"
+    await click(trigger)
+    for (const end = Date.now() + 10_000; (await evaluate(`${trigger}?.getAttribute('aria-expanded')`)) !== "true"; ) {
+      if (Date.now() > end) throw new Error("The footer's lines never opened")
+      await pause(500)
+      if ((await evaluate(`${trigger}?.getAttribute('aria-expanded')`)) !== "true") await click(trigger)
+    }
+  }
   const bounds = (selector, pad = 12) => evaluate(`(() => { const r = (${selector}).getBoundingClientRect(); return { x: Math.max(0, Math.floor(r.x - ${pad})), y: Math.max(0, Math.floor(r.y - ${pad})), width: Math.ceil(r.width + ${pad * 2}), height: Math.ceil(r.height + ${pad * 2}) } })()`)
   const field = "[data-composer] textarea"
   // The rail's line is one of the footer's "N to resolve" lines (the calm rail): opened from there.
@@ -112,7 +123,7 @@ async function check() {
       // The rail: every Thread still listed, one quiet line above the footer.
       await open("app=newer-stores", theme)
       await until("Boolean(document.querySelector('[data-rail-issues]:not([hidden])'))", "the footer's N to resolve")
-      await click("document.querySelector('[data-rail-issues]')")
+      await openIssues()
       await until(`Boolean(${railLine})`, "the rail's line, in the footer's open lines")
       assert.ok(await evaluate("document.querySelectorAll('[data-thread-row]').length > 0"), "the rail lists the Threads")
       assert.equal(await evaluate(`${railLine}.querySelector('p').textContent`), "A newer Mako (0.163.0) updated your Threads; this one can show them but not change them. Update Mako to edit.")
@@ -167,9 +178,9 @@ async function check() {
       await open("app=newer-stores&later=1", theme)
       // The host's own answer had every store this build's: whatever shows came with the event.
       assert.equal(await evaluate("window.mako.storeFormats().then((formats) => formats.stores.every((row) => row.access === 'write'))"), true, "nothing is said of stores this build writes")
-      await until("Boolean(document.querySelector('[data-rail-issues]:not([hidden])'))", "the footer's N to resolve after a newer Mako changed the store", 8000)
-      await click("document.querySelector('[data-rail-issues]')")
-      await until(`Boolean(${railLine})`, "the line after a newer Mako changed the store", 8000)
+      await until("Boolean(document.querySelector('[data-rail-issues]:not([hidden])'))", "the footer's N to resolve after a newer Mako changed the store")
+      await openIssues()
+      await until(`Boolean(${railLine})`, "the line after a newer Mako changed the store")
       await capture(`rail-line-later-${theme}.png`, await bounds(railLine, 8))
     }
     console.log("✓ the rail and Settings › Diagnostics say which shared stores a newer Mako changed, quietly, with Update, light and dark")
