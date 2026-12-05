@@ -54,15 +54,22 @@ async function checkWindow() {
     if (details.level === "error") console.error(`[ui] ${details.message}`)
   })
   const evaluate = (code) => page.executeJavaScript(code)
+  // What the check is doing, which its 60-second limit names: two runs on Linux CI hit it and said nothing more.
+  let step = "the page loads"
+  // A capture waits for the window to paint: its animations to end and two frames to follow, as long as any condition
+  // here. Both were waits in the page with no end, so a window that painted no frames (CI's Linux Electron before it
+  // composited in software, #1568) held the check to its 60-second limit without a word.
   const capture = async (name, selector) => {
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "start" }); window.scrollBy(0, -24)`)
     // The person's rules close what an agent reads: the captures show the end of an open preview.
     await evaluate(`document.querySelectorAll("[data-role-preview] pre").forEach((pre) => { pre.scrollTop = pre.scrollHeight })`)
-    await evaluate("Promise.all(document.getAnimations().map(a => a.finished.catch(() => {})))")
-    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+    const painted = await evaluate(`window.__painted ?? (window.__painted = 0, requestAnimationFrame(function paint() { window.__painted += 1; requestAnimationFrame(paint) }), 0)`)
+    await until(`!document.getAnimations().some((animation) => animation.playState === "running") && window.__painted >= ${painted + 2}`, `${name}: its animations end and the window paints two frames`)
+    step = `${name}: the window's capture`
     await writeFile(join(evidence, name), (await page.capturePage()).toPNG())
   }
   const until = async (code, what = code) => {
+    step = what
     const end = Date.now() + 15_000
     while (!(await evaluate(code))) {
       if (Date.now() > end) {
@@ -128,7 +135,7 @@ async function checkWindow() {
   const theme = (light) => evaluate(`document.documentElement.classList.toggle("light", ${light})`)
   const saved = () => evaluate("window.mako.finDefaults().then((reading) => reading.policy)")
   const timer = setTimeout(() => {
-    console.error("The role rules UI check exceeded its 60-second limit")
+    console.error(`The role rules UI check exceeded its 60-second limit at: ${step}`)
     app.exit(1)
   }, 60_000)
   try {
