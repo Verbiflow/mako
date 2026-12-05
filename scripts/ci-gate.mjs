@@ -501,6 +501,42 @@ const MAC_PARTS = [
   /scripts\/test-host-exit-hold\.mjs\b/,
 ]
 
+/**
+ * Parts a pull request leaves to main (`--pr`), by the file each runs, which main runs after each merge: a failure there is fixed or
+ * reverted. Read from CI's runs of 2026-11-09 to 12-04 (about 2,100 pull request runs, every failed job's log).
+ */
+export const MAIN_ONLY = [
+  // 20 s or more, and failed no pull request in those four weeks, or one: about an hour of the gate's two.
+  /scripts\/test-(orch-crash|wake-queue|delivery-retry|limit-or-cut|question-skips-budget|fin-fallback|background-agents|orch-answer|orch-deliver)\.ts\b/,
+  /scripts\/test-(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet)\.ts\b/,
+  /^(?:\w+=\S+ )*npm run (?:-s )?test:(fin-reopen|comms-storm|handoff|switch-interleavings|fin-states|orch-update|agents-wake|simulator-host|device-join|request-holds|fin-quiet|orch-deliver|background-agents)$/,
+  /scripts\/test-(idle-helpers|recipe-proof|thread-moves|cloud-app-asleep-ui|stop-provider-checks|roster-invariant|tree-watcher-fallback|source-retention|internal-native-agents|native-failures)\.(ts|mjs)\b/,
+  /scripts\/test-(host-socket-folder|cloud-returns|fin-pull-wake-crash|machine-runtime|git-helper|fin-pull-waits|record-reads|element-pick|recipe-authority|update-local-cli|on-demand-catalog)\.(ts|mjs)\b/,
+  /scripts\/test-(stop-outside-work|attribution-regressions|fin-decision-window|cloud-handoffs|fin-obligations|tree-poll|host-lifecycle|control-on-demand|recipe-places|person-rules)\.(ts|mjs)\b/,
+  /\btest\/observation-lifecycle\.mjs\b/,
+  // The Mac's: the same rule.
+  /scripts\/test-(thread-worktrees|computer-tools|claude-sdk-startup|fixture-desk|app-probe)\.(ts|mjs)\b/,
+  // Quarantined flakes, failing on main more than at review, until each is fixed and moved back:
+  // test-git-marker-rearm failed 12 main commits and 5 pull requests (gate and Mac); test-role-rules-window 8 and 8.
+  /scripts\/test-(git-marker-rearm|role-rules-window)\.(ts|mjs)\b/,
+]
+
+/**
+ * Splits of a harness matrix a pull request leaves to main, by the whole command: one split runs at review. Its
+ * splits failed together every time (held-digest 5, 5 and 5 runs; fin-move 3 to 4 on each of its six harnesses), so
+ * the rest added time and no finding.
+ */
+const MAIN_ONLY_SPLITS = [
+  /^MAKO_TEST_HARNESSES=(?!claude )\S+ npm run test:fin-move$/,
+  /^MAKO_TEST_HARNESSES=(?!claude,codex )\S+ npm run test:held-digest$/,
+]
+
+/** Whether a pull request leaves `unit` to main: `MAIN_ONLY` by what it runs, past the variables it's given. */
+function mainOnly({ command }) {
+  const runs = command.replace(/^(?:\w+=\S+ )+/, "")
+  return MAIN_ONLY.some((rule) => rule.test(runs)) || MAIN_ONLY_SPLITS.some((rule) => rule.test(command))
+}
+
 /** A step not yet measured. */
 const DEFAULT_SECONDS = 30
 /**
@@ -648,6 +684,20 @@ function workspaceParts(seconds, command, name) {
  */
 const SPLITS = {
   "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
+  // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
+  ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, thirds(hostScripts()).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)])),
+}
+
+/** The scripts `test-host.ts` runs, from its own list, but the Mac's Keychain test. */
+function hostScripts() {
+  const listed = /const TESTS = \[([^\]]*)\]/.exec(readFileSync(new URL("test-host.ts", import.meta.url), "utf8"))?.[1] ?? ""
+  return [...listed.matchAll(/"(scripts\/[\w./-]+)"/g)].map(([, script]) => script).filter((script) => script !== "scripts/test-keychain-safe-storage.ts")
+}
+
+/** `items` in three runs of about equal length, in order. */
+function thirds(items) {
+  const size = Math.ceil(items.length / 3)
+  return [0, 1, 2].map((at) => items.slice(at * size, (at + 1) * size)).filter((part) => part.length)
 }
 
 /** `unit` as the parts `SPLITS` makes of it; a test that doesn't read the variable runs once, as it is. */
@@ -687,8 +737,11 @@ export function shards(steps, count, start = []) {
   return load.map((shard) => ({ seconds: shard.seconds, steps: shard.picked.sort((a, b) => a - b).map((index) => steps[index]) }))
 }
 
-const mac = process.argv[2] === "--mac"
-const args = process.argv.slice(mac ? 3 : 2)
+const argv = process.argv.slice(2).filter((arg) => arg !== "--pr")
+/** A pull request's run, which leaves out `MAIN_ONLY`. */
+const pr = process.argv.includes("--pr")
+const mac = argv[0] === "--mac"
+const args = argv.slice(mac ? 1 : 0)
 if (args[0] === "--learn") {
   const learned = { ...MEASURED }
   for (const [, command, seconds] of readFileSync(0, "utf8").matchAll(/(?:passed|FAILED): (.+) in (\d+) s$/gm)) learned[command] = Number(seconds)
@@ -709,7 +762,7 @@ const isAlone = ({ command }) => ALONE.some((rule) => rule.test(command))
  * The first lane of each shard lists them, ahead of its own parts.
  */
 function lanesOf(count) {
-  const all = units(listed, mac)
+  const all = units(listed, mac).filter((unit) => !pr || !mainOnly(unit))
   const solo = shards(all.filter(isAlone), count)
   const lanes = shards(all.filter((unit) => !isAlone(unit)), count * LANES, solo.flatMap(({ seconds }) => Array(LANES).fill(seconds)))
   return lanes.map((lane, at) => (at % LANES === 0 ? { ...lane, steps: [...solo[at / LANES].steps, ...lane.steps] } : lane))
