@@ -37,6 +37,7 @@ import { PlanDecisionBar } from "@/components/composer/plan-decision"
 import { hostConnectionStore, useHostConnection } from "@/state/host-connection"
 import { toast } from "sonner"
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -243,6 +244,22 @@ async function settleViewedRoute(waiting: (on: boolean) => void): Promise<boolea
   if (held) sayOpeningHolds(held)
   return !held && threadsStore.get().viewing?.ref.path === viewing.ref.path
 }
+
+
+/**
+ * The pieces around the box that read what they show from their own stores, never from the draft: drawn again only
+ * when their props change, so a key typed draws the box and its send button, not every picker, chip and line around
+ * them (134 components a key before, `npm run audit:desk`'s typing).
+ */
+const StillGoalBar = memo(GoalBar)
+const StillFinAsks = memo(FinAsks)
+const StillSidePanel = memo(SidePanel)
+const StillReviewPickerSlot = memo(ReviewPickerSlot)
+const StillPromptQueue = memo(PromptQueue)
+const StillRecipeApprovalCard = memo(RecipeApprovalCard)
+const StillComposerSendsTo = memo(ComposerSendsTo)
+const StillComposerRouting = memo(ComposerRouting)
+const StillComposerPlace = memo(ComposerPlace)
 
 export function Composer() {
   const hostConnected = useHostConnection((state) => state.kind === "connected")
@@ -1389,15 +1406,15 @@ export function Composer() {
     <div data-composer inert={!draftReady} aria-busy={!draftReady} className={cn("flex min-h-(--composer-rest) shrink-0 flex-col", expanded ? "max-h-[80dvh]" : "max-h-[55dvh]")}>
       <div className={COMPOSER_COLUMN}>
         <div data-composer-row className="mx-3">
-          <GoalBar />
+          <StillGoalBar />
         </div>
-        <FinAsks />
+        <StillFinAsks />
         <div data-composer-row className="mx-3">
-          <SidePanel />
-          <ReviewPickerSlot cwd={cwd} />
+          <StillSidePanel />
+          <StillReviewPickerSlot cwd={cwd} />
         </div>
         <div data-composer-row className="mx-3">
-          <PromptQueue onEdit={beginEdit} />
+          <StillPromptQueue onEdit={beginEdit} />
         </div>
 
         {status.queued > 0 ? (
@@ -1420,7 +1437,7 @@ export function Composer() {
             <PlanDecisionBar key={planDecision.plan.id} decision={planDecision} />
           </div>
         ) : null}
-        <RecipeApprovalCard folder={cwd} />
+        <StillRecipeApprovalCard folder={cwd} />
         <ComposerNotices meta={meta} draftKey={draftKey} />
 
         <input
@@ -1484,7 +1501,7 @@ export function Composer() {
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
           <PartOfApexNote />
-          <ComposerSendsTo />
+          <StillComposerSendsTo />
           <PlanContextChips
             plans={draftPlans ?? []}
             onRemove={(plan) => removeDraftPlan(draftKey, plan)}
@@ -1613,7 +1630,7 @@ export function Composer() {
              * is missing.
              */}
             <div ref={routingRow} className={COMPOSER_ROUTING}>
-              {wordsOnly ? null : <ComposerRouting plan={plan} onPlanning={setPlanning} />}
+              {wordsOnly ? null : <StillComposerRouting plan={plan} onPlanning={setPlanning} />}
             </div>
 
             <div className="ml-2 flex shrink-0 items-center gap-1">
@@ -1658,7 +1675,7 @@ export function Composer() {
             </div>
           </div>
         </div>
-        <ComposerStatus>{wordsOnly ? null : <ComposerPlace />}</ComposerStatus>
+        <ComposerStatus>{wordsOnly ? null : <StillComposerPlace />}</ComposerStatus>
       </div>
     </div>
   )
