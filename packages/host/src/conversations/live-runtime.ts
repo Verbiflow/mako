@@ -702,6 +702,20 @@ export function activeBinding(resident: Resident): ProviderBinding | undefined {
   )
 }
 
+/**
+ * The active binding's harness said it has no such session (`session-lost`): marked so its next start reads it as lost
+ * and goes on in a new session handed the whole conversation (`ProviderBinding.lost`). The binding marked, for the
+ * caller to flush; undefined when there's no session to lose or it was lost already, so a loss is acted on once.
+ */
+export function markSessionLost(resident: Resident): ProviderBinding | undefined {
+  const control = conversationControl(resident)
+  const binding = activeBinding(resident)
+  if (!binding?.nativeId || binding.lost) return undefined
+  const lost: ProviderBinding = { ...binding, lost: true }
+  resident.snapshot = { ...resident.snapshot, control: { ...control, bindings: control.bindings.map((each) => (each.id === binding.id ? lost : each)) } }
+  return lost
+}
+
 /** Whether a binding's native session exists, stored against the folder it ran in. */
 export function launched(binding: ProviderBinding | undefined): binding is ProviderBinding & { nativeId: string; path: string } {
   return Boolean(binding?.nativeId && binding.path)

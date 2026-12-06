@@ -34,12 +34,18 @@ export function storedFailureEvidence(evidence: ProviderFailureEvidence) {
     : evidence
 }
 
-/** Failure kinds older builds don't know, each saved as the one they read, with the exact one beside it (as `OLDER_READING` does for reasons). */
-const OLDER_FAILURE_READING = { "model-refusal": "unknown" } as const satisfies Partial<Record<ProviderFailureKind, ProviderFailureKind>>
+/**
+ * Failure kinds older builds don't know, each saved as the one they read, with the exact one beside it (as
+ * `OLDER_READING` does for reasons): a lost session reads as a session Mako couldn't reopen, as it did before.
+ */
+const NEWER_KINDS = ["model-refusal", "session-lost"] as const satisfies readonly ProviderFailureKind[]
+type NewerFailureKind = (typeof NEWER_KINDS)[number]
+const OLDER_FAILURE_READING = { "model-refusal": "unknown", "session-lost": "resume-failed" } as const satisfies Record<NewerFailureKind, ProviderFailureKind>
+const newerKind = (failure: ProviderFailureKind | undefined): failure is NewerFailureKind => NEWER_KINDS.some((kind) => kind === failure)
 /** A request's or failed transfer's `failure` as its row keeps it (`savedFailure`, `readStoredFailure`). */
 export const StoredFailureFields = { failure: z.enum(PROVIDER_FAILURE_KINDS).optional(), exactFailure: z.string().optional() }
 export function savedFailure(failure: ProviderFailureKind | undefined): { failure?: ProviderFailureKind; exactFailure?: ProviderFailureKind } {
-  return failure === "model-refusal" ? { failure: OLDER_FAILURE_READING[failure], exactFailure: failure } : { failure }
+  return newerKind(failure) ? { failure: OLDER_FAILURE_READING[failure], exactFailure: failure } : { failure }
 }
 /** The kind a journal kept: its exact one when this build knows it, else the one every build reads. */
 export function readStoredFailure<Fields extends { failure?: ProviderFailureKind | undefined; exactFailure?: string | undefined }>(fields: Fields): Fields {
@@ -53,11 +59,11 @@ export function readStoredFailure<Fields extends { failure?: ProviderFailureKind
 /** A JSON object as revived, its fields kept. */
 const JsonObjectSchema = z.record(z.string(), z.custom<Json>(() => true))
 /** The kinds older builds don't know, as they're written in JSON: text without one needs no walk. */
-const NEWER_KIND_TEXT = Object.keys(OLDER_FAILURE_READING).map((kind) => JSON.stringify(kind))
+const NEWER_KIND_TEXT = NEWER_KINDS.map((kind) => JSON.stringify(kind))
 /** An object (a request, a failed transfer's state) whose `failure` is a kind older builds don't know. */
-const NewerFailureSchema = z.looseObject({ failure: z.literal("model-refusal"), exactFailure: z.string().optional() })
+const NewerFailureSchema = z.looseObject({ failure: z.enum(NEWER_KINDS), exactFailure: z.string().optional() })
 /** An object (a request, a session) whose evidence names a kind older builds don't know, not yet saved beside one they do. */
-const NewerEvidenceSchema = z.looseObject({ failureEvidence: z.object({ kind: z.literal("model-refusal"), source: z.string() }).loose() })
+const NewerEvidenceSchema = z.looseObject({ failureEvidence: z.object({ kind: z.enum(NEWER_KINDS), source: z.string() }).loose() })
 
 /** One JSON value, as `JSON.parse` revives it from the leaves up: a newer kind or evidence saved as older builds read it. */
 function olderReadableValue(_key: string, value: Json): Json {

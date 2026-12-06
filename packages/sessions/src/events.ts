@@ -312,15 +312,31 @@ export const MODEL_STALLED = "The model stopped answering"
  */
 export const MODEL_STALL_PROMPT = "The model request before this one stopped answering, so it was cancelled. Continue the task from where you left off, without redoing work that already finished."
 
+/** Mako carried a turn on past a model request that failed partway, in the same session (`AcpTurnEnd` `resume`). */
+export const MODEL_REQUEST_FAILED = "A model request failed"
+
+/**
+ * What Mako sends an agent whose turn a model request ended partway (a 404 after the model had answered, a stream cut
+ * mid-reply): the same session, told to carry on. Drawn as `modelRequestFailedEvent`, never as the person's words.
+ */
+export const TURN_RESUME_PROMPT = "The model request before this one failed partway, so it was sent again. Continue the task from where you left off, without redoing work that already finished."
+
+/** The quiet line for a turn Mako carried on past a failed request: `retrying` while it asks again, `retried` once read back. */
+export function modelRequestFailedEvent(detail: "retrying" | "retried"): TranscriptEvent {
+  return event(MODEL_REQUEST_FAILED, detail)
+}
+
+/** `text` is one of Mako's own prompts that carry a turn on (`MODEL_STALL_PROMPT`, `TURN_RESUME_PROMPT`), as its line. */
+export function carryOnEvent(text: string): TranscriptEvent | undefined {
+  const said = text.trim()
+  return said === MODEL_STALL_PROMPT ? modelStalledEvent("retried") : said === TURN_RESUME_PROMPT ? modelRequestFailedEvent("retried") : undefined
+}
+
 /** The quiet line for a turn whose model stopped answering: `retrying` while Mako asks again, `retried` once read back. */
 export function modelStalledEvent(detail: "retrying" | "retried"): TranscriptEvent {
   return event(MODEL_STALLED, detail)
 }
 
-/** `text` is Mako's own resume of a stalled turn (`MODEL_STALL_PROMPT`), not the person's words. */
-export function isModelStallPrompt(text: string): boolean {
-  return text.trim() === MODEL_STALL_PROMPT
-}
 
 export interface Compaction {
   trigger?: "automatic" | "manual"

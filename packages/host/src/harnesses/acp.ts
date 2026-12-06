@@ -9,15 +9,15 @@ import { z } from "zod"
 import { randomUUID } from "node:crypto"
 import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
 import { createLiveEngine } from "./live-engine.js"
-import { AcpPromptTurn } from "./acp-prompt-turn.js"
+import { AcpPromptTurn, type AcpTurnEnding } from "./acp-prompt-turn.js"
 import { AcpCompaction, compactionOutcome, STORE_COMPACTED } from "./acp-compaction.js"
-import { durationText, manualCompaction, MODEL_STALL_PROMPT, MODEL_STALLED, modelStalledEvent, retriesEvent, type TranscriptEvent } from "@mako/sessions/events"
+import { durationText, manualCompaction, MODEL_STALL_PROMPT, MODEL_STALLED, modelRequestFailedEvent, modelStalledEvent, retriesEvent, TURN_RESUME_PROMPT, type TranscriptEvent } from "@mako/sessions/events"
 import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
 import type { NativeNotice } from "../contracts/native-activity.js"
 import { turnVerdict } from "./acp-turn-verdict.js"
 import { openAuthenticatedSession } from "./acp-authentication.js"
 import { acpAnsweredRequest, acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes } from "./acp-access.js"
-import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpLaunchOptions, type AcpAgentObserver } from "./acp-source.js"
+import { acpClientCapabilities, inertPromptCommands, midTurnMarker, TURN_CONTENT, type AcpLaunchOptions, type AcpAgentObserver } from "./acp-source.js"
 import { accessModeId, accessTierOfModeId, type AccessTier } from "../contracts/access.js"
 import { heavy } from "../base/heavy-packages.js"
 import { adapters } from "./heavy.js"
@@ -57,6 +57,7 @@ import type {
   McpServer,
   NewSessionRequest,
   NewSessionResponse,
+  PromptResponse,
   RequestPermissionRequest,
   SessionConfigOption,
   SessionModeState,
@@ -85,7 +86,7 @@ import { AcpStallWatch } from "./acp-stall.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
-import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpStoredTurnEnd, AcpTuning, ProviderAcpSource } from "./acp-source.js"
+import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpStoredTurnEnd, AcpTuning, AcpTurnWatch, AcpTurnWatchInput, ProviderAcpSource } from "./acp-source.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
 import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
@@ -119,6 +120,18 @@ interface Live {
   stall?: AcpStallWatch
   /** How often the running turn's model stopped answering so far. */
   stalls: number
+  /** What a turn's store is read with (`ProviderAcpSource.watchTurn`). */
+  turnWatchInput: AcpTurnWatchInput
+  /** The running turn's store, watched from where the turn began (`ProviderAcpSource.watchTurn`). */
+  turnWatch?: AcpTurnWatch
+  /** The agent said something during the running turn: words, thinking, a call or a plan. */
+  turnOutput?: boolean
+  /** The agent said it lost what runs its turns (`ProviderAcpSource.agentGone`): its reason, until the next prompt. */
+  agentGone?: string
+  /** The model the agent last answered a turn on, in this process. */
+  answeredModel?: string
+  /** Mako ended the process to carry its turn on in a new one (`AcpTurnEnd` `restart`): what the exit reports. */
+  restartCause?: string
   /** Mako is cancelling the request that hung and carrying the turn on. */
   recovering?: boolean
   /** The session's calls the agent reported starting and hasn't ended: a command, a subagent, a search. */
@@ -519,6 +532,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       },
       pendingPermissions: new Map(),
       stalls: 0,
+      turnWatchInput: { locate: () => located(), env, launchedAt },
       openCalls: new Set(),
       ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid, { ...dependencies.commandGroups && { ledger: dependencies.commandGroups } }), commands: new Set<string>() } },
       workingAgents: new Set(),
@@ -587,13 +601,16 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       })
       engine.release(live)
       if (live.state.status === "closed") return
+      // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
+      const restart = live.restartCause
       update(live, {
         status: "failed",
         connection: "disconnected",
         nativePath: located(),
         backgroundTasks: 0,
-        failureEvidence: providerExitEvidence(stderrDetail(stderr)),
+        failureEvidence: restart ? { kind: "network", source: "host" } : providerExitEvidence(stderrDetail(stderr)),
         error:
+          restart ||
           stderrDetail(stderr) ||
           `${spec.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
       })
@@ -792,8 +809,14 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           }
           live.storedCause = undefined
         }
-        if (live.turn && !live.providerTurn && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate))
+        // The agent saying it lost what runs its turns is no answer of the turn's: its end carries the turn on in a new process.
+        const gone = params.update.sessionUpdate === "agent_message_chunk" && params.update.content.type === "text" && live.turn && !live.providerTurn
+          ? source.agentGone?.(params.update.content.text) : undefined
+        if (gone) live.agentGone = gone
+        if (live.turn && !live.providerTurn && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate)) {
           live.turnReceipt?.()
+          if (!gone) live.turnOutput = true
+        }
         // The agent went on past what the person sent: it had it.
         if (TURN_CONTENT.has(params.update.sessionUpdate)) live.waitingSteers = []
         const frame = record({ method: "session/update", params })
@@ -1208,6 +1231,46 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (live.state.status === "closed" || live.turn?.acceptsSteering)
         throw new Error("The session changed while preparing the prompt")
     })
+    // What the agent's store says of the turn as it ends (`ProviderAcpSource.watchTurn`), watched from here.
+    const watch = source.watchTurn?.(live.turnWatchInput)
+    const model = live.state.settings?.model ?? undefined
+    const facts = { command: /^\s*\/\S/.test(text), modelAnswered: model !== undefined && live.answeredModel === model }
+    let resumed = false
+    const ending = (): AcpTurnEnding | undefined => {
+      if (live.turn !== turn || live.state.connection !== "connected") return undefined
+      const gone = live.agentGone
+      const end = gone ? { kind: "restart" as const, error: gone } : watch?.ended({ ...facts, output: live.turnOutput === true })
+      if (!end) {
+        if (live.turnOutput && model !== undefined) live.answeredModel = model
+        return undefined
+      }
+      const said = { harness: live.harness, conversation: id, error: end.error }
+      if (end.kind === "resume" && !resumed) {
+        resumed = true
+        hostWarn("acp", "a model request failed partway; carrying the turn on in the same session", said)
+        drawMarker(live, modelRequestFailedEvent("retrying"))
+        const again = acpPromptBlocks(TURN_RESUME_PROMPT, [], live.promptCapabilities, source.linksRead?.reads)
+        return { kind: "resume", prompt: async () => {
+          live.sent?.(TURN_RESUME_PROMPT, 0)
+          live.stall?.progress()
+          const response = await providerCall(connection.prompt({ sessionId, prompt: again }))
+          observeUsage(live, response)
+          return response
+        } }
+      }
+      if (end.kind === "restart" && !live.restartCause) {
+        // The process can't go on; its exit reads as a dropped connection, and the turn goes on by itself in a new one
+        // from the saved session, once (`LiveAutoContinue`).
+        hostWarn("acp", "the agent can't go on in this process; ending it so the turn goes on in a new one", said)
+        live.restartCause = end.error
+        void endProviderProcess(live.child)
+        return { kind: "held" }
+      }
+      hostWarn("acp", "the agent's store says the turn failed", said)
+      // A second request that failed partway in the same turn, or a process that can't go on twice, fails as itself.
+      if (end.kind !== "failed") return { kind: "failed", error: end.error, failureEvidence: providerTextEvidence(end.error) }
+      return { kind: "failed", error: end.error, failureEvidence: end.failureEvidence ?? providerTextEvidence(end.error), ...end.failureLink && { failureLink: end.failureLink } }
+    }
     const turn = new AcpPromptTurn((result) => {
       if (live.turn !== turn || live.state.status === "closed" || live.state.connection === "disconnected") return
       const verdict = turnVerdict(result)
@@ -1227,8 +1290,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           error: verdict.error,
         })
       update(live, { ...verdict, nativePath: live.locateNativePath(), nativeForkId: verdict.status === "ready" ? live.checkpoint?.() : undefined })
-    })
-    const prompt = preparePrompt(dispatch, () => acpPromptBlocks(text, attachments, live.promptCapabilities, source.linksRead?.reads))
+    }, ending)
+    const said = promptText(live, text)
+    const prompt = preparePrompt(dispatch, () => acpPromptBlocks(said, attachments, live.promptCapabilities, source.linksRead?.reads))
     handOff(dispatch, { kind: "submitted", source: "transport-call", correlationId: turn.id })
     live.turn = turn
     live.turnReceipt = () => {
@@ -1244,27 +1308,36 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.storedEnd = undefined
     live.stalls = 0
     live.waitingSteers = []
+    live.turnWatch = watch
+    live.turnOutput = false
+    live.agentGone = undefined
     update(live, { status: "running", nativeRunId: turn.id, nativeForkId: undefined, error: undefined, lastStop: undefined, settings: applied.settings, configOptions: normalizeAcpOptions(applied.options) })
     engine.emitUpdate(live, { kind: "user", text })
-    live.sent?.(text, attachments.length)
+    live.sent?.(said, attachments.length)
     live.stream?.prompted({ text, shown: dispatch.shown, shownAt: dispatch.shownAt, attachments })
-    const failure = source.watchPromptFailure?.(live.locateNativePath)
     void turn.send(async () => {
       await mcpSettled(live)
       const response = await providerCall(connection.prompt({ sessionId, prompt }))
-      if (source.promptUsage) {
-        live.stream?.record({ response: "session/prompt", result: response })
-        const usage = live.usage.observe(...source.promptUsage(response))
-        if (usage) update(live, { usage })
-      }
-      const failed = response.stopReason === "end_turn" && failure?.()
-      if (failed) turn.failed(failed.error, failed.failureEvidence, failed.failureLink)
+      observeUsage(live, response)
       return response
     }).then(
       () => dispatch.report({ kind: "accepted", source: "native-response" }),
       (error: Error) => dispatch.report({ kind: "uncertain", reason: error.message })
     )
     await Promise.resolve()
+  }
+
+  /** A prompt's words as the agent is sent them: its commands past the first word inert where it runs them anywhere (`commandsAnywhere`). */
+  function promptText(live: Live, text: string): string {
+    return source.commandsAnywhere ? inertPromptCommands(text, live.state.commands?.map((command) => command.name.replace(/^\//, "")) ?? []) : text
+  }
+
+  /** A prompt's reply, recorded, and the usage it counts (`ProviderAcpSource.promptUsage`). */
+  function observeUsage(live: Live, response: PromptResponse): void {
+    if (!source.promptUsage) return
+    live.stream?.record({ response: "session/prompt", result: response })
+    const usage = live.usage.observe(...source.promptUsage(response))
+    if (usage) update(live, { usage })
   }
 
   /** Draws a marker Mako says of the turn, recorded where it was drawn so a replay draws it there too. */
@@ -1282,6 +1355,24 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const recovery = source.stallRecovery
     const { turn, connection, sessionId } = live
     if (!recovery || !turn?.acceptsSteering || !connection || !sessionId || live.recovering) return
+    // The store may already say how the turn ended, its prompt left unanswered: a finished reply ends it completed, a
+    // failure as itself (a 502, not a stall). Its request is cancelled either way, so the agent lets go of the prompt.
+    const stored = live.turnWatch?.stalled()
+    if (stored) {
+      const said = { harness: live.harness, conversation: live.id, silentMs, ...stored.kind === "failed" && { error: stored.error } }
+      if (stored.kind === "replied") {
+        hostWarn("acp", "the turn went silent after its reply finished; ending it completed", said)
+        turn.finished()
+      } else {
+        hostWarn("acp", "the turn went silent after it failed; ending it with its failure", said)
+        turn.failed(stored.error, stored.failureEvidence ?? providerTextEvidence(stored.error), stored.failureLink)
+      }
+      await connection.cancel({ sessionId }).catch(() => undefined)
+      setTimeout(() => {
+        if (live.turn === turn && live.state.status === "running") void endProviderProcess(live.child)
+      }, STALL_CANCEL_WAIT_MS).unref()
+      return
+    }
     live.stalls += 1
     const facts = { harness: live.harness, conversation: live.id, silentMs, stall: live.stalls, retries: recovery.retries }
     if (live.stalls > recovery.retries) {
@@ -1302,19 +1393,15 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const attachments = resend ? steers.flatMap((steer) => steer.attachments) : []
     hostWarn("acp", "the model stopped answering; asking again", { ...facts, resumedWith: resend ? "the waiting message" : steers.length ? "a continue, after the message the agent kept" : "a continue" })
     drawMarker(live, modelStalledEvent("retrying"))
-    const prompt = acpPromptBlocks(text, attachments, live.promptCapabilities, source.linksRead?.reads)
+    const prompt = acpPromptBlocks(promptText(live, text), attachments, live.promptCapabilities, source.linksRead?.reads)
     live.recovering = true
     try {
       await turn.recover(() => connection.cancel({ sessionId }), async () => {
         live.recovering = false
         live.stall?.progress()
-        live.sent?.(text, attachments.length)
+        live.sent?.(promptText(live, text), attachments.length)
         const response = await providerCall(connection.prompt({ sessionId, prompt }))
-        if (source.promptUsage) {
-          live.stream?.record({ response: "session/prompt", result: response })
-          const usage = live.usage.observe(...source.promptUsage(response))
-          if (usage) update(live, { usage })
-        }
+        observeUsage(live, response)
         return response
       }, STALL_CANCEL_WAIT_MS)
     } catch (error) {
@@ -1380,7 +1467,12 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.waitingSteers.push({ text: input.text, attachments: input.attachments })
       return { kind: "accepted" }
     }
-    const prompt = acpPromptBlocks(input.text, input.attachments, live.promptCapabilities, source.linksRead?.reads)
+    // An agent asking the person something holds its prompt open on the answer, and refuses another meanwhile (agy:
+    // "the running prompt is waiting for a permission or question answer"): the message waits in the queue and goes
+    // once the turn ends, rather than sent and lost.
+    if (live.pendingPermissions.size > 0)
+      return { kind: "not-accepted", reason: "The agent is waiting on an answer from you; the message goes once the turn ends" }
+    const prompt = acpPromptBlocks(promptText(live, input.text), input.attachments, live.promptCapabilities, source.linksRead?.reads)
     // The agent answers a prompt sent into its turn only when the whole turn
     // ends, and reads it at its next step: Mako shows it where it was sent,
     // as the agent's record places it, not after the answer it steered.

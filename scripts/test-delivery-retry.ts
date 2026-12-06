@@ -93,6 +93,8 @@ function worldOf(name: string): FaultyWorld {
       throw new ProviderFailureError(error, providerTextEvidence(error))
     },
     resumeVerdict: async (binding) => {
+      // As `assessProviderResume` reads one its harness said it lost.
+      if (binding.lost) return { kind: "unavailable", reason: "Its harness said it no longer has this session.", lost: true }
       if (!faults.busy.delete(binding.id)) return { kind: "resumable", record: "same" }
       return { kind: "held", by: "another process with the native source open" }
     },
@@ -742,6 +744,23 @@ try {
       world.live.wakeDue(Date.now() + LATER)
       await pause(300)
       assert.equal(sentTimes(world, conversation, "Third."), 0, "nothing sends it after the person closed the session")
+      await world.close()
+    }
+
+    // A session its harness says it no longer has (agy's "Session not found" at `session/load`) is no dead end: the
+    // message goes once, in a new session of the same harness handed the whole conversation.
+    {
+      const { world, faults } = worldOf(`${harness}-lost`)
+      const conversation = await asleep(world, harness)
+      const before = world.live.snapshot(conversation)!.control!.activeBindingId
+      faults.start.set(conversation, "Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13")
+      world.say(conversation, "Second.")
+      await until(`${harness} lost: it to go`, () => requestOf(world, conversation, "Second.")?.status === "completed")
+      assert.equal(sentTimes(world, conversation, "Second."), 1, `${harness} lost: sent once`)
+      const control = world.live.snapshot(conversation)!.control!
+      assert.notEqual(control.activeBindingId, before, `${harness} lost: in a new session`)
+      assert.equal(control.bindings.find((binding) => binding.id === before)?.lost, true, `${harness} lost: the old one is marked lost`)
+      assert.ok(!world.live.snapshot(conversation)!.requests.some((request) => request.status === "failed"), `${harness} lost: nothing failed`)
       await world.close()
     }
 

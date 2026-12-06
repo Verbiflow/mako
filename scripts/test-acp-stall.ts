@@ -5,9 +5,9 @@ import assert from "node:assert/strict"
 import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk"
 import { BinaryWriter } from "@bufbuild/protobuf"
 import { AGY_STEP, agyRetrySteps, agyStepEntries, type Entry } from "@mako/sessions"
-import { MODEL_STALL_PROMPT, MODEL_STALLED, retriesEvent } from "@mako/sessions/events"
+import { MODEL_REQUEST_FAILED, MODEL_STALL_PROMPT, MODEL_STALLED, retriesEvent, TURN_RESUME_PROMPT } from "@mako/sessions/events"
 import { AcpStallWatch } from "@mako/host/harnesses/acp-stall"
-import { AcpPromptTurn, type AcpTurnResult } from "@mako/host/harnesses/acp-prompt-turn"
+import { AcpPromptTurn, type AcpTurnEnding, type AcpTurnResult } from "@mako/host/harnesses/acp-prompt-turn"
 import { turnVerdict } from "@mako/host/harnesses/acp-turn-verdict"
 import { AcpDecoder } from "@mako/host/harnesses/acp-decoder"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
@@ -48,6 +48,29 @@ at(80 * MINUTE)
 assert.equal(stalls.length, 3, "an idle session never stalls")
 watch.dispose()
 console.log("PASS: a turn is stalled after four silent minutes with nothing under way, never while a command, a subagent, a question or a retry holds it")
+
+{
+  // The Mac slept: its timer fired long after it was due, and the time asleep isn't the model's silence (t3code
+  // 990f31cac2). A check on time counts every minute, the time before the sleep too.
+  let clock = 0
+  const slept: number[] = []
+  const sleeper = new AcpStallWatch(4 * MINUTE, { running: () => true, busy: () => false, stalled: (silent) => slept.push(silent), clock: () => clock })
+  sleeper.arm()
+  const every = 5_000
+  for (clock = every; clock <= 2 * MINUTE; clock += every) sleeper.tick()
+  const woke = 42 * MINUTE
+  clock = woke
+  sleeper.tick()
+  assert.deepEqual(slept, [], "forty minutes asleep, two silent minutes before them, is no stall")
+  let stalledAt = 0
+  for (clock = woke + every; !stalledAt && clock < 50 * MINUTE; clock += every) {
+    sleeper.tick()
+    if (slept.length) stalledAt = clock
+  }
+  assert.ok(stalledAt > woke + MINUTE && stalledAt <= woke + 2 * MINUTE, `two silent minutes awake after the two before it are a stall (at ${(stalledAt - woke) / 1000}s after waking)`)
+  sleeper.dispose()
+  console.log("PASS: time the Mac slept never counts as the model's silence")
+}
 
 /** A prompt the agent answers when `answer` is called. */
 interface Pending {
@@ -122,9 +145,45 @@ const tick = () => new Promise((resolve) => setImmediate(resolve))
   hung.answer("cancelled")
   await tick()
   await tick()
-  assert.deepEqual(turnVerdict(settled[0]!), { status: "failed", lastStop: "failed", error, failureEvidence: { kind: "network", source: "host" } })
+  assert.deepEqual(turnVerdict(settled[0]!), { status: "failed", lastStop: "failed", error, failureEvidence: { kind: "network", source: "host" }, failureLink: undefined })
 }
 console.log("PASS: a recovery holds the turn open from the cancel to the resume, which ends it; a Stop wins; spent retries fail it as a dropped connection")
+
+{
+  // The store said the silent turn's reply finished: it ends completed, whatever the cancel that lets go of the prompt answers.
+  const settled: AcpTurnResult[] = []
+  const turn = new AcpPromptTurn((result) => settled.push(result))
+  const hung = pending()
+  void turn.send(() => hung.reply)
+  turn.finished()
+  hung.answer("cancelled")
+  await tick()
+  await tick()
+  assert.deepEqual(settled, [{ kind: "completed", stopReason: "end_turn" }])
+}
+{
+  // What the store says as a turn ends `end_turn` (`AcpTurnWatch.ended`): its error fails it, a request that failed
+  // partway is carried on in the same turn, which ends as that prompt does, and a process that can't go on holds it
+  // for its exit. A cancelled turn is never asked.
+  const ended = async (endings: (AcpTurnEnding | undefined)[], stopReason: PromptResponse["stopReason"] = "end_turn") => {
+    const settled: AcpTurnResult[] = []
+    let asked = 0
+    const turn = new AcpPromptTurn((result) => settled.push(result), () => endings[asked++])
+    await turn.send(async () => ({ stopReason }))
+    for (let index = 0; index < 4; index += 1) await tick()
+    return { settled, asked, steering: turn.acceptsSteering }
+  }
+  assert.deepEqual(await ended([undefined]), { settled: [{ kind: "completed", stopReason: "end_turn" }], asked: 1, steering: false }, "a turn that went as it said")
+  assert.deepEqual((await ended([{ kind: "failed", error: "502 UNAVAILABLE: Bad Gateway" }])).settled, [{ kind: "failed", error: "502 UNAVAILABLE: Bad Gateway" }], "the store's error fails it")
+  let resumes = 0
+  const resume: AcpTurnEnding = { kind: "resume", prompt: async () => { resumes += 1; return { stopReason: "end_turn" } } }
+  const carried = await ended([resume, undefined])
+  assert.deepEqual([carried.settled, carried.asked, resumes], [[{ kind: "completed", stopReason: "end_turn" }], 2, 1], "carried on once, and ends as the resume did")
+  const held = await ended([{ kind: "held" }])
+  assert.deepEqual([held.settled, held.steering], [[], false], "held for the process's exit: it never settles itself, and takes no steer")
+  assert.deepEqual((await ended([{ kind: "failed", error: "x" }], "cancelled")).asked, 0, "a stopped turn is never asked")
+}
+console.log("PASS: a turn ends as its store says: a kept error fails it, a request that failed partway goes on once in the same turn, a lost process holds it for its exit")
 
 // Mako's resume is never the person's words: echoed live it draws nothing, replayed or read back it is the quiet line.
 const decoder = new AcpDecoder(antigravityAcp, () => undefined)
@@ -144,3 +203,8 @@ const message = (text: string) => new BinaryWriter().tag(19, 2).bytes(new Binary
 assert.deepEqual(agyStepEntries(6, AGY_STEP.userInput, message(MODEL_STALL_PROMPT)), [resume], "agy keeps the resume as a message, and it reads as the line")
 assert.deepEqual(agyStepEntries(5, AGY_STEP.userInput, message("STEER use blue")), [{ type: "user", id: "agy-step-5", text: "STEER use blue" }])
 console.log("PASS: Mako's resume reads as the stall's quiet line, live, replayed and from agy's store")
+decoder.sent(TURN_RESUME_PROMPT, 0)
+assert.deepEqual(drawn(TURN_RESUME_PROMPT), [], "the resume of a request that failed partway: its echo draws nothing")
+assert.deepEqual(drawn(TURN_RESUME_PROMPT), [{ kind: "event", label: MODEL_REQUEST_FAILED, detail: "retried" }], "replayed, it's its line")
+assert.deepEqual(agyStepEntries(7, AGY_STEP.userInput, message(TURN_RESUME_PROMPT)), [{ type: "event", id: "agy-step-7", label: MODEL_REQUEST_FAILED, detail: "retried" }], "and from agy's store")
+console.log("PASS: Mako's resume of a request that failed partway reads as its quiet line, live, replayed and from agy's store")

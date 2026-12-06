@@ -23,9 +23,10 @@ import { build } from "vite"
  * arguments without every host call's schema (`message-outbox.ts`). The desk reads control's preview and video
  * contracts from `@mako/control-runtime/preview-contracts`: the whole of `/contracts` adds the browser's operations
  * (about 20 KB), which only control's own code reads. A limit's moves load with the views that offer them
- * (`limit-moves.ts`), not with the asks every Apex row reads (`fin-asks.ts`).
+ * (`limit-moves.ts`), not with the asks every Apex row reads (`fin-asks.ts`). Raised 1 KB on 2026-12-05 for the
+ * `session-lost` failure kind, which every failure row and recovery card reads to name it and offer Continue with history.
  */
-const START_BYTES = 1_165_000
+const START_BYTES = 1_166_000
 /**
  * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the

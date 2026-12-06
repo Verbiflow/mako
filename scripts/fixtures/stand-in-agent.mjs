@@ -131,11 +131,13 @@ new AgentSideConnection((client) => {
     const toolCallId = randomUUID()
     const proposal = `${PLAN_STEP} ${content} to ${name}.`
     await send(current, { sessionUpdate: "tool_call", toolCallId, title: "write_plan", kind: "think", status: "completed", rawInput: { plan: proposal } })
+    // While it waits on the answer it takes no other prompt, as agy 1.5.22 doesn't (`steer-waiting`).
+    if (current.running) current.running.asking = true
     const chosen = await client.requestPermission({
       sessionId: current.id,
       toolCall: { toolCallId, title: "Build the plan?", kind: "switch_mode", rawInput: { plan: proposal } },
       options: [{ optionId: "build", name: "Build it", kind: "allow_once" }, { optionId: "keep-planning", name: "Keep planning", kind: "reject_once" }],
-    })
+    }).finally(() => { if (current.running) current.running.asking = false })
     if (chosen.outcome.outcome !== "selected" || chosen.outcome.optionId !== "build") return say(current, "Kept planning.")
     current.mode = "full"
     await send(current, { sessionUpdate: "current_mode_update", currentModeId: "full" })
@@ -212,6 +214,8 @@ new AgentSideConnection((client) => {
     async prompt({ sessionId, prompt }) {
       const current = session(sessionId)
       // A message sent while a turn runs joins it, and is answered when it ends.
+      if (current.running?.asking)
+        throw RequestError.internalError(undefined, `Can't add this prompt to session ${sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
       if (current.running) {
         const text = prompt.filter((block) => block.type === "text").map((block) => block.text).join("\n")
         keep(current, { sessionUpdate: "user_message_chunk", content: { type: "text", text } })

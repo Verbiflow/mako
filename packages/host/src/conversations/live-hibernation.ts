@@ -1,4 +1,4 @@
-import { failureEvidenceOf, HostFailureError } from "../contracts/provider-failure.js"
+import { classifyStartFailure, failureEvidenceOf, HostFailureError } from "../contracts/provider-failure.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { resumable, type ProviderBinding } from "../contracts/conversation-control.js"
@@ -13,7 +13,7 @@ import { resumes, restorableTotals, verifyRecoveredSession } from "../harnesses/
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { nativeStart } from "./live-launches.js"
 import { releaseHold } from "./live-ledger.js"
-import { activeBinding, conversationControl, launchAccount, launchCalls, launchFinStop, launchRouting, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, conversationControl, markSessionLost, launchAccount, launchCalls, launchFinStop, launchRouting, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { updateBinding } from "./live-sources.js"
 import { reconnectError } from "./live-transfers.js"
@@ -767,6 +767,22 @@ export class LiveHibernation {
         resident.connections.delete(binding.id)
         resident.opening = false
         this.access.noteWork(resident)
+      }
+      // Its harness said it has no such session (agy's "Session not found"): nothing reopens it, so the queue goes on in a
+      // new session handed the whole conversation, through the session's own reconnect, which now reads it as lost.
+      const first = resident.snapshot.requests.find((request) => request.status === "queued")
+      if (closed && first && this.access.stopMark(resident.snapshot.session.id) === stop &&
+        classifyStartFailure(message, true, failureEvidenceOf({ error })) === "session-lost" && markSessionLost(resident)) {
+        resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, connection: "hibernated", status: "ready", error: undefined, failureEvidence: undefined } }
+        this.access.flush(resident)
+        hostWarn("residency", "the session its harness no longer has goes on in a new one with the conversation", {
+          conversation: resident.snapshot.session.id, harness: binding.provider, nativeId: binding.nativeId, error: message,
+        })
+        this.access.reconnectQueued(resident.snapshot.session.id, first.id, () => resident.generation === generation &&
+          this.access.stopMark(resident.snapshot.session.id) === stop &&
+          activeBinding(resident)?.id === binding.id &&
+          resident.snapshot.requests.some((request) => request.id === first.id && request.status === "queued"))
+        return
       }
       const requests = this.access.failedStart(resident, { error }, true)
       // A message that goes again by itself leaves the session asleep, not failed: the next attempt wakes it. So does a
