@@ -7,12 +7,10 @@ import { AREA_LABEL, sizingLine } from "@/lib/apex-sizing"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
-import { macProjects, places, placeKey, readStartMemory, startable, type Place, type StartProject } from "./places"
+import { awakeMacs, macProjects, placeKey, readStartMemory, type StartProject } from "./places"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall, macWorktrees } from "./start"
 import { webDefaultHarness } from "./labels"
-
-type Mac = Extract<Place, { kind: "mac" }>
 
 const PLACEHOLDER = "The iOS and Android apps: features, TestFlight builds and crash fixes.\nCovers: apps/mobile, the release lanes, App Store review.\nNot: the API (Backend), web (Web)."
 
@@ -24,7 +22,7 @@ const PLACEHOLDER = "The iOS and Android apps: features, TestFlight builds and c
 export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: () => void }) {
   const client = useWebClient()
   const list = useAccountList((state) => state)
-  const mac = useMemo(() => places(list, false).find((place): place is Mac => place.kind === "mac" && startable(place)), [list])
+  const mac = useMemo(() => awakeMacs(list)[0], [list])
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [projects, setProjects] = useState<StartProject[] | undefined>(undefined)

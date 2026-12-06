@@ -16,7 +16,6 @@ import { runPlace } from "@mako/host/contracts/account-devices"
 import { CodePiece } from "@/components/ui/code-piece"
 import { cloudMachineCode } from "@/desk/pieces"
 import { HarnessesBehind } from "./harnesses-behind"
-import { runPlaceStore, useRunPlace } from "@/state/run-place"
 import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
 import { useSession } from "@/state/session"
@@ -31,67 +30,53 @@ import type { TreePlace } from "@mako/protocol/moves"
 const triggerClass = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-ui text-faint hover:bg-fill-hover hover:text-foreground aria-pressed:text-foreground"
 
 /**
- * The composer's Local/Cloud choice for a new Thread in a Git project, for an
- * account with the cloud. In the cloud it runs on a machine of the account's,
- * in a clone of the folder's GitHub repository on its upstream branch.
+ * The composer's place. For a new Thread in a Git project of a signed-in account with somewhere else to run it (the
+ * cloud, or another of its devices), the place picker (`NewThreadPicker`): this Mac, the account's other devices and
+ * the cloud. For an open Thread, where it runs, and the way to move it.
  */
 export function RunPlaceChoice() {
   const here = useOnScreen()
   const folder = useSession((state) => (state.git?.root ? state.meta?.cwd ?? "" : ""))
+  const signedIn = useCloudAccount((state) => state.account?.state.status === "signed-in")
   const invited = useCloudAccount((state) => state.account?.state.status === "signed-in" && state.account.state.account.entitlements.includes("cloud"))
+  // The account's other devices that run Threads: each a place a new Thread can start.
+  const elsewhere = useCloudAccount((state) => (state.devices?.list ?? []).some((device) => device.id !== state.devices?.current && (device.kind === "desktop" || device.kind === "runtime")))
+  const listed = useCloudAccount((state) => state.devices !== undefined)
   // On another of the account's devices: its kind and name, as one line so the chip wakes only when either changes.
   const device = useAcp((state) => {
     const active = activeLiveAcp(state)
     return active?.elsewhere && active.elsewhere !== CLOUD_WHERE ? `${active.elsewhereKind ?? ""}\n${active.elsewhere}` : undefined
   })
+  const composing = !here.thread && !here.draft && !here.cwd && Boolean(folder)
+  // The account's devices, read once a new Thread's composer shows: what the picker lists besides this Mac and the cloud.
+  useEffect(() => {
+    if (composing && signedIn && !listed) void cloudAccount.loadDevices()
+  }, [composing, signedIn, listed])
   if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
-  if (here.thread || here.draft || here.cwd || !folder || !invited) return null
-  return <NewThreadChoice folder={folder} />
+  if (!composing || !signedIn || !(invited || elsewhere)) return null
+  return <NewThreadChoice folder={folder} cloud={invited} />
 }
 
 /**
- * Local or Cloud for a new Thread in `folder`. What a cloud start of it starts from and leaves here is its own code
- * (`cloudStartCode`), read as the choice first shows: until it's here, the choice is the plain toggle it draws as.
+ * Where a new Thread in `folder` starts: the place picker, and with the cloud what a cloud start of it starts from and
+ * leaves here, which are their own code (`cloudStartCode`), read as the choice first shows. Until it's here the chip
+ * says this Mac, where a start goes until the person picks.
  */
-function NewThreadChoice({ folder }: { folder: string }) {
-  const cloud = useRunPlace((state) => state.cloud)
+function NewThreadChoice({ folder, cloud }: { folder: string; cloud: boolean }) {
   const code = cloudStartCode.use()
-  if (code) return <code.NewThreadRunPlace folder={folder} Toggle={RunPlaceToggle} />
+  if (code) return <code.NewThreadRunPlace folder={folder} cloud={cloud} />
   void cloudStartCode.read().catch(() => undefined)
-  return <RunPlaceToggle cloud={cloud} />
-}
-
-/**
- * The Local/Cloud toggle itself. `away`: why no machine can clone the folder, said on the chip in place of the choice,
- * which then stays on this Mac and presses to nothing.
- */
-export function RunPlaceToggle({ cloud, away, blocked }: { cloud: boolean; away?: string; blocked?: string }) {
-  const inCloud = cloud && !away
-  // `blocked`: the composer's harness doesn't run in the cloud, why, said beside Cloud with the switch that fixes it.
-  const describe = away ?? blocked ?? (inCloud ? "Runs in the cloud, in a clone of this project's GitHub repository" : localWords("Runs on this Mac"))
   return (
-    <button
-      type="button"
-      data-run-place={inCloud ? "cloud" : "local"}
-      data-run-place-away={away ? "" : undefined}
-      data-run-place-blocked={blocked ? "" : undefined}
-      aria-pressed={inCloud}
-      aria-disabled={away ? true : undefined}
-      aria-label={away ? `${localWords("Runs on this Mac")}. ${away}` : `${describe}. Switch to ${inCloud ? localWords("this Mac") : "the cloud"}`}
-      title={describe}
-      onClick={() => {
-        if (!away) runPlaceStore.set({ cloud: !inCloud, bring: false })
-      }}
-      className={cn(triggerClass, away && "cursor-default hover:bg-transparent hover:text-faint")}
-    >
-      {inCloud ? <CloudIcon className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
+    <span data-run-place="local" title={localWords("Runs on this Mac")} className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-ui text-faint">
+      <PlaceMark place="device" />
       <span data-collapse="1" className="truncate">
-        {inCloud ? "Cloud" : "Local"}
+        {localWords("This Mac")}
       </span>
-    </button>
+    </span>
   )
 }
+
 
 /**
  * Where an open Thread runs when that's another of the account's devices: its name under its kind's glyph, a server
