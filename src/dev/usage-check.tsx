@@ -5,7 +5,8 @@
 // reported cost, Mako's estimate, Devin's credits, its own helper runs and the changes agents made. `?theme=dark` draws
 // the dark theme, anything else the light one. No host, account or harness is touched.
 import { createRoot } from "react-dom/client"
-import { ContextMeter, UsageDetails } from "@/components/composer/context-meter"
+import { ContextMeter } from "@/components/composer/context-meter"
+import { UsageDetails } from "@/components/composer/usage-details"
 import { ConversationScopeContext } from "@/state/conversation-scope"
 import { useAccountLimitNotice } from "@/components/composer/account-notice"
 import { ProducedNotice } from "@/components/composer/composer-notices"

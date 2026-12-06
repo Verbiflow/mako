@@ -4,7 +4,7 @@ import {
   controlPreviewDemand,
   onControlPreviewDemand,
   type Size,
-} from "@/lib/control-preview-decoder"
+} from "@/lib/control-preview-demand"
 import type { ControlActivity, ControlPreview } from "@/lib/types"
 import { createHook, createStore } from "@/state/store"
 import { causeText } from "@/lib/mend"

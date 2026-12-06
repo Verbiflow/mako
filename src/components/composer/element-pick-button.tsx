@@ -4,7 +4,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import type { ComposerControlSlotProps } from "@/extend/slots"
 import { elementPicks, useElementPicks } from "@/state/element-picks"
 import { useSession } from "@/state/session"
-import { ElementPickChooser } from "./element-pick-chooser"
+import { CodePiece } from "@/components/ui/code-piece"
+import { elementPickCode } from "@/desk/pieces"
 
 /**
  * "Pick an element…" in the composer's + menu. The + menu closes and the
@@ -47,7 +48,9 @@ export function ElementPickDialog() {
     <Dialog open={choosing} onOpenChange={(open) => elementPicks.choose(open)}>
       <DialogContent className="w-[26rem] max-w-[calc(100vw-2rem)] overflow-hidden p-0">
         <DialogTitle className="sr-only">Pick an element</DialogTitle>
-        <ElementPickChooser cwd={cwd} onChosen={() => elementPicks.choose(false)} />
+        <CodePiece code={elementPickCode} what="The element chooser">
+          {({ ElementPickChooser }) => <ElementPickChooser cwd={cwd} onChosen={() => elementPicks.choose(false)} />}
+        </CodePiece>
       </DialogContent>
     </Dialog>
   )
