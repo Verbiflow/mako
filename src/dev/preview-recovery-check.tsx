@@ -26,15 +26,21 @@ bindTheme()
 
 const shown: { path: string; caption: string }[] = JSON.parse(params.get("files") ?? "[]")
 const bridge = getMako()
-const reads: { path: string; at: number }[] = []
+// `answered` once the read came back: the URLs in it are signed by the host's clock when it answers, not when asked.
+const reads: { path: string; at: number; answered: boolean }[] = []
 const revealed: { path: string; place?: string }[] = []
 Reflect.set(globalThis, "previewRecovery", { reads, revealed })
 bridge.readThreadFile = async (_thread, path, purpose) => {
-  reads.push({ path, at: Date.now() })
-  const answer = await fetch(`mako-file://read/?${new URLSearchParams({ path, purpose: purpose ?? "" })}`)
-  if (!answer.ok) throw new Error(await answer.text())
-  // SAFETY: the test's Electron process answers this route with `ConversationFiles.read`'s own FileContents.
-  return (await answer.json()) as FileContents
+  const read = { path, at: Date.now(), answered: false }
+  reads.push(read)
+  try {
+    const answer = await fetch(`mako-file://read/?${new URLSearchParams({ path, purpose: purpose ?? "" })}`)
+    if (!answer.ok) throw new Error(await answer.text())
+    // SAFETY: the test's Electron process answers this route with `ConversationFiles.read`'s own FileContents.
+    return (await answer.json()) as FileContents
+  } finally {
+    read.answered = true
+  }
 }
 bridge.resolveFileUrl = (url) => url
 bridge.resolveTurnMedia = async (checks) => checks.map((check) => {
