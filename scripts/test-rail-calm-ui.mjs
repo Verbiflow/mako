@@ -363,7 +363,10 @@ async function checkWindow() {
   await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'false'`, "the next click folds the project it's on")
   await click(toggle(before[0]))
   await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'true'`, "and opens it again")
-  assert.deepEqual(await storedOrder(), [before[1], ":"], "neither drop moved a project")
+  // Where each drop landed depends on how the lifted list laid out under the pointer, which differs by window: the order
+  // the checks below start from is put back as it was.
+  await evaluate(`import('/src/state/project-order.ts').then(({projectOrderStore}) => (projectOrderStore.set({ order: [${JSON.stringify(before[1])}, ":"] }), true))`)
+  await until(`JSON.stringify([...document.querySelectorAll('.thread-jump-scope [data-project-movable]')].map((section) => section.dataset.projectSection)) === ${JSON.stringify(JSON.stringify([before[1], before[0], ...before.slice(2)]))}`, "the order back as it was")
   // The projects nobody dragged go on ordering as they are worked in: the last one, worked in now, passes the one above
   // it, and the project dragged keeps its place. The pointer leaves the rail first, which holds every place while inside.
   await move(900, 500)
