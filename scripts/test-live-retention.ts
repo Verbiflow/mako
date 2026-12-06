@@ -12,6 +12,7 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { ContentWeights, residencyPlan } from "@mako/host/contracts/residency"
+import { openFilesUnder } from "./lib/open-files.ts"
 
 const weights = new ContentWeights()
 
@@ -226,7 +227,7 @@ const driver: ProviderLiveDriver = {
   setMode: async () => {},
 }
 let clock = 0
-const host = (conversationMemory: { bytes: number; recent: number; sweepMs: number }) =>
+const host = (conversationMemory: { bytes: number; recent: number; sweepMs: number }, dormantMs?: number) =>
   new LiveConversations({
     root,
     appPath: root,
@@ -235,10 +236,12 @@ const host = (conversationMemory: { bytes: number; recent: number; sweepMs: numb
     emit: () => {},
     now: () => ++clock,
     conversationMemory,
+    dormantMs,
   })
 const owner = host({ bytes: 0, recent: 1, sweepMs: 0 })
 let restarted: LiveConversations | undefined
 let asking: LiveConversations | undefined
+let resting: LiveConversations | undefined
 try {
   const ids = [1, 2, 3].map(auditId)
   for (const [index, id] of ids.entries()) {
@@ -276,6 +279,25 @@ try {
   assert.ok(closed.mock.callCount() >= 1)
   await restarted.stop()
 
+  // Conversations in memory at rest hold nothing open on their journals: the descriptors follow the conversations at
+  // work, not every one in memory. Written to again, one opens its journal, and what it wrote is there for the next host.
+  resting = host({ bytes: 1024 * 1024 * 1024, recent: 0, sweepMs: 0 }, 20)
+  for (const id of ids) resting.snapshot(id)
+  const journalFiles = () => openFilesUnder(root).filter((name) => /\.sqlite(-wal|-shm)?$/.test(name))
+  assert.ok(journalFiles().length >= ids.length, "read in, each journal is open")
+  for (let waited = 0; waited < 200 && journalFiles().length; waited += 1) await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(journalFiles(), [], "at rest, the conversations in memory hold no journal open")
+  assert.deepEqual(pick(resting.residency().memory), { loaded: 3, unloaded: 0 }, "and stay in memory")
+  assert.ok(resting.recordNote(ids[2]!, "After rest", "noted"))
+  for (let waited = 0; waited < 40 && !resting.snapshot(ids[2]!)?.blocks.some((block) => block.type === "event" && block.label === "After rest"); waited += 1) await idle()
+  await resting.stop()
+  restarted = host({ bytes: 1024 * 1024 * 1024, recent: 0, sweepMs: 0 })
+  assert.ok(
+    restarted.snapshot(ids[2]!)?.blocks.some((block) => block.type === "event" && block.label === "After rest"),
+    "what a conversation wrote after its journal closed at rest is in the journal"
+  )
+  await restarted.stop()
+
   // An agent's open ask of the person keeps its conversation in memory, as an approval or a question does: every row
   // says what it waits on without reading it back. Answered, it may go.
   asking = host({ bytes: 0, recent: 0, sweepMs: 0 })
@@ -299,6 +321,7 @@ try {
   await owner.stop()
   await restarted?.stop()
   await asking?.stop()
+  await resting?.stop()
   closed.mock.restore()
   await rm(root, { recursive: true, force: true })
 }

@@ -548,6 +548,8 @@ export interface Dependencies {
   cameToRest?(): void
   /** Test override for `CONVERSATION_MEMORY` and the wait before a sweep. */
   conversationMemory?: ResidencyBudget & { sweepMs: number }
+  /** How long a journal in memory goes unused before its connection closes (`DORMANT_MS`); a test's shorter. */
+  dormantMs?: number
   /**
    * Entries of conversation `id` were paged (`paged-entries.ts`), or the
    * conversation was let go: whatever outside the host's records holds its

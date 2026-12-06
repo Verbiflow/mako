@@ -81,7 +81,7 @@ if (process.argv[2] === "stream") {
   assert.ok(await writer.started())
   const turn = streaming(process.argv[3]!, writer)
   // Its turn index is whole from the start, so every block it streams writes its line with it.
-  assert.ok(buildTurnIndex(turn.journal["connection"], coldScan(turn.journal["connection"])))
+  assert.ok(buildTurnIndex(turn.journal["connection"]!, coldScan(turn.journal["connection"]!)))
   turn.journal["indexed"] = true
   for (;;) {
     for (let burst = 0; burst < 5; burst += 1) turn.flush()
