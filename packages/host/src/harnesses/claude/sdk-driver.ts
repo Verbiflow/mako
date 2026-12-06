@@ -42,7 +42,7 @@ import { deliverDecoded, type DecodedSink } from "../../contracts/native-decodin
 import type { SelectedAccount } from "../../contracts/accounts.js"
 import { nativeStream, streamRuntime, withFrame, type NativeStream } from "../native-stream.js"
 import { spawnClaudeProcess } from "./sdk-process.js"
-import { closeProviderProcess } from "../provider-process.js"
+import { closeProviderProcess, endedForMemory, MEMORY_KILL } from "../provider-process.js"
 import { CLAUDE_DIALOG_KINDS, ClaudePermissions } from "./sdk-permissions.js"
 import { ClaudeApprovalObserver, claudeApprovalAnswerDigest, readClaudeApprovalDecisions } from "./approval-observer.js"
 import type { ClaudePermissionObserver, prepareClaudePermissionObserver } from "./permission-observer.js"
@@ -182,6 +182,8 @@ interface Live {
   /** The running goal's condition, as Mako set it or last read it; its Stop hook's feedback names it. */
   goalCondition?: string
   exited(): Promise<void>
+  /** Whether Linux ended its process for memory, once its exit is seen (`endedForMemory`). */
+  endedForMemory(): Promise<boolean>
   /** Ends its process, SIGKILL if it must: resolves once it's gone, rejects if it outlives that (`closeProviderProcess`). */
   end(): Promise<void>
 }
@@ -676,6 +678,12 @@ async function reportGoal(live: Live): Promise<void> {
 interface DisconnectFailure { evidence: ProviderFailureEvidence; nativeText?: string }
 async function disconnect(engine: Engine, live: Live, detail: string, failure: DisconnectFailure = { evidence: { kind: "network", source: "host" } }): Promise<void> {
   if (live.closed) return
+  // The SDK's stream can end before Node sees the process exit: what ended it is read from the exit.
+  if (await live.endedForMemory()) {
+    detail = MEMORY_KILL.message
+    failure = { evidence: MEMORY_KILL.evidence }
+  }
+  if (live.closed) return
   if (failure.nativeText) live.authDiagnostics.failure(failure.nativeText)
   const failureEvidence = failure.nativeText ? await live.authDiagnostics.failureEvidence(failure.nativeText) ?? failure.evidence : failure.evidence
   const nativePath = await live.transcript.locate(live.state.nativeId)
@@ -1005,6 +1013,7 @@ export function createClaudeSdkDriver(
         observeUsage: options.observeUsage,
         query,
         exited: () => exited,
+        endedForMemory: () => endedForMemory(claudeChild),
         end: () => (claudeChild ? closeProviderProcess(claudeChild) : exited),
         input,
         permissions,

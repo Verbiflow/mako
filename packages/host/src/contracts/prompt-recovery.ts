@@ -21,6 +21,7 @@ const FAILURE_TITLES = {
   "missing-folder": "Folder no longer exists",
   "launch-failed": "Agent could not start",
   "launch-stalled": "Agent stopped responding while starting",
+  "out-of-memory": "The machine ran out of memory",
   unknown: "Message could not be completed",
 } satisfies Record<ProviderFailureKind, string>
 

@@ -215,7 +215,7 @@ try {
   assert.equal(states.at(-1)?.status, "running", "a timeout cannot report a still-live writer as ready")
   await assert.rejects(stalled.prompt(stalledId, "competing", [], undefined, dispatch()), /already working/)
   exited = true
-  confirmExit({ code: null, signal: "SIGKILL", fatal: undefined })
+  confirmExit({ code: null, signal: "SIGKILL", fatal: undefined, memory: false })
   await stopping
   assert.equal(states.at(-1)?.connection, "disconnected")
   assert.equal(states.at(-1)?.status, "failed")

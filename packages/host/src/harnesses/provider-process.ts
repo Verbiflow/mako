@@ -1,8 +1,12 @@
 import { HostFailureError } from "../contracts/provider-failure.js"
+import type { ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import { hostSpawnTree, closeHostChild, endHostChildWithParent } from "../base/host-command.js"
 import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptions } from "node:child_process"
+import type { EventEmitter } from "node:events"
 import { statSync } from "node:fs"
 import { hostWarn } from "../base/host-log.js"
+import { hostStopping } from "../base/host-stopping.js"
+import { oomKills } from "../base/memory-kills.js"
 import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { signalProcessTree } from "../base/process-tree.js"
@@ -49,6 +53,7 @@ export function spawnProviderProcess(
   // Its whole tree is the host's: on Windows in a job that ends with it, or with a host that is killed.
   const child = hostSpawnTree(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] })
   endHostChildWithParent(child)
+  watchMemoryKill(child)
   const pid = child.pid
   if (tracked && pid) trackProviderPid({ pid, executable: child.spawnfile, ...tracked })
   // The runner owns the single exit listener, leaving an SDK room for its own.
@@ -57,6 +62,65 @@ export function spawnProviderProcess(
   })
   return child
 }
+
+/** The kill count (`oomKills`) when each provider process started, on Linux, where the kernel counts them. */
+const killsAtStart = new WeakMap<EventEmitter, { child: ChildProcess; before: number }>()
+/** What `killedForMemory` found for a process that has exited, so it's read and logged once. */
+const memoryKills = new WeakMap<EventEmitter, boolean>()
+
+/** Notes the kill count as a provider process starts. No listener: the runner's exit listener stays the only one. */
+function watchMemoryKill(child: ChildProcess): void {
+  const before = oomKills()
+  if (before !== undefined) killsAtStart.set(child, { child, before })
+}
+
+/**
+ * Whether Linux's out-of-memory killer ended this provider process: it exited on a SIGKILL that Mako didn't send,
+ * while the count of such kills where the host's children run went up since it started (`oomKills`). Read when a
+ * harness hears of the exit, so a later kill elsewhere can't count. The kernel names no process to an unprivileged
+ * reader, so a SIGKILL from elsewhere in the same window, rare beside the kernel's, would read as one too.
+ */
+export function killedForMemory(process: EventEmitter | undefined): boolean {
+  const started = process && killsAtStart.get(process)
+  if (!started) return false
+  const known = memoryKills.get(started.child)
+  if (known !== undefined) return known
+  const { child, before } = started
+  if (child.signalCode === null) return false
+  const after = child.signalCode === "SIGKILL" && !child.killed && !ending.has(child) && !hostStopping()?.signal.aborted ? oomKills() : undefined
+  const killed = after !== undefined && after > before
+  memoryKills.set(child, killed)
+  if (killed) hostWarn("provider", "Linux ended a provider process when this machine ran out of memory", { pid: child.pid ?? "", kills: after - before })
+  return killed
+}
+
+/**
+ * `killedForMemory` for what may hear of a process's end before Node emits its exit (an SDK's stream that closed with
+ * it, the same moment): waits for the exit, `graceMs` at most, and only for a process it watches.
+ */
+export async function endedForMemory(child: ChildProcess | undefined, graceMs = EXIT_SEEN_MS): Promise<boolean> {
+  if (!child || !killsAtStart.has(child)) return false
+  if (child.exitCode === null && child.signalCode === null)
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        child.off("exit", done)
+        resolve()
+      }
+      const timer = setTimeout(done, graceMs)
+      child.once("exit", done)
+    })
+  return killedForMemory(child)
+}
+
+/**
+ * What a session says of a provider process Linux ended for memory, in place of its exit's own words or its stderr: its
+ * row's headline is the kind's (`describeProviderFailure`), these words its Details.
+ */
+export const MEMORY_KILL = {
+  message: "Linux stopped the agent's process because this machine ran out of memory (SIGKILL)",
+  evidence: { kind: "out-of-memory", source: "host" },
+} as const satisfies { message: string; evidence: ProviderFailureEvidence }
 
 /** Whether the process has exited as far as Node has seen, or never started; until then it is this one's unreaped child. */
 export function providerProcessGone(child: ChildProcess): boolean {
@@ -149,6 +213,9 @@ function reapLater(child: ChildProcess, attempt: number): void {
 
 const REAP_RETRY_MS = 5_000
 const REAP_ATTEMPTS = 3
+
+/** How long a stream that ended waits to see its process's exit, which comes within milliseconds of it. */
+const EXIT_SEEN_MS = 500
 
 /** How long a provider gets to end at each request before the next, harder one. */
 const END_GRACE_MS = 2_000

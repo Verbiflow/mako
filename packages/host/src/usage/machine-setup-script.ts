@@ -109,6 +109,9 @@ ExecStart=$M/bin/mako-host
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+OOMScoreAdjust=-900
+OOMPolicy=continue
+MemoryLow=512M
 
 [Install]
 WantedBy=default.target
