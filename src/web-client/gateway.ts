@@ -3,7 +3,9 @@ import { z } from "zod"
 import { PROJECTLESS_READER } from "@mako/protocol/borrow"
 import { watchSocket } from "./probe"
 import { answered, CLOUD, unanswered } from "./reach"
-import { LIVE_FORM, clientEndpointPath, clientSessionOverSockets, problemType, renewAtMs, subprotocols, type ClientEndpoint, type ClientSessionOverSockets, type ConnectionCredential, type MessageSocket } from "@mako/protocol"
+import { LIVE_FORM, clientEndpointPath, clientSessionOverSockets, problemType, renewAtMs, subprotocols, type ClientEndpoint, type ConnectionCredential, type MessageSocket } from "@mako/protocol"
+import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
+import { askDirectRoutes } from "@mako/host/contracts/direct-routes"
 
 /** Who this browser is signed in as, as the gateway says it with each connection token. */
 export interface WebAccount {
@@ -76,23 +78,28 @@ const HEARTBEAT_MS = 20_000
 /**
  * One browser's reach into its account through the gateway at its own origin: a token supply shared by every socket
  * and request, a client session over WebSockets (one per Thread, runtime or the account), and the account's REST API.
+ * A Mac or Linux machine on the person's tailnet is reached directly (`@mako/protocol/direct-routes`): its calls and
+ * live streams go to it straight, by its tailnet name and Tailscale's certificate, under the same token, and through
+ * the gateway again the moment that stops working. A device's local-network route isn't one a browser can take: its
+ * certificate is the device's own, which no browser trusts, and the page's origin is https, so a plain one is blocked.
  */
 export class Gateway {
   readonly origin: string
-  readonly session: ClientSessionOverSockets
+  readonly session: DirectRoutedSession
   readonly #connect: () => Promise<WebConnection>
   #current: { connection: WebConnection; renewAt: number } | undefined
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
 
-  constructor(options: { origin: string; connect: () => Promise<WebConnection> }) {
+  /** `direct: false`: every call goes through the gateway, never a device's direct route. */
+  constructor(options: { origin: string; connect: () => Promise<WebConnection>; direct?: boolean }) {
     this.origin = options.origin
     this.#connect = options.connect
     const credential: ConnectionCredential = {
       token: async () => (await this.connection()).token,
       renewInMs: () => (this.#current ? this.#current.renewAt - Date.now() : 0),
     }
-    this.session = clientSessionOverSockets((endpoint) => this.#open(endpoint), {
+    const gateway = clientSessionOverSockets((endpoint) => this.#open(endpoint), {
       heartbeatMs: HEARTBEAT_MS,
       credential,
       onClosing: (_endpoint, problem) => {
@@ -100,6 +107,13 @@ export class Gateway {
         if (problemType(problem) === "forbidden") this.#endSignIn()
         else this.#current = undefined
       },
+    })
+    this.session = directRoutedSession(gateway, {
+      learn: async (runtimeId) => askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
+      usable: (route) => options.direct !== false && route.kind === "tailnet",
+      open: (route, endpoint) => this.#openDirect(route, endpoint),
+      session: { heartbeatMs: HEARTBEAT_MS, credential },
+      changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
     })
   }
 
@@ -198,6 +212,16 @@ export class Gateway {
     // It reads passing state (steps and app hints, `ephemeral`), which the gateway sends only to a connection that says so.
     const path = clientEndpointPath(endpoint, LIVE_FORM, true)
     const socket = new WebSocket(new URL(path, this.origin.replace(/^http/, "ws")), subprotocols(token))
+    socket.binaryType = "arraybuffer"
+    watchSocket(path, socket)
+    return socket
+  }
+
+  /** A connection straight to a device on the person's tailnet, offering the same token as the gateway's. */
+  async #openDirect(route: DirectRoute, endpoint: ClientEndpoint): Promise<MessageSocket> {
+    const { token } = await this.connection()
+    const path = clientEndpointPath(endpoint, LIVE_FORM, true)
+    const socket = new WebSocket(new URL(path, route.url), subprotocols(token))
     socket.binaryType = "arraybuffer"
     watchSocket(path, socket)
     return socket

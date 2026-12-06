@@ -2403,6 +2403,8 @@ const inputs = {
         z.object({ folder: z.string() }),
       ]),
     ]),
+  "mako:direct-routes": () => z.tuple([]),
+  "mako:direct-routes-reading": () => z.tuple([]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-start": () =>
     z.tuple([
@@ -5181,6 +5183,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-trust-proof-call", "control"],
   ["mako:diff-comment-write", "git"],
   ["mako:diff-comments", "git"],
+  ["mako:direct-routes", "usage"],
+  ["mako:direct-routes-reading", "usage"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-start", "control"],
   ["mako:element-pick-targets", "control"],

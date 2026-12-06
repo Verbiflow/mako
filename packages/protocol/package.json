@@ -55,7 +55,9 @@
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
     "./automations-cron": "./dist/automations-cron.js",
-    "./variables": "./dist/variables.js"
+    "./variables": "./dist/variables.js",
+    "./direct-routes": "./dist/direct-routes.js",
+    "./connection-token": "./dist/connection-token.js"
   },
   "files": [
     "dist"
