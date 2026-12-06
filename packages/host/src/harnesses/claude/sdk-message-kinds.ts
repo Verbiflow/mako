@@ -43,6 +43,7 @@ const KNOWN = {
   tool_progress: "ignored",
   tool_use_summary: "ignored",
   auth_status: "ignored",
+  /** Nothing in the transcript: the driver reads it before decoding and passes it on as `live-prompt-suggestion` (`claudePromptSuggestion`). */
   prompt_suggestion: "ignored",
   "system/hook_started": "ignored",
   "system/hook_progress": "ignored",
@@ -122,6 +123,12 @@ export function claudeTurnGoesOn(message: SDKMessage, steered: boolean): boolean
   if (message.type !== "result") return false
   if (steered && (message.terminal_reason === "aborted_streaming" || message.terminal_reason === "aborted_tools")) return true
   return (message.queued_turn_count ?? 0) > 0
+}
+
+/** The next prompt Claude Code suggests after a turn (`promptSuggestions`), or undefined for any other message or an empty one. */
+export function claudePromptSuggestion(message: SDKMessage): string | undefined {
+  if (message.type !== "prompt_suggestion") return undefined
+  return message.suggestion.trim() || undefined
 }
 
 export function claudeOwnTurnEnded(message: SDKMessage, id: string): boolean {

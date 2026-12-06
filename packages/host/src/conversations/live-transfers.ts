@@ -23,7 +23,7 @@ import { SessionHeldError } from "../threads/index.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
-import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
+import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
@@ -545,6 +545,7 @@ export class LiveTransfers {
           threadEnvironment,
           nativeRouting: launchRouting(this.host.dependencies, source.session.id, conversationTools),
           finStop: launchFinStop(this.host.dependencies, source.session.id, conversationTools),
+          promptSuggestions: launchSuggestions(this.host.dependencies, source.session.id),
           nativeCalls: launchCalls(this.host.dependencies, source.session.id, source.session.cwd, conversationTools, threadEnvironment),
           // A hand-over to another account: the binding that will name it isn't active yet.
           pinnedAccount: transfer.input.account ? () => transfer.input.account : launchAccount(resident, transfer.input.provider),

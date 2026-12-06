@@ -235,6 +235,20 @@ export function launchRouting(dependencies: Pick<Dependencies, "agents">, sessio
   return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
+/** Next-prompt suggestions as live conversations reach them (`conversations/prompt-suggestions.ts`). */
+export interface LivePromptSuggestions {
+  /** Whether a harness that suggests by itself is asked to for this conversation, read as it launches. */
+  launches(conversation: string): Promise<boolean>
+  /** Its harness suggested `text` after a turn. */
+  harnessSuggested(conversation: string, text: string): void
+}
+
+/** A launch's `ProviderStartOptions.promptSuggestions`: read as the harness starts, so a Fin's launch is never asked. */
+export function launchSuggestions(dependencies: Pick<Dependencies, "promptSuggestions">, conversation: string): (() => Promise<boolean>) | undefined {
+  if (!dependencies.promptSuggestions) return undefined
+  return async () => (await dependencies.promptSuggestions?.()?.launches(conversation)) === true
+}
+
 /** A launch's ask before its turn ends (`ProviderStartOptions.finStop`): only a Thread given Mako's tools has `agents_report` to call. */
 export function launchFinStop(dependencies: Pick<Dependencies, "agents">, conversation: string, tools: ConversationTools | undefined): (() => string | undefined) | undefined {
   const agents = dependencies.agents
@@ -371,6 +385,8 @@ export interface Dependencies {
   threadEnvironment?(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined>
   /** The Threads each conversation's Thread leads (`Agents`). */
   agents?(): ConversationChildren | undefined
+  /** Next-prompt suggestions (`PromptSuggestions`), once they're open. */
+  promptSuggestions?(): LivePromptSuggestions | undefined
   /**
    * The lines of Mako's note ahead of a prompt: Local Control and the values
    * the conversation's process started with, which its process hears once

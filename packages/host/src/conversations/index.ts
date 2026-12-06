@@ -53,6 +53,7 @@ import { NativeRuns } from "./native-runs.js"
 import { declareAgentMethods, type AgentCallTrust } from "./agent-tools.js"
 import { declareApexMethods, declareRoutingMethods } from "./apex-methods.js"
 import { ApexRouter, type ApexRouterDeps, type RoutableApex } from "./routing.js"
+import { PromptSuggestions, type PromptSuggestionsDeps } from "./prompt-suggestions.js"
 import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { threadName } from "../contracts/thread-names.js"
@@ -186,6 +187,8 @@ export interface Conversations {
   belonging?: ApexBelonging
   /** An automation's `to`, applied as a run starts (`AutomationRoutes`); with the Apexes. */
   automationRoutes?: AutomationRoutes
+  /** The next prompt a Thread's empty composer offers (`PromptSuggestions`); none on a host given no switch for it. */
+  suggestions?: PromptSuggestions
   native: NativeRequests
   /**
    * What the last host left, taken up after the conversations open: the turns its exit cut short continued
@@ -306,6 +309,8 @@ export interface ConversationsDeps {
   carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
   /** The person's utility model for routing, and where its spend goes; none on a host with no utility models. */
   routing?: Pick<ApexRouterDeps, "model" | "record">
+  /** The person's switch for next-prompt suggestions, their utility model and where its spend goes (`PromptSuggestions`). */
+  suggestions?: Pick<PromptSuggestionsDeps, "enabled" | "model" | "record">
   /** This host's Threads as its list says them, named (`withThreadNames`): what a Thread's Apex is judged from. */
   belongingThreads?(): readonly BelongingThread[]
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
@@ -443,11 +448,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const warmProviders = capacity?.warm && capacity.look && capacity.subscribeMemoryPressure
     ? watchWarmProviders({ jobs: deps.jobs, capacity: { warm: capacity.warm.bind(capacity), look: capacity.look.bind(capacity), subscribeMemoryPressure: capacity.subscribeMemoryPressure.bind(capacity) }, live: () => live })
     : undefined
+  let suggestions: PromptSuggestions | undefined
   const live: LiveConversations = new LiveConversations({
     listed,
     ...warmProviders,
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
+    promptSuggestions: () => suggestions,
     heldModels: (harness) => harnesses.profiles.held(harness)?.models,
     ...(deps.heldRedaction && { heldRedaction: deps.heldRedaction }),
     ...(deps.stopping && { stopping: deps.stopping }),
@@ -545,6 +552,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       }
     },
   })
+  if (deps.suggestions) {
+    const store = threads.store
+    suggestions = new PromptSuggestions({
+      ...deps.suggestions,
+      held: (conversation) => live.heldForSuggestion(conversation),
+      // A Fin, or a run linked under a Thread, is driven by the Thread that leads it, never the person typing.
+      personal: (conversation) => {
+        const placed = store?.journalPlacement(conversation)
+        return !placed || !store?.edges().of(placed.thread)
+      },
+      native: (harness) => host.liveDrivers.get(harness)?.promptSuggestions,
+      offer: (conversation, suggestion) => live.offerSuggestion(conversation, suggestion),
+    })
+  }
   // A rewind the last host died in may have left the workspace part put back: said with the one thing that finishes it.
   await live.recoverRewinds().catch((error) => {
     hostWarn("turn-undo", "a rewind cut short couldn't be recovered", { error: error instanceof Error ? error.message : String(error) })
@@ -901,6 +922,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(routing && { routing }),
     ...(belonging && { belonging }),
     ...(automationRoutes && { automationRoutes }),
+    ...(suggestions && { suggestions }),
     native,
     continuation,
     history,
@@ -1190,6 +1212,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-files-grep", (id: string, query: string, options?: FileGrepOptions) => folderIndex(id).grep(query, options))
   methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
+  // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
+  methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
   methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>
     history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id))
   )

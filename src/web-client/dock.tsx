@@ -226,6 +226,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             tools={said.chip}
             status={said.access}
             foldStatus
+            // A suggested next prompt, once a turn the person sent here completes; never while something above asks.
+            suggests={!ask && !fin && !addressee && !waits}
             header={partOf && (threadId ?? listedThread) ? <PartOfApexLine thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
             hold={asksFirst && ask?.kind !== "question" && !running ? <StaleSend words={asksFirst} onSure={() => setSure(true)} /> : undefined}
           />

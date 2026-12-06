@@ -57,8 +57,16 @@ const LoadedThreadsSchema = z.object({
   nextCursor: z.string().nullish(),
 })
 const UnsubscribeSchema = z.object({ status: z.enum(["notLoaded", "notSubscribed", "unsubscribed"]) })
+/** `thread/sample`'s answer: the model's text, or null where it tried a tool or wrote none. */
+const ThreadSampleSchema = z.looseObject({ text: z.string().nullable().optional() })
 /** Codex unloaded a thread (`thread/closed`): one a process let go of for another account's waits on it (`releaseThread`). */
 const ThreadClosedSchema = z.object({ threadId: z.string() }).loose()
+
+/** `thread/sample`'s answer as the app-server sends it (0.173.0): its `text`, null for none; undefined when it isn't that shape. */
+export function threadSampleText(value: JsonValue | undefined): string | null | undefined {
+  const parsed = ThreadSampleSchema.safeParse(value)
+  return parsed.success ? (parsed.data.text ?? null) : undefined
+}
 
 export { CodexDecoder } from "./codex/decoder.js"
 
@@ -570,6 +578,11 @@ export function rpcRequest(
         const parsed = UnsubscribeSchema.safeParse(value)
         return parsed.success ? { valid: true, value: parsed.data }
           : { valid: false, message: "Invalid unsubscribe response" }
+      })
+    case "thread/sample":
+      return beginRpcRequest(context, method, params, (value) => {
+        const text = threadSampleText(value)
+        return text !== undefined ? { valid: true, value: { text } } : { valid: false, message: "Invalid sample response" }
       })
   }
 }

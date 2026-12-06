@@ -121,6 +121,7 @@ export const antigravityAcp: ProviderAcpSource = {
   goals: { kind: "mako", reason: "Mako drives the goal between turns." },
   review: { kind: "mako", reason: "Mako sends the review prompt." },
   sideQuestions: { kind: "not-built", reason: "Mako has no separate Antigravity side session." },
+  promptSuggestions: { kind: "unavailable", reason: "Its ACP (agy 1.5.22) sends no next prompt. The suggested prompts its build holds are a plugin's starters and a field of its service's reply that it doesn't pass on." },
   // Measured 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home: a prompt sent while the model
   // streamed its thinking was in the very next model request, 2 s later; one sent 2 s into a command reached the model
   // 1.6 s later, as the command went to the background at its `WaitMsBeforeAsync` (3 s), and the command ran on to its

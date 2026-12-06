@@ -1,10 +1,11 @@
 import { useEffect } from "react"
 import { Action, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
-import { nameThreads, refreshCommitModel, useCommitModelSettings } from "@/state/commit-model"
+import { nameThreads, refreshCommitModel, suggestPrompts, useCommitModelSettings } from "@/state/commit-model"
 import { togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { KEEP_AWAKE_BATTERY_FLOOR } from "@mako/host/contracts/keep-awake"
 import { localWords } from "@mako/protocol/computer-words"
+import { FIN_WORD } from "@mako/host/contracts/agents"
 
 export function ConversationSection() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
@@ -55,6 +56,7 @@ export function ConversationSection() {
         />
       </SettingRow>
       <ThreadTitlesRow />
+      <PromptSuggestionsRow />
       <SettingRow
         title="Show reasoning"
         description="Collapsed by default; this hides it entirely"
@@ -105,6 +107,27 @@ function ThreadTitlesRow() {
           Add a key
         </Action>
       )}
+    </SettingRow>
+  )
+}
+
+/**
+ * Whether a Thread's empty composer suggests the next prompt once a turn the person sent finishes. On until the person
+ * turns it off: Claude Code and Codex suggest their own on the person's plan, and only a harness without one sends
+ * anything to the commit-message key, a turn at a time and only while the Thread is on screen, which the row says.
+ */
+function PromptSuggestionsRow() {
+  const { settings } = useCommitModelSettings()
+  const key = settings?.work?.commit.resolved
+  const on = settings?.work?.suggestions !== false
+  return (
+    <SettingRow
+      title="Suggest the next prompt"
+      description={key
+        ? `After a turn you sent finishes, the empty message box offers a next prompt; Tab takes it. Claude Code and Codex suggest their own. For other agents, your last message and the end of the answer go to ${key.via}, once a turn, while the Thread is on screen. Never for ${FIN_WORD}s.`
+        : `After a turn you sent finishes, the empty message box offers a next prompt; Tab takes it. Claude Code and Codex suggest their own; other agents need the API key that writes commit messages. Never for ${FIN_WORD}s.`}
+    >
+      <Toggle label="Suggest the next prompt" on={on} onChange={() => void suggestPrompts(!on)} />
     </SettingRow>
   )
 }
