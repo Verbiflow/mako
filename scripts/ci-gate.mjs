@@ -31,6 +31,9 @@ export const STEPS = [
   [20, "node scripts/test-control-on-demand.mjs"],
   // A host with no window and no project keeps no helper process (no watcher child watching, probing or reading history, no Git helper) and starts no process.
   [150, "node scripts/test-idle-helpers.mjs"],
+  // What a headless host costs before anyone uses it: the JavaScript its start loads, its spawn to /health and the
+  // timers its idle loop runs, each within its budget (bench-host-headless.mjs measures them).
+  [60, "node scripts/check-host-headless.mjs"],
   // A stop removes the host's socket and its own empty runtime folder, never a folder its socket was named in.
   [35, "node scripts/test-host-socket-folder.mjs"],
   // A harness none of whose processes runs is answered from the processes' names, read from /proc or by one `ps` on a Mac.
@@ -615,6 +618,8 @@ const ALONE = [
   // It reads the whole machine's busy cores to see its spinners' fall away; beside other parts, theirs counted as
   // other work (3.3 of 4 cores after the spinners died, #931's first run).
   /scripts\/test-machine-load\.ts\b/,
+  // It times the host's start against a budget, which another lane's work beside it would spend.
+  /scripts\/check-host-headless\.mjs\b/,
 ]
 
 /** Evidence a failed step leaves, by its npm script, run after it: its own exit stays the result. */

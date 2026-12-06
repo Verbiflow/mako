@@ -3016,6 +3016,18 @@ that to none: every start is written as it happens by a preload
 (`scripts/fixtures/process-starts-preload.cjs`), since a listing misses a
 process that runs for twenty milliseconds.
 
+`bench:host-headless` measures a host started as a Linux device or a cloud
+machine starts it, with no window, no account and no harness: spawn to
+`/health`, every module each of its threads reads (and which domain of the host
+it's in), what woke its loop while idle and where each timer was made, its own
+memory, its open files and the processes under it (`--runtime helper` runs it
+under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
+A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
+as built. `check:host-headless`, in the PR gate, holds that start to its
+budgets: the JavaScript read once it settles, its start, and its idle timers,
+which come only from `HostJobs` and the loop's watch while a job runs; a timer
+of its own that fires again and again is a poll outside them.
+
 The harnesses' sign-ins are read for Mako Cloud (`CloudSignInSync`) on a
 minute's timer only while there is somewhere to send them: signed in to an
 account with the cloud, sharing on. A harness refreshes its sign-in in place
