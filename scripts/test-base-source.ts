@@ -623,7 +623,6 @@ async function sweepsAStoreLikeThePerson() {
     const held = `its busiest gap used ${Math.round(hold.busiest.cpuMs)} ms of the loop's CPU, its longest ran ${Math.round(hold.ms)} ms by the clock`
     assert.ok(hold.busiest.cpuMs < 100, `the sweep left the loop free: ${held}`)
     assert.ok(hold.ms < 3_000, `the sweep left the loop free: ${held}`)
-    console.log(`sweep beside a turn at work: ${held}`)
     assert.ok(host.workOf(running) && host.workOf(running)!.status !== "waiting", "the turn works on, undisturbed")
     assert.equal(f.sent.length, 1, "nothing more sent to it")
     const stillBusy = await host.settleHistoryCopies(0, 300)
@@ -653,7 +652,7 @@ async function sweepsAStoreLikeThePerson() {
     assert.equal(again.copies, 0, `a journal only read since isn't measured or opened again: ${JSON.stringify(again.journals.map((entry) => entry.id))}`)
     assert.equal(f.native.reads, reads)
     await host.stop()
-    console.log(`PASS: a sweep over 328 journals moves every copy but the working conversation's while a turn works on (loop held ${Math.round(heldMs)} ms at most), that one once it waits on the person, and doesn't open its 24 kept copies again`)
+    console.log(`PASS: a sweep over 328 journals moves every copy but the working conversation's while a turn works on (${held}), that one once it waits on the person, and doesn't open its 24 kept copies again`)
   } finally {
     await f.cleanup()
   }
