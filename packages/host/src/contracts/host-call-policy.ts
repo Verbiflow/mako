@@ -295,6 +295,9 @@ const reads = [
   "mako:cloud-start-plan",
   /** A folder's `origin`, read with Git; changes nothing. */
   "mako:folder-remote",
+  /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
+  "mako:place-harnesses",
+  "mako:device-harnesses",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",

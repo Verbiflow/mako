@@ -25,6 +25,8 @@ import type { ProviderBinding, ResumeVerdict } from "../contracts/conversation-c
 import type { MakoProcesses, ThreadCatalog } from "../threads/index.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HarnessDescriptor } from "../contracts/providers-acp.js"
+import type { PlaceHarnesses } from "../contracts/place-harnesses.js"
+import { placeHarnesses } from "./place-harnesses.js"
 
 export type { PrefetchOutcome } from "./start-prefetch.js"
 export { createHarnessHost, detachedHarnessContext } from "./harness-host.js"
@@ -259,6 +261,12 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   methods.handle("mako:harness-tuning", async (harness: string, cwd?: string, force?: boolean) =>
     harnesses.profiles.get(harness, force, cwd ?? (await workspace()))
   )
+  // Asked by another of the person's devices before it starts a Thread here: what its harness and model chip offers.
+  methods.handle("mako:place-harnesses", async (): Promise<PlaceHarnesses> => {
+    const [updates, profiles, accounts] = await Promise.all([harnesses.updates.read(false), harnesses.profiles.snapshots(), harnesses.accounts.catalog()])
+    return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts })
+  })
 }
 
 export { ProviderProcessOutlivedError } from "./provider-process.js"
+export { declareDeviceHarnessMethods, type DeviceCall } from "./place-harnesses.js"

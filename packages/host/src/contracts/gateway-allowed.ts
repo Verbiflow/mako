@@ -122,6 +122,8 @@ const ALLOWED: readonly string[] = [
   // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
   // names.
   "mako:place-checkout",
+  // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
+  "mako:place-harnesses",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

@@ -2308,6 +2308,8 @@ const inputs = {
   "mako:delete-plugin": () => z.tuple([z.string()]),
   "mako:device-access": () => z.tuple([]),
   "mako:device-access-set": () => z.tuple([z.boolean()]),
+  "mako:device-harness-install": () => z.tuple([z.string(), z.string()]),
+  "mako:device-harnesses": () => z.tuple([z.string()]),
   "mako:device-threads-set": () => z.tuple([z.string(), z.boolean()]),
   "mako:device-trust": () => z.tuple([]),
   "mako:device-trust-act": () =>
@@ -4123,6 +4125,7 @@ const inputs = {
   "mako:pause-all-state": () => z.tuple([]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
   "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
+  "mako:place-harnesses": () => z.tuple([]),
   "mako:plan-build-claim": () =>
     z.tuple([
       z.string(),
@@ -5267,6 +5270,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:delete-plugin", "tools"],
   ["mako:device-access", "control"],
   ["mako:device-access-set", "control"],
+  ["mako:device-harness-install", "harnesses"],
+  ["mako:device-harnesses", "harnesses"],
   ["mako:device-threads-set", "usage"],
   ["mako:device-trust", "control"],
   ["mako:device-trust-act", "control"],
@@ -5499,6 +5504,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pause-all-state", "conversations"],
   ["mako:pick-folder", "workspaces"],
   ["mako:place-checkout", "conversations"],
+  ["mako:place-harnesses", "harnesses"],
   ["mako:plan-build-claim", "workspaces"],
   ["mako:plan-build-record", "workspaces"],
   ["mako:plan-build-release", "workspaces"],

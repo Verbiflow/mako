@@ -131,6 +131,13 @@ starts there in that folder, and follows the conversation as that device's from 
 starts on any device the same way, cloning a GitHub repository typed for a device first. A device that's quiet, never
 connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
 
+PR 4: a device has one checkout finder (`Conversations.checkouts`), which a start there, a Thread moved there and a Fin
+placed there all ask, and it keys a find by remote from its first look, so a start and a move of the same project at
+once clone it once. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
+models and accounts there, read from it (`mako:device-harnesses`, relayed to the device's `mako:place-harnesses`), and
+the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
+Mac's harnesses from that Mac (`macCatalog`).
+
 ## 4. What stops a place, and the one action for each
 
 | What | Said in the picker | The action |
@@ -151,7 +158,14 @@ crash, a pulled cable, a lost network) reads as off.
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
 
-**Built:** not yet.
+**Built:** PR 4, for a start's harness: with a device chosen, the line beside the place (`DeviceHarnessLine`) says a
+harness not installed there with **Install on build-box** (`mako:device-harness-install`, the device's own
+`mako:harnesses-act` install, read again until it's listed), and one not signed in there with **Use Claude Code**, the
+nearest in the person's order that's ready there, else **Run on this Mac** (`placeHarnessBlock`). A send that comes
+anyway is held on this Mac with the same action, so the device is never asked to start what it would refuse; this
+Mac's own install, sign-in and version lines stay quiet for a start elsewhere. On the web app and the phone, such a
+harness offers the nearest ready there (`withInstead`). Not yet: the rows' actions for asleep, off and older Mako, and
+a move's harness weighed before release.
 
 ## 5. The place picker
 
@@ -210,4 +224,6 @@ takes any destination.
 1. The design, the protocol's destination and the host's move to a device, both ends (#1893).
 2. The place picker for a new Thread on the desk, the laptop browser and the phone, Linux machines listed, and a start
    on any device (`mako:place-checkout`, `LiveStartOptions.device`) (#1894).
-3. `thread_move` to another device by its name.
+3. `thread_move` to another device by its name (#1896).
+4. One checkout finder per device; a chosen device's harnesses, models and accounts on the chip, with Install there or
+   the nearest harness ready there before the send.

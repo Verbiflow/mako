@@ -65,6 +65,8 @@ import { setComposerHarness } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
 import { descriptorFor } from "@/state/descriptors"
 import { useRunPlace } from "@/state/run-place"
+import { CodePiece } from "@/components/ui/code-piece"
+import { cloudStartCode } from "@/desk/pieces"
 import { formatTokens } from "@/lib/format"
 import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
@@ -93,7 +95,23 @@ import { Skeleton } from "@/components/ui/skeleton"
  * model in another harness moves the conversation there on send, exactly as
  * choosing the harness alone did when these were three controls.
  */
+/**
+ * The composer's harness and model chip. A new Thread to start on another of the person's devices lists that device's
+ * harnesses, models and accounts (`DeviceAgentModelPicker`), once that device answered; else this Mac's.
+ */
 export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
+  const fresh = view.target.kind === "new"
+  const device = useRunPlace((state) => (fresh ? state.device : undefined))
+  const here = <HereAgentModelPicker view={view} />
+  if (!device) return here
+  return (
+    <CodePiece code={cloudStartCode} what="The device's harnesses" fallback={here}>
+      {({ DeviceChip }) => <DeviceChip device={device} here={here} />}
+    </CodePiece>
+  )
+}
+
+function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
   const [open, setOpen] = useState(false)
   const harness = view.target.harness
   const issues = view.resolved.issues

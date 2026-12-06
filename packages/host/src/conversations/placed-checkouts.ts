@@ -41,22 +41,29 @@ export function remoteKey(remote: string): string {
  */
 export class PlacedCheckouts {
   private readonly deps: PlacedCheckoutsDeps
-  /** Clones under way, by remote: a second Fin of the same project waits for the first's. */
-  private readonly cloning = new Map<string, Promise<{ folder: string } | { refused: string }>>()
+  /**
+   * Finds under way, by remote, from the look for a checkout to the clone's end: whoever asks for the same project
+   * meanwhile (a second Fin, a Thread started here, a Thread moved here) waits for that one, so it's cloned once. Keyed
+   * before anything is awaited, so no ask can look, find nothing and clone beside a clone that just finished.
+   */
+  private readonly finding = new Map<string, Promise<{ folder: string } | { refused: string }>>()
 
   constructor(deps: PlacedCheckoutsDeps) {
     this.deps = deps
   }
 
-  async find(remote: string): Promise<{ folder: string } | { refused: string }> {
+  find(remote: string): Promise<{ folder: string } | { refused: string }> {
     const key = remoteKey(remote)
-    const held = await this.held(key)
-    if (held) return { folder: held }
-    const under = this.cloning.get(key)
+    const under = this.finding.get(key)
     if (under) return under
-    const clone = this.clone(remote, key).finally(() => this.cloning.delete(key))
-    this.cloning.set(key, clone)
-    return clone
+    const finding = this.findNow(remote, key).finally(() => this.finding.delete(key))
+    this.finding.set(key, finding)
+    return finding
+  }
+
+  private async findNow(remote: string, key: string): Promise<{ folder: string } | { refused: string }> {
+    const held = await this.held(key)
+    return held ? { folder: held } : this.clone(remote, key)
   }
 
   /** A checkout of the remote this device has: its own clones first, then the folders its Threads work in. */

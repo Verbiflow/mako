@@ -7026,6 +7026,23 @@ allows the ask, whose card names the device (`AgentAskWant` move's `to`). This
 device named brings a cloud Thread back; a cloud Thread goes to another device by
 coming back first (`test-thread-move-tool.ts`, `test:agent-ask-ui`'s
 `ask=move-device`).
+A device has one checkout finder (`Conversations.checkouts`, `PlacedCheckouts`):
+a Thread started there (`mako:place-checkout`), one moved there and a Fin placed
+there all ask it, and it keys a find by remote before its first look, so two asks
+for one project clone it once (`test-device-moves.ts` runs a start and a move at
+once). With another device chosen for a new Thread, the desk's harness and model
+chip is that device's (`DeviceAgentModelPicker`): its harnesses, models and
+accounts read from it (`mako:device-harnesses`, relayed to its
+`mako:place-harnesses`, which never says an account's folder), and the start
+carries the model and account chosen there, nothing of this Mac's
+(`deviceStartLoadout`). A harness that can't start there is said beside the place
+with its one fix (`DeviceHarnessLine`, `placeHarnessBlock`): Install on <device>
+(`mako:device-harness-install`, the device's own `mako:harnesses-act`), else Use
+the nearest harness ready there, else Run on this Mac; a send on it is held here
+with the same action, so the device never refuses it. This Mac's install,
+sign-in and version lines stay quiet for a start elsewhere. The web app offers
+the nearest ready there (`withInstead`). `test-account-devices.ts` and
+`test:cloud-start-ui` (sections 8b) cover it.
 
 Every Thread with work its remote lacks keeps a cloud checkpoint in the account
 (`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,

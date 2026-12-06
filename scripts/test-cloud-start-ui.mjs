@@ -19,7 +19,10 @@ import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
  * is built again; and a harness a cloud machine doesn't run (Cursor) says so beside Cloud with the switch to the nearest
  * that does, and a send on it is refused before anything starts. The chip's place picker lists the account's other
  * devices, a machine that's online choosable and a quiet one or one behind on Mako saying why; one chosen starts the
- * Thread there, and a project with no remote can't start elsewhere. Each state is photographed dark and light.
+ * Thread there, and a project with no remote can't start elsewhere. With a machine chosen, the harness and model chip
+ * lists that machine's harnesses, models and accounts, read from it, and a start carries the model and account chosen
+ * there; a harness not installed there offers Install on it, one not signed in there the nearest that's ready there,
+ * and a send on either is held here rather than refused there. Each state is photographed dark and light.
  *
  *   node scripts/test-cloud-start-ui.mjs [--shots <dir>]
  */
@@ -310,6 +313,78 @@ async function checkWindow() {
   const [start] = await evaluate("window.__mockDeviceStarts")
   assert.equal(start.device, box)
   assert.equal(start.cwd, "/Users/you/mako", "this Mac's folder: its host finds the machine's checkout from the folder's remote")
+
+  // 8b. With build-box chosen, the harness and model chip lists build-box's harnesses, models and accounts, read from
+  // it: Claude Code with its models and two accounts there, Codex installed and not signed in, Cursor to install there.
+  // A harness that can't start there says so beside the place with the one fix (Install on build-box, or Use the
+  // nearest that's ready there), and a send on it is held here, never refused by build-box.
+  /** A press as a pointer makes one: a menu's trigger opens on its pointerdown, a submenu's on the pointer over it, an item on its click. */
+  const press = async (selector) => {
+    await frames()
+    await evaluate(`(() => {
+      const node = document.querySelector(${JSON.stringify(selector)})
+      const at = { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", pointerId: 1, isPrimary: true }
+      node.dispatchEvent(new PointerEvent("pointermove", at))
+      node.dispatchEvent(new PointerEvent("pointerdown", at))
+      node.dispatchEvent(new PointerEvent("pointerup", at))
+      node.click()
+      return true
+    })()`)
+    await frames()
+  }
+  const deviceLine = () => evaluate(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock ?? null`)
+  await open("", false)
+  await setHarness("claude")
+  await choose(box)
+  await until(`Boolean(document.querySelector('[data-device-model-picker]'))`, "the chip, build-box's")
+  assert.equal(await evaluate(`document.querySelector('[data-device-model-picker]').getAttribute('aria-label')`), "Model on build-box: Sonnet 4.6", "build-box's default model, not this Mac's")
+  assert.equal(await deviceLine(), null, "nothing to say while Claude Code can start there")
+  await press("[data-device-model-picker]")
+  await until(`document.querySelectorAll('[data-device-harness]').length === 3`, "build-box's three harnesses")
+  const rows = await evaluate(`[...document.querySelectorAll('[data-device-harness]')].map((row) => [row.dataset.deviceHarness, row.dataset.deviceHarnessState, row.innerText.replace(/\\s+/g, ' ').trim()])`)
+  assert.deepEqual(rows.map(([harness, state]) => [harness, state]).sort(), [["claude", "ready"], ["codex", "signed-out"], ["cursor", "missing"]])
+  assert.match(rows.find(([harness]) => harness === "cursor")[2], /Install on build-box$/)
+  assert.match(rows.find(([harness]) => harness === "codex")[2], /Not signed in there$/)
+  await both("cloud-start-16-machine-harnesses", [...composer, '[role="menu"]'])
+  // Opus there, on the work account there: what the start carries, nothing of this Mac's.
+  await press('[data-device-harness="claude"]')
+  await until(`Boolean(document.querySelector('[data-device-model="opus"]'))`, "Claude Code's models on build-box")
+  await press('[data-device-model="opus"]')
+  await until(`document.querySelector('[data-device-model-picker]')?.getAttribute('aria-label') === 'Model on build-box: Opus 4.6'`, "Opus chosen there")
+  await until(`!document.querySelector('[role="menu"]')`, "the menu closed by the choice")
+  await press("[data-device-model-picker]")
+  await press('[data-device-accounts="claude"]')
+  await until(`Boolean(document.querySelector('[data-device-account="work"]'))`, "build-box's Claude Code accounts")
+  await both("cloud-start-17-machine-accounts", [...composer, '[role="menu"]'])
+  await press('[data-device-account="work"]')
+  await until(`document.querySelector('[data-device-model-picker] [data-picker-account]')?.dataset.pickerAccount === 'work'`, "the work account there, on the chip")
+  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
+  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'profile the importer', []))`), true)
+  await until(`window.__mockDeviceStarts.length === 1`, "the start sent to build-box")
+  const [loaded] = await evaluate("window.__mockDeviceStarts")
+  assert.deepEqual([loaded.harness, loaded.tuning, loaded.account], ["claude", { model: "opus" }, "work"], "build-box's model and account")
+
+  // Codex, installed there and not signed in: the line offers the nearest that's ready there; a send is held here.
+  await open("", false)
+  await choose(box)
+  await setHarness("codex")
+  await until(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock === 'switch'`, "Codex's line")
+  assert.equal(await text("[data-device-start]"), "Codex isn't signed in on build-box Use Claude Code")
+  await both("cloud-start-18-machine-signed-out", [...composer, "[data-device-start]"])
+  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
+  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('codex', '/Users/you/mako', 'look into the flaky login test', []))`), false, "held here")
+  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0, "build-box was never asked")
+  await click('[data-device-start-act="switch"]')
+  await until(`!document.querySelector('[data-device-start]')`, "switched to Claude Code, nothing to say")
+  assert.equal(await evaluate(`import('/src/state/threads.ts').then(({ threadsStore }) => threadsStore.get().composerHarness)`), "claude")
+
+  // Cursor, not on build-box: Install on build-box installs it there, and the line goes once build-box lists it.
+  await setHarness("cursor")
+  await until(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock === 'install'`, "Cursor's line")
+  assert.equal(await text("[data-device-start]"), "Cursor isn't installed on build-box Install on build-box")
+  await both("cloud-start-19-machine-install", [...composer, "[data-device-start]"])
+  await click('[data-device-start-act="install"]')
+  await until(`!document.querySelector('[data-device-start]')`, "installed there, nothing to say")
 
   // 9. A project with no remote can't start elsewhere: each device's row says so, and the choice comes back here.
   await open("&remote=none", false)

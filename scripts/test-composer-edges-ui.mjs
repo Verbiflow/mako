@@ -309,11 +309,12 @@ async function check() {
       // The phone's floating New, else the rail's.
       const newThread = "(document.querySelector('.web-fab[aria-label=\"New thread\"]') ?? [...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim())))"
       await until(`Boolean(${newThread})`, `New, ${form}`)
-      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped.
+      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped. Each press is
+      // given three seconds to open it: pressed again while a slow machine is still opening it, it closed again.
       const chipShown = "Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))"
-      for (let tries = 0; tries < 20 && !(await evaluate(chipShown)); tries += 1) {
+      for (let tries = 0; tries < 8 && !(await evaluate(chipShown)); tries += 1) {
         await evaluate(`${newThread}?.click(); true`)
-        await new Promise((done) => setTimeout(done, 500))
+        for (let waited = 0; waited < 3_000 && !(await evaluate(chipShown)); waited += 100) await new Promise((done) => setTimeout(done, 100))
       }
       await until(chipShown, `New's place chip, ${form}`)
       await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")

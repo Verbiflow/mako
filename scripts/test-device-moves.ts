@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,6 +10,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -66,7 +67,10 @@ type Device = {
   old?: boolean
   /** Each conversation's session here as a move asks for it. */
   sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null }>
-  checkouts: Map<string, string>
+  /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
+  checkouts: PlacedCheckouts
+  /** Run as the device takes `mako:move-ready`, before it gets ready. */
+  onReady?: () => void
 }
 
 const remote = join(root, "remote.git")
@@ -84,7 +88,8 @@ const device = (name: string): Device => {
   const id = randomUUID()
   const store = new ThreadStore(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
   const made: Omit<Device, "arrivals"> = {
-    id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), sessions: new Map(), checkouts: new Map(),
+    id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), sessions: new Map(),
+    checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
   const arrivals = new DeviceArrivals({
     folder: join(root, name, "moves", "devices"),
@@ -117,11 +122,8 @@ const device = (name: string): Device => {
       place: `on ${name}`,
       scratch: join(root, name, "scratch"),
     }),
-    checkout: async () => {
-      const folder = join(root, name, "projects", "Hello-World")
-      if (!existsSync(folder)) sh(root, "clone", "--quiet", remote, folder)
-      return { folder }
-    },
+    // The account's repository is this test's one remote, cloned from its folder.
+    checkout: () => made.checkouts.find(remote),
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
     harness: (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), resumesElsewhere: true }),
     invoke: async (channel, args) => void made.invoked.push({ channel, args }),
@@ -144,7 +146,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   target.took.push(channel)
   const sent = JSON.parse(JSON.stringify(args))
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...!target.old && { moves: 1 } }
-    : channel === "mako:move-ready" ? await target.arrivals.ready(MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
+    : channel === "mako:move-ready" ? (target.onReady?.(), await target.arrivals.ready(MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])))
     : channel === "mako:move-stage" ? await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0])
     : channel === "mako:move-hand-over" ? await target.arrivals.handOver(DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
     : channel === "mako:move-answer" ? await target.arrivals.answer(hostCallSchema(channel).parse(sent)[0])
@@ -326,6 +328,21 @@ try {
     assert.equal(off.kind, "kept-here")
     assert.match(off.kind === "kept-here" ? off.reason : "", /That device isn't connected/)
     assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released")
+  }
+  // A Thread started on a device and a Thread moved there at the same moment, both in a project it has no clone of:
+  // its one checkout finder clones it once, and both work in that clone.
+  {
+    const laptop = device("laptop")
+    let started: Promise<{ folder: string } | { refused: string }> | undefined
+    // As `mako:place-checkout` asks for a start, the moment the move asks the device to get ready.
+    laptop.onReady = () => void (started = laptop.checkouts.find(remote))
+    const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, move(), undefined, { to: { device: laptop.id, name: laptop.name } })
+    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    const start = await started
+    const clones = readdirSync(join(root, "laptop", "projects"))
+    assert.deepEqual(clones, ["remote"], "cloned once, for the start and the move both")
+    assert.deepEqual(start, { folder: join(root, "laptop", "projects", "remote") }, "the start works in that clone")
+    assert.ok(laptop.store.worktrees().some((worktree) => worktree.repoRoot === join(root, "laptop", "projects", "remote")), "and the moved Thread's worktree is of it")
   }
   console.log("device moves: ok")
 } finally {

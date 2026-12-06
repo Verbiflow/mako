@@ -3,6 +3,7 @@ import { activeAcp, useAcp } from "@/state/acp"
 import { connectionFor, providerConnections, useProviderConnections } from "@/state/provider-connections"
 import { useThreads } from "@/state/threads"
 import type { ComposerNotice } from "@/extend/notices"
+import { useRunPlace } from "@/state/run-place"
 
 /**
  * One line above the composer when the provider a reply would run under is
@@ -21,7 +22,9 @@ export function useProviderConnectionNotice(): ComposerNotice | null {
     (state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null
   )
   const newHarness = useThreads((state) => state.composerHarness)
-  const harness = liveHarness ?? routedHarness ?? newHarness
+  // A new Thread to start on another device signs in there: whether it can is the place's line to say.
+  const onDevice = useRunPlace((state) => state.device !== undefined)
+  const harness = liveHarness ?? routedHarness ?? (onDevice ? null : newHarness)
   const connection = useProviderConnections((state) => connectionFor(state, harness))
   const busy = useProviderConnections((state) => state.busy)
   const failure = useProviderConnections((state) =>

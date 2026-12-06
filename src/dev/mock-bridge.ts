@@ -473,7 +473,7 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 const mcpSecretsGiven: string[] = []
 
 /** Each start on another device the mock was asked for, on `window.__mockDeviceStarts` for a check to read. */
-const mockDeviceStarts: Array<{ device: string; cwd: string; worktree: boolean; cloud: boolean }> = []
+const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
 export function installMockBridge() {
@@ -2981,7 +2981,7 @@ export function installMockBridge() {
         const listed = await window.mako?.cloudDevices().catch(() => undefined)
         const device = listed?.devices.find((each) => each.id === options.device)
         if (!device) throw new Error("That device isn't on your account.")
-        mockDeviceStarts.push({ device: device.id, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined })
+        mockDeviceStarts.push({ device: device.id, harness, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined, tuning: options.tuning, ...(options.account && { account: options.account }) })
         const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
         const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
         acpSessions.set(session.id, there.session)

@@ -58,8 +58,12 @@ const START_BYTES = 1_162_000
  * (`pulls-code.ts`; the panel's tab reading, its controls and its watch of the board stay), Search (`search-pane.tsx`),
  * the context meter's popover (`usage-details.tsx`), Undo's dialog (`turn-undo-code.ts`), the element chooser and the
  * Workspace menu's branch search load where they're used, or on idle once the window has settled.
+ * Raised 3 KB on 2026-12-06 for a new Thread on another device: the chip's choice of that device's harnesses and this
+ * Mac's install, sign-in and version lines keeping quiet for it draw with the composer; the device's chip, its line,
+ * the send's check and the start's loadout load with the cloud start's line (`cloudStartCode`,
+ * `start-elsewhere-code.ts`), whose shared pieces the build then groups into fewer, larger chunks before the first paint.
  */
-const PAINT_BYTES = 2_788_000
+const PAINT_BYTES = 2_791_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

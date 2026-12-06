@@ -25,8 +25,12 @@ export const applicationDialogCode = chunk(() => import("@/components/settings/a
 export const reviewPickerCode = chunk(() => import("@/components/composer/review-picker"))
 /** An automation run's line and its calendar words (`automation-run-line.tsx`). */
 export const runWordsCode = chunk(() => import("@/components/automations/automation-run-words"))
-/** What a new Thread's cloud start starts from and leaves here, beside its Local/Cloud choice (`run-place-choice.tsx`). */
-export const cloudStartCode = chunk(() => import("@/components/composer/cloud-start-line"))
+/**
+ * What a new Thread's start elsewhere says and reads: its cloud start's line beside the place picker
+ * (`run-place-choice.tsx`), and for another device its harness and model chip (`agent-model-picker.tsx`), its line,
+ * and what a send and a start there read (`new-thread-start.ts`, `acp.ts`).
+ */
+export const cloudStartCode = chunk(() => import("@/components/composer/start-elsewhere-code"))
 
 /** Search over the conversation: its field, toggles and results (`search-view.tsx`). */
 export const searchCode = chunk(() => import("@/components/search/search-pane"))

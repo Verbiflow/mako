@@ -1,4 +1,5 @@
 import type { CloudStartPlan } from "@mako/host/contracts/cloud-start"
+import type { PlaceHarnesses, PlaceInstall } from "@mako/host/contracts/place-harnesses"
 
 /**
  * What a cloud start of a folder starts from and leaves here, for `?mock`: `cloud-start=changes` (the default) has 3
@@ -7,6 +8,10 @@ import type { CloudStartPlan } from "@mako/host/contracts/cloud-start"
  * account can't read; `unknown` an account Mako knows no GitHub account of, until Connect GitHub links one
  * (`window.__mockGitHubLinked`); `held` an unpushed commit that holds a secret; `away` a remote not on GitHub.
  * `remote=none` is a folder with no remote at all, which no other device can clone either.
+ *
+ * Another device's harnesses (`deviceHarnesses`), the same on each: Claude Code ready with two models and two
+ * accounts, Codex installed and not signed in, Cursor not installed and installable, which an install asked from here
+ * (`deviceHarnessInstall`) installs at its next reading.
  */
 export function mockCloudStart() {
   const scene = new URLSearchParams(globalThis.location?.search).get("cloud-start") ?? "changes"
@@ -22,7 +27,22 @@ export function mockCloudStart() {
     return { kind: "clones", repository: `acme/${name}`, url: `https://github.com/acme/${name}`, base: "origin/main", ...changes, access, ...scene === "held" && { held: ".env.production" } }
   }
   const noRemote = new URLSearchParams(globalThis.location?.search).get("remote") === "none"
+  const installed = new Set<string>()
+  const deviceHarnesses = async (): Promise<PlaceHarnesses> => ({
+    harnesses: [
+      { harness: "claude", installed: true, installable: false, installing: false, ready: true, models: [{ id: "sonnet", label: "Sonnet 4.6" }, { id: "opus", label: "Opus 4.6" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "ada@work.example", active: false }] },
+      { harness: "codex", installed: true, installable: false, installing: false, ready: false, why: "Sign in to Codex.", models: [], accounts: [] },
+      installed.has("cursor")
+        ? { harness: "cursor", installed: true, installable: false, installing: false, ready: true, models: [{ id: "auto", label: "Auto" }], defaultModel: "auto", accounts: [] }
+        : { harness: "cursor", installed: false, installable: true, installing: false, ready: false, models: [], accounts: [] },
+    ],
+  })
   return {
+    deviceHarnesses,
+    deviceHarnessInstall: async (_device: string, harness: string): Promise<PlaceInstall> => {
+      installed.add(harness)
+      return { kind: "installing" }
+    },
     cloudStartPlan: async (folder: string): Promise<CloudStartPlan> => (noRemote ? { kind: "away", why: "no-remote" } : plan(folder)),
     folderRemote: async (folder: string): Promise<string | null> => (noRemote ? null : `git@github.com:acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}.git`),
   }

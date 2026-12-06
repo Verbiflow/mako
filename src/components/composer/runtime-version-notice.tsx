@@ -5,6 +5,7 @@ import { tooOld, tooOldText } from "@/lib/runtime-versions"
 import { activeAcp, useAcp } from "@/state/acp"
 import { providers, useProviders } from "@/state/providers"
 import { useThreads } from "@/state/threads"
+import { useRunPlace } from "@/state/run-place"
 import type { ComposerNotice } from "@/extend/notices"
 
 /**
@@ -26,7 +27,9 @@ export function useRuntimeVersionNotice(): ComposerNotice | null {
     (state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null
   )
   const newHarness = useThreads((state) => state.composerHarness)
-  const harness = liveHarness ?? routedHarness ?? newHarness
+  // A new Thread to start on another device runs that device's copy: this Mac's version is nothing to it.
+  const onDevice = useRunPlace((state) => state.device !== undefined)
+  const harness = liveHarness ?? routedHarness ?? (onDevice ? null : newHarness)
   const updates = useProviders((state) => state.runtimeUpdates)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string>()
