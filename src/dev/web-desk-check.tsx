@@ -41,7 +41,8 @@ import "../web-client/style.css"
  * Settings pane, and `?setup=<project>` that project's Setup in it, on an account broker with nothing to list;
  * `?theme=light` draws it light; `?machine` runs the Threads on a Linux machine of the person's own. `?places` adds the
  * account's other devices in each state New's place sheet lists: a Linux machine online, one asleep or off since 3
- * hours ago, and one whose Mako is behind.
+ * hours ago, and one whose Mako is behind. `?moves` lists them as an open Thread's Move to… sheet weighs them, with a
+ * Mac that lacks Codex until it's installed there and the cloud (`deviceMove`).
  */
 
 const search = new URLSearchParams(location.search)
@@ -160,6 +161,9 @@ const LINK_UP = { up: true, at: new Date(Date.now() - 60 * 60_000).toISOString()
  * `?places`: a machine online, one quiet three hours without a word, one behind on Mako, a Mac asleep, and a Mac behind
  * on Mako that updates itself when asked (`mako:place-update`), as New's place sheet lists them.
  */
+/** `?moves`: a Mac of the person's that lacks Codex until a move's sheet installs it there. */
+const DEN = "5f0d0000-0000-4000-8000-00000000a0a1"
+const MOVE_PLACES: Array<[string, WebDevice]> = [[DEN, { id: DEN, kind: "desktop", name: "Study", platform: "darwin", appVersion: "0.4.0", link: LINK_UP }]]
 const OTHER_PLACES: Array<[string, WebDevice]> = [
   ["5f0d0000-0000-4000-8000-00000000b0b0", { id: "5f0d0000-0000-4000-8000-00000000b0b0", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: LINK_UP }],
   ["5f0d0000-0000-4000-8000-00000000c0c0", { id: "5f0d0000-0000-4000-8000-00000000c0c0", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(), quiet: true } }],
@@ -180,7 +184,8 @@ accountListStore.set({
   devices: new Map([
     [STUDIO, search.has("machine") ? { id: STUDIO, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", link: LINK_UP } : { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin", link: LINK_UP }],
     [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: LINK_UP }],
-    ...(search.has("places") ? OTHER_PLACES : []),
+    ...(search.has("places") || search.has("moves") ? OTHER_PLACES : []),
+    ...(search.has("moves") ? MOVE_PLACES : []),
   ]),
 })
 
@@ -276,12 +281,40 @@ async function boxSignIn(channel: string, args: readonly unknown[], runtime: str
   if (input.action === "code") boxCodexSigned = true
   return "null"
 }
+/**
+ * A move of an open Thread to another device, as its Mac and the devices answer one (`?moves`): what each would meet
+ * (`thread-move-check`), build-box's Codex not signed in until it's signed in there from here (`boxSignIn`), Study's
+ * Codex install (`harnesses-act`), read as installed from the next check, and the move
+ * itself, answered moved after a moment so its strip shows it going. Each is kept on `window.__webDeviceCalls`.
+ */
+let denCodex = false
+const TargetSchema = z.object({ device: z.string(), name: z.string().optional() })
+async function deviceMove(channel: string, args: readonly unknown[], runtime: string): Promise<string | undefined> {
+  if (channel !== "thread-move-check" && channel !== "harnesses-act" && channel !== "thread-move") return undefined
+  deviceCalls.push({ channel, runtime, args })
+  if (channel === "harnesses-act") {
+    denCodex = true
+    return JSON.stringify({ outcome: "started" })
+  }
+  if (channel === "thread-move") {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    const to = TargetSchema.parse(args[3])
+    return JSON.stringify({ kind: "moved", cloudThread: "", device: { id: to.device, name: to.name } })
+  }
+  const to = TargetSchema.parse(args[1])
+  const check =
+    to.device === DEN && !denCodex ? { kind: "harness", reason: "Codex isn't installed on Study. Install it there, then move the Thread.", block: { kind: "install", harness: "codex", line: "Codex isn't installed on Study" } }
+    : to.device === "5f0d0000-0000-4000-8000-00000000b0b0" && !boxCodexSigned ? { kind: "harness", reason: "Codex isn't signed in on build-box. Sign in to it there, then move the Thread.", block: { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" } }
+    : to.device === PLACED_DEVICE ? { kind: "checkout", reason: `${PLACED_WHERE} can't reach github.com/acme/billing: git ls-remote failed (Permission denied (publickey)). Give ${PLACED_WHERE} access to the remote.` }
+    : { kind: "ready" }
+  return JSON.stringify(check)
+}
 const macSession = {
   async call(operation: { op: string; input: { text: string }; target?: { runtimeId?: string } }) {
     const channel = operation.op.slice("host.".length)
     const args = decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args)
     const runtime = operation.target?.runtimeId ?? ""
-    const text = (await boxSignIn(channel, args, runtime)) ?? deviceStart(channel, args, runtime) ?? (await macAnswer(channel, args))
+    const text = (await boxSignIn(channel, args, runtime)) ?? deviceStart(channel, args, runtime) ?? (await deviceMove(channel, args, runtime)) ?? (await macAnswer(channel, args))
     return { ok: true, value: { text } }
   },
 }
@@ -289,7 +322,7 @@ const macSession = {
 // A stand-in for the started client, without its constructor's gateway: what the desk asks of it, answered from the
 // fixtures. Opening a Session applies its snapshot as its owner's would arrive.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
-  account: { id: "account-check", name: "You", email: "you@example.com", image: null, entitlements: [] },
+  account: { id: "account-check", name: "You", email: "you@example.com", image: null, entitlements: search.has("moves") ? ["cloud"] : [] },
   deviceId: "browser-check",
   options: { origin: location.origin, base: search.get("webapp") !== null ? "/scripts/web-desk.html/" : "/", build: "fixture" },
   gateway: { session: macSession, wake: () => undefined, connection: async () => ({ cloud: location.origin }), rest: async (_method: string, path: string) => ((search.get("setup") || search.get("side") === "setup") && path.startsWith("/v1/borrow/") ? { grants: [], leases: [], events: [], asks: [] } : Promise.reject(new Error("The fixture has no gateway"))) },
@@ -306,6 +339,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
       }
     },
     followSteps: () => () => undefined,
+    followMac: () => () => undefined,
     wake: () => undefined,
     resync: () => undefined,
     releaseHidden: () => undefined,

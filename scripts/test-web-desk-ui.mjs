@@ -22,6 +22,11 @@ import { capturedPage, navigate } from "./lib/test-window.mjs"
  * - New Apex and Make this an Apex… open the desk's own Apex dialog, which makes the Apex on the Mac.
  * - ⌘B hides the rail and brings it back.
  * - An Apex whose Mac is off opens Agents on its Overview from the account's list, as last known; back, it's live.
+ * - Move to… on a Thread a Mac runs lists every place, in a laptop's browser and on a phone, dark and light: the cloud
+ *   and each other device, each weighed by the Mac as the sheet opens (`mako:thread-move-check`) and said on its row
+ *   with its one fix; Install on Study installs Codex there, Sign in on build-box signs Codex in there by its own
+ *   sign-in, and each row becomes choosable; a ready machine chosen is
+ *   asked of the Mac as `mako:thread-move` with `to`, and the strip says the move to it until it's there.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument; `--port` serves the page
  * on that port (default: any free one).
@@ -62,7 +67,7 @@ async function checkDesk() {
   const evidence = process.env.MAKO_DESK_EVIDENCE
   app.setPath("userData", join(root, "profile"))
   await app.whenReady()
-  const watchdog = setTimeout(() => app.exit(1), 180_000)
+  const watchdog = setTimeout(() => app.exit(1), 300_000)
   const window = new BrowserWindow({ width: 1280, height: 800, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const page = window.webContents
   page.debugger.attach("1.3")
@@ -279,6 +284,88 @@ async function checkDesk() {
     assert.notEqual(backControls.composer, "Message — waits until it's back", "Mac back: the composer sends to it again")
     await capture("apex-agents-mac-back-1280-dark.png")
     console.log("Apex: its Overview from the account's list while its Mac is off, read-only, the moon alone saying so; live again once it's back")
+    // 8. Move to… lists every place, each weighed by the Thread's Mac as the sheet opens, with its one fix.
+    const moveSheet = async (theme, form) => {
+      if (form === "phone") {
+        // The phone's app: its list, the busy Thread opened by its row.
+        await navigate(window, `${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?webapp&moves&theme=${theme}`)
+        await until("[...document.querySelectorAll('[data-thread]')].some((node) => node.innerText.includes('Thread Environments'))", "the phone's list")
+        await evaluate("[...document.querySelectorAll('[data-thread]')].find((node) => node.innerText.includes('Thread Environments')).setAttribute('data-busy-row', ''), true")
+        await click("[data-busy-row]")
+        await until("Boolean(document.querySelector('[data-thread-screen] button[aria-label=\\'More for this Thread\\']'))", "the phone's Thread screen")
+      } else await desk(theme, "thread=busy&moves")
+      // The phone's Thread screen slides in: a press before it stands still can miss its menu, so it's pressed again.
+      for (let tries = 0; tries < 10 && !(await evaluate("Boolean(document.querySelector('[data-thread-move-item]'))")); tries++) {
+        await click("button[aria-label='More for this Thread']")
+        await wait(300)
+      }
+      await until("Boolean(document.querySelector('[data-thread-move-item]'))", "Move to… in the Thread's menu")
+      assert.equal(await evaluate("document.querySelector('[data-thread-move-item]').innerText.trim()"), "Move to…")
+      await click("[data-thread-move-item]")
+      await until("document.querySelectorAll('[data-move-places] [data-move-place]').length >= 6", `the places, ${form}`)
+      await until("!document.querySelector('[data-move-check=checking]')", `every awake device weighed, ${form}`)
+      // The sheet's entrance done.
+      await wait(400)
+    }
+    const rows = () => evaluate("Object.fromEntries([...document.querySelectorAll('[data-move-places] [data-move-place]')].map((node) => [node.innerText.split('\\n')[0].trim(), { line: node.innerText.split('\\n').slice(1).join(' ').trim(), disabled: node.disabled, check: node.dataset.moveCheck ?? null }]))")
+    for (const theme of ["dark", "light"]) {
+      await moveSheet(theme, "laptop")
+      const listed = await rows()
+      assert.equal(listed.Cloud?.disabled, false, `the cloud: ${JSON.stringify(listed)}`)
+      assert.deepEqual(listed["build-box"], { line: "Codex isn't signed in on build-box.", disabled: true, check: "harness" }, `a machine whose harness isn't signed in: ${JSON.stringify(listed)}`)
+      assert.ok(await evaluate("document.querySelector('[data-move-sign-in=\"5f0d0000-0000-4000-8000-00000000b0b0\"]')?.innerText.trim() === 'Sign in'"), "Sign in on build-box's row")
+      assert.deepEqual(listed.Study, { line: "Codex isn't installed on Study.", disabled: true, check: "harness" }, `a Mac without the Thread's harness: ${JSON.stringify(listed)}`)
+      assert.equal(listed["gpu-rig"]?.disabled, true, "a quiet machine can't be chosen")
+      assert.match(listed["gpu-rig"]?.line ?? "", / since /)
+      assert.equal(listed.nas?.check, null, `a machine behind on Mako isn't asked: ${JSON.stringify(listed)}`)
+      assert.match(listed.nas?.line ?? "", /^Needs Mako's update/)
+      // A device that can't take a Thread offers the picker's own fix (`placeRowFix`): a Mac behind is updated from here.
+      assert.ok(await evaluate("[...document.querySelectorAll('[data-move-places] [data-place-action]')].some((node) => node.innerText.trim() === 'Update Attic')"), "Update Attic on its row")
+      const reach = Object.entries(listed).find(([, row]) => row.check === "checkout")
+      assert.ok(reach && /can't reach github\.com\/acme\/billing[\s\S]*Give .* access/.test(reach[1].line), `a machine that can't reach the remote: ${JSON.stringify(listed)}`)
+      assert.equal(await evaluate("document.querySelector('[data-move-fix]')?.innerText.trim()"), "Install Codex", "the one fix on Study's row")
+      await capture(`move-places-1280-${theme}.png`)
+    }
+    // The fix: Codex installed on Study itself, its row choosable once the Mac weighs it again.
+    await click("[data-move-fix]")
+    await until("document.querySelector('[data-move-place]:not([data-move-place=cloud])') && [...document.querySelectorAll('[data-move-place]')].some((node) => node.innerText.startsWith('Study') && node.dataset.moveCheck === 'ready')", "Study ready once Codex is installed there")
+    const installs = await evaluate("window.__webDeviceCalls.filter((call) => call.channel === 'harnesses-act')")
+    assert.equal(installs.length, 1, "one install asked")
+    assert.equal(installs[0].runtime, "d-5f0d0000-0000-4000-8000-00000000a0a1", "of Study itself")
+    assert.equal(installs[0].args[1].action, "install")
+    assert.equal(installs[0].args[1].harness, "codex")
+    // Signed in on build-box from here, by the harness's own sign-in there (`DeviceSignIn`): its row is choosable then.
+    await click("[data-move-sign-in]")
+    await until("document.querySelector('[data-device-sign-in]')?.dataset.deviceSignIn === 'waiting'", "the sign-in under way on build-box")
+    await evaluate("document.querySelector('[data-device-sign-in-paste]').focus(); true")
+    await page.insertText("ABCD-1234")
+    await evaluate("document.querySelector('[data-device-sign-in-paste]').form.requestSubmit(); true")
+    await until("document.querySelector('[data-move-place=\"5f0d0000-0000-4000-8000-00000000b0b0\"]')?.dataset.moveCheck === 'ready'", "build-box ready once Codex is signed in there")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-device-sign-in]'))"), false, "the sign-in put away")
+    // A ready machine chosen: the Mac is asked to move it there, and the strip says where it goes.
+    await click("[data-move-place='5f0d0000-0000-4000-8000-00000000b0b0']")
+    assert.equal(await evaluate("[...document.querySelectorAll('.web-move-ask button.web-button')].map((node) => node.innerText.trim()).join()"), "Move to build-box")
+    await click(".web-move-ask button.web-button")
+    await until("document.querySelector('[data-move-to=device]')?.innerText.includes('to build-box')", "the strip says the move to build-box")
+    await wait(400)
+    await capture("move-to-device-1280-light.png")
+    const asked = await evaluate("window.__webDeviceCalls.filter((call) => call.channel === 'thread-move')")
+    assert.equal(asked.length, 1, "one move asked")
+    assert.equal(asked[0].runtime, "d-5f0d0000-0000-4000-8000-00000000d0d0", "of the Thread's Mac")
+    assert.deepEqual(asked[0].args[3], { device: "5f0d0000-0000-4000-8000-00000000b0b0", name: "build-box" }, "with build-box as its destination")
+    await until("document.querySelector('[data-move-to=device]')?.innerText.includes('Moved to build-box')", "moved to build-box")
+    // On a phone: the same sheet, its rows a finger's height.
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+    for (const theme of ["dark", "light"]) {
+      await moveSheet(theme, "phone")
+      const heights = await evaluate("[...document.querySelectorAll('[data-move-places] [data-move-place]')].map((node) => Math.round(node.getBoundingClientRect().height))")
+      assert.ok(heights.every((height) => height >= 44), `a finger's rows: ${JSON.stringify(heights)}`)
+      await capture(`move-places-phone-${theme}.png`)
+    }
+    await page.debugger.sendCommand("Emulation.clearDeviceMetricsOverride")
+    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
+    console.log("Move to…: every place, each weighed by the Thread's Mac with its one fix; Install there, then a move straight to a machine")
 
     await desk("light")
     await until("Boolean(document.querySelector('[data-background-work]'))", "the busy Session, light")

@@ -7095,6 +7095,13 @@ schemas. On the desk an open Thread's chip lists the account's devices
 device runs is moved by that device: `CloudConversations` relays
 `mako:thread-move` and `mako:thread-move-check` to the device that owns the
 conversation (`test-thread-move-ui.mjs` 16–17, `test-cloud-conversations.ts`).
+On the phone and in a laptop's browser, Move to… on a Thread a device runs lists
+the cloud and the account's other devices (`MoveSheet`, `places`), each weighed
+by that check as the sheet opens (`checkDeviceMove`); a row's Install runs on
+that device itself (`installOnDevice`), its Sign in is the harness's own sign-in
+there (`DeviceSignIn`), and a device chosen is asked as
+`mako:thread-move` with `to`, the strip naming it (`WebMove.to`;
+`test-web-desk-ui.mjs`, `?moves` on `web-desk-check.tsx`).
 An agent moves its Thread there with `thread_move` `to: device` and the device's
 name (`mako thread move device <name>`), found among the account's devices as a
 Fin's place is (`deviceNamed`): on full access at once, below it once the person
