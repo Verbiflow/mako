@@ -1,8 +1,13 @@
 import { lazy, Suspense } from "react"
 import { Shimmer } from "@/components/ui/shimmer"
 
+// The panel's code and the prompt icons' font load together, and no terminal opens before the font is there
+// (`terminal-symbols.ts`): xterm rasterises each glyph once, and an icon drawn before the font arrived stays blank.
 const Panel = lazy(() =>
-  import("@/components/inspector/terminal-panel").then((module) => ({
+  Promise.all([
+    import("@/components/inspector/terminal-panel"),
+    import("@/lib/terminal-symbols").then((module) => module.loadTerminalSymbols()),
+  ]).then(([module]) => ({
     default: module.TerminalPanel,
   }))
 )
