@@ -748,6 +748,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     mode: "selectable",
     nativeLogin: true,
     label: "Claude Code",
+    keyName: "Anthropic API key",
     loginCommand: "claude auth login",
     listAccounts: (selection) => listAccounts(root, selection),
     captureAccount: (name) => captureAccount(root, name),

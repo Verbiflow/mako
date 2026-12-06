@@ -5,12 +5,13 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
 import { z } from "zod"
-import type {
-  AccountRemoval,
-  AccountUsage,
-  HarnessAccount,
-  UsageBalance,
-  UsageWindow,
+import {
+  apiKeyLabel,
+  type AccountRemoval,
+  type AccountUsage,
+  type HarnessAccount,
+  type UsageBalance,
+  type UsageWindow,
 } from "../../contracts/accounts.js"
 import {
   KeyTokens,
@@ -30,6 +31,7 @@ import { CURSOR_SDK_AUTH_FILE } from "./sdk/models.js"
 import { CURSOR_API_KEY_URL } from "./connection.js"
 
 const API = "https://api2.cursor.sh"
+const CURSOR_KEY_NAME = "Cursor API key"
 
 /** Connect-JSON sends int64 as strings; both shapes appear in one response. */
 function int64(value: JsonValue | undefined): number | undefined {
@@ -345,6 +347,7 @@ export function createCursorAccountCapability(
     mode: "selectable",
     nativeLogin: true,
     label: "Cursor",
+    keyName: CURSOR_KEY_NAME,
     loginCommand: "cursor-agent login",
     async listAccounts(selection) {
       const accounts: HarnessAccount[] = []
@@ -371,6 +374,8 @@ export function createCursorAccountCapability(
           route: "managed",
         }
         if (credential?.email !== undefined) account.email = credential.email
+        // A pasted key Cursor names no one for is known by its ending.
+        else if (credential) account.label = apiKeyLabel(CURSOR_KEY_NAME, credential.apiKey)
         if (!credential || expired(credential)) account.signedOut = true
         accounts.push(account)
       }

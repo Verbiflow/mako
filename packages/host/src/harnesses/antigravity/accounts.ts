@@ -207,7 +207,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     hostWarn("antigravity", "`agy usage --json` printed output Mako doesn't read", { seen })
   }
   return withApiKeyAccounts({
-    provider: "antigravity", label: "Antigravity", mode: "selectable",
+    provider: "antigravity", label: "Antigravity", mode: "selectable", keyName: "Gemini API key",
     loginCommand: "agy acp --login",
     async listAccounts(selection) {
       return [

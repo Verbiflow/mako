@@ -1,0 +1,414 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
+import { testScratch } from "./lib/test-scratch.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
+
+/**
+ * Editing a queued message happens in the composer (`src/state/queued-edit.ts`), on the desk's composer over a live
+ * conversation whose host is played in the page by the host's own queue rule (`nextInLine`, `request-hold.ts`):
+ *
+ * - The pencil puts the message's words and file in the field; the draft being written (words, a file chip, an @
+ *   mention, the caret's place) waits aside, and comes back exactly on Save, on Escape and on Cancel.
+ * - While it's edited, a turn ending sends what was queued ahead of it and nothing after: the edited message and
+ *   what's behind it wait. Saved, it goes in its own place, and the rest after it, in order. Canceled, it goes as it
+ *   was.
+ * - Another Thread opened mid-edit, and a reload, come back to the edit, and the draft set aside is still there.
+ * - ⌘↩ saves it into the running turn, as the row's ↑ does.
+ * - Sent from elsewhere before the save, the line over the field says "Already sent", and Enter or its one action
+ *   sends the words as a new message, whether the window heard of it first or only the host's refusal told it.
+ *
+ * Screenshots of the edit, light and dark, and of the race land in the printed directory. `--url <base>` uses a
+ * running Vite server instead of starting one.
+ */
+
+if (process.versions.electron) {
+  void check().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const given = process.argv.indexOf("--url")
+  const root = testScratch("mako-queued-edit-ui-")
+  let server
+  let base = given > 0 ? process.argv[given + 1] : undefined
+  if (!base) {
+    const { uiVite } = await import("./lib/ui-vite.mjs")
+    server = await uiVite({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } } })
+    await server.listen()
+    base = server.resolvedUrls.local[0]
+  }
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-queued-edit-ui", main: fileURLToPath(import.meta.url) }))
+  // Nothing of the person's: a home of its own for whatever the window reads.
+  const home = join(root, "home")
+  await mkdir(home, { recursive: true })
+  const env = { ...process.env, HOME: home, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
+    process.exitCode = await new Promise((done, fail) => {
+      child.once("error", fail)
+      child.once("exit", (code, signal) => done(electronExit("The queued edit UI check", code, signal)))
+    })
+  } finally {
+    await server?.close()
+  }
+  console.log(`UI evidence: ${root}`)
+}
+
+const RUNNING = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+const FIRST = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+const EDITED = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+const LAST = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+
+/**
+ * The host, played in the page: its queue rule is the host's own (`nextInLine`), its edits refuse as the host's do
+ * (`LiveConversations.editQueued`), and it's kept in the session's storage so a reload finds the queue as it was.
+ */
+const HOST = `(async () => {
+  const { acpStore } = await import('/src/state/acp-state.ts')
+  const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
+  const { nextInLine, released } = await import('/packages/host/src/contracts/request-hold.ts')
+  const KEY = 'queued-edit-ui-host'
+  const id = acpStore.get().activeKey
+  const live = acpStore.get().conversations[id]
+  const saved = JSON.parse(sessionStorage.getItem(KEY) ?? 'null')
+  const host = {
+    requests: saved?.requests ?? [],
+    running: saved?.running ?? false,
+    edits: [], prompts: [], actions: [],
+    save() { sessionStorage.setItem(KEY, JSON.stringify({ requests: this.requests, running: this.running })) },
+    snapshot() {
+      const current = acpStore.get().conversations[id]
+      return { session: { ...current.session, status: this.running ? 'running' : 'ready', connection: 'connected' }, revision: (current.revision ?? 0) + 1, createdAt: 1, base: null, blocks: current.blocks ?? [], permissions: [], requests: this.requests.map((request) => ({ ...request })), control: { ...(current.control ?? {}), actions: [], transfers: [] } }
+    },
+    publish() { this.save(); applyLiveSnapshot(this.snapshot()) },
+    reset(requests, running) { this.requests = requests; this.running = running; this.edits = []; this.prompts = []; this.actions = []; this.publish() },
+    /** The turn ends: the next message the host's rule allows starts, or none does. */
+    endTurn() {
+      this.requests = this.requests.map((request) => request.status === 'dispatching' ? { ...request, status: 'completed' } : request)
+      const next = nextInLine(this.requests, false)
+      this.requests = this.requests.map((request) => request === next ? { ...request, status: 'dispatching' } : request)
+      this.running = Boolean(next)
+      this.publish()
+      return next?.text ?? null
+    },
+    /** Another device sends it now; \`tell\`: this window hears of it, else only the host knows. */
+    sendElsewhere(requestId, tell) {
+      this.requests = this.requests.map((request) => request.status === 'dispatching' ? { ...request, status: 'completed' } : request.id === requestId ? released({ ...request, status: 'dispatching' }) : request)
+      this.running = true
+      if (tell) this.publish()
+      else this.save()
+    },
+    sent() { return this.requests.filter((request) => request.status === 'completed' || request.status === 'dispatching').map((request) => request.text) },
+    order() { return this.requests.filter((request) => request.status === 'queued' || request.status === 'held').map((request) => request.id) },
+  }
+  window.__host = host
+  delete window.mako.liveRead
+  window.mako.liveSnapshot = async () => host.snapshot()
+  window.mako.liveEditQueued = async (_id, input) => {
+    host.edits.push(input)
+    const request = host.requests.find((each) => each.id === input.requestId)
+    if (!request) throw new Error('This queued message is no longer available.')
+    if (request.status !== 'queued' && request.status !== 'held') throw new Error('This message has already started. Your queued edit was not applied.')
+    if (request.text !== input.expectedText) throw new Error('This queued message changed. Review its latest text before editing.')
+    const change = input.change
+    const next = change.kind === 'pause' ? { ...request, status: 'held', editing: true }
+      : change.kind === 'resume' ? released(request)
+      : change.kind === 'edit' ? { ...request, status: 'queued', editing: undefined, text: change.text, attachments: change.attachments ?? request.attachments }
+      : change.kind === 'remove' ? { ...request, status: 'canceled', editing: undefined } : request
+    host.requests = host.requests.map((each) => each === request ? next : each)
+    host.save()
+    return host.snapshot()
+  }
+  window.mako.livePrompt = async (_id, requestId, text, attachments) => {
+    host.prompts.push({ requestId, text, attachments })
+    host.requests = [...host.requests, { id: requestId, text, attachments, status: 'queued' }]
+    host.publish()
+  }
+  window.mako.liveAction = async (_id, input) => {
+    host.actions.push(input)
+    if (input.kind === 'steer-queued') host.requests = host.requests.map((each) => each.id === input.queuedRequestId ? { ...each, status: 'canceled' } : each)
+    host.publish()
+    return { input, digest: 'fixture', bindingId: id, queueStatus: 'queued', createdAt: 1, state: { kind: 'accepted' } }
+  }
+  if (saved) host.publish()
+  return true
+})()`
+
+async function check() {
+  const { app, BrowserWindow } = await import("electron")
+  const root = process.env.MAKO_UI_TEST_ROOT
+  const base = process.env.MAKO_UI_TEST_URL.replace(/\/$/, "")
+  app.setPath("userData", join(root, "profile"))
+  await app.whenReady()
+  const window = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { backgroundThrottling: false } })
+  const page = window.webContents
+  const guard = guardElectronCheck({ app, page, name: "The queued edit UI check", ms: 240_000 })
+  page.debugger.attach("1.3")
+  const evaluate = (code) => page.executeJavaScript(code)
+  const until = async (code, label = code) => {
+    guard.at(label)
+    const deadline = Date.now() + 20_000
+    while (!(await evaluate(code).catch(() => false))) {
+      if (Date.now() > deadline) {
+        await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
+        throw new Error(`Timed out waiting for ${label}`)
+      }
+      await new Promise((done) => setTimeout(done, 40))
+    }
+  }
+  const frames = () => evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  const capture = async (name) => {
+    await evaluate("document.fonts.ready")
+    await frames()
+    // The composer and the queue over it, the part of the page this is about.
+    const box = await evaluate(`(() => { const r = document.querySelector('[data-composer]').getBoundingClientRect(); const q = document.querySelector('[aria-label="Queued messages"]')?.getBoundingClientRect(); const top = Math.max(0, Math.min(r.top, q?.top ?? r.top) - 24); return { x: Math.max(0, r.left - 8), y: top, width: Math.min(innerWidth, r.width + 16), height: r.bottom - top + 8 } })()`)
+    const image = await capturedPage(page)
+    const scale = image.getSize().width / (await evaluate("innerWidth"))
+    await writeFile(join(root, name), image.crop({ x: Math.round(box.x * scale), y: Math.round(box.y * scale), width: Math.round(box.width * scale), height: Math.round(box.height * scale) }).toPNG())
+  }
+  /** The desk's two themes: dark is the class-less default, light its `.light` class. */
+  const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
+  /**
+   * A press on what `selector` names, in the queue row or line holding `text`: as the element's own click, never at
+   * coordinates read a moment before, since a row's ↑ comes and goes with the turn and moves the pencil beside it. The
+   * field is focused, its caret left where it was.
+   */
+  const click = (selector, text = "") =>
+    evaluate(`(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((each) => (each.closest('.group\\\\/queued')?.textContent ?? each.textContent).includes(${JSON.stringify(text)})); if (!node) throw new Error('Missing ' + ${JSON.stringify(`${selector} ${text}`)}); if (node instanceof HTMLTextAreaElement) node.focus(); else node.click(); return true })()`)
+  const key = async (name, code, keyCode, modifiers = 0) => {
+    for (const type of ["keyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: keyCode, modifiers, ...(type === "keyDown" && name === "Enter" && { text: "\r" }) })
+  }
+  const enter = (modifiers = 0) => key("Enter", "Enter", 13, modifiers)
+  const escape = () => key("Escape", "Escape", 27)
+  const type = (text) => page.debugger.sendCommand("Input.insertText", { text })
+  const field = () => evaluate("document.querySelector('.composer-input').value")
+  /** The draft as the person left it: its words, its caret, and its chips. */
+  const draft = () =>
+    evaluate(`(() => { const input = document.querySelector('.composer-input'); return { text: input.value, caret: input.selectionStart, chips: [...document.querySelectorAll('.composer-box [aria-label^="Remove "]')].map((node) => node.getAttribute('aria-label')).sort() } })()`)
+  const host = (code) => evaluate(`window.__host.${code}`)
+  const queued = (id, text, extra = {}) => ({ id, text, attachments: [], status: "queued", ...extra })
+  /** A turn running, and three messages queued behind it; the middle one carries a file. */
+  const scene = () =>
+    host(`reset(${JSON.stringify([
+      { id: RUNNING, text: "Review the routing changes", attachments: [], status: "dispatching" },
+      queued(FIRST, "Then check the docs build"),
+      queued(EDITED, "Fix the retry boundary", { attachments: [{ name: "trace.png", mimeType: "image/png", size: 68, path: "/fixture/trace.png" }] }),
+      queued(LAST, "Then update the changelog"),
+    ])}, true), true`)
+  /**
+   * A draft with words, an @ mention and a file chip (already staged, so nothing races the steps after it), and the
+   * caret in the middle of it.
+   */
+  const writeDraft = async () => {
+    const chip = { id: "notes", index: 1, reference: "[notes.txt]", name: "notes.txt", mimeType: "text/plain", kind: "text", size: 13, stagedPath: "/retained/notes.txt" }
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', { detail: { text: 'Ask about @src/router/guard.ts and [notes.txt] the flaky test', attachments: [${JSON.stringify(chip)}] } })); true`)
+    await until(`Boolean(document.querySelector('.composer-box [aria-label="Remove notes.txt"]')) && document.querySelector('.composer-input').value.includes('flaky')`, "the draft's file chip")
+    await frames()
+    await evaluate("(() => { const input = document.querySelector('.composer-input'); input.focus(); input.setSelectionRange(10, 10); return true })()")
+    await frames()
+    return draft()
+  }
+  const load = async () => {
+    await window.loadURL(`${base}/scripts/live-workflow.html`).catch((error) => {
+      if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+    })
+    await until("Boolean(document.querySelector('.composer-input'))", "the composer")
+    await evaluate(HOST)
+    await theme(false)
+  }
+
+  try {
+    await load()
+    await evaluate("sessionStorage.clear(); localStorage.clear(); true")
+    await load()
+    await scene()
+    await until(`document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]').length === 2`, "the queue's rows")
+
+    // 1. The pencil: the message in the field, the draft aside, the row marked; the host holds it.
+    const before = await writeDraft()
+    assert.ok(before.text.includes("@src/router/guard.ts") && before.chips.includes("Remove notes.txt"), `the draft: ${JSON.stringify(before)}`)
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "the editing line")
+    await until(`document.querySelector('.composer-input').value.includes('Fix the retry boundary')`, "the message in the field")
+    const loaded = await draft()
+    assert.deepEqual(loaded.chips, ["Remove trace.png"], "the message's own file, and none of the draft's")
+    assert.ok(!loaded.text.includes("flaky"), "the draft is aside")
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-queued-editing]')?.textContent.includes('Fix the retry boundary'))"), true, "its row stays, marked")
+    assert.deepEqual(await host("edits.map((each) => each.change.kind)"), ["pause"])
+    await capture("editing-dark.png")
+    await theme(true)
+    await capture("editing-light.png")
+    await theme(false)
+    console.log("Pencil: the message in the composer, the draft aside, its row marked, held on the host")
+
+    // 2. The turn ends mid-edit: what was ahead of it goes; it and what's behind it wait, through another turn end.
+    assert.equal(await host("endTurn()"), "Then check the docs build")
+    assert.equal(await host("endTurn()"), null, "nothing goes past the message being edited")
+    assert.deepEqual(await host("sent()"), ["Review the routing changes", "Then check the docs build"])
+    assert.deepEqual(await host("order()"), [EDITED, LAST])
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "still editing after the turn ended")
+    console.log("Turn end: the queue waits for the edit, and what's behind it too")
+
+    // 3. Another Thread opened mid-edit and back: the edit is where it was.
+    await click(".composer-input")
+    await evaluate("(() => { const input = document.querySelector('.composer-input'); input.setSelectionRange(input.value.indexOf('Fix the retry boundary') + 'Fix the retry boundary'.length, input.value.indexOf('Fix the retry boundary') + 'Fix the retry boundary'.length); return true })()")
+    await type(", and add a test")
+    const edited = await field()
+    await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => { window.__elsewhere = acpStore.get().activeKey; acpStore.set({ activeKey: null }); return true })`)
+    await until("!document.querySelector('[data-queued-edit]')", "another composer")
+    await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => { acpStore.set({ activeKey: window.__elsewhere }); return true })`)
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing' && document.querySelector('.composer-input').value === ${JSON.stringify(edited)}`, "the edit back as it was")
+
+    // 4. A reload: the edit and the draft aside both come back.
+    await load()
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing' && document.querySelector('.composer-input').value === ${JSON.stringify(edited)}`, "the edit after a reload")
+    assert.deepEqual(await host("order()"), [EDITED, LAST], "still held after the reload")
+    console.log("Thread switch and reload: the edit comes back as it was left")
+
+    // 5. Enter saves: in its place, the draft back exactly; the queue goes on, in order.
+    await click(".composer-input")
+    await enter()
+    await until("!document.querySelector('[data-queued-edit]')", "the edit saved")
+    assert.deepEqual(await draft(), before, "the draft back exactly: words, mention, file, caret")
+    const save = await host("edits.at(-1)")
+    assert.equal(save.change.kind, "edit")
+    assert.ok(save.change.text.startsWith("Fix the retry boundary, and add a test"), save.change.text)
+    assert.deepEqual(save.change.attachments.map((each) => each.name), ["trace.png"], "its file goes with it")
+    assert.deepEqual(await host("order()"), [EDITED, LAST], "in its own place")
+    assert.match(await host("endTurn()"), /^Fix the retry boundary, and add a test/)
+    assert.equal(await host("endTurn()"), "Then update the changelog")
+    console.log("Save: in its place, the queue goes on in order, the draft back exactly")
+
+    // 6. Escape cancels: it goes as it was, the draft back exactly.
+    await scene()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing again")
+    await click(".composer-input")
+    await type(" with words that won't stay")
+    await escape()
+    await until("!document.querySelector('[data-queued-edit]')", "the edit canceled")
+    assert.deepEqual(await draft(), before, "Escape: the draft back exactly")
+    assert.equal(await host("edits.at(-1).change.kind"), "resume")
+    assert.deepEqual(await host("order()"), [FIRST, EDITED, LAST], "canceled, all in line as they were")
+    assert.equal(await host("requests.find((each) => each.id === '" + EDITED + "').text"), "Fix the retry boundary")
+    // The Cancel button the same.
+    await click('[data-queued-action="edit"]', "Then check the docs build")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing the first")
+    await click("[data-queued-edit-cancel]")
+    await until("!document.querySelector('[data-queued-edit]')", "Cancel")
+    assert.deepEqual(await draft(), before, "Cancel: the draft back exactly")
+    console.log("Escape and Cancel: the message as it was, the draft back exactly")
+
+    // 7. ⌘↩ saves it into the running turn, as the row's ↑ does.
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing to steer")
+    await click(".composer-input")
+    await type(" now")
+    await enter(4)
+    await until("window.__host.actions.length === 1", "the steer")
+    const steer = await host("actions[0]")
+    assert.equal(steer.kind, "steer-queued")
+    assert.equal(steer.queuedRequestId, EDITED)
+    assert.match(steer.text, /^Fix the retry boundary .* now\n/, "the edited words, the file's chip kept")
+    await until("!document.querySelector('[data-queued-edit]')", "the edit done")
+    assert.deepEqual(await draft(), before, "⌘↩: the draft back exactly")
+    console.log("⌘↩: saved and steered into the running turn")
+
+    // 8. Sent elsewhere before the save, heard here: "Already sent", and Enter sends the words as a new message.
+    await scene()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing for the race")
+    await click(".composer-input")
+    await type(" (second try)")
+    await host(`sendElsewhere(${JSON.stringify(EDITED)}, true)`)
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'sent'`, "Already sent")
+    assert.match(await evaluate("document.querySelector('[data-queued-edit]').textContent"), /Already sent.*Send this as a new message/)
+    await capture("already-sent-dark.png")
+    await theme(true)
+    await capture("already-sent-light.png")
+    await theme(false)
+    await click(".composer-input")
+    await enter()
+    await until("window.__host.prompts.length === 1", "sent as a new message")
+    assert.match(await host("prompts[0].text"), /^Fix the retry boundary .* \(second try\)\n/)
+    await until("!document.querySelector('[data-queued-edit]')", "the edit done")
+    assert.deepEqual(await draft(), before, "the draft back exactly after sending it new")
+
+    // 9. Sent before the save and only the host knew: the save is refused, the words stay, and the one action sends them.
+    await scene()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing for the silent race")
+    await click(".composer-input")
+    await type(" (third try)")
+    await host(`sendElsewhere(${JSON.stringify(EDITED)}, false)`)
+    await enter()
+    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'sent'`, "Already sent, from the refusal")
+    assert.match(await field(), /^Fix the retry boundary .* \(third try\)$/, "the edit is kept, never dropped")
+    await click("[data-queued-edit-action]")
+    await until("window.__host.prompts.length === 1", "the one action sent it")
+    assert.match(await host("prompts[0].text"), /^Fix the retry boundary .* \(third try\)\n/)
+    await until("!document.querySelector('[data-queued-edit]')", "the edit done")
+    assert.deepEqual(await draft(), before, "the draft back exactly after the race")
+    console.log("Race: Already sent · Send this as a new message, heard first or told by the refusal")
+
+    // 10. The phone's composer, the same flow: the edit holds the queue, ✓ saves it in place, the draft comes back.
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
+    const phone = async (theme) => {
+      await window.loadURL(`${base}/scripts/phone-composer.html?theme=${theme}`).catch((error) => {
+        if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+      })
+      await until("Boolean(document.querySelector('.web-composer-input'))", "the phone's composer")
+      await evaluate(HOST)
+    }
+    await evaluate("sessionStorage.clear(); localStorage.clear(); true")
+    await phone("dark")
+    await scene()
+    await until(`document.querySelectorAll('[data-queued-action="edit"]').length === 2`, "the phone's queue")
+    await evaluate("document.querySelector('.web-composer-input').focus(); true")
+    await type("Ask about the flaky test")
+    await evaluate("(() => { const input = document.querySelector('.web-composer-input'); input.setSelectionRange(5, 5); return true })()")
+    const phoneDraft = () => evaluate("(() => { const input = document.querySelector('.web-composer-input'); return { text: input.value, caret: input.selectionStart } })()")
+    const phoneBefore = await phoneDraft()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('.web-composer-editing')?.dataset.queuedEdit === 'editing' && document.querySelector('.web-composer-input').value === 'Fix the retry boundary'`, "the phone editing the message")
+    assert.deepEqual(await host("edits.map((each) => each.change.kind)"), ["pause"])
+    assert.equal(await host("endTurn()"), "Then check the docs build")
+    assert.equal(await host("endTurn()"), null, "on the phone too, nothing goes past the message being edited")
+    await frames()
+    await writeFile(join(root, "phone-editing-dark.png"), (await capturedPage(page)).toPNG())
+    await evaluate("(() => { const input = document.querySelector('.web-composer-input'); input.focus(); input.setSelectionRange(input.value.length, input.value.length); return true })()")
+    await type(", and add a test")
+    await enter(4)
+    await until("!document.querySelector('.web-composer-editing')", "the phone's edit saved")
+    const phoneSave = await host("edits.at(-1)")
+    assert.equal(phoneSave.change.kind, "edit")
+    assert.equal(phoneSave.change.text, "Fix the retry boundary, and add a test")
+    assert.equal(phoneSave.change.attachments, undefined, "the phone keeps the files it had")
+    assert.deepEqual(await host("order()"), [EDITED, LAST], "in its own place")
+    await until(`document.querySelector('.web-composer-input').value === ${JSON.stringify(phoneBefore.text)}`, "the phone's draft back")
+    assert.deepEqual(await phoneDraft(), phoneBefore, "the phone's draft back exactly, its caret too")
+    assert.match(await host("endTurn()"), /^Fix the retry boundary, and add a test/)
+    // And light, for the screenshot.
+    await phone("light")
+    await scene()
+    await click('[data-queued-action="edit"]', "Fix the retry boundary")
+    await until(`document.querySelector('.web-composer-editing')?.dataset.queuedEdit === 'editing'`, "the phone editing, light")
+    await frames()
+    await writeFile(join(root, "phone-editing-light.png"), (await capturedPage(page)).toPNG())
+    await click(".web-composer-editing-cancel")
+    await until("!document.querySelector('.web-composer-editing')", "the phone's Cancel")
+    assert.equal(await host("edits.at(-1).change.kind"), "resume")
+    console.log("Phone: the edit holds the queue, ✓ saves in place, the draft back exactly")
+  } catch (error) {
+    await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG()).catch(() => {})
+    throw error
+  }
+  guard.done()
+  app.exit(0)
+}

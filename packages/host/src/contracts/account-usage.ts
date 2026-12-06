@@ -1,4 +1,4 @@
-import type { AccountUsage, UsageWindow } from "./accounts.js"
+import { accountNaming, type AccountNaming, type AccountUsage, type UsageWindow } from "./accounts.js"
 import { scopeCovers } from "./limit-cooldown.js"
 import { limitWindowName } from "./limit-window.js"
 
@@ -166,12 +166,15 @@ export const LIMIT_HEADROOM_PERCENT = 70
  * click; a Fin moves on by their switch in Settings › Fins alone
  * (`contracts/fin-fallback.ts`). `window` is the binding one, which names the limit.
  */
+/** One account of an offer, with what names it (`accountIdentity`) and its binding window. */
+export type AccountLimitSide = AccountNaming & { window?: UsageWindow }
+
 export interface AccountLimitOffer {
   harness: string
   because: "near-limit" | "refused" | "overage"
-  from: { name: string; email?: string; window?: UsageWindow }
+  from: AccountLimitSide
   /** Absent near a limit with no account to offer: a warning before it, so the limit is no surprise. */
-  to?: { name: string; email?: string; window?: UsageWindow }
+  to?: AccountLimitSide
 }
 
 /**
@@ -183,7 +186,7 @@ export interface AccountLimitOffer {
  */
 export function limitOffer(
   harness: string,
-  accounts: readonly { name: string; email?: string; active?: boolean; missing?: boolean; removing?: boolean; usage?: AccountUsage }[],
+  accounts: readonly (AccountNaming & { active?: boolean; removing?: boolean; usage?: AccountUsage })[],
   now: number,
   refused = false
 ): AccountLimitOffer | null {
@@ -203,9 +206,8 @@ export function limitOffer(
   // read to have it. Never near a limit: it's billed by the token, and a warning shouldn't steer work onto it.
   if (refused) best ??= accounts.filter((account) => account !== active && !account.missing && !account.removing && account.usage?.status === "unavailable").map((account) => ({ account, window: null }))[0]
   if (!best && (refused || !window)) return null
-  const side = (account: (typeof accounts)[number], window: UsageWindow | null | undefined) => ({
-    name: account.name,
-    ...account.email !== undefined && { email: account.email },
+  const side = (account: (typeof accounts)[number], window: UsageWindow | null | undefined): AccountLimitSide => ({
+    ...accountNaming(account),
     ...window && { window },
   })
   return { harness, because: refused ? "refused" : window?.overage ? "overage" : "near-limit", from: side(active, window), ...(best && { to: side(best.account, best.window) }) }

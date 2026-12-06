@@ -1065,7 +1065,7 @@ function TriggerAccount({ harness }: { harness: string }) {
   if (!several || !account) return null
   const health = accountHealth({ account, usage, cooldowns, warnAt, now })
   return (
-    <span data-picker-account={account.name} data-account-health={health.kind} className={cn("min-w-0 max-w-[8rem] truncate font-normal", healthLoud(health) ? "text-caution" : "text-faint")}>
+    <span data-picker-account={account.name} data-account-health={health.kind} className={cn("min-w-0 max-w-[11rem] truncate font-normal", healthLoud(health) ? "text-caution" : "text-faint")}>
       · {accountLabel(account, peers)}
     </span>
   )

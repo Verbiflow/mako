@@ -23,6 +23,12 @@ gone; how that is migrated is under [Migrations](#migrations).
 
 - **Account**: one of the person's logins or keys for a harness, named in Settings › Agents & accounts (`personal`,
   `work`, `default` for the CLI's own login).
+- **Account's label**: how every surface names an account (Settings, the composer's model chip, limit and switch cards,
+  the host's own lines), by the one rule `accountIdentity` in `contracts/accounts.ts`: its email, else the label its
+  harness gave it, else words for what it is ("Your terminal's login"). Never the names Mako makes for accounts it adds
+  (`account-1a2b3c4d`, `key.<uuid>`). An API key's label is what its provider calls the key and its last four
+  characters, "Gemini API key ••••c7ab" (`apiKeyLabel`; the harness's `keyName`), read from the keychain once per saved
+  version and kept in memory only.
 - **Identity**: who an account is at the provider, by the provider's account or organization id, never the email
   (see [Account identity](#account-identity)).
 - **Place**: where a Thread runs: a harness, on an account or through a model connection (`placeKey`).

@@ -3,7 +3,8 @@ import { readFile, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import type { Secrets } from "../base/secrets.js"
+import type { SecretListing, Secrets } from "../base/secrets.js"
+import { apiKeyLabel, type HarnessAccount } from "../contracts/accounts.js"
 import type { SelectableAccountCapability } from "./account-capability.js"
 import { KeyTokens, type AccountRoot } from "./accounts-common.js"
 import { placeSecret, removeSecret, type CloudSignInCapability, type CloudSignInPayload, type CloudSignInPlace } from "./cloud-sign-in.js"
@@ -70,7 +71,11 @@ function withCloudKeys(provider: string, native: CloudSignInCapability | undefin
   return adapter
 }
 
-/** Each pasted key is a separate selectable account, its key in the keychain alone: never in settings or account metadata. */
+/**
+ * Each pasted key is a separate selectable account, its key in the keychain alone: never in settings or account metadata.
+ * Its account is listed by the key's last four characters (`apiKeyLabel`), held in memory by the record's version: read
+ * once from the store per version (or kept as the key is saved), never written anywhere.
+ */
 export function withApiKeyAccounts(
   native: SelectableAccountCapability,
   root: AccountRoot,
@@ -81,21 +86,33 @@ export function withApiKeyAccounts(
   const records = async () => (await secrets.list("saved-key")).filter((r) => r.name.startsWith(prefix))
   const keyUsage = async () => ({ status: "unavailable" as const, detail: "Usage is billed to your API key." })
   const cloudKeyTokens = new KeyTokens()
+  const keyName = native.keyName ?? `${native.label} API key`
+  const labels = new Map<string, string | null>()
+  const labelOf = async (record: SecretListing): Promise<string | undefined> => {
+    if (!labels.has(record.version)) {
+      // A store that can't open it now (a locked keychain) names it "API key" until the next version.
+      const value = (await secrets.read("saved-key", record.name).catch(() => null))?.value
+      labels.set(record.version, value === undefined ? null : apiKeyLabel(keyName, value))
+    }
+    return labels.get(record.version) ?? undefined
+  }
   return {
     ...native,
     usedElsewhere: native.usedElsewhere && { ...native.usedElsewhere, read: (name) =>
       isApiKeyAccount(name) ? keyUsage() : native.usedElsewhere!.read(name) },
     async addApiKey(name, key) {
       if (!await secrets.durable()) throw new Error("Unlock your keychain to save an API key.")
-      await secrets.write("saved-key", prefix + name, key)
+      const saved = await secrets.write("saved-key", prefix + name, key)
+      labels.set(saved.version, apiKeyLabel(keyName, key))
     },
     async listAccounts(selection) {
       const [ordinary, keys] = await Promise.all([native.listAccounts(selection), records()])
-      return [...ordinary.filter((a) => !isApiKeyAccount(a.name)), ...keys.map((record) => {
+      return [...ordinary.filter((a) => !isApiKeyAccount(a.name)), ...await Promise.all(keys.map(async (record): Promise<HarnessAccount> => {
         const name = record.name.slice(prefix.length)
-        return { harness: native.provider, name, dir: root.dir(native.provider, name), active: selection === name,
-          source: "mako" as const, route: "managed" as const, authType: "api" as const }
-      })]
+        const label = await labelOf(record)
+        return { harness: native.provider, name, ...(label !== undefined && { label }), dir: root.dir(native.provider, name),
+          active: selection === name, source: "mako", route: "managed", authType: "api" }
+      }))]
     },
     async accountEnv(name, base) {
       if (!name || !isApiKeyAccount(name)) {
