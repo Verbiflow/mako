@@ -10,6 +10,7 @@ import {
 } from "@mako/sessions/process-log"
 import { hostCorrelation } from "./host-client.js"
 import { topic } from "./topic.js"
+import { maskWritten } from "./written-mask.js"
 
 export { scrubSecrets } from "@mako/sessions/process-log"
 
@@ -29,7 +30,9 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  *
  * Nothing secret belongs here. Callers pass explicit fields, never an
  * environment, a header list or a request body; provider stderr tails are
- * scrubbed of bearer tokens and `token=` query values before they are written.
+ * scrubbed of bearer tokens and `token=` query values before they are written,
+ * and the person's variables the host holds are masked in every kept line
+ * (`maskWritten`).
  */
 export type HostLogLevel = LogLevel
 export type HostLogFieldValue = LogFieldValue
@@ -75,7 +78,21 @@ const lines = topic<HostLogLine>("mako:host-log")
 
 /** Keep every line published from now on in `log`; returns what stops keeping them. */
 export function keepHostLog(log: HostLog): () => void {
-  return lines.subscribe((line) => log.write(line.level, line.scope, line.message, line.fields))
+  return lines.subscribe((line) => log.write(line.level, line.scope, maskWritten(line.message), line.fields && maskedFields(line.fields)))
+}
+
+/** A line's fields with the person's held variables masked in each text (`maskWritten`). */
+function maskedFields(fields: HostLogFields): HostLogFields {
+  let out: HostLogFields | undefined
+  for (const [key, value] of Object.entries(fields)) {
+    // Only text can hold a value: a number or flag is the same written out and comes back as it was.
+    const written = String(value)
+    const masked = maskWritten(written)
+    if (masked === written) continue
+    out ??= { ...fields }
+    out[key] = masked
+  }
+  return out ?? fields
 }
 
 /** Hears every line published from now on, as published; returns what stops hearing them. */

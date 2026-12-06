@@ -7,6 +7,7 @@ import { getMako } from "@/lib/bridge"
 import { acp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
 import { threadsStore } from "@/state/thread-store"
+import { setVariablesWriter } from "@/state/project-variables"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { accountListStore } from "@/web-client/account-list"
@@ -34,6 +35,14 @@ chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) 
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 
 installMockBridge()
+// The phone writes a value an agent asked for to the account under its own sign-in: kept here by name alone, as the
+// account lists one, for `test-agent-ask-ui.mjs` to read.
+const mockWebVariables: string[] = []
+Object.assign(globalThis, { mockWebVariables })
+setVariablesWriter(async (put) => {
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  mockWebVariables.push(`${put.scope}:${put.repository ?? put.thread ?? ""}:${put.name}`)
+})
 threadsStore.set({ descriptors: fixtureHarnesses })
 for (const snapshot of apexSnapshots()) applyLiveSnapshot(snapshot)
 // `?placed=loft|off`: a Fin placed on Loft, which lists it to the account; `off` leaves the Apex's device quiet.

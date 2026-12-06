@@ -15,7 +15,11 @@ import { Git } from "@mako/git"
 import type { VariableListing, VariablePut, VariableScope } from "@mako/protocol/variables"
 import { hiddenValue } from "@mako/protocol/variables"
 import { heldPrintsWriter, VariableValues, placedVariableNames, redactHeld } from "@mako/host/base/variable-values"
-import { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
+import { MachineVariableAsks, ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "@mako/host/workspaces/project-variables"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { maskWritten } from "@mako/host/base/written-mask"
+import { hostLog, keepHostLog } from "@mako/host/base/host-log"
+import { nativeStream } from "@mako/host/harnesses/native-stream"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
@@ -134,6 +138,13 @@ test("the window's methods, through the host's method table and its argument sch
   await methods.invoke("mako:project-variables-write", [root, { name: "EXTRA", scope: "project", value: "a-value-of-its-own", extra: VALUES.project }])
   holdsNoValue(JSON.stringify(account.puts.at(-1)), "a write's own fields: anything more is left out before it reaches the account")
   await assert.rejects(methods.invoke("mako:project-variables-write", [root, { name: "A", scope: "project", value: "x".repeat(4_097) }]))
+  // A card's value, by the repository or Thread its ask named (a cloud Thread's folder isn't this Mac's): answered with nothing.
+  assert.equal(await methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }]), undefined)
+  assert.deepEqual(account.puts.at(-1), { name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }, "it goes up once, in the put")
+  await methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "thread", thread: LOCAL_THREAD, value: VALUES.thread }])
+  assert.equal(account.puts.at(-1)?.thread, LOCAL_THREAD)
+  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "project", value: VALUES.thread }]), /names its repository/)
+  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "MAKO_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }]), /Mako's own/)
 })
 
 test("a Thread here of a project turned on gets the values in its processes' environment; off, none", async () => {
@@ -245,10 +256,14 @@ test("the agents' environment_variables tool answers names and scopes, never a v
   assert.match(text, /SHOP_KEY \(this project's\)/)
   assert.match(text, /MY_KEY \(the person's own\)/)
   assert.ok(!/SHOP_KEY \(the person's own\)/.test(text), "a name the project overrides is listed once, as the project's")
+  // The person's caveat: most secrets an agent needs are already in reach, so its words send it to look first.
+  const listed = (await client.listTools()).tools.find((tool) => tool.name === "environment_variables")
+  assert.ok(listed?.description)
+  for (const words of ["Look for it yourself first", ".env files", "gh auth token", "the keychain", "Request only when none has it, never in chat"]) assert.ok(listed.description.includes(words), `the tool says ${words}`)
 })
 
 /** An agent's tool on a Mac, with the person's asks kept as a conversation keeps them, and Mako's notes to the agent. */
-async function requestingAgent(variables: ProjectVariables, root: string, thread = LOCAL_THREAD) {
+async function requestingAgent(variables: ProjectVariables, root: string, thread = LOCAL_THREAD, refresh?: (conversation: string) => "next-message" | "next-start") {
   const kept: AgentAsk[] = []
   const gate = new AgentAskGate({
     open: () => kept,
@@ -259,7 +274,7 @@ async function requestingAgent(variables: ProjectVariables, root: string, thread
     },
   })
   const told: Array<{ key: string; text: string }> = []
-  const asks = new VariableAsks({ variables, ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, key, text) => void told.push({ key, text }) })
+  const asks = new VariableAsks({ variables, ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, key, text) => void told.push({ key, text }), ...(refresh && { refresh }) })
   gate.runs = { variables: (id, want, ask) => asks.provided(id, want, ask) }
   gate.declined = async (id, want, ask) => { if (want.kind === "variables") await asks.declined(id, want, ask) }
   const server = new McpServer({ name: "mako-test", version: "1" })
@@ -291,7 +306,7 @@ test("an agent's request is one ask only the person answers; the card's values a
   await agent.call({ action: "request", names: ["STRIPE_KEY"], why: "Again" })
   assert.equal(agent.kept.length, 1, "the same names again join the open ask")
   const ask = agent.kept[0]!
-  assert.deepEqual(ask.want, { kind: "variables", names: ["STRIPE_KEY"], why: "Charges in the checkout tests", scope: "project", cwd: await realpath(root) })
+  assert.deepEqual(ask.want, { kind: "variables", names: ["STRIPE_KEY"], why: "Charges in the checkout tests", scope: "project", cwd: await realpath(root), repository: REPOSITORY }, "it names the repository, so a card on any surface writes to the account")
   assert.ok(personOnlyAsk(ask.want), "an Apex never answers it")
   assert.equal(agentAskWords(ask.want, "Codex").allow, "Provide")
 
@@ -299,11 +314,13 @@ test("an agent's request is one ask only the person answers; the card's values a
   await assert.rejects(agent.gate.answer("c-1", ask.id, true), /STRIPE_KEY has no value yet/)
   assert.equal(agent.kept.length, 1)
 
-  // The card: the value is written as Settings writes it, the project turned on here, then the ask allowed.
-  await variables.write(root, { name: "STRIPE_KEY", scope: "project", value: VALUES.thread })
-  await variables.setHere(root, true)
+  // The card (a phone's, say): the value written to the account by the ask's repository, then the ask allowed. The host
+  // turns the project on here as it allows, since the person gave the value for this Thread.
+  await variables.put({ name: "STRIPE_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread })
+  assert.equal((await variables.view(root)).here, false)
   const answer = await agent.gate.answer("c-1", ask.id, true)
   assert.equal(answer.outcome, "answered")
+  assert.equal((await variables.view(root)).here, true, "this Mac's Threads of the project take it")
   assert.equal(agent.kept.length, 0)
   assert.equal(agent.told.length, 1)
   assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. Apps you start from now on have it/)
@@ -319,17 +336,97 @@ test("an agent's request is one ask only the person answers; the card's values a
   const second = agent.kept[0]!
   assert.equal(second.want.kind === "variables" && second.want.thread, LOCAL_THREAD, "a Thread's variable names its Thread")
   await agent.gate.answer("c-1", second.id, false)
-  assert.match(agent.told[1]!.text, /didn't provide SENTRY_DSN/)
+  assert.match(agent.told[1]!.text, /declined to provide SENTRY_DSN\. Don't ask for it again, in chat or any other way: go on without it/)
   assert.ok(!account.puts.some((put) => put.name === "SENTRY_DSN"))
 })
 
-test("a cloud machine's agent is told what works instead of asking", async () => {
+test("a provided value is in the agent's shell from its next message when its harness reopens", async () => {
+  const account = memoryAccount()
+  const variables = variablesFor(account)
+  const root = await checkout()
+  await variables.setHere(root, true)
+  const refreshed: string[] = []
+  const agent = await requestingAgent(variables, root, LOCAL_THREAD, (conversation) => {
+    refreshed.push(conversation)
+    return "next-message"
+  })
+  await agent.call({ action: "request", names: ["OPENAI_API_KEY"], why: "The summary test calls the model." })
+  await variables.put({ name: "OPENAI_API_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+  await agent.gate.answer("c-1", agent.kept[0]!.id, true)
+  assert.deepEqual(refreshed, ["c-1"], "the conversation's harness starts again on its values before the note")
+  assert.equal(agent.told.at(-1)?.text, "Provided OPENAI_API_KEY. Your shell has it from this message on: read it as $NAME, and never print it.")
+})
+
+test("a cloud machine's agent asks the same way: the card writes to the account by repository, and the allow waits until the machine has it", async () => {
+  const kept: AgentAsk[] = []
+  const gate = new AgentAskGate({
+    open: () => kept,
+    raise: (_id, ask) => void kept.push(ask),
+    settle: (_id, ask) => {
+      const at = kept.findIndex((each) => each.id === ask)
+      return at < 0 ? undefined : kept.splice(at, 1)[0]
+    },
+  })
+  const told: string[] = []
+  let placed = ["DATABASE_URL"]
+  const asks = new MachineVariableAsks({ ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, _key, text) => void told.push(text), repositoryOf: async () => REPOSITORY, placed: async () => placed, waitMs: 300 })
+  gate.runs = { variables: (id, want, ask) => asks.provided(id, want, ask) }
+  gate.declined = async (id, want, ask) => { if (want.kind === "variables") await asks.declined(id, want, ask) }
   const server = new McpServer({ name: "mako-test", version: "1" })
-  registerVariableTools(server, { onMachine: true, cwd: () => undefined, thread: () => undefined, variables: undefined, asks: undefined }, () => "c-1")
+  registerVariableTools(server, { onMachine: true, cwd: () => "/home/node/shop", thread: () => LOCAL_THREAD, variables: undefined, asks }, () => "c-1")
   const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: "test", version: "1" })
   await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
   after(() => client.close())
-  const text = CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: { action: "request", names: ["STRIPE_KEY"], why: "x" } })).content[0]!.text
-  assert.match(text, /Settings › Projects › Environment/)
+  const call = async (args: { action?: "list" | "request"; names?: string[]; why?: string; scope?: "thread" | "project" }) => CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: args })).content.map((part) => part.text).join("\n")
+
+  const asked = await call({ action: "request", names: ["STRIPE_KEY", "DATABASE_URL"], why: "Charges in the checkout tests", scope: "thread" })
+  assert.match(asked, /DATABASE_URL is already set/)
+  assert.match(asked, /Asked the person for STRIPE_KEY\..*kept as the project's\./)
+  assert.equal(kept.length, 1)
+  assert.deepEqual(kept[0]!.want, { kind: "variables", names: ["STRIPE_KEY"], why: "Charges in the checkout tests", scope: "project", cwd: "/home/node/shop", repository: REPOSITORY, machine: true })
+  assert.ok(personOnlyAsk(kept[0]!.want), "an Apex never answers it")
+
+  // An allow before the account placed the value waits, then keeps the ask: the agent hears nothing it can't use.
+  await assert.rejects(gate.answer("c-1", kept[0]!.id, true), /STRIPE_KEY hasn't reached this machine yet/)
+  assert.equal(kept.length, 1)
+  setTimeout(() => { placed = [...placed, "STRIPE_KEY"] }, 100)
+  assert.equal((await gate.answer("c-1", kept[0]!.id, true)).outcome, "answered")
+  assert.equal(told.at(-1), "Provided STRIPE_KEY. Every new shell on this machine has it: read it as $NAME, and never print it.")
+
+  await call({ action: "request", names: ["SENTRY_DSN"], why: "Error reports" })
+  await gate.answer("c-1", kept[0]!.id, false)
+  assert.match(told.at(-1)!, /^The person declined to provide SENTRY_DSN\./)
+})
+
+test("what the host writes beside its records masks a held value, each as long as it was", async () => {
+  const values = new VariableValues()
+  values.hold(LOCAL_THREAD, { STRIPE_KEY: VALUES.thread })
+  await values.settled()
+  const host = new HostStopping()
+  host.masked = (text) => values.redaction()?.maskText(text) ?? text
+  await host.run(async () => {
+  const streams = join(scratch, "streams")
+  const stream = nativeStream<{ text: string }>("claude", "c-1", () => ({}), streams, () => "native-1")!
+  const line = stream.record({ text: `The agent echoed ${VALUES.thread} in its shell` })
+  await stream.flush()
+  const [file] = await readdir(join(streams, "claude"))
+  const written = await readFile(join(streams, "claude", file!), "utf8")
+  holdsNoValue(written, "the stream file")
+  assert.ok(written.includes("[STRIPE_KEY hidden"), "the value reads as its mask")
+  const range = line?.frame?.ranges?.[0]
+  assert.ok(range)
+  assert.equal(Buffer.byteLength(written), range[1], "every place the stream handed out still points at its line")
+  assert.ok(written.slice(range[0], range[1]).includes('"message"'))
+
+  // The host log keeps a line an agent's words reached masked too.
+  const logged: string[] = []
+  const stop = keepHostLog({ path: "", write: (_level, _scope, message, fields) => void logged.push(message, JSON.stringify(fields)), flush: async () => {} })
+  hostLog("live", `a command ${VALUES.thread} failed`, { command: `curl -H ${VALUES.thread}` })
+  stop()
+  holdsNoValue(logged.join("\n"), "the host log")
+  assert.equal(maskWritten("nothing held here"), "nothing held here")
+  })
+  // Another host's work, or none, never masks with this host's values.
+  assert.equal(maskWritten(VALUES.thread), VALUES.thread)
 })

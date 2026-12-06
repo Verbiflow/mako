@@ -2013,18 +2013,42 @@ keep what they held. `packages/sessions/test/held-redaction.mjs` and
 one in a scratch home.
 
 An agent that needs a value only the person has asks for it by name
-(`environment_variables` `request {names, why, scope}`, `VariableAsks`): one
+(`environment_variables` `request {names, why, scope}`, `VariableAsks`), and only
+after looking itself: the tool's words and the primer send it to its environment,
+the list, config and `.env` files it may read, CLIs already signed in (`gh auth
+token`, `aws`, `gcloud`, `op`) and the keychain first, and never to chat. One
 `variables` ask a set of names (`AgentAskGate`, a repeat joins it), the
 person's alone whatever the agent's access (`personOnlyAsk`, so an Apex never
-answers a Fin's). Its card, over the composer, in the Inbox and on a Fin's row
-(`FinAsk.provide`), has a secure field a name (`VariablesAsk`); Provide writes
-each as Settings does (`mako:project-variables-write`, printed at once), turns
-the project on here when it wasn't, and only then allows the ask, whose answer
-carries no value. The allow checks each name is set and tells the agent
-"Provided STRIPE_KEY" through Mako's note; Not now tells it so. The phone and a
-browser can't write a value and say where to; a cloud machine's agent is told
-the names go in Settings, since nothing carries a new value to a machine but
-the account (`test-project-variables.ts`, `test:agent-ask-ui`).
+answers a Fin's). The ask names the project's repository, so its card, over the
+composer, in the Inbox, on a Fin's row (`FinAsk.provide`), in a browser and on the
+phone, has a secure field a name (`VariablesAsk`, the web's `WebVariablesFields`)
+and Provide writes each straight to the account by that repository or the Thread
+(`VariablePut`, sealed in its vault as Settings' are): the desk through its host
+(`mako:variables-put`, which prints the value at once), a browser and the phone
+under their own sign-in (`setVariablesWriter`, the gateway's `PUT /variables`).
+Only then is the ask allowed, whose answer carries no value. The allow checks each
+name is set, turns the project on here when it wasn't, and has the conversation's
+provider start again on the Thread's values before its next message
+(`LiveConversations.refreshEnvironment`: an idle provider closes and wakes for the
+note, never on the values its last start kept for a quick wake; one holding a
+background task or a subagent, or a harness that can't reopen its session, keeps
+running and its agent hears its shell waits for the next start). The agent hears
+"Provided STRIPE_KEY. Your shell has it from this message on" through Mako's note;
+Not now tells it plainly not to ask again in chat or any other way, to go on
+without it and say what it would have unblocked. An MCP server's values stay on the
+Mac that runs it, so the phone and a browser say where to type those. A cloud
+machine's agent asks the same way (`MachineVariableAsks`): its ask is the
+project's (`machine`), the card writes to the account, which places the value on
+the machine where every new shell exports it, and the allow waits up to 20 s
+until it's there before the agent hears so (`test-project-variables.ts`,
+`test-fresh-environment.ts`, `test:agent-ask-ui`).
+
+What the host writes beside its records masks the values it holds as they're
+written, each as long as it was (`maskWritten`, `base/written-mask.ts`): each
+launch's stream under `~/.mako/records/streams`, the native records no decoder
+reads, and every line the host log keeps. So a value an agent echoes is in no file
+Mako writes, not only in what the record store captures. Each host keeps its own
+mask (`HostStopping.masked`), read through the work it owns, never a module's.
 
 An ask other Threads may wait on too has a cause (`contracts/ask-causes.ts`,
 worked out from what the ask carries, never kept): `variables:<project>:<NAMES>`

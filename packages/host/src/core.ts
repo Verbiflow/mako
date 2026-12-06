@@ -56,7 +56,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
@@ -715,6 +715,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // project the person turned on here gets their values for its processes, in memory. Only a person's own Mac; a cloud
   // machine's host reads its agent's placed values only to hide them in what it records.
   const variableValues = new VariableValues(heldPrintsWriter(records, environment.dataRoot))
+  // What it writes beside its records (streams, unknown records, its log) masks them too, not only what it captures.
+  shell.stopping.masked = (text) => variableValues.redaction()?.maskText(text) ?? text
   const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new ProjectVariables({
@@ -2238,15 +2240,27 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.agentAsks = new AgentAskGate(live.asks)
   const agentAsks = late.agentAsks
   // An agent's request for variables: the person's card takes each value, and the agent hears only the names.
-  const variableAsks = projectVariables && new VariableAsks({
-    variables: projectVariables,
-    ask: (conversation, want, same) => agentAsks.ask(conversation, want, same),
-    tell: async (conversation, key, text) => {
-      const agents = late.conversations?.agents
-      if (!agents) throw new Error("This host's agents aren't open.")
-      await agents.noteFromMako(conversation, namedUuid(key), text)
-    },
-  })
+  // On a cloud machine the card writes to the account by the project's repository, and the account places the values here.
+  const tellAgent = async (conversation: string, key: string, text: string) => {
+    const agents = late.conversations?.agents
+    if (!agents) throw new Error("This host's agents aren't open.")
+    await agents.noteFromMako(conversation, namedUuid(key), text)
+  }
+  const variableAsks: VariableAsking | undefined = projectVariables
+    ? new VariableAsks({
+        variables: projectVariables,
+        ask: (conversation, want, same) => agentAsks.ask(conversation, want, same),
+        tell: tellAgent,
+        // The values are in the account now: the harness starts again on them before the agent's next message.
+        refresh: (conversation) => live.refreshEnvironment(conversation),
+      })
+    : config.machineAgentFd !== undefined && !fixtureDesk
+      ? new MachineVariableAsks({
+          ask: (conversation, want, same) => agentAsks.ask(conversation, want, same),
+          tell: tellAgent,
+          repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
+        })
+      : undefined
   // The same three moves for an agent's `thread_move` and `mako thread move`: its own Thread, or the person's named one.
   // An agent's ask is answered on the path a harness's approval is, by whoever answers: one answer for each.
   live.asks.answering = async (conversation, ask, allow) => { await late.agentAsks?.answer(conversation, ask, allow) }

@@ -55,9 +55,9 @@ export const VARIABLES_ASKED_MAX = 8
 
 /**
  * Values for environment variables an agent names (`environment_variables` `request`), for its Thread or its project:
- * the person's alone, whatever the agent's access. The card takes each value and writes it as Settings does
- * (`mako:project-variables-write`), where it's hidden from then on; the ask's answer never carries one, and the agent
- * hears only the names. `cwd`: the folder it applies in; `thread`: the Thread a `thread` variable is for.
+ * the person's alone, whatever the agent's access. The card takes each value and writes it to the account as Settings
+ * does (`VariablePut`), where it's hidden from then on; the ask's answer never carries one, and the agent hears only the
+ * names. `cwd`: the folder it applies in; `thread`: the Thread a `thread` variable is for.
  */
 export const VariablesWantSchema = z.object({
   kind: z.literal("variables"),
@@ -73,11 +73,18 @@ export const VariablesWantSchema = z.object({
   server: z.string().max(64).optional(),
   /** With `server`: it needs the person to sign in (OAuth) rather than values; `names` is the server's. Its card's one button opens their browser. */
   signIn: z.literal(true).optional(),
+  /**
+   * The project's GitHub repository, which the account keeps its variables by: a card on any surface (the desk, a
+   * browser, the phone) writes each value straight to the account with it, sealed there, wherever the Thread runs.
+   */
+  repository: z.string().max(300).optional(),
+  /** The agent runs on a cloud machine: its `cwd` is the machine's, and the values reach it as the account places them there. */
+  machine: z.literal(true).optional(),
 })
 export type VariablesWant = z.infer<typeof VariablesWantSchema>
 
 /** What a card needs to take the values a `variables` ask names, wherever it's drawn: a Fin's ask carries it to its Apex's surfaces. */
-export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true, server: true, signIn: true })
+export const VariablesProvideSchema = VariablesWantSchema.pick({ names: true, scope: true, cwd: true, thread: true, server: true, signIn: true, repository: true, machine: true })
 export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
 
 /**

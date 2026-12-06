@@ -4,6 +4,8 @@ import { FIN_WORD } from "@mako/host/contracts/agents"
 import { approvalWords, askWords } from "@mako/host/contracts/children"
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { VARIABLES_ON_MAC } from "./variables-words"
+import { WebVariablesFields } from "./variables-fields"
+import { canProvideHere } from "@/state/project-variables"
 export { LimitContinueCard } from "./limit-wait"
 import { WebHarnessIcon } from "./harness-icon"
 import { LiveMark } from "@/components/ui/live-mark"
@@ -77,8 +79,13 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
         <p data-ask-question className="pl-7 text-ui break-words text-foreground">{askWords(ask)}</p>
         {ask.ask.action ? <p className="-mt-1 max-h-40 overflow-y-auto pl-7 text-label text-muted-foreground">{ask.ask.action}</p> : null}
         <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7" role="group" aria-label="Answers">
-          {ask.ask.review || ask.ask.provide ? (
-            // A proposal is approved only where its change is shown, and values are typed where they're written: on the Mac.
+          {ask.ask.provide && canProvideHere(ask.ask.provide) ? (
+            // The Fin's values are typed here and written to the account, then its allow goes through its Apex.
+            <div className="w-full">
+              <WebVariablesFields provide={ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => { noteAnswered(); return answerFin(apex, ask, { allow }) }} />
+            </div>
+          ) : ask.ask.review || ask.ask.provide ? (
+            // A proposal is approved only where its change is shown, and an MCP server's values are kept on the Mac that runs it.
             <>
               <p data-fin-review className="w-full text-label text-muted-foreground">{ask.ask.provide ? `${VARIABLES_ON_MAC}.` : "Approve it in Automations or the Inbox on your Mac, where its change is shown."}</p>
               <button type="button" data-fin-answer="refuse" disabled={busy} data-chosen={sent?.allow === false || undefined} onClick={() => send({ allow: false })} className={cn(ASK_BUTTON, ASK_TOUCH, ASK_QUIET)}>

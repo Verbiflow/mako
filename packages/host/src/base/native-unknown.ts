@@ -7,6 +7,7 @@ import type { RecordRef } from "@mako/sessions/entries"
 import { hostLog } from "./host-log.js"
 import { nativeDiagnosticJson } from "./native-diagnostic-json.js"
 import { topic } from "./topic.js"
+import { maskWritten } from "./written-mask.js"
 
 /**
  * Native records no decoder has a meaning for, kept so a new provider event
@@ -19,7 +20,7 @@ import { topic } from "./topic.js"
  * and the stream line it came in (`frameOf`), and counts later ones. The
  * file rotates like the host log. It holds conversation content, as the
  * provider's own store does, so it stays on this machine; bearer tokens and
- * `token=` values are scrubbed. What saved readers couldn't read is counted
+ * `token=` values are scrubbed, and the person's held variables masked (`maskWritten`). What saved readers couldn't read is counted
  * apart, by the version that wrote each record (`@mako/sessions/unread-index`).
  */
 export const NATIVE_UNKNOWN_FILE = "native-unknown.jsonl"
@@ -117,7 +118,7 @@ export class NativeUnknown {
       harness, version, kind, kept: raw === undefined ? undefined : NATIVE_UNKNOWN_FILE,
     })
     if (raw === undefined) return
-    const line = `${JSON.stringify({ at: new Date(now).toISOString(), harness, ...version && { version }, kind, reason, ...frame && { frame }, record: sample(raw) })}\n`
+    const line = maskWritten(`${JSON.stringify({ at: new Date(now).toISOString(), harness, ...version && { version }, kind, reason, ...frame && { frame }, record: sample(raw) })}\n`)
     const path = this.path
     this.#queue = this.#queue.then(() => append(path, line)).catch(() => undefined)
   }

@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { controlNote } from "../base/control-launch.js"
-import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
+import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
 import { digestAsks } from "../contracts/agents.js"
+import { isBusyProviderWork } from "../contracts/native-agents.js"
 import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
 import { foldedSeparator, JOINED_CHARS, JOINED_MAX, type FoldedBy, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { fromAnotherThread } from "../contracts/children.js"
@@ -26,7 +27,7 @@ import { heardBy, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { contextPrompt } from "./live-context.js"
-import type { LiveAccess, Resident } from "./live-runtime.js"
+import { activeBinding, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
 import type { LiveTransfers } from "./live-transfers.js"
@@ -345,6 +346,33 @@ export class LiveDispatch {
     return true
   }
 
+  /**
+   * The person gave this conversation's Thread new variables: what its next start reads is taken again (never the
+   * values the last start kept for a quick wake), and a provider running now starts again on them before its next
+   * message. `next-message` when that holds; `next-start` when its harness can't reopen its session, or work only its
+   * process holds (a background task, a subagent) keeps it running.
+   */
+  refreshEnvironment(resident: Resident): "next-message" | "next-start" {
+    resident.startedWith = undefined
+    if (!resident.driver) return "next-message"
+    const binding = activeBinding(resident)
+    if (!resumes(this.access.dependencies.driver(binding?.provider ?? ""))) return "next-start"
+    resident.freshEnvironment = true
+    const busy = resident.snapshot.session.backgroundTasks || (resident.snapshot.nativeAgents?.agents ?? []).some(isBusyProviderWork)
+    return busy ? "next-start" : "next-message"
+  }
+
+  /** Closes the provider so the next start reads the Thread's values again, then wakes it for what's queued. */
+  private async freshen(resident: Resident): Promise<void> {
+    resident.freshEnvironment = false
+    resident.startedWith = undefined
+    hostLog("live", "a session starts again on new variables", { conversation: resident.snapshot.session.id })
+    await this.access.hibernate(resident, "environment")
+    if (resident.closing || resident.snapshot.session.status === "closed") return
+    if (resident.snapshot.session.connection === "hibernated" && resident.snapshot.requests.some((request) => request.status === "queued")) await this.access.wake(resident)
+    else this.drain(resident)
+  }
+
   drain(resident: Resident): void {
     const { dependencies } = this.access
     const { actions, checkpoints, transfers } = this.parts
@@ -406,6 +434,14 @@ export class LiveDispatch {
     if (queued.accountSwitch) {
       void this.access.switchAccount(resident, queued).catch((error) => {
         hostWarn("live", "account switch failed", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) })
+      })
+      return
+    }
+    // New variables wait for a provider that starts on them: it closes now, and wakes for the message with them. One that
+    // can't close without cutting work short (a background task, a subagent) takes the message as it is.
+    if (resident.freshEnvironment && this.access.canHibernate(resident, false, true)) {
+      void this.freshen(resident).catch((error) => {
+        hostWarn("live", "a session couldn't start again on new variables", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) })
       })
       return
     }

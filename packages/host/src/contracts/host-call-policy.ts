@@ -532,6 +532,7 @@ const replays = [
   "mako:cloud-global-instructions-decide",
   /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
   "mako:project-variables-write",
+  "mako:variables-put",
   "mako:project-variables-remove",
   "mako:project-variables-here",
   /** Asking for the snapshot to be made again while one is made is the same build. */
