@@ -115,7 +115,7 @@ async function checkWindow() {
   const older = await confirmation("older")
   assert.match(older, /From its checkpoint 12 min before Studio went quiet: 1 changed file and 4 commits not pushed\./, older)
   assert.match(older, /What changed on Studio after that stays there, and is kept when it's back\./)
-  assert.match(older, /2 files stay on Studio: secrets, over 8 MB\./)
+  assert.match(older, /2 files stay on Studio: named like a secret, over 8 MB\./)
 
   const pushed = await confirmation(undefined)
   assert.match(pushed, /As pushed to GitHub\. Changes on Studio that weren't pushed stay there\./, "with none, the branch as pushed, as before")

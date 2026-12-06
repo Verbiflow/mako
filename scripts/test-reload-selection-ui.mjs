@@ -26,8 +26,7 @@ async function review() {
   await app.whenReady()
   const window = new BrowserWindow({ width: 1200, height: 850, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const page = window.webContents
-  // Screenshots go to the run's scratch, never into the repository.
-  const evidence = join(process.env.MAKO_RELOAD_ROOT, 'evidence')
+  const evidence = resolve('docs/audits/2026-09-23/watcher-delivery-and-reload')
   await mkdir(evidence, { recursive: true })
   const evaluate = code => page.executeJavaScript(code)
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -48,8 +47,7 @@ async function review() {
     page.debugger.attach('1.3')
     for (const harness of fixtureHarnesses) {
       await evaluate(`document.querySelector('[data-provider="${harness}"]').click()`)
-      // The placeholder no longer names the harness where the chip beside it does; the pressed chip says it's chosen.
-      await until(`document.querySelector('[data-provider="${harness}"]')?.getAttribute('aria-pressed') === 'true'`)
+      await until(`document.querySelector('.composer-input')?.placeholder.toLowerCase().includes('${harness}')`)
       const draft = `${harness}: keep this unsent draft through raw reload`
       await evaluate("document.querySelector('.composer-input').focus()")
       await page.debugger.sendCommand('Input.insertText', { text: draft })

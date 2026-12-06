@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Who cloud commits and pull requests are authored as, in Settings › Git on the desktop (the fixture desk's own
@@ -59,10 +59,8 @@ async function checkWindow() {
   const root = process.env.MAKO_UI_TEST_ROOT
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  atSize(window, 1280, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
   const watchdog = setTimeout(() => {

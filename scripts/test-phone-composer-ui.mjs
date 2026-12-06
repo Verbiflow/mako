@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`, the dock, the composer) on the mock bridge
@@ -61,11 +61,9 @@ async function checkPhone() {
   const root = process.env.MAKO_PHONE_ROOT
   const evidence = process.env.MAKO_PHONE_EVIDENCE
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => app.exit(1), 180_000)
   const window = new BrowserWindow({ width: 393, height: 852, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  atSize(window, 393, 852)
   const page = window.webContents
   page.debugger.attach("1.3")
   page.on("console-message", (details) => {

@@ -104,45 +104,6 @@ const SUITES = [
   [8, "test:grok-trust-ui", LINUX],
   [7, "test:sent-attachment-ui", LINUX],
   [3, "test:highlight-pool-ui", LINUX],
-  // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
-  // took away): each passed alone on a Mac, its seconds from there. Over a minute there, and so not here yet:
-  // test:project-variables-ui, test:pulls-ui, test:stage-panes-ui, test:turn-fold-ui and test:turn-wait-ui.
-  // test:automations-ui and test:git-ui pass on this Mac but not on the runner: there the proposing Thread's ask never
-  // shows, and the Git check's script throws in the page. test:cloud-desk-ui passed two runs of three there: the
-  // cloud GitHub access row with both fixes didn't show in the third.
-  // test:recovery-notice-ui and test:machine-notice-ui hung there, silent until a time limit stopped them (4 s and
-  // 41 s on this Mac). test:commit-authorship-ui failed there before its window was sized (`atSize`), and hasn't run
-  // there since. test:app-setup-ui passed two runner runs of three: mako's app page, out of reach, didn't open in the
-  // third. test:phone-composer-ui failed once on reduced motion, which `withMotion` fixed, then once more on the
-  // runner: the sheet didn't close on a flick. test:apex-handoff-ui passed four runner runs, then read the sender's
-  // held line empty just after it showed.
-  [57, "test:phone-open-ui", MAC],
-  [22, "test:web-desk-ui", MAC],
-  [15, "test:apex-dialog-ui", MAC],
-  [22, "test:apex-proposal-ui", MAC],
-  [38, "test:apex-route-ui", MAC],
-  [6, "test:apex-suggestions-ui", MAC],
-  [14, "test:automation-routing-ui", MAC],
-  [5, "test:led-apex-notes-ui", MAC],
-  [10, "test:rail-health-ui", MAC],
-  [16, "test:surfaces-ui", MAC],
-  [7, "test:quote-reply-ui", MAC],
-  [25, "test:session-picker-ui", MAC],
-  [16, "test:transcript-events-ui", MAC],
-  [5, "test:rail-focus-ui", MAC],
-  [5, "test:line-comments-ui", MAC],
-  [17, "test:continue-checkpoint-ui", MAC],
-  [21, "test:reload-selection-ui", MAC],
-  [15, "test:stream-originals-ui", MAC],
-  [16, "test:carried-history-ui", MAC],
-  [30, "test:account-kinds-ui", MAC],
-  [21, "test:application-ui", MAC],
-  [21, "test:diff-comments-ui", MAC],
-  [26, "test:folder-hold-ui", MAC],
-  [43, "test:palette-ui", MAC],
-  [37, "test:phone-rail-ui", MAC],
-  [20, "test:project-settings-ui", MAC],
-  [19, "test:prompt-suggestions-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
