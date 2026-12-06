@@ -34,7 +34,8 @@ const START_BYTES = 1_167_000
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
  * window has settled (`src/desk/pieces.ts`): the Automations pane with its editor and trigger fields, the command
  * palette, Open project, the Inbox, the accounts menu, the Apex dialog, an automation run's line, the update and quit sheet and `/review`'s choices,
- * an agent's ask cards and their words (`agent-asks-slot.tsx`, `agent-ask-cards.ts`, `agent-ask-words.ts`); the rail's sync
+ * an agent's ask cards and their words (`agent-asks-slot.tsx`, `agent-ask-cards.ts`, `agent-ask-words.ts`), a missing
+ * folder's line with its words and ways back (`folder-notice-slot.ts`, `folder-recovery.ts`); the rail's sync
  * and cloud lines read Settings' code only when they have something to say (`rail-cloud-lines.tsx`). The Markdown
  * renderer stays: a window's start draws a transcript tens of milliseconds after its first paint, and held back it was
  * read in that gap every time and put the first transcript 67 ms later at a 4× slowed CPU (median of 24 reloads) for no

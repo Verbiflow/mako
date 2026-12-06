@@ -249,7 +249,7 @@ function recoveryGuidance(
     case "launch-failed":
       return `${agent} wouldn't start, so nothing was sent; what it said is under Details.`
     case "missing-folder":
-      return `This thread's folder was gone, so ${agent} never got it; sent again, it waits for the folder under the line above the composer that brings it back.`
+      return `This thread's folder was gone, so ${agent} never got it; sent again, it waits for the folder to come back.`
     case "transport-limit":
       return `Mako couldn't read a response this large from ${agent}; the message is kept, and an updated Mako can reopen the session.`
     case "resume-failed":

@@ -1,5 +1,6 @@
-import { waitWords } from "@/components/composer/folder-notice"
-import { useFolderLine } from "@/state/folder-hold"
+import { folderHoldWords } from "@mako/host/contracts/folder-hold-words"
+import { useFolderWait } from "@/state/folder-hold"
+import { chooseFolder, folderPrimary, remakeFolder, waitWords } from "@/state/folder-recovery"
 
 /**
  * The desk's folder line in the phone's dock (`useFolderHoldNotice`): what's gone and the one thing that brings it
@@ -7,20 +8,21 @@ import { useFolderLine } from "@/state/folder-hold"
  * offers Choose folder, its path asked for, since a phone has no chooser for its Mac's folders.
  */
 export function FolderWaitCard() {
-  const line = useFolderLine()
-  if (!line) return null
-  const busy = line.busy !== undefined
+  const wait = useFolderWait()
+  if (!wait) return null
+  const busy = wait.busy !== undefined
+  const words = folderHoldWords(wait.hold)
   return (
-    <div className="mx-auto flex w-full max-w-content flex-col gap-0.5 px-4 py-1 text-label text-faint" data-folder-hold={line.hold.gone.kind} aria-busy={busy || undefined}>
+    <div className="mx-auto flex w-full max-w-content flex-col gap-0.5 px-4 py-1 text-label text-faint" data-folder-hold={wait.hold.gone.kind} aria-busy={busy || undefined}>
       <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate text-muted-foreground">{line.title}</span>
-        {line.primary === "remake" ? (
-          <button type="button" className="web-quiet-button shrink-0" disabled={busy} onClick={() => line.remake()}>{line.busy === "remake" ? "Remaking…" : "Remake worktree"}</button>
+        <span className="min-w-0 truncate text-muted-foreground">{words.title}</span>
+        {folderPrimary(wait) === "remake" ? (
+          <button type="button" className="web-quiet-button shrink-0" disabled={busy} onClick={() => remakeFolder(wait)}>{wait.busy === "remake" ? "Remaking…" : "Remake worktree"}</button>
         ) : (
-          <button type="button" className="web-quiet-button shrink-0" disabled={busy} onClick={() => line.choose()}>{line.busy === "choose" ? "Choosing…" : "Choose folder"}</button>
+          <button type="button" className="web-quiet-button shrink-0" disabled={busy} onClick={() => chooseFolder(wait)}>{wait.busy === "choose" ? "Choosing…" : "Choose folder"}</button>
         )}
       </div>
-      <p className="line-clamp-2">{line.said ?? `${waitWords(line.waiting)}. ${line.detail}`}</p>
+      <p className="line-clamp-2">{wait.said ?? `${waitWords(wait.waiting)}. ${words.detail}`}</p>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useFolderHoldNotice } from "@/components/composer/folder-notice"
+import { useFolderHoldNotice } from "@/components/composer/folder-notice-slot"
 import { useAccountRoomNotice, useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
 import { BOARD_MAX_FOLDERS } from "@mako/host/contracts/project-pulls"
 import { PullsPageView } from "@/components/pulls/pulls-page"

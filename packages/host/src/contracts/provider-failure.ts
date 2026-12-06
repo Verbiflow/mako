@@ -392,7 +392,7 @@ export function describeProviderFailure(
         kind,
         retriable: false,
         title: "This thread's folder no longer exists",
-        guidance: `${providerLabel} can't start in a folder that's gone; sent again, the message waits for the folder while Mako makes a Thread's worktree again or asks where the folder is now.`,
+        guidance: `${providerLabel} can't start in a folder that's gone; sent again, the message waits for it to come back.`,
       }
     case "launch-failed":
       return {

@@ -1,6 +1,8 @@
 import { FolderXIcon, HardDriveIcon } from "lucide-react"
+import { folderHoldWords } from "@mako/host/contracts/folder-hold-words"
 import type { ComposerNotice, ComposerNoticeAction } from "@/extend/notices"
-import { useFolderLine, type FolderLine } from "@/state/folder-hold"
+import type { FolderWait } from "@/state/folder-hold"
+import { chooseFolder, folderPrimary, remakeFolder, waitWords } from "@/state/folder-recovery"
 
 /**
  * The notice above the composer while this Thread's messages wait for its folder (`FolderHold`): what's gone, and the
@@ -10,42 +12,37 @@ import { useFolderLine, type FolderLine } from "@/state/folder-hold"
  * in the queue below, and goes once the folder is there. Choose folder stays under ⋯ for the rest: a disk or a
  * worktree's project may have moved too.
  *
- * A notice producer (`registerNotice`).
+ * Read once a Thread on screen has a message waiting for its folder (`useFolderHoldNotice`), never in the first paint.
  */
-export function useFolderHoldNotice(): ComposerNotice | null {
-  const line = useFolderLine()
-  if (!line) return null
+export function folderNotice(wait: FolderWait): ComposerNotice {
+  const words = folderHoldWords(wait.hold)
   return {
-    id: `folder-hold:${line.conversation}:${line.hold.at}`,
-    tone: line.hold.gone.kind === "volume" ? "progress" : "caution",
+    id: `folder-hold:${wait.conversation}:${wait.hold.at}`,
+    tone: wait.hold.gone.kind === "volume" ? "progress" : "caution",
     priority: 0,
-    icon: line.hold.gone.kind === "volume" ? <HardDriveIcon aria-hidden className="size-3.5 text-muted-foreground" /> : <FolderXIcon aria-hidden className="size-3.5 text-caution" />,
-    title: line.title,
-    description: line.said ?? `${waitWords(line.waiting)}. ${line.detail}`,
+    icon: wait.hold.gone.kind === "volume" ? <HardDriveIcon aria-hidden className="size-3.5 text-muted-foreground" /> : <FolderXIcon aria-hidden className="size-3.5 text-caution" />,
+    title: words.title,
+    description: wait.said ?? `${waitWords(wait.waiting)}. ${words.detail}`,
     detail: (
       <>
-        <p>{line.said ? `${line.said} ` : ""}{line.detail}</p>
-        <p className="mt-1.5 font-mono text-code break-all text-faint">{line.hold.path}</p>
+        <p>{wait.said ? `${wait.said} ` : ""}{words.detail}</p>
+        <p className="mt-1.5 font-mono text-code break-all text-faint">{wait.hold.path}</p>
       </>
     ),
-    actions: folderActions(line),
-    data: { "data-folder-hold": line.hold.gone.kind, "data-folder-busy": line.busy },
+    actions: folderActions(wait),
+    data: { "data-folder-hold": wait.hold.gone.kind, "data-folder-busy": wait.busy },
   }
 }
 
-/** "1 message waits for it". */
-export function waitWords(waiting: number): string {
-  return `${waiting === 1 ? "1 message waits" : `${waiting} messages wait`} for it`
-}
-
-function folderActions(line: FolderLine): ComposerNoticeAction[] {
-  const busy = line.busy !== undefined
-  const choose = () => line.choose()
-  if (line.primary === "remake")
+function folderActions(wait: FolderWait): ComposerNoticeAction[] {
+  const busy = wait.busy !== undefined
+  const choose = () => chooseFolder(wait)
+  const primary = folderPrimary(wait)
+  if (primary === "remake")
     return [
-      { label: line.busy === "remake" ? "Remaking…" : "Remake worktree", primary: true, disabled: busy, onClick: () => line.remake() },
+      { label: wait.busy === "remake" ? "Remaking…" : "Remake worktree", primary: true, disabled: busy, onClick: () => remakeFolder(wait) },
       { label: "More", more: true, menu: [{ label: "Choose folder…", disabled: busy, onSelect: choose }] },
     ]
-  if (line.primary === "choose") return [{ label: line.busy === "choose" ? "Choosing…" : "Choose folder…", primary: true, disabled: busy, onClick: choose }]
+  if (primary === "choose") return [{ label: wait.busy === "choose" ? "Choosing…" : "Choose folder…", primary: true, disabled: busy, onClick: choose }]
   return [{ label: "More", more: true, menu: [{ label: "Choose folder…", disabled: busy, onSelect: choose }] }]
 }

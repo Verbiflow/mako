@@ -461,7 +461,7 @@ function QueueRow({
               ? "Your Fins' news, going when the rest finish or with your next message."
               : "Your Fins' news, going in a moment with whatever else they say."
             : request.folder
-            ? "Waits for this Thread's folder, and sends by itself once it's back."
+            ? "Sends by itself once its folder is back."
             : request.wake
             ? `Sends by itself at ${clockText(request.wake.at)}, when the usage limit resets`
             : request.retry
