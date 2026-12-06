@@ -68,6 +68,10 @@ export default defineConfig({
     exclude: ["@file-viewer/renderer-spreadsheet"],
     entries: ["index.html", "src/**/*.{ts,tsx}"],
   },
+  // Workers are built as modules, so a worker's dynamic imports stay chunks of their own. As classic scripts (Vite's
+  // default) each worker was one file with every dynamic import inlined: the code highlighter's held all of Shiki's
+  // grammars and themes, 10 MB that the window's first code block loaded, parsed and kept, to colour one language.
+  worker: { format: "es" },
   // Desktop assets are read locally; gzip size reporting compresses every chunk
   // only to print a number and does not change the shipped files.
   build: { reportCompressedSize: false },
