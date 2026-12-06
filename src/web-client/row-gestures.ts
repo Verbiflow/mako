@@ -81,12 +81,12 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       box.toggleAttribute("data-armed", -offset >= commitDistance(width()))
       box.style.setProperty("--pulled", `${Math.max(0, -offset)}px`)
     }
-    const follow = (offset: number) => {
+    const follow = (offset: number, at: number) => {
       const edge = -width()
       const x = offset > 0 ? rubberband(offset, width()) * 0.4 : offset < edge ? edge + rubberband(offset - edge, width()) : offset
       front.style.transform = `translate3d(${x}px, 0, 0)`
       show(x)
-      velocity.add(x)
+      velocity.add(x, at)
     }
     const settle = (to: number, speed = 0) => {
       show(to)
@@ -120,10 +120,10 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       if (leaving || event.touches.length !== 1 || !finger) return
       // Its action, and a control of its own (an Apex's fold), are pressed for themselves.
       if (event.target instanceof Element && event.target.closest("[data-swipe-action], [data-row-fold]")) return
-      touch = { x: finger.clientX, y: finger.clientY, at: performance.now(), from: catchElement(front).x }
+      touch = { x: finger.clientX, y: finger.clientY, at: event.timeStamp, from: catchElement(front).x }
       mode = "undecided"
       held = false
-      velocity.add(touch.from)
+      velocity.add(touch.from, event.timeStamp)
       // Another row left open shuts as this one is touched; touching this one while open only shuts it.
       if (openRow && openRow.row !== front) openRow.close()
       if (touch.from !== 0) return
@@ -149,7 +149,7 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       }
       if (mode !== "swipe") return
       if (event.cancelable) event.preventDefault()
-      follow(touch.from + dx - Math.sign(dx) * SLOP_PX)
+      follow(touch.from + dx - Math.sign(dx) * SLOP_PX, event.timeStamp)
     }
     const end = (event: TouchEvent) => {
       const began = touch
@@ -169,7 +169,7 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
         else settle(release === "open" ? -ACTION_PX : 0, speed)
         return
       }
-      if (mode === "scroll" || performance.now() - began.at > TAP_MS) return
+      if (mode === "scroll" || event.timeStamp - began.at > TAP_MS) return
       // A tap: its click is the lift's, so a row redrawn under the finger (a timer, a status) still opens.
       if (event.cancelable) event.preventDefault()
       if (began.from !== 0) settle(0)

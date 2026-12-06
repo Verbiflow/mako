@@ -152,7 +152,7 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
     const height = () => sheet.getBoundingClientRect().height
     /** Where an expandable sheet rests at half; 0 for every other sheet, which rests only at its full height. */
     const medium = () => (expandable ? height() * (1 - MEDIUM) : 0)
-    const move = (y: number) => {
+    const move = (y: number, at: number) => {
       if (!start) return false
       const delta = y - start.y
       if (!dragging) {
@@ -170,7 +170,7 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
       const offset = start.from + delta - Math.sign(delta) * SLOP_PX
       sheet.style.transform = `translate3d(0, ${offset < 0 ? rubberband(offset, height()) : offset}px, 0)`
       if (backdrop.current) backdrop.current.style.opacity = String(Math.max(0, 1 - Math.max(offset, 0) / height()))
-      velocity.add(offset)
+      velocity.add(offset, at)
       return true
     }
     const end = () => {
@@ -191,10 +191,10 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
       const rest = half === 0 ? 0 : speed < -FLICK ? 0 : speed > FLICK ? half : at < half / 2 ? 0 : half
       void springTo(sheet, "y", rest, { velocity: speed, spring: SETTLE, also: backdrop.current ? [{ element: backdrop.current, frame: () => ({ opacity: "1" }) }] : [] })
     }
-    const begin = (y: number, target: EventTarget | null) => {
+    const begin = (y: number, target: EventTarget | null, at: number) => {
       const scroller = target instanceof Element ? target.closest<HTMLElement>("[data-sheet-scroll]") : null
-      start = { y, at: performance.now(), from: catchElement(sheet).y, scroller }
-      velocity.add(start.from)
+      start = { y, at, from: catchElement(sheet).y, scroller }
+      velocity.add(start.from, at)
     }
     const grab = sheet.querySelector<HTMLElement>("[data-sheet-grab]")
     const pointerDown = (event: PointerEvent) => {
@@ -204,21 +204,21 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
       } catch {
         // A pointer that's already gone: the drag follows its moves on the handle without capturing it.
       }
-      begin(event.clientY, null)
+      begin(event.clientY, null, event.timeStamp)
     }
-    const pointerMove = (event: PointerEvent) => void move(event.clientY)
+    const pointerMove = (event: PointerEvent) => void move(event.clientY, event.timeStamp)
     grab?.addEventListener("pointerdown", pointerDown)
     grab?.addEventListener("pointermove", pointerMove)
     grab?.addEventListener("pointerup", end)
     grab?.addEventListener("pointercancel", end)
     const touchStart = (event: TouchEvent) => {
       if (event.touches.length !== 1 || (event.target instanceof Element && event.target.closest("[data-sheet-grab]"))) return
-      begin(event.touches[0]!.clientY, event.target)
+      begin(event.touches[0]!.clientY, event.target, event.timeStamp)
     }
     const touchMove = (event: TouchEvent) => {
       // A second finger mid-drag is ignored: the sheet stays with the first.
       const touch = event.touches[0]
-      if (touch && move(touch.clientY) && event.cancelable) event.preventDefault()
+      if (touch && move(touch.clientY, event.timeStamp) && event.cancelable) event.preventDefault()
     }
     sheet.addEventListener("touchstart", touchStart, { passive: true })
     sheet.addEventListener("touchmove", touchMove, { passive: false })

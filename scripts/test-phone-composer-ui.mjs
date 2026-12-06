@@ -95,7 +95,8 @@ async function checkPhone() {
   }
   const centre = (selector) => evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
   const box = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { width: r.width, height: r.height } })()`)
-  const touch = (type, point) => page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: point ? [{ x: point.x, y: point.y, id: 1 }] : [] })
+  /** A touch event; `at` (ms since 1970) is when the finger made it, the event's `timeStamp` as a phone stamps it. */
+  const touch = (type, point, at) => page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: point ? [{ x: point.x, y: point.y, id: 1 }] : [], ...(at !== undefined && { timestamp: at / 1000 }) })
   /** A finger on `point` for `ms`, then lifted. */
   const press = async (point, ms) => {
     await touch("touchStart", point)
@@ -149,16 +150,20 @@ async function checkPhone() {
     await until(`Boolean(document.querySelector('${sheet}'))`, "the settings sheet")
     await settled()
   }
-  /** A finger flicked down from the sheet's top: 240 px in about 80 ms. */
+  /**
+   * A finger flicked down from the sheet's top: 240 px in 84 ms, each event stamped when the finger made it. A runner
+   * that stalls between two sends no longer slows the flick: the sheet reads the finger's time, not the page's.
+   */
   const flickDown = async () => {
     await settled()
     const from = await centre(`${sheet} .web-settings-head`)
-    await touch("touchStart", from)
+    const began = Date.now()
+    await touch("touchStart", from, began)
     for (let step = 1; step <= 6; step += 1) {
       await wait(14)
-      await touch("touchMove", { x: from.x, y: from.y + step * 40 })
+      await touch("touchMove", { x: from.x, y: from.y + step * 40 }, began + step * 14)
     }
-    await touch("touchEnd")
+    await touch("touchEnd", undefined, began + 6 * 14)
     await until(`!document.querySelector('${sheet}')`, "the sheet closing on a flick")
   }
 
