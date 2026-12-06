@@ -1,4 +1,5 @@
-export type ComposerActionKind = "send" | "queue" | "steer" | "stop" | "resume"
+/** `save`: a queued message being edited in the composer goes back in its place in the queue (`queued-edit.ts`). */
+export type ComposerActionKind = "send" | "queue" | "steer" | "stop" | "resume" | "save"
 
 export function composerTurnRunning({
   builtinRunning,
@@ -36,7 +37,7 @@ export function composerActionKind({
   resume?: boolean
   /** The words go to a Fin straight, never into this turn: they send now, whatever the turn is doing. */
   straight?: boolean
-}): ComposerActionKind {
+}): Exclude<ComposerActionKind, "save"> {
   if (!running) return !hasContent && resume ? "resume" : "send"
   if (!hasContent) return "stop"
   if (straight) return "send"
