@@ -68,6 +68,8 @@ const reads = [
   "mako:pull-requests",
   /** Asks GitHub and keeps its answer for 30 seconds; changes nothing GitHub or Mako holds. */
   "mako:pull-request-search",
+  /** Asks GitHub's REST API and keeps its answer for 30 seconds; changes nothing GitHub or Mako holds. */
+  "mako:issue-search",
   "mako:pull-branches",
   /** Lists of projects' pull requests or issues, conditional GETs kept a minute; changes nothing on GitHub. */
   "mako:project-board",

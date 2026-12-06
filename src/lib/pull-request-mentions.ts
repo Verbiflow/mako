@@ -1,6 +1,7 @@
 import { GITHUB_REPOSITORY_LOOKUP_FAILED } from "@mako/host/contracts/git-actions"
 import type { GitHubStatus } from "@/lib/types"
-import type { PullRequestDetail } from "@/lib/context-detail"
+import type { IssueDetail, PullRequestDetail } from "@/lib/context-detail"
+import type { IssueListing } from "@mako/host/contracts/issue-search"
 import type { PullRequestListing, PullRequestSearchResult } from "@mako/host/contracts/pull-request-search"
 
 export {
@@ -52,4 +53,14 @@ export function pullSearchFailure(result: Extract<PullRequestSearchResult, { sta
   if (result.reason === "no-repository") return "Add a GitHub remote to mention pull requests"
   const said = result.message?.split("\n").find((line) => line.trim())?.trim()
   return said ? `GitHub didn't answer: ${said}` : "GitHub didn't answer"
+}
+
+/** An issue as the context chip a `#` mention adds: what names it, and its repository, which links the Thread to it. */
+export function issueDetail(issue: IssueListing, repository?: string, body?: string): IssueDetail {
+  const detail: IssueDetail = { kind: "issue", number: issue.number, title: issue.title, url: issue.url, state: issue.state }
+  if (issue.author) detail.author = issue.author
+  if (repository) detail.repository = repository
+  if (issue.labels.length) detail.labels = issue.labels
+  if (body?.trim()) detail.body = body
+  return detail
 }

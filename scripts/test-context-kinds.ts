@@ -216,4 +216,28 @@ assert.equal(readSent(legacy).items.filter((item) => item.kind === "plan").lengt
 assert.deepEqual([...old.body.matchAll(MARKER)].map((match) => Number(match[2])), [1, 2, 3])
 assert.deepEqual(readSent("I typed [Attachment 9] and [Referenced conversation 4] myself"), { body: "I typed [Attachment 9] and [Referenced conversation 4] myself", items: [] }, "placeholders with nothing behind them are words")
 
+/* An issue: what the host links the Thread by, and its description for the agent ---- */
+
+const issue: ContextDetail = {
+  kind: "issue",
+  number: 820,
+  title: "Billing webhooks stall after an outage",
+  url: "https://github.com/acme/api/issues/820",
+  state: "open",
+  author: "ada",
+  repository: "acme/api",
+  labels: ["bug", "billing"],
+  body: "After the outage on Tuesday:\n\n- retries pile up\n- nothing drains",
+}
+const issueRecord = record("i1", issue, "#820 Billing webhooks stall after an outage")
+const issueWritten = writeDraft({ draft: `Fix ${attachmentReference(issueRecord)} please`, records: [issueRecord] })
+const issueWire = readMessage(issueWritten.text)
+assert.equal(issueWire.body, "Fix [Issue 1: #820 Billing webhooks stall after an outage] please")
+assert.deepEqual(issueWire.items.map((item) => [item.kind, item.attrs.repository, item.attrs.number]), [["issue", "acme/api", "820"]], "the host reads which issue by its attributes")
+assert.match(issueWritten.text, /description:\n {2}After the outage on Tuesday:\n {2}\n {2}- retries pile up/, "the description goes to the agent in its field")
+const issueSent = readSent(issueWritten.text)
+assert.deepEqual(issueSent.items.flatMap((item) => (item.kind === "detail" ? [item.detail] : [])), [issue], "an issue reads back exactly")
+const bare: ContextDetail = { kind: "issue", number: 3, title: "Typo", url: "https://github.com/acme/api/issues/3", state: "closed" }
+assert.deepEqual(readSent(writeDraft({ draft: attachmentReference(record("i2", bare, "#3 Typo")), records: [record("i2", bare, "#3 Typo")] }).text).items.flatMap((item) => (item.kind === "detail" ? [item.detail] : [])), [bare], "a `#` mention's chip, with no description or repository, too")
+
 console.log("context kinds ok")
