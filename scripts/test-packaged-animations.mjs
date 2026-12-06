@@ -266,6 +266,8 @@ const PROBE = `(() => {
       clip: box ? { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top } : undefined,
       animationName: style.animationName,
       playState: style.animationPlayState,
+      // A sweep moves on its own clock (\`visible-animation.ts\`), not as an animation: where its crest is.
+      crest: element.style.getPropertyValue("--shimmer-at"),
       gate: style.getPropertyValue("--visible-animation-state").trim(),
       animations: element.getAnimations().map((animation) => ({ name: animation.animationName ?? animation.id, playState: animation.playState, time: Math.round(Number(animation.currentTime ?? -1)) })),
     })
@@ -293,13 +295,14 @@ function summarize(rows) {
   const marks = new Map()
   for (const row of rows)
     for (const mark of row.marks) {
-      const entry = marks.get(mark.id) ?? { id: mark.id, kind: mark.kind, where: mark.where, text: mark.text, state: mark.state, resting: mark.resting, name: mark.animationName, states: new Set(), gates: new Set(), times: [], inView: 0, seen: 0, hashes: [] }
+      const entry = marks.get(mark.id) ?? { id: mark.id, kind: mark.kind, where: mark.where, text: mark.text, state: mark.state, resting: mark.resting, name: mark.animationName, states: new Set(), gates: new Set(), times: [], crests: new Set(), inView: 0, seen: 0, hashes: [] }
       entry.seen++
       if (mark.inView) entry.inView++
       entry.states.add(mark.playState)
       if (mark.gate) entry.gates.add(mark.gate)
       const time = mark.animations[0]?.time
       if (time !== undefined && time >= 0) entry.times.push(time)
+      if (mark.crest) entry.crests.add(mark.crest)
       entry.hashes.push(...row.frames[mark.id] ?? [])
       marks.set(mark.id, entry)
     }
@@ -308,10 +311,11 @@ function summarize(rows) {
     const distinct = new Set(entry.hashes).size
     const visible = rows.every((row) => row.visibility === "visible")
     // A mark in view on a visible page must move: its clock must run, or (an orb, painted by its worker) its pixels must change.
-    const moving = entry.kind === "orb" ? distinct > 1 : advanced > 0 && (entry.hashes.length < 2 || distinct > 1)
+    // A sweep's crest must take more than one place.
+    const moving = entry.kind === "orb" ? distinct > 1 : entry.kind === "sweep" ? entry.crests.size > 1 && (entry.hashes.length < 2 || distinct > 1) : advanced > 0 && (entry.hashes.length < 2 || distinct > 1)
     // An orb's motion is read only from its pixels: none taken (the window drew no frame) says nothing.
     const verdict = !visible || entry.inView < entry.seen || entry.resting ? "resting" : entry.kind === "orb" && entry.hashes.length === 0 ? "unread" : moving ? "moving" : "frozen"
-    return { ...entry, states: [...entry.states], gates: [...entry.gates], advanced, distinct, shots: entry.hashes.length, hashes: undefined, times: undefined, verdict }
+    return { ...entry, states: [...entry.states], gates: [...entry.gates], advanced, distinct, shots: entry.hashes.length, hashes: undefined, times: undefined, crests: entry.crests.size, verdict }
   })
 }
 

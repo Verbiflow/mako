@@ -1911,12 +1911,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
  * Loading text, and the words of a call while it runs. A crest of light
  * sweeps through the words, rests, and sweeps again: one gradient clipped to
  * the text, so a label is one element however long it is and however many
- * parts it has. Its parts take the sweep's paint, not their own colour. It
- * moves in 30 steps a cycle, which reads as motion at a fraction of the
- * repaints, and only while `observeVisibleAnimation` says the label is on
- * screen (`src/lib/visible-animation.ts`). Nothing else may set `animation`
- * on the same element: the later rule's shorthand would replace the sweep
- * and leave the crest standing still. Reduced motion draws the words still,
+ * parts it has. Its parts take the sweep's paint, not their own colour. How
+ * far across the crest is, 0 to 1, is `--shimmer-at`, which the sweep's clock moves in 30 steps
+ * a cycle, and only while `observeVisibleAnimation` says the label is on screen
+ * (`src/lib/shimmer-sweep.ts`): as a CSS animation the same steps cost a
+ * restyle and a repaint every frame. Reduced motion draws the words still,
  * each part in its own colour.
  */
 
@@ -1934,11 +1933,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
       4.5rem 100%,
       100% 100%;
     background-repeat: no-repeat;
+    background-position:
+      calc(var(--shimmer-at, 0) * (100% + 9rem) - 4.5rem) 0,
+      0 0;
     -webkit-background-clip: text;
     background-clip: text;
-    animation: shimmer-sweep 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, running);
-    will-change: var(--visible-animation-will-change, auto);
   }
   .shimmer-text * {
     color: transparent;
@@ -1958,20 +1957,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 @keyframes spinner-turn {
   to {
     transform: rotate(1turn);
-  }
-}
-
-@keyframes shimmer-sweep {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  64%,
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
   }
 }
 

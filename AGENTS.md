@@ -3165,13 +3165,14 @@ turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
 **A hidden window draws nothing, so it does nothing for drawing**
 (`lib/window-shown.ts`, `state/window-hidden.ts`). While
-`document.visibilityState` is hidden (minimized, covered, another Space) a
+`document.visibilityState` is hidden (minimized, hidden, another Space) a
 window still takes every batch in, so its revisions stay continuous and
 nothing is read again when it's back, but the conversation on screen isn't
 projected (its projection stays the object it was, `undrawnWhileHidden`),
 text said ahead is dropped, and every clock that only ages a label is gone,
 timer and all (`everyWhileShown`: the second clocks, the rail's and the
-tabs' minutes, the wait and quiet clocks, the layout watch). It tells its
+tabs' minutes, the wait and quiet clocks, the layout watch, the transcript's
+second's row check, the composer's minute asking which account has room). It tells its
 host, which sends it no `live-ahead`. Shown again, it tells the host, draws
 the conversation once from what it last drew (`drawUndrawn`) and reads each
 clock at once. `test-window-hidden.ts` holds a hidden window to no
@@ -3181,6 +3182,17 @@ said ahead of a conversation that isn't on screen sets nothing either, and
 what follows only the rail's facts of the live store (which folders run,
 what's on screen for notifications, the first-run agent) hears the rail's
 store, not every batch.
+
+A window wholly covered by other windows still reads `visible` to Chromium
+in Electron, so it is never hidden in that sense, and a desk left behind an
+editor with a Fin working drew its marks, spinners and shimmer every frame:
+12–15% of a core in the GPU process and about as much in its renderer
+(`npm run audit:desk -- --phases gpu`). The animation gate
+(`lib/visible-animation.ts`) therefore also rests motion in an unattended
+window: two minutes with neither focus nor a pointer, key or wheel in it,
+the marks stand on a still frame, and the first focus or pointer over it
+moves them again. Clocks that age labels keep running there; only motion
+rests.
 
 Four rules hold this together, and each has a specific failure it prevents:
 
@@ -8153,7 +8165,7 @@ unrepresented input without repeating it in a permanent panel. An auxiliary ACP
 steering cancellation cannot override a successful turn; explicit Stop remains distinct.
 The main activity indicator uses the tuned 64px thinking-orbs states. Running
 project headers and rows use the separately tuned 20px preset; terminal states
-remain static. Motion must stop offscreen and under reduced motion. Keyboard jump
+remain static. Motion must stop offscreen, in an unattended window and under reduced motion. Keyboard jump
 hints cover the provider glyph, never the status indicator.
 
 Devin supports ACP session/load. Its native locator is a SQLite row, not a file;

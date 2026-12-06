@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import type { AccountRoom } from "@mako/host/contracts/agents"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { everyWhileShown } from "@/lib/window-shown"
 import { activeAcp, useAcp } from "@/state/acp"
 import { useAccounts } from "@/state/accounts"
 import { chooseStartAccount, useStartAccount } from "@/state/start-account"
@@ -48,8 +49,10 @@ export function useAccountRoom(): AccountRoomLine | null {
     if (quiet || !hasBridge()) return
     let current = true
     void getMako().agentsAccountRoom(harness, live?.pinned).then((room) => { if (current) setFound({ ask, room }) }, () => undefined)
-    const again = setTimeout(() => setTick((value) => value + 1), READ_AGAIN_MS)
-    return () => { current = false; clearTimeout(again) }
+    // Asked again each minute while the window shows, and as it's shown again: a hidden one asked its host for a line
+    // nobody could see.
+    const again = everyWhileShown(READ_AGAIN_MS, () => setTick((value) => value + 1))
+    return () => { current = false; again() }
   }, [ask, quiet, harness, live?.pinned])
   const room = found?.ask === ask ? found.room : undefined
   if (quiet || !room || passed(room.until)) return null
