@@ -313,7 +313,6 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     placedOn: existing?.placedOn,
     // Read from its copy, its device is still off; a snapshot from the device itself says it's back.
     quietSince: snapshot.copy ? existing?.quietSince : undefined,
-    quietWhy: snapshot.copy ? existing?.quietWhy : undefined,
     cloudContinue: snapshot.copy ? existing?.cloudContinue : undefined,
     // The Thread's name and when it last moved are the account's list's word, which a snapshot read from its owner
     // doesn't repeat: kept from the listing, so the rail row doesn't fall back to the Session's title once it's opened.
@@ -989,7 +988,6 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       waitingFor: summary.waitingFor,
       threadTitle: summary.threadTitle,
       quietSince: summary.quietSince,
-      quietWhy: summary.quietWhy,
       cloudContinue: summary.cloudContinue,
       movedAt: summary.movedAt ?? previous.movedAt,
       rail: summary.rail,
@@ -1041,7 +1039,6 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     waitingFor: summary.waitingFor,
     threadTitle: summary.threadTitle,
     quietSince: summary.quietSince,
-    quietWhy: summary.quietWhy,
     cloudContinue: summary.cloudContinue,
     movedAt: summary.movedAt,
     rail: summary.rail,

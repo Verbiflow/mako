@@ -29,18 +29,18 @@ export function useReadingCopy(): string | null {
 export function useCopyNotice(): ComposerNotice | null {
   const copy = useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? { at: active.copy.at, where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy } : undefined
+    return active?.kind === "live" && active.copy ? { at: active.copy.at, where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt } : undefined
   }, shallowEqual)
   if (!copy) return null
   const device = copy.where ?? "Its computer"
-  const line = quietLine({ name: device, copyAt: copy.at, ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
+  const line = quietLine({ name: device, copyAt: copy.at, ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
   return {
     id: "device-copy",
     tone: "info",
     icon: <MoonIcon className="text-muted-foreground" />,
     title: line.title,
     ...(line.description && { description: line.description }),
-    detail: <p>{`${line.fix} You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
+    detail: <p>{`You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
     data: { "data-copy-notice": true },
   }
 }

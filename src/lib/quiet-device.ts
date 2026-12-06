@@ -1,4 +1,3 @@
-import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { formatDay } from "@/lib/format"
 
 /**
@@ -8,40 +7,16 @@ import { formatDay } from "@/lib/format"
  * as moving after the copy was written, so the copy misses what it did since: "copy from 3h ago". Without a word of when
  * it was last seen (a call to it refused before the list said it's quiet), the copy's age says what's on screen.
  */
-export function quietLine({ name, why, seenAt, copyAt, activityAt, now = Date.now() }: { name: string; why?: QuietWhy; seenAt?: number; copyAt?: number; activityAt?: number; now?: number }): QuietLine {
+export function quietLine({ name, seenAt, copyAt, activityAt, now = Date.now() }: { name: string; seenAt?: number; copyAt?: number; activityAt?: number; now?: number }): QuietLine {
   const parts: string[] = []
   if (seenAt !== undefined) parts.push(`seen ${ago(seenAt, now)}`)
   if (copyAt !== undefined && (seenAt === undefined || (activityAt !== undefined && copyAt < activityAt))) parts.push(`copy from ${ago(copyAt, now)}`)
-  return { title: quietTitle(name, why), fix: quietFix(name, why), ...(parts.length > 0 && { description: parts.join(" · ") }) }
+  return { title: `${name} ${QUIET_WORDS}`, ...(parts.length > 0 && { description: parts.join(" · ") }) }
 }
 
-/**
- * What a quiet device is, by what it said as it went (`QuietDevice.why`): asleep, Mako closed there, or signed out of
- * Mako. One that said nothing dropped (asleep without saying, off, or its network gone), which only it can tell apart.
- */
-export function quietTitle(name: string, why?: QuietWhy): string {
-  if (why === "sleep") return `${name} is asleep`
-  if (why === "quit") return `Mako is closed on ${name}`
-  if (why === "sign-out") return `${name} is signed out of Mako`
-  return `${name} ${QUIET_WORDS}`
-}
-
-/**
- * The one thing that brings a quiet device back, done on it: nothing here can wake it, open Mako there or sign it in.
- * Once it's back, every screen says so by itself.
- */
-export function quietFix(name: string, why?: QuietWhy): string {
-  if (why === "sleep") return `Wake ${name}; Mako reconnects by itself.`
-  if (why === "quit") return `Open Mako on ${name}.`
-  if (why === "sign-out") return `Sign in to Mako on ${name} with this account.`
-  return `Wake ${name} or check its network; Mako reconnects by itself.`
-}
-
-/** A quiet device's line: what it is ("Studio is asleep", "Mako is closed on Studio"), what brings it back, then since when and the copy's age, where said. */
+/** A quiet device's line: what it is ("Studio is asleep or offline"), then since when and the copy's age, where said. */
 export interface QuietLine {
   title: string
-  /** What brings it back (`quietFix`). */
-  fix: string
   description?: string
 }
 

@@ -1,5 +1,5 @@
 import type { AccountEvent } from "./account-events.js"
-import { quietDevice, type ArchivedThread, type ListedSession, type QuietDevice, type QuietWhy, type SessionListings } from "./thread-listing.js"
+import { quietDevice, type ArchivedThread, type ListedSession, type QuietDevice, type SessionListings } from "./thread-listing.js"
 import type { WaitingMessage } from "./waiting.js"
 
 /** The account's events about its Threads, as against its devices: what the list of them follows. */
@@ -54,11 +54,6 @@ export class AccountSessions {
   /** When the cloud last heard from a quiet device; undefined for one it hears. */
   quietSince(deviceId: string): string | undefined {
     return this.#quiet.get(deviceId)?.since
-  }
-
-  /** Why a quiet device went quiet, where it said (`QuietDevice.why`). */
-  quietWhy(deviceId: string): QuietWhy | undefined {
-    return this.#quiet.get(deviceId)?.why
   }
 
   /** Every quiet device, as the cloud says it. */
@@ -127,8 +122,8 @@ export class AccountSessions {
     if (event.type === "device-quiet") {
       if (event.since === null) return this.#quiet.delete(event.deviceId)
       const held = this.#quiet.get(event.deviceId)
-      const changed = held?.since !== event.since || held.continues !== event.continues || held.why !== event.why
-      this.#quiet.set(event.deviceId, quietDevice(event.deviceId, event.since, event.continues === true, event.why))
+      const changed = held?.since !== event.since || held.continues !== event.continues
+      this.#quiet.set(event.deviceId, quietDevice(event.deviceId, event.since, event.continues === true))
       return changed
     }
     if (event.type === "thread-archived") {

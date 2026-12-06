@@ -36,8 +36,7 @@ import {
 } from "@/components/stage/stage-width"
 import { cn } from "@/lib/utils"
 import { ArrowLeftIcon, MoonIcon } from "lucide-react"
-import type { QuietWhy } from "@mako/protocol/thread-listing"
-import { ago, quietFix, quietTitle } from "@/lib/quiet-device"
+import { ago, QUIET_WORDS } from "@/lib/quiet-device"
 import { Ticking } from "@/components/ui/ticking"
 import { confirmContinue } from "@/components/composer/continue-notice"
 import { useCloudContinues } from "@/state/cloud-continues"
@@ -367,12 +366,11 @@ const CompanionBody = memo(function CompanionBody({
   // The computer that has the conversation's folder is off. What the panels read of that folder before it went stays
   // (design.md, State), under one line of how old it is; read never, they say once that it shows when it's back.
   const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
-  const why = useQuietWhy()
   if (!off) return <Render />
   if (kept)
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <QuietPanelLine device={off} why={why} />
+        <QuietPanelLine device={off} />
         {/* Read, not acted on: a commit, a stage or a diff would ask the device that's off. */}
         <fieldset disabled className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0">
           <Render />
@@ -381,21 +379,13 @@ const CompanionBody = memo(function CompanionBody({
     )
   return (
     <div data-device-off className="h-full">
-      <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes, files and agents show here once it's back.`} action={<ContinueFromPanel device={off} />} />
+      <Blank icon={<MoonIcon />} title={`${off} ${QUIET_WORDS}`} body={`Its changes, files and agents show here once ${off} is back.`} action={<ContinueFromPanel device={off} />} />
     </div>
   )
 })
 
-/** Why the device of the conversation on screen went quiet, where it said (`QuietDevice.why`). */
-function useQuietWhy(): QuietWhy | undefined {
-  return useAcp((state) => {
-    const active = activeAcp(state)
-    return active?.kind === "live" ? active.quietWhy : undefined
-  })
-}
-
 /** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */
-function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | undefined }) {
+function QuietPanelLine({ device }: { device: string }) {
   const at = useAcp((state) => {
     const active = activeAcp(state)
     return active?.kind === "live" ? (active.quietSince ?? active.copy?.at) : undefined
@@ -404,7 +394,7 @@ function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | undef
     <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
       <MoonIcon className="size-3 shrink-0" />
       <span className="min-w-0 truncate">
-        <span className="text-muted-foreground">{quietTitle(device, why)}</span>
+        <span className="text-muted-foreground">{`${device} ${QUIET_WORDS}`}</span>
         {at !== undefined ? <Ticking words={(now) => ` · as of ${ago(at, now)}`} /> : null}
       </span>
     </div>

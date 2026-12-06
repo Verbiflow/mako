@@ -388,29 +388,18 @@ export type ListedSession = z.infer<typeof ListedSessionSchema>
  * at work or waiting on a person, since nothing on a device that can't be reached runs or answers for anyone else. A
  * message to one waits in the account (`waiting.ts`).
  */
-/**
- * Why a device went quiet, where it said so as it went (`going-quiet`): asleep, Mako quit, or signed out. A device that
- * said nothing (its link dropped: off, asleep without saying, or its network gone), or a reason this build doesn't know,
- * has none.
- */
-export const QuietWhySchema = z.enum(["sleep", "quit", "sign-out"]).optional().catch(undefined)
-export type QuietWhy = NonNullable<z.infer<typeof QuietWhySchema>>
-
 export const QuietDeviceSchema = z.lazy(() => z.object({
   deviceId: z.uuid(),
   since: z.iso.datetime(),
-  /** Why it went quiet, as it said going (`QuietWhySchema`). */
-  why: QuietWhySchema,
   /** Its Mako takes a Thread continued in the cloud meanwhile as moved when it's back (link version 16 on): its Sessions may continue. */
   continues: z.literal(true).optional(),
 }))
 export type QuietDevice = z.infer<typeof QuietDeviceSchema>
 
-/** A quiet device as the list says it, `continues` only when it takes a continue back, `why` only where it said. */
-export function quietDevice(deviceId: string, since: string, continues: boolean, why?: QuietWhy): QuietDevice {
+/** A quiet device as the list says it, `continues` only when it takes a continue back. */
+export function quietDevice(deviceId: string, since: string, continues: boolean): QuietDevice {
   const device: QuietDevice = { deviceId, since }
   if (continues) device.continues = true
-  if (why) device.why = why
   return device
 }
 

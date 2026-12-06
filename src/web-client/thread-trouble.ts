@@ -1,5 +1,4 @@
 import { useMemo } from "react"
-import { needsMakoUpdate } from "@mako/host/contracts/account-devices"
 import type { CopyRead } from "@mako/sessions/copy-reader"
 import { formatBytes } from "@/lib/format"
 import { activeLiveAcp, useAcp } from "@/state/acp"
@@ -62,10 +61,7 @@ export function useSessionDiagnosis(session: WebSession): Diagnosis | undefined 
     if (session.owner.kind === "device") {
       input.mac = { name: session.where, link: session.quietSince ? "failed" : placeState(place) }
       if (session.quietSince) input.mac.quietSince = session.quietSince
-      const why = list.quietWhy.get(session.owner.deviceId)
-      if (session.quietSince && why) input.mac.why = why
       if (device?.appVersion) input.mac.version = device.appVersion
-      if (needsMakoUpdate(device?.appVersion)) input.mac.behind = true
     } else {
       // A cloud machine that doesn't answer a look is asleep, not off: it wakes when it's written to.
       input.machine = { state: place && !place.ok && place.outcome !== "owner-unavailable" ? "failed" : place?.ok ? "ok" : "unknown", ...(place?.message && !place.ok && { reason: place.message }) }
