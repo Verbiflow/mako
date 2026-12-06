@@ -193,7 +193,10 @@ placed there all ask, and it keys a find by remote from its first look, so a sta
 once clone it once. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
 models and accounts there, read from it (`mako:device-harnesses`, relayed to the device's `mako:place-harnesses`), and
 the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
-Mac's harnesses from that Mac (`macCatalog`).
+Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when its profile doesn't refuse for want of
+a login and its active account isn't read signed out (`HarnessAccount.signedOut`): Codex lists its models whatever its
+login, so its own login with no credentials, no key in the environment and no other provider in its config is read
+signed out. The live proof found a Codex with no login there read ready.
 
 ## 4. What stops a place, and the one action for each
 

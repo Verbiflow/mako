@@ -62,6 +62,26 @@ try {
   assert.deepEqual(own.selection, { kind: "selectable", name: null })
   assert.equal(own.env.CODEX_HOME, undefined)
   assert.deepEqual((await isolated.accounts.list()).map((account) => [account.harness, account.name]), [["codex", "default"], ["claude", "default"]])
+  // Codex lists its models whatever its login: its own login read without credentials is what says it can't run, unless
+  // a key in the environment or another provider in its config stands in for one.
+  const keys = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY }
+  delete process.env.OPENAI_API_KEY
+  delete process.env.CODEX_API_KEY
+  const codexDefault = async () => (await isolated.accounts.list()).find((account) => account.harness === "codex" && account.name === "default")
+  try {
+    assert.equal((await codexDefault())?.signedOut, true, "Codex's own login, with no credentials, is read signed out")
+    process.env.OPENAI_API_KEY = "fixture-key"
+    assert.equal((await codexDefault())?.signedOut, undefined, "a key in the environment signs it in")
+    delete process.env.OPENAI_API_KEY
+    await writeFile(join(home, ".codex", "config.toml"), 'model_provider = "ollama"\n')
+    assert.equal((await codexDefault())?.signedOut, undefined, "another provider needs no OpenAI login")
+    await rm(join(home, ".codex", "config.toml"))
+    await writeFile(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "fixture-key" }), { mode: 0o600 })
+    assert.equal((await codexDefault())?.signedOut, undefined, "and signed in once it has credentials")
+    await rm(join(home, ".codex", "auth.json"))
+  } finally {
+    for (const [name, value] of Object.entries(keys)) if (value !== undefined) process.env[name] = value
+  }
   await isolated.accounts.select("codex", null)
   assert.deepEqual(JSON.parse(await readFile(join(accounts, "selection", "codex.json"), "utf8")), { codex: "work" }, "the person's choice is untouched")
   assert.deepEqual(JSON.parse(await readFile(join(home, "proof", "accounts", "selection", "codex.json"), "utf8")), { codex: null })
