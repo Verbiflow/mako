@@ -5,6 +5,14 @@ import { ControlVideoBoxSchema } from "./control-video.js"
 import { LiveVideoFrameEventSchema, LiveVideoFrameSchema, LiveVideoOpenSchema, LiveVideoOpenedSchema, LiveVideoSessionSchema } from "./live-video.js"
 
 /**
+ * How long a shutdown is held for its handoff: the desktop app delays the shutdown while the host answers
+ * (`machineLeaving`), and the host's own stop waits for what's still under way as long again at most. Here, on the
+ * channel between the two, rather than beside the handoffs (`cloud-threads.ts`): the desktop's main process reads it
+ * without loading the cloud's contracts.
+ */
+export const SHUTDOWN_HOLD_MS = 10_000
+
+/**
  * What a host asks the desktop app on `POST /desktop`, its private socket's
  * one duplex route: the work only Electron's main process can do, which a
  * host under Node can't. The desktop streams its frames in the request body;

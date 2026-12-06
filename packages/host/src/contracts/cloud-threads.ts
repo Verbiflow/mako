@@ -130,12 +130,6 @@ export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; rele
  */
 export type MoveTarget = { device: string; name?: string }
 
-/**
- * How long a shutdown is held for its handoff: the desktop app delays the shutdown while the host answers
- * (`machineLeaving`), and the host's own stop waits for what's still under way as long again at most.
- */
-export const SHUTDOWN_HOLD_MS = 10_000
-
 /** Whether a handoff is this Mac going off: asleep or shut down, it can't carry on a turn it paused. */
 export function goesOff(handOff: Pick<ThreadHandOff, "why"> | undefined): boolean {
   return handOff?.why === "sleep" || handOff?.why === "shutdown"

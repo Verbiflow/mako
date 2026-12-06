@@ -1,4 +1,4 @@
-import { problemType, type Problem, type ProblemType } from "@mako/protocol"
+import { problemType, type Problem, type ProblemType } from "@mako/protocol/envelope"
 import { z } from "zod"
 
 /** The largest picture a viewer draws, in device pixels. */

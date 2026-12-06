@@ -1,7 +1,7 @@
 import { runtimeConnection } from "@mako/host/transport/pipe"
 import { request, type ClientRequest } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
-import { LineAssembler } from "@mako/sessions"
+import { LineAssembler } from "@mako/sessions/line-assembler"
 import {
   DESKTOP_CALLS,
   DESKTOP_LINE_LIMIT,

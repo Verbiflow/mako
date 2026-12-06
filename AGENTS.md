@@ -4639,7 +4639,15 @@ contracts' schemas are values and would put all of zod into every renderer.
 The host's own modules are compiled once per build: `compile-cache.ts`
 enables Node's module compile cache under `<data root>/compile-cache` before
 `entry.ts` imports anything (about 20 ms of a 220 ms import phase;
-`MAKO_COMPILE_CACHE=0` disables it for a measurement). Client windows are
+`MAKO_COMPILE_CACHE=0` disables it for a measurement). Electron's main
+process is a client of the host and starts on what a client needs: the
+wire's contracts, the host's base and the transport's client end. It reaches
+a package by the sub-path it uses, never through a package's or a host
+domain's entry, and loads what a desktop handler needs at the host's first
+ask (`desktop-answers-electron.ts`); `check-main-start-set.mjs`, in
+`npm run lint`, holds it. Through `@mako/sessions` and the application
+domain's entry it read every harness's tool names, Git and the model SDKs'
+loaders before its first window, half of its 1.00 MiB start. Client windows are
 created with the shell colour as `backgroundColor` and shown on
 `ready-to-show`, so neither the first frame nor a maximize flashes white.
 

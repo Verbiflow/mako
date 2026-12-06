@@ -29,9 +29,10 @@ export function packageSource(specifier) {
   return source
 }
 
-export async function hostGraph() {
+/** `from` another program's entry, such as Electron's main (`check-main-start-set.mjs`). */
+export async function hostGraph(from = entry) {
   const { metafile } = await build({
-    entryPoints: [entry],
+    entryPoints: [from],
     bundle: true,
     write: false,
     metafile: true,
@@ -59,9 +60,9 @@ export function packageOf(specifier) {
  * Files loaded while the host starts: static imports from the entry, not
  * `import()`. Each file maps to the file that first imported it.
  */
-export function staticallyLoaded(inputs) {
-  const parent = new Map([[entry, undefined]])
-  const queue = [entry]
+export function staticallyLoaded(inputs, from = entry) {
+  const parent = new Map([[from, undefined]])
+  const queue = [from]
   while (queue.length) {
     const file = queue.shift()
     for (const item of inputs[file]?.imports ?? []) {
