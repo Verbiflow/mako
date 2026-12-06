@@ -20,11 +20,11 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const { default: electronPath } = await import("electron")
   const root = testScratch("mako-fork-opening-ui-", { given: process.argv[2] })
   await mkdir(root, { recursive: true })
-  const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, watch: null } })
+  const server = await uiVite({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, watch: null } })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-fork-opening-ui-check", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_FORK_CHECK_ROOT: root, MAKO_FORK_CHECK_URL: server.resolvedUrls.local[0] }
@@ -108,11 +108,15 @@ async function check() {
       await until(`document.body.textContent.includes(${JSON.stringify(forked)})`, "the fork's reply")
       await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(b => b.click())")
 
+      // A sent message lands at the top of the view with room under it for the answer, so the parent's turns are
+      // above it, and the transcript draws only the rows near what's on screen: read from its top, they're there.
+      await evaluate("(() => { document.querySelectorAll('main, main *').forEach((node) => { if (node.scrollTop) node.scrollTop = 0 }); return true })()")
+      await until(`(document.querySelector('main') ?? document.body).innerText.includes(${JSON.stringify(first)})`, "the parent's turns, read from the top")
       const text = await transcript()
       const history = text.indexOf(first)
       const prompt = text.indexOf(asked)
       const reply = text.indexOf(forked)
-      assert.ok(history >= 0 && history < prompt, "the fork shows its parent's turns above its own")
+      assert.ok(history >= 0 && history < prompt, `the fork shows its parent's turns above its own: ${JSON.stringify({ history, prompt, reply })}`)
       assert.ok(prompt < reply, "its answer under its prompt")
       // The MCP servers its session couldn't start are said once in the rail and Settings › Integrations (`McpSignIns`), not here.
       assert.ok(!text.includes("MCP server"), "no MCP line in the conversation")

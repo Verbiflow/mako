@@ -87,6 +87,8 @@
     "test:reload-selection-ui": "node scripts/test-reload-selection-ui.mjs",
     "test:stream-originals-ui": "node scripts/test-stream-originals-ui.mjs",
     "test:carried-history-ui": "node scripts/test-carried-history-ui.mjs",
+    "test:fork-opening-ui": "node scripts/test-fork-opening-ui.mjs",
+    "test:stopped-turn-ui": "node scripts/test-stopped-turn-ui.mjs",
     "test:transcript-events-ui": "node scripts/test-transcript-events-ui.mjs",
     "test:phone-rail-ui": "node scripts/test-phone-rail-ui.mjs",
     "test:side-rail-ui": "node scripts/test-side-rail-ui.mjs",

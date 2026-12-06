@@ -100,7 +100,9 @@ async function shoot() {
     // 2. A message from another Apex, where its recipient reads it.
     const conversation = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get())?.key)")
     await evaluate(`window.apexScene.prompt?.(${JSON.stringify(conversation)}, ${JSON.stringify(HEADER)}) ?? false`)
-    await until("Boolean(document.querySelector('[data-apex-mail]'))", "the mail line")
+    // Its row can be in the transcript before its content is drawn (`content-visibility`), and innerText reads nothing
+    // of what isn't drawn: it once read the line empty on the Mac runner.
+    await until("Boolean(document.querySelector('[data-apex-mail]')?.innerText.trim())", "the mail line, shown")
     assert.match(await text("[data-apex-mail]"), /^From Mobile · handoff task github:acme\/app#431 .*\/v2\/orders returns 100× prices/)
     assert.equal(await evaluate("document.querySelector('[data-apex-mail]').innerText.includes('[mako')"), false, "the header the agent read stays out of it")
     await evaluate("document.querySelector('[data-apex-mail]').scrollIntoView({ block: 'center' }); true")
