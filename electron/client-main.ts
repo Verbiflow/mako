@@ -747,9 +747,10 @@ async function serveWindows() {
         crashes.record(kind, error, `renderer=${event.sender.id} ${payload.source ?? ""}`)
         return
       }
-      if (channel === "mako:crashes") return encodeRuntimeValue(crashes.list())
+      // Read with fs/promises, never on this thread: a folder of up to 40 reports, when Settings › Diagnostics opens.
+      if (channel === "mako:crashes") return encodeRuntimeValue(await crashes.list())
       if (channel === "mako:crashes-dir") return encodeRuntimeValue(crashes.directory)
-      if (channel === "mako:clear-crashes") return encodeRuntimeValue(crashes.clear())
+      if (channel === "mako:clear-crashes") return encodeRuntimeValue(await crashes.clear())
       if (channel === "mako:shutdown-ack" && draftShutdown.acknowledge(z.string().parse(args[0]), String(event.sender.id))) return
       if (isClientCall(channel)) return encodeRuntimeValue(await answerClientCall(clientAnswers, channel, event, inputs.of(channel).parse(raw)))
       if (channel === "mako:pick-folder") {
