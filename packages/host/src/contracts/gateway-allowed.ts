@@ -50,6 +50,9 @@ const ALLOWED: readonly string[] = [
   // The web app and phone (`src/web-client`): its boot, starting a conversation, its rail's Thread actions and
   // worktrees, the harness picker and Fin defaults, and the file links a reply names.
   "mako:boot",
+  // The phone's Settings › Usage, shown: the account's hosts read the accounts in use again and tell the account at
+  // once (`UsageViewers`, `UsageDigestUpload.soon`), so the screen isn't a ten-minute-old digest.
+  "mako:usage-shown",
   "mako:live-start",
   "mako:live-state",
   "mako:live-capture",

@@ -3169,6 +3169,16 @@ minutes while any window listens. What a cheaper read can't say (the plan's
 name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
 holds both.
 
+The phone's and the browser's Settings › Usage say the same word to every Mac
+of the account that's up, through the gateway (`mako:usage-shown`, allowed in
+`gateway-allowed.ts`, `passive` so it wakes none): it counts as a window looking,
+on the same minute and 150 s lapse, under the caller's `gateway:` client. While
+another device looks (`UsageViewers.remote`), what the host reads reaches the
+account within seconds (`UsageDigestUpload.soon`: a 3 s settle, at most each
+half minute) instead of at a spend's ten minutes, and the screen reads the
+account again 6 s after each word, so its readings' ages are the host's.
+`test-account-usage-places.ts` holds it.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with
