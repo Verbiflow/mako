@@ -305,6 +305,17 @@ export type SideQuestionsCapability =
   | DriverAbsent
 
 /**
+ * A next prompt the harness suggests itself after a turn (`contracts/prompt-suggestions.ts`). `pushed`: it sends one
+ * after each turn once its session was asked to as it launched (`ProviderStartOptions.promptSuggestions`), which the
+ * driver passes on as `live-prompt-suggestion`. `asked`: Mako asks it for one, for the completed turn `run` names, only
+ * while a window shows the Thread. Absent, Mako asks the person's utility model instead.
+ */
+export type PromptSuggestionsCapability =
+  | { kind: "pushed"; via: string }
+  | { kind: "asked"; via: string; ask(id: string, run: string, signal: AbortSignal): Promise<string | undefined> }
+  | DriverAbsent
+
+/**
  * How a review reaches the harness: as the command its own client types,
  * sent as written with nothing before it, or as a call that starts the
  * review's turn the way `prompt` starts one, reporting delivery through the
@@ -414,6 +425,11 @@ export interface ProviderStartOptions extends LiveStartOptions {
   primer?: boolean
   /** Claude: `false` serves `mako` over HTTP rather than in-process (`ToolGrant.makoServer`). The eval's arm for that comparison. */
   inProcessMako?: boolean
+  /**
+   * Whether a harness that suggests a next prompt by itself (`promptSuggestions` `pushed`) is asked to, read as it
+   * launches: the person's switch is on and only the person drives the Thread, never a Fin. Absent means no.
+   */
+  promptSuggestions?: () => Promise<boolean>
 }
 
 type LaunchWording = Pick<ProviderStartOptions, "conversationTools" | "primer" | "nativeRouting" | "nativeCalls" | "threadEnvironment">
@@ -568,6 +584,7 @@ export interface ProviderLiveDriver extends ProviderCapability {
   compaction: ProviderCompaction
   goals: GoalsCapability
   sideQuestions: SideQuestionsCapability
+  promptSuggestions: PromptSuggestionsCapability
   review: ReviewCapability
   modeSwitching: ModeSwitching
   /** The modes a fresh session will offer, declared without starting one. */
@@ -724,12 +741,12 @@ export function validateLiveDriver(driver: ProviderLiveDriver): void {
 /** The words each capability declaration carries, so none is left empty. */
 function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
   const text = (value: { kind: string; via?: string; reason?: string }) => value.via ?? value.reason ?? ""
-  const { resume, fork, steering, questions, nativeAgents, nativeRouting, modelRoutes, contextBreakdown, compaction, goals, sideQuestions, review, modeSwitching } = driver
+  const { resume, fork, steering, questions, nativeAgents, nativeRouting, modelRoutes, contextBreakdown, compaction, goals, sideQuestions, promptSuggestions, review, modeSwitching } = driver
   const texts: [string, string][] = [
     ["resume", text(resume)], ["fork", text(fork)], ["steering", text(steering)], ["questions", text(questions)],
     ["subagents", text(nativeAgents)], ["native routing", text(nativeRouting)], ["model routes", text(modelRoutes)], ["context breakdown", text(contextBreakdown)],
     ["compaction", compaction.kind === "supported" ? "started by Mako" : compaction.reason], ["goals", text(goals)],
-    ["side questions", text(sideQuestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
+    ["side questions", text(sideQuestions)], ["prompt suggestions", text(promptSuggestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
   ]
   if (resume.kind === "native") texts.push(["idle wake", resume.wake])
   if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])

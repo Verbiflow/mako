@@ -76,6 +76,8 @@ export async function claudeSdkOptions(
   // The Thread's own skills and the project's in `.agents/skills`, which Claude Code doesn't read, as Mako's plugin.
   const threadData = primer && tools?.makoUrl ? input.threadEnvironment?.threadDataDir : undefined
   const plugin = threadData ? await claudeThreadPlugin(threadData, cwd) : undefined
+  // Asked only where the person drives the Thread and keeps suggestions on: a Fin's turns would spend on nothing.
+  const promptSuggestions = (await input.promptSuggestions?.().catch(() => false)) === true
   return { account, ...plugin && threadData && { skills: async () => void (await claudeThreadPlugin(threadData, cwd)) }, options: {
     cwd,
     env,
@@ -110,6 +112,8 @@ export async function claudeSdkOptions(
     // one exits at an option it doesn't know, so it keeps the command line.
     mcpServersDelivery: runtime?.kind === "configured" ? "argv" : "initialize",
     includePartialMessages: true,
+    // A `prompt_suggestion` after each turn's result (`promptSuggestions` `pushed`), which the driver passes on.
+    ...promptSuggestions && { promptSuggestions: true },
     // Claude Code names a session itself only when it is given no title, and
     // a title it is given reads back as a rename that no later name replaces.
     // So the first prompt's cut stays Mako's, and only a chosen title is sent.

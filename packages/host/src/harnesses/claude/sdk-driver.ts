@@ -63,7 +63,7 @@ import { hostLog, hostWarn } from "../../base/host-log.js"
 import { CLAUDE_AUTH_LOG, claudeAuthDiagnostics } from "./auth-diagnostics.js"
 import type { ClaudeCredentialState } from "./accounts.js"
 import { claudeStopReason } from "./sdk-notices.js"
-import { claudeAcknowledged, claudeCommandLifecycle, claudeOwnTurnEnded, claudeTurnGoesOn } from "./sdk-message-kinds.js"
+import { claudeAcknowledged, claudeCommandLifecycle, claudeOwnTurnEnded, claudePromptSuggestion, claudeTurnGoesOn } from "./sdk-message-kinds.js"
 import { fileResumeEvidence } from "../native-continuation.js"
 import { readClaudeTurn } from "./turn-outcome.js"
 import { claudeSessionCheckpoint } from "./session-checkpoint.js"
@@ -535,6 +535,12 @@ async function pump(engine: Engine, live: Live): Promise<void> {
   try {
     for await (const message of nativeMessages(live.query)) {
       if (live.closed) return
+      // It comes after the turn's result, once the turn has settled; the host offers it only while that turn stands.
+      const suggested = claudePromptSuggestion(message)
+      if (suggested !== undefined) {
+        if (live.state.status !== "running") live.emit({ type: "live-prompt-suggestion", id: live.state.id, text: suggested })
+        continue
+      }
       if (message.type === "system" && message.subtype === "init" && live.state.executionContext) {
         live.capabilities = new Set(message.capabilities ?? [])
         const runtime = reportedRuntime(message.claude_code_version, "system/init.claude_code_version")
@@ -807,6 +813,10 @@ export function createClaudeSdkDriver(
       via: "The `/goal` command as a message; Claude has no pause, so Mako pauses with `/goal clear` and resumes by setting the goal again. Its Stop hook's feedback reports each unmet verdict as the turn runs, and the transcript's newest `goal_status` record reports where it stands at the turn's end.",
       budget: "mako",
       send: (command) => ({ via: "message", texts: [command.kind === "set" || command.kind === "resume" ? `/goal ${command.objective}` : "/goal clear"] }),
+    },
+    promptSuggestions: {
+      kind: "pushed",
+      via: "The Agent SDK's `promptSuggestions` option, set as the session launches: Claude Code sends one `prompt_suggestion` after a turn's `result`, from that turn's prompt cache. It sends none on a session's first turn, in plan mode, after an API error or near the plan's limit.",
     },
     sideQuestions: {
       kind: "native",

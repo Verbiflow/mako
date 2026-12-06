@@ -331,8 +331,8 @@ interface LateParts {
   automations?: Automations
   /** A fast model's yes or no on an automation trigger's `runWhen`, once the utility models are open. */
   runWhen?: UtilityRunWhen
-  /** The person's utility models, which routing asks (`ApexRouter`); open once Git's methods are declared. */
-  utility?: Pick<ReturnType<typeof declareGitMethods>, "resolve">
+  /** The person's utility models, which routing and next-prompt suggestions ask; open once Git's methods are declared. */
+  utility?: Pick<ReturnType<typeof declareGitMethods>, "resolve" | "suggestsPrompts">
   recordHelperRun?: (run: import("./contracts/usage-ledger.js").HelperRun) => void
   /** Titles a Thread from its first exchange, once the utility models are open (`ThreadTitler`). */
   titles?: ThreadTitler
@@ -1751,6 +1751,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     history: () => late.history,
     // Routing asks the person's utility model, which opens with Git's methods below: until then, nothing to offer.
     routing: {
+      model: async (onUsage) => {
+        const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
+        return resolved?.kind === "ready" ? resolved.model : undefined
+      },
+      record: (run) => late.recordHelperRun?.(run),
+    },
+    // Next-prompt suggestions read the person's switch and utility model as routing does: until they open, none is
+    // made, and a harness that suggests by itself isn't asked to.
+    suggestions: {
+      enabled: async () => (await late.utility?.suggestsPrompts().catch(() => false)) === true,
       model: async (onUsage) => {
         const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
         return resolved?.kind === "ready" ? resolved.model : undefined

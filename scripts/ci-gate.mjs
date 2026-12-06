@@ -61,6 +61,8 @@ export const STEPS = [
   [15, "node scripts/check-desk-start-set.mjs"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
+  // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
+  [2, "npm run test:shell-run"],
   [12, "npm run test:stage"],
   [0, "npm run test:fin-words"],
   // An Apex under a 30-Fin storm and a Fin's backlog, each held to its targets; timed, so it runs alone (`ALONE`).

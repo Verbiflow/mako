@@ -86,6 +86,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | proven |
 | Roster | The subagents and background tasks at work, in the Agents panel, each stopped alone where the harness can. | `live.nativeAgents`, `live.stopNativeAgent` | session flows `subagent`, `background-stop`; decode pairs `subagent`, `subagent-wake` | proven | proven | proven | proven | proven | proven | proven |
 | Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | proven |
+| Next-prompt suggestion | Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, the person's utility model suggests it. | `live.promptSuggestions` | `scripts/test-prompt-suggestions.ts` | proven | proven | none | none | **gap** | none | none |
 
 ### Streaming and rendering
 
