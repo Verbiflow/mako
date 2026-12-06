@@ -7,7 +7,7 @@ import { Agent as HttpsAgent } from "node:https"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { after, test } from "node:test"
+import { after, beforeEach, test } from "node:test"
 import WebSocket from "ws"
 import {
   CLOSE_CODES,
@@ -46,6 +46,21 @@ import { SessionPublisher } from "@mako/host/conversations/session-report"
  * back when it starts again.
  */
 
+/*
+ * Nothing here waits unbounded. Every wait on a socket or the listener fails within seconds, naming what it waited
+ * for; each test that waits has its own timeout (`bounded`); and the whole file ends within `FILE_MS`, naming the test
+ * it was in, so a hang fails in this file rather than at the CI shard's timeout.
+ */
+const bounded = { timeout: 30_000 }
+const FILE_MS = 120_000
+let running = "setting up"
+beforeEach((context) => void (running = context.name))
+after(() => void (running = "its cleanup, or something a test left open"))
+setTimeout(() => {
+  process.stderr.write(`test-direct-routes: still running after ${FILE_MS / 1000} s, in "${running}"\n`)
+  process.exit(1)
+}, FILE_MS).unref()
+
 const account = randomUUID()
 const phone = randomUUID()
 const mac = randomUUID()
@@ -66,7 +81,7 @@ const cloud: Server = createServer((request, response) => {
   if (request.url === "/.well-known/jwks.json") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "k1", alg: "EdDSA" }] }))
   response.writeHead(404).end()
 })
-await new Promise<void>((resolve) => cloud.listen(0, "127.0.0.1", resolve))
+await within(new Promise<void>((resolve) => cloud.listen(0, "127.0.0.1", resolve)), "the stand-in cloud listening")
 // SAFETY: a server listening on a TCP port answers `address()` with its AddressInfo.
 const cloudUrl = new URL(`http://127.0.0.1:${(cloud.address() as AddressInfo).port}`)
 const dataRoot = await mkdtemp(join(tmpdir(), "mako-direct-"))
@@ -96,27 +111,41 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
 }
 const host = new DirectRoutesHost(hostOptions)
 after(async () => {
-  await host.stop("the test ended")
+  await within(host.stop("the test ended"), "the device's listener stopping")
   cloud.close()
   await rm(dataRoot, { recursive: true, force: true })
 })
+
+/** How each socket's connection attempt ended, read from the moment it's made (see `outcome`). */
+const outcomes = new WeakMap<WebSocket, Promise<"open" | number>>()
 
 /** A socket to the device's local-network route, trusting its certificate alone, as a host's client does. */
 function connect(route: DirectRoute, path: string, offered?: string): WebSocket {
   const pinned = certificateFingerprint(route.cert!)
   const agent = new HttpsAgent({ ca: route.cert, checkServerIdentity: (_host, cert) => (cert.fingerprint256 === pinned ? undefined : new Error("not its certificate")) })
-  return new WebSocket(`${route.url}${path}`, offered === undefined ? [] : subprotocols(offered), { agent })
+  const socket = new WebSocket(`${route.url}${path}`, offered === undefined ? [] : subprotocols(offered), { agent })
+  outcomes.set(socket, new Promise((resolve) => {
+    socket.once("open", () => resolve("open"))
+    socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
+    socket.once("error", () => resolve(0))
+  }))
+  return socket
 }
 
 const clientsPath = `/v1/runtimes/${runtimeId}/clients`
 
-/** How a connection attempt ended: open, or the HTTP status it was turned away with. */
+/**
+ * How a connection attempt ended: open, or the HTTP status it was turned away with. It's read from when `connect`
+ * made the socket: a listener added at the await missed an open that came first, as when the second of two sockets
+ * opened before the first, and the check waited forever (#1916's CI shard).
+ */
 function outcome(socket: WebSocket): Promise<"open" | number> {
-  return new Promise((resolve) => {
-    socket.once("open", () => resolve("open"))
-    socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
-    socket.once("error", () => resolve(0))
-  })
+  return within(outcomes.get(socket)!, "a connection to the device opening or being turned away")
+}
+
+/** A socket's close code, read from now on. */
+function closeOf(socket: WebSocket): Promise<number> {
+  return within(new Promise((resolve) => socket.once("close", (code) => resolve(code))), "the connection closing")
 }
 
 function frames(socket: WebSocket): Inbox<string> {
@@ -126,7 +155,7 @@ function frames(socket: WebSocket): Inbox<string> {
   return inbox
 }
 
-await host.start({ runtimeId, account })
+await within(host.start({ runtimeId, account }), "the device's listener starting")
 const lan = (): DirectRoute => {
   const route = host.routes().routes.find((each) => each.kind === "lan")
   assert.ok(route, "the device says its local-network route")
@@ -148,7 +177,7 @@ test("the device listens only on its own network's addresses, never a tunnel, a 
   assert.deepEqual(found, ["10.0.0.4", "192.168.1.69"])
 })
 
-test("only a token the account's cloud signed for this account opens a connection", async () => {
+test("only a token the account's cloud signed for this account opens a connection", bounded, async () => {
   const route = lan()
   assert.equal(route.url.startsWith("wss://127.0.0.1:"), true)
   assert.equal(await outcome(connect(route, clientsPath)), 401, "no token")
@@ -165,7 +194,7 @@ test("only a token the account's cloud signed for this account opens a connectio
   socket.close()
 })
 
-test("a token is checked as the gateway signs it now, with ML-DSA-65, and as it signed it before, with Ed25519", async () => {
+test("a token is checked as the gateway signs it now, with ML-DSA-65, and as it signed it before, with Ed25519", bounded, async () => {
   const quantum = generateKeyPairSync("ml-dsa-65")
   const head = Buffer.from(JSON.stringify({ alg: "ML-DSA-65", kid: "q1", typ: "JWT" })).toString("base64url")
   const iat = Math.floor(Date.now() / 1000)
@@ -182,7 +211,7 @@ test("a token is checked as the gateway signs it now, with ML-DSA-65, and as it 
   await assert.rejects(verifyConnectionToken(token(phone).replace(/^[^.]+/, Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "gone" })).toString("base64url")), keys), (error) => error instanceof ConnectionTokenError && error.reason === "unknown-key")
 })
 
-test("a connection acts only as its own device, and a renewal for anyone else ends it", async () => {
+test("a connection acts only as its own device, and a renewal for anyone else ends it", bounded, async () => {
   const socket = connect(lan(), clientsPath, token(phone))
   assert.equal(await outcome(socket), "open")
   const heard = frames(socket)
@@ -197,13 +226,14 @@ test("a connection acts only as its own device, and a renewal for anyone else en
   // The same operation again, as its repeat through the gateway would come: joined, not run twice.
   assert.ok(operations.joined(mine))
   assert.equal(ran.filter((id) => id === mine.id).length, 1)
+  const closed = closeOf(socket)
   socket.send(encodeClientFrame({ type: "renew", token: token(randomUUID()) }))
   const closing = decodeGatewayClientFrame(await heard.next(2_000))
   assert.equal(closing.type, "closing")
-  await new Promise((resolve) => socket.once("close", resolve))
+  await closed
 })
 
-test("a watched conversation is numbered from far above any gateway's, kept, and passing state goes only to who reads it", async () => {
+test("a watched conversation is numbered from far above any gateway's, kept, and passing state goes only to who reads it", bounded, async () => {
   const conversation = randomUUID()
   const stream = sessionStream(runtimeId, conversation)
   const plain = connect(lan(), clientsPath, token(phone))
@@ -302,7 +332,7 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
   return { session, calls, subscribed }
 }
 
-test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", async () => {
+test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   const routed = directRoutedSession(gateway.session, {
     learn: async (asked) => {
@@ -336,7 +366,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   sink!.live(conversation, "{\"word\":1}", { n: 101 })
   assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
   // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
-  await host.stop("a network change")
+  await within(host.stop("a network change"), "the device's listener stopping")
   await assert.rejects(subscription.next(3_000))
   await until(() => routed.routeOf(runtimeId)?.via === "gateway", "back on the gateway")
   subscription = routed.subscribe({ stream, after: head.seq })
@@ -345,7 +375,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   assert.equal(meanwhile.ok && meanwhile.value?.text, "\"gateway\"")
   // A call made directly whose answer was lost goes again through the gateway, never directly to a route that's down.
   // The device listens again, on the same port: the route comes back by itself, and the follower is moved onto it.
-  await host.start({ runtimeId, account })
+  await within(host.start({ runtimeId, account }), "the device listening again")
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
   await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
   subscription = routed.subscribe({ stream, after: head.seq })
@@ -355,7 +385,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   routed.close()
 })
 
-test("a repeat of a call that went through the gateway stays on the gateway", async () => {
+test("a repeat of a call that went through the gateway stays on the gateway", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   const routed = directRoutedSession(gateway.session, {
     learn: async () => host.routes(),
@@ -371,7 +401,7 @@ test("a repeat of a call that went through the gateway stays on the gateway", as
   routed.close()
 })
 
-test("a device removed from the account is cut off at once, its token refused from then on, and the others stay", async () => {
+test("a device removed from the account is cut off at once, its token refused from then on, and the others stay", bounded, async () => {
   const removed = randomUUID()
   const kept = randomUUID()
   const gone = connect(lan(), clientsPath, token(removed))
@@ -379,7 +409,7 @@ test("a device removed from the account is cut off at once, its token refused fr
   assert.equal(await outcome(gone), "open")
   assert.equal(await outcome(stays), "open")
   const heard = frames(gone)
-  const closed = new Promise<number>((resolve) => gone.once("close", (code) => resolve(code)))
+  const closed = closeOf(gone)
   const before = host.reading().server?.connections ?? 0
   // Its token is good for minutes yet: the account's word that it was removed ends it now.
   host.revoke(removed)
@@ -394,7 +424,7 @@ test("a device removed from the account is cut off at once, its token refused fr
   stays.close()
 })
 
-test("a removed device's still-good token is refused by the device's host started again, until every token it holds has run out", async () => {
+test("a removed device's still-good token is refused by the device's host started again, until every token it holds has run out", bounded, async () => {
   const removed = randomUUID()
   const lapsed = randomUUID()
   const file = join(dataRoot, "direct", "removed.json")
@@ -406,10 +436,10 @@ test("a removed device's still-good token is refused by the device's host starte
   const held = kept().find((each) => each.device === removed)!.until
   assert.ok(held >= heardAt + REMOVED_HELD_MS && held > heardAt + 5 * 60_000, "held past the longest a token lives")
   // The host stops within the removed device's token's life; meanwhile another removal's hold ran out, as its tokens did.
-  await host.stop("restarting")
+  await within(host.stop("restarting"), "the device's listener stopping")
   await writeFile(file, JSON.stringify({ removed: [...kept(), { device: lapsed, until: Date.now() - 1 }] }))
   const again = new DirectRoutesHost(hostOptions)
-  await again.start({ runtimeId, account })
+  await within(again.start({ runtimeId, account }), "the host started again listening")
   try {
     const route = again.routes().routes.find((each) => each.kind === "lan")
     assert.ok(route, "the host started again says its local-network route")
@@ -427,12 +457,12 @@ test("a removed device's still-good token is refused by the device's host starte
     const devices = kept().map((each) => each.device)
     assert.ok(devices.includes(removed) && devices.includes(later) && !devices.includes(lapsed), `kept: ${devices.join(", ")}`)
   } finally {
-    await again.stop("the test ended")
-    await host.start({ runtimeId, account })
+    await within(again.stop("the test ended"), "the host started again stopping")
+    await within(host.start({ runtimeId, account }), "the device listening again")
   }
 })
 
-test("a client's direct connection to a removed device ends at once, and it's never reached directly again", async () => {
+test("a client's direct connection to a removed device ends at once, and it's never reached directly again", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   const routed = directRoutedSession(gateway.session, {
     learn: async () => host.routes(),
@@ -467,7 +497,7 @@ test("a client's direct connection to a removed device ends at once, and it's ne
   routed.close()
 })
 
-test("a browser takes a tailnet route and never a local network's", async () => {
+test("a browser takes a tailnet route and never a local network's", bounded, async () => {
   const gateway = standInGateway(() => ({ runtimeId, routes: [...host.routes().routes, { kind: "lan", url: "wss://192.168.1.2:1" }, { kind: "warp", url: "wss://x" }] }))
   let opened = 0
   const routed = directRoutedSession(gateway.session, {
@@ -487,7 +517,7 @@ test("a browser takes a tailnet route and never a local network's", async () => 
   routed.close()
 })
 
-test("Tailscale: the device's name with HTTPS on, Serve only on its own port and only where nothing else holds it", async () => {
+test("Tailscale: the device's name with HTTPS on, Serve only on its own port and only where nothing else holds it", bounded, async () => {
   type Status = { BackendState?: string; CertDomains?: string[] | null }
   const status = (fields: Status) => async () => ({ code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { DNSName: "studio.tail1234.ts.net." }, CertDomains: ["studio.tail1234.ts.net"], ...fields }) })
   assert.deepEqual(await tailnetName(status({})), { name: "studio.tail1234.ts.net" })
@@ -518,11 +548,22 @@ test("Tailscale: the device's name with HTTPS on, Serve only on its own port and
   assert.match(set[3] ?? "", /^http:\/\/127\.0\.0\.1:\d+$/)
   assert.equal(host.routes().routes.some((route) => route.kind === "tailnet"), false)
   assert.equal(host.reading().why, "not reached through Serve")
-  await host.stop("signed out")
+  await within(host.stop("signed out"), "the device's listener stopping")
   assert.deepEqual(tailscaleSaid.at(-1), ["serve", `--https=${DIRECT_TAILNET_PORT}`, "off"])
-  await host.start({ runtimeId, account })
+  await within(host.start({ runtimeId, account }), "the device listening again")
   tailscale = async () => ({ code: 127, stdout: "" })
 })
+
+/** `promise`, or a failure naming `what` once `ms` pass without it. */
+async function within<T>(promise: Promise<T>, what: string, ms = 10_000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_resolve, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms waiting for ${what}`)), ms)))
+  try {
+    return await Promise.race([promise, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
   for (const deadline = Date.now() + ms; !check(); await new Promise((resolve) => setTimeout(resolve, 25)))
