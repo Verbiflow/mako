@@ -48,7 +48,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
+import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -94,7 +94,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, PlacedCheckouts, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
@@ -2071,6 +2071,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** The person's other devices, for a Thread's move to one: each call to that device's host over the account's link. */
   const devicesLink = placeLink(() => late.cloud)
   shell.stopping.signal.addEventListener("abort", () => devicesLink.close(), { once: true })
+  // Another of the person's devices' harnesses, as the composer offers them for a new Thread started there.
+  declareDeviceHarnessMethods(methods, (device, channel, args) => devicesLink.call({ kind: "device", device, name: device }, channel, args))
   const cloudMoves = cloudConversations && new CloudMoves({
     harnessCloud: {
       of: (harness) => harnessCloud(providerHost, harness),
@@ -3483,11 +3485,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
    * On a person's device: a Thread arriving from another of the account's devices (docs/device-network.md), as a cloud
    * machine takes one, its bytes read from that device's originals and its answer kept in this device's store.
    */
-  const deviceCheckouts = new PlacedCheckouts({
-    git,
-    projects: join(environment.userRoot, "projects"),
-    known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],
-  })
   const deviceArrivalsAhead = new Map<string, Promise<void>>()
   const deviceArrivals = config.machineAgentFd !== undefined || fixtureDesk ? undefined : new DeviceArrivals({
     folder: join(environment.dataRoot, "moves", "devices"),
@@ -3537,7 +3534,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         clone: (repository) => cloneRepository(git, repository),
       }
     },
-    checkout: (remote) => deviceCheckouts.find(remote),
+    // The one checkout finder this device has (`Conversations.checkouts`): a Thread started here and a Fin placed here
+    // ask it too, so a project asked for by two at once is cloned once.
+    checkout: (remote) => {
+      const checkouts = late.conversations?.checkouts
+      if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
+      return checkouts.find(remote)
+    },
     arrivalFolder: (repoRoot, name) => {
       const worktrees = workspaces.worktrees
       if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")

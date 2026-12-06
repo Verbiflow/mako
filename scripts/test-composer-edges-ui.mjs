@@ -54,6 +54,8 @@ async function check() {
   await app.whenReady()
   const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { backgroundThrottling: false } })
   const page = window.webContents
+  // A page error, said where the run is read: a check that times out on CI otherwise says nothing of why.
+  page.on("console-message", (event) => { if (event.level === "error") console.error(`[page] ${event.message}`) })
   const guard = guardElectronCheck({ app, page, name: "The composer edges UI check", ms: 200_000 })
   page.debugger.attach("1.3")
   const evaluate = (code) => page.executeJavaScript(code)
@@ -63,7 +65,9 @@ async function check() {
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) {
         await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
-        throw new Error(`Timed out waiting for ${label}`)
+        // What the page showed, so a timeout on a machine nobody can look at says what it was waiting on.
+        const shown = await evaluate("JSON.stringify({ at: location.href, text: document.body?.innerText.replace(/\\s+/g, ' ').slice(0, 600), dialogs: document.querySelectorAll('[role=dialog]').length })").catch((error) => String(error))
+        throw new Error(`Timed out waiting for ${label}: ${shown}`)
       }
       await new Promise((done) => setTimeout(done, 50))
     }
@@ -309,11 +313,12 @@ async function check() {
       // The phone's floating New, else the rail's.
       const newThread = "(document.querySelector('.web-fab[aria-label=\"New thread\"]') ?? [...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim())))"
       await until(`Boolean(${newThread})`, `New, ${form}`)
-      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped.
+      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped. Each press is
+      // given three seconds to open it: pressed again while a slow machine is still opening it, it closed again.
       const chipShown = "Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))"
-      for (let tries = 0; tries < 20 && !(await evaluate(chipShown)); tries += 1) {
+      for (let tries = 0; tries < 8 && !(await evaluate(chipShown)); tries += 1) {
         await evaluate(`${newThread}?.click(); true`)
-        await new Promise((done) => setTimeout(done, 500))
+        for (let waited = 0; waited < 3_000 && !(await evaluate(chipShown)); waited += 100) await new Promise((done) => setTimeout(done, 100))
       }
       await until(chipShown, `New's place chip, ${form}`)
       await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")

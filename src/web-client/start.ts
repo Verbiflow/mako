@@ -46,7 +46,11 @@ export interface OfferedHarness {
   /** The model it starts on when none is chosen: the person's configured one there, else the harness's own. */
   defaultModel?: string
   error?: string
-  /** A cloud machine doesn't run it (`HarnessDefinition.cloud`): the nearest harness that does, which the sheet offers. */
+  /**
+   * The nearest harness that starts there, which the sheet offers in its place: on a cloud machine one that doesn't run
+   * it (`HarnessDefinition.cloud`), on a device one that isn't installed or signed in there, so a start is never sent
+   * there to be refused.
+   */
   instead?: string
 }
 
@@ -66,6 +70,19 @@ function offered(profile: HarnessProfile): OfferedHarness {
 }
 
 /**
+ * A device's harnesses, each one it can't start (not installed there, or not signed in) with the nearest in `order`
+ * that it can (`OfferedHarness.instead`); one still being asked is left as it is.
+ */
+export function withInstead(listed: readonly OfferedHarness[], order: readonly string[]): OfferedHarness[] {
+  const ready = new Set(listed.filter((each) => each.available).map((each) => each.harness))
+  return listed.map((each) => {
+    if (each.available || each.pending) return each
+    const instead = order.find((other) => other !== each.harness && ready.has(other))
+    return instead ? { ...each, instead } : each
+  })
+}
+
+/**
  * A Mac's harnesses as its own composer lists them, each as the Mac knows it (`mako:harness-tuning` in the folder, the
  * call its composer makes for the harness it shows), told one by one as each is known: a harness still being asked is
  * listed as pending, and the slowest never holds the rest. With the person's harness order, which follows their account:
@@ -74,7 +91,7 @@ function offered(profile: HarnessProfile): OfferedHarness {
 export function macCatalog(gateway: Gateway, webDeviceId: string, deviceId: string, folder: string | undefined, told: (catalog: Catalog) => void): Promise<void> {
   const harnesses = new Map<string, OfferedHarness>(WEB_HARNESSES.map((harness) => [harness, { harness, available: false, pending: true, models: [] }]))
   let order: string[] = savedOrder(webPreference("harnessOrder") ?? [], WEB_HARNESSES)
-  const tell = () => told({ harnesses: [...harnesses.values()], order })
+  const tell = () => told({ harnesses: withInstead([...harnesses.values()], [...order, ...WEB_HARNESSES]), order })
   tell()
   const asked = [
     macCall<string[]>(gateway, webDeviceId, deviceId, "mako:harness-order-saved", []).then((saved) => {

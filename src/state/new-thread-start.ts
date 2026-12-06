@@ -48,6 +48,14 @@ function sayNotInCloud(block: CloudHarnessBlock): void {
 
 /** A new Thread from the composer, routed by what the host says now. */
 export async function startNewThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[]): Promise<boolean> {
+  // On another device: by what that device has, read from it now. Its harness is never required here.
+  const device = runPlaceStore.get().device
+  if (device) {
+    const { heldForDevice } = await import("@/components/composer/start-elsewhere-code")
+    if (await heldForDevice(device, harness)) return false
+    const { acp } = await import("@/state/acp")
+    return acp.startThread(harness, cwd, prompt, attachments)
+  }
   const descriptor = await currentDescriptor(harness)
   // The cloud takes only a harness that runs there, by its declaration: never started there to fail on its machine.
   const block = runPlaceStore.get().cloud ? cloudHarnessBlock(threadsStore.get().descriptors, harness, currentHarnessOrder(), harnessLabel) : undefined

@@ -27,6 +27,14 @@ import {
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { choosable, CLOUD_PLACE, defaultPlace, HERE_PLACE, noRemoteLine, placeLine, placeList } from "@mako/host/contracts/run-places"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
+import { PlaceHarnessesSchema, placeHarnessBlock, placeHarnessWords } from "@mako/host/contracts/place-harnesses"
+import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
+import type { JsonValue } from "@mako/host/contracts/json"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { HostMethods } from "@mako/host/transport/methods"
+import { z } from "zod"
+import { declareDeviceHarnessMethods, placeHarnesses } from "@mako/host/harnesses/place-harnesses"
 import { answerOf } from "@mako/host/conversations/machine-tool"
 import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
@@ -617,4 +625,57 @@ esac
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+const AnyJson = z.json()
+/** What an install asked of a device names; its client key is its own. */
+const InstallAsked = z.object({ action: z.string(), harness: z.string() })
+
+test("a device's harnesses, as another device's composer offers them, and what keeps one from starting there", async () => {
+  const profile = (id: string, more: Partial<HarnessProfile> = {}): HarnessProfile => ({ id, label: id, available: true, transport: "acp", models: [], ...more })
+  const there = placeHarnesses({
+    harnesses: ["claude", "codex", "cursor", "grok"],
+    updates: { claude: { binary: "/usr/bin/claude" }, codex: { binary: "/usr/bin/codex" }, cursor: { install: { label: "npm", command: "npm", args: ["i", "-g", "cursor"] } }, grok: {} },
+    profiles: [
+      profile("claude", { models: [{ id: "sonnet", label: "Sonnet", options: [] }, { id: "old", label: "Old", options: [], unavailable: "Retired." }], defaultModel: "sonnet" }),
+      profile("codex", { available: false, signInRequired: true, error: "Sign in to Codex." }),
+    ],
+    accounts: { providers: [], accounts: [
+      { harness: "claude", name: "default", email: "ada@example.com", dir: "/home/ada/.claude", active: true, source: "mako" },
+      { harness: "claude", name: "work", dir: "/home/ada/.mako/accounts/claude/work", active: false, source: "mako" },
+    ] },
+  })
+  const of = (harness: string) => there.harnesses.find((each) => each.harness === harness)
+  assert.deepEqual(of("claude"), { harness: "claude", installed: true, installable: false, installing: false, ready: true, models: [{ id: "sonnet", label: "Sonnet" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "work", active: false }] }, "its models there, never one it refuses, and its accounts by name and email, never their folders")
+  assert.deepEqual([of("codex")?.ready, of("codex")?.why], [false, "Sign in to Codex."])
+  assert.deepEqual([of("cursor")?.installed, of("cursor")?.installable], [false, true])
+  assert.deepEqual([of("grok")?.installed, of("grok")?.installable], [false, false])
+  assert.ok(!JSON.stringify(there).includes("/home/ada"), "no account folder leaves the device")
+
+  const label = (harness: string) => ({ claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok" })[harness] ?? harness
+  const order = ["codex", "cursor", "claude", "grok"]
+  assert.equal(placeHarnessBlock(there, "claude", order, label, "build-box"), undefined, "ready there: nothing to say")
+  assert.deepEqual(placeHarnessBlock(there, "cursor", order, label, "build-box"), { kind: "install", harness: "cursor", line: "Cursor isn't installed on build-box" })
+  assert.deepEqual(placeHarnessBlock(there, "codex", order, label, "build-box"), { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" })
+  assert.deepEqual(placeHarnessBlock(there, "grok", order, label, "build-box"), { kind: "switch", harness: "grok", line: "Grok isn't installed on build-box", instead: "claude" }, "nothing installs it there: the nearest that's ready")
+  const nothingReady = { harnesses: there.harnesses.filter((each) => each.harness !== "claude") }
+  assert.equal(placeHarnessBlock(nothingReady, "codex", order, label, "build-box")?.kind, "here", "none ready there: run it here")
+  assert.deepEqual(placeHarnessWords({ kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" }, label, "build-box"), { line: "Codex isn't signed in on build-box.", action: "Use Claude Code" })
+
+  // The window's calls, relayed to the device: its own catalog read, and an install there as the person.
+  const sent: Array<{ device: string; channel: string; args: JsonValue[] }> = []
+  let installAnswer: JsonValue = { outcome: "started", action: "install", harness: "cursor", next: "…" }
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareDeviceHarnessMethods(table, async (device, channel, args) => {
+    sent.push({ device, channel, args })
+    return channel === "mako:place-harnesses" ? PlaceHarnessesSchema.parse(there) : installAnswer
+  })
+  const call = async (channel: "mako:device-harnesses" | "mako:device-harness-install", ...args: string[]): Promise<JsonValue> => AnyJson.parse(decodeRuntimeValue(await table.invoke(channel, args)))
+  assert.deepEqual(await call("mako:device-harnesses", "box-id"), there)
+  assert.deepEqual(await call("mako:device-harness-install", "box-id", "cursor"), { kind: "installing" })
+  assert.deepEqual(sent.map((each) => [each.device, each.channel]), [["box-id", "mako:place-harnesses"], ["box-id", "mako:harnesses-act"]])
+  assert.deepEqual(sent[1]!.args[0], { kind: "person" })
+  assert.deepEqual(InstallAsked.parse(sent[1]!.args[1]), { action: "install", harness: "cursor" })
+  installAnswer = { refused: "failed", why: "npm isn't on PATH." }
+  assert.deepEqual(await call("mako:device-harness-install", "box-id", "cursor"), { kind: "failed", why: "npm isn't on PATH." })
 })

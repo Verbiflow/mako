@@ -216,7 +216,8 @@ export async function launch(
   }
   const plan = takePendingPlan(starting.settingsTarget, starting.key)
   try {
-    const chosenAccount = options.account ?? (options.resume ? undefined : takeStartAccount(starting.harness))
+    // A start on another device runs on the account chosen there, never one of this Mac's.
+    const chosenAccount = options.account ?? (options.resume || options.device ? undefined : takeStartAccount(starting.harness))
     const input: LiveStartOptions = {
       ...options,
       ...(chosenAccount && { account: chosenAccount }),

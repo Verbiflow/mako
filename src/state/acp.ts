@@ -510,7 +510,12 @@ export const acp = {
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
-    if (device) options.device = device
+    if (device) {
+      // The device's model and account, chosen in the chip from its own list: nothing of this Mac's goes there.
+      const { deviceStartLoadout } = await import("@/components/composer/start-elsewhere-code")
+      const loadout = deviceStartLoadout(device, harness)
+      Object.assign(options, { device, tuning: loadout.tuning }, loadout.account && { account: loadout.account })
+    }
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent

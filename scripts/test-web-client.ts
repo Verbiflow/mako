@@ -18,6 +18,7 @@ import { deviceOf, errorReading, note, openingThread, readingsStore, readingWord
 import { rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
 import { placeLine } from "@mako/host/contracts/run-places"
+import { withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -1832,4 +1833,11 @@ test("a cloud Thread on one of the person's own machines is named, marked and su
   assert.equal(session.machine, true)
   assert.equal(session.summary.placedOn, "build-box")
   assert.equal(listedSummary({ ...row, placedOn: undefined }, "a cloud machine", undefined).placedOn, undefined, "the cloud's own stays the cloud's")
+})
+
+test("a device's harness that can't start there offers the nearest that can, so nothing is sent there to be refused", () => {
+  const harness = (id: string, available: boolean, pending = false): OfferedHarness => ({ harness: id, available, pending, models: [] })
+  const offered = withInstead([harness("codex", false), harness("claude", true), harness("cursor", false, true), harness("grok", false)], ["codex", "cursor", "claude", "grok"])
+  assert.deepEqual(offered.map((each) => [each.harness, each.instead]), [["codex", "claude"], ["claude", undefined], ["cursor", undefined], ["grok", "claude"]])
+  assert.deepEqual(withInstead([harness("codex", false)], ["codex"]).map((each) => each.instead), [undefined], "none ready there: nothing to offer")
 })
