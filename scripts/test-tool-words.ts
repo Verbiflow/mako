@@ -78,6 +78,7 @@ const WORDS: readonly { tool: string; args: ToolArguments; answer?: string; labe
   { tool: "recipe_save", args: { reason: "Run the API on its own port" }, label: "Save a recipe draft", running: "Saving a recipe draft", done: "Saved a recipe draft" },
   { tool: "recipe_save", args: { version: 3, reason: "Back to 3" }, label: "Save version 3 as a draft", running: "Saving version 3 as a draft", done: "Saved version 3 as a draft" },
   { tool: "recipe_publish", args: {}, label: "Publish the recipe", running: "Publishing the recipe", done: "Published the recipe" },
+  { tool: "recipe_approve", args: {}, label: "Approve the committed recipe", running: "Approving the committed recipe", done: "Approved the committed recipe" },
   { tool: "app_status", args: {}, label: "Read the app's status", running: "Reading the app's status", done: "Read the app's status" },
   { tool: "app_start", args: { processes: ["web", "api"] }, label: "Start the app (web, api)", running: "Starting the app (web, api)", done: "Started the app (web, api)" },
   { tool: "app_start", args: { tier: "web" }, label: "Start the app (web)", running: "Starting the app (web)", done: "Started the app (web)" },

@@ -661,6 +661,8 @@ const replays = [
   "mako:preference-set",
   /** `PreferenceStore.offer`: each preference is offered once, so a repeat offers nothing. */
   "mako:preference-offer",
+  /** `RecipeApprovals.approve`: approving the same text again leaves it approved. */
+  "mako:recipe-approve",
   /** `PlanBuilds.record`: keyed by plan id, and a build no newer than the recorded one changes nothing. */
   "mako:plan-build-record",
   /** `PlanBuilds.claim`: the claim id; a repeat gets the first answer. */

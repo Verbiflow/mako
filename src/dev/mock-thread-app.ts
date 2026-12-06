@@ -18,7 +18,7 @@
 import { toast } from "sonner"
 import { setPref } from "@/state/prefs"
 import { threadsStore } from "@/state/thread-store"
-import type { AppProbeView, SetupProgress } from "@mako/host/contracts/thread-app"
+import type { AppProbeView, RecipeApprovalView, SetupProgress } from "@mako/host/contracts/thread-app"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 import { RAIL_MARKS, railRoom } from "./mock-rail-worktrees"
 import {
@@ -38,6 +38,24 @@ const MB = 1024 ** 2
 
 /** The fixture's supplied values stand in for host reads, not optimistic local changes. */
 const putThreadApp = (cwd: string, view: ThreadAppView) => putAppView(cwd, view, "read")
+
+/** A committed recipe nobody approved yet, as `?app=approval` shows its card. */
+const MOCK_APPROVAL: RecipeApprovalView = {
+  project: "github.com/you/mako",
+  fingerprint: "3f9a1c2e7b4d5a6f8e9d0c1b2a3f4e5d",
+  file: ".mako/recipe.json",
+  commands: [
+    { label: "setup", command: "npm ci" },
+    { label: "refresh · migrate", command: "npm run db:migrate" },
+    { label: "web", command: "npm run dev -- --port \"$PORT\"" },
+    { label: "quick check · typecheck", command: "npx tsc --noEmit" },
+    { label: "quick check · lint", command: "npm run lint" },
+    { label: "full check", command: "npm run test:e2e" },
+    { label: "cleanup", command: "docker compose down -v" },
+  ],
+  values: ["PORT={port}", "DATABASE_URL=postgres://localhost:{port+1}/mako"],
+  carry: [".env.local"],
+}
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`
 const green = (text: string) => `\x1b[32m${text}\x1b[0m`
@@ -435,6 +453,10 @@ export function installMockThreadApp(): void {
       if (room) putRoom({ ...room, apps: room.apps.filter((app) => !roomStopped.has(app.app)) })
     },
     setup: async (root) => mockSetup(root),
+    approveRecipe: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      putThreadApp(CWD, ready("stopped"))
+    },
     probe: async () => {
       await new Promise((resolve) => setTimeout(resolve, 700))
       return mockProbe(current())
@@ -505,6 +527,12 @@ export function installMockThreadApp(): void {
       break
     case "none":
       putThreadApp(CWD, { kind: "none", project: "mako", root: CWD })
+      break
+    case "approval":
+      putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, approval: MOCK_APPROVAL })
+      break
+    case "approval-changed":
+      putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, approval: { ...MOCK_APPROVAL, changed: true } })
       break
     case "setup-asking":
       putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, stopped: { title: "Set up the app", conversation: "mock-setup" } })

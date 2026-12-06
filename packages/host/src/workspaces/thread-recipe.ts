@@ -6,6 +6,7 @@ import { STEPS_FOLDER_VARIABLE, type CheckStep } from "./check-steps.js"
 import type { RecipeProofSummary, RecipeVersionView } from "../contracts/project-app.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
+import { stableJsonText } from "../contracts/automations.js"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { RECIPE_REASON_MAX, RecipeProofSchema, recipeRepositoryKey, RecipeProofStepSchema, RecipeVersionRecordSchema, type RecipeAuthority, type RecipeSave, type RecipeVersionRecord } from "@mako/protocol/recipes"
@@ -352,7 +353,13 @@ export type PrepareStep = z.infer<typeof prepareSchema>
  * isn't, because the saved one comes first.
  */
 export type RecipeRead =
-  | { kind: "none"; checkout: string; saved?: string }
+  | {
+      kind: "none"
+      checkout: string
+      saved?: string
+      /** A committed recipe the person hasn't approved as it's written now: nothing of it runs until they do. */
+      unapproved?: UnapprovedRecipe
+    }
   | {
       kind: "ready"
       checkout: string
@@ -371,6 +378,80 @@ export type RecipeRead =
       absent?: RecipeAbsent
     }
   | { kind: "invalid"; checkout: string; message: string; from?: string; saved?: string }
+
+/**
+ * A recipe committed with the project runs only once the person approved it as it's written: whoever can push to the
+ * repository writes its commands, and Mako runs them as this computer's user (spares install before any Thread
+ * exists). One the person or their agents saved in Mako comes first and needs no approval. `RecipeApprovals` keeps
+ * what was approved.
+ */
+export interface RecipeApprovalCheck {
+  /** Undefined when the person approved `fingerprint` for `checkout`'s project; otherwise what an approval is kept under. */
+  waiting(checkout: string, fingerprint: string): Promise<RecipeWait | undefined>
+}
+
+/** What an approval of a project's committed recipe is kept under, and whether the person approved another text of it before. */
+export interface RecipeWait {
+  /** The project, as every place its Threads run names it (`recipeProjectKey`). */
+  project: string
+  /** They approved this project's recipe before, as it was written then: someone changed it since. */
+  changed?: true
+}
+
+/** A committed recipe waiting for the person's approval: what they'd approve, and where. */
+export interface UnapprovedRecipe extends RecipeWait {
+  file: string
+  recipe: Recipe
+  fingerprint: string
+}
+
+/**
+ * A recipe's fingerprint, what an approval rests on: SHA-256 of the recipe as written out, with keys in order, in 32
+ * hex characters. Any change to it (a command, a value its processes read, a file it carries) changes the print;
+ * spacing and key order don't.
+ */
+export function recipeFingerprint(recipe: Recipe): string {
+  return createHash("sha256").update(stableJsonText(writtenRecipe(recipe))).digest("hex").slice(0, 32)
+}
+
+/** One command a recipe runs, with where in the recipe it's written (`processes.web.command`) and a name a person reads. */
+export interface RecipeCommand {
+  path: string
+  label: string
+  command: string
+}
+
+/**
+ * Every command a recipe can run, in the order a person reads it: setup, refresh, processes (and what each place
+ * changes of them), checks, verifications and cleanup.
+ */
+export function recipeCommands(recipe: Recipe): RecipeCommand[] {
+  const checkCommands = (path: string, label: string, given: RecipeCheck | undefined): RecipeCommand[] =>
+    given === undefined ? [] : Array.isArray(given)
+      ? given.map((step, index) => ({ path: `${path}.${index}.command`, label: `${label} · ${step.name}`, command: step.command }))
+      : [{ path, label, command: given }]
+  const verifyCommands = (path: string, label: string, verify: RecipeVerify | undefined) => (verify && "run" in verify ? checkCommands(`${path}.run`, label, verify.run) : [])
+  const processCommands = (path: string, label: string, spec: Partial<RecipeProcess>): RecipeCommand[] => [
+    ...(spec.command ? [{ path: `${path}.command`, label, command: spec.command }] : []),
+    ...(spec.ready ? [{ path: `${path}.ready`, label: `${label} · ready`, command: spec.ready }] : []),
+  ]
+  const placeWords = { local: "on this computer", cloud: "on a cloud machine" } as const
+  return [
+    ...recipe.prepare.map((step, index) => ({ path: `setup.${index}.command`, label: "setup", command: step.command })),
+    ...(recipe.refresh ?? []).map((step) => ({ path: `refresh.${step.name}.command`, label: `refresh · ${step.name}`, command: step.command })),
+    ...Object.entries(recipe.processes).flatMap(([name, spec]) => processCommands(`processes.${name}`, name, spec)),
+    ...(["local", "cloud"] as const).flatMap((place) =>
+      Object.entries(recipe.places?.[place]?.processes ?? {}).flatMap(([name, patch]) => processCommands(`places.${place}.processes.${name}`, `${name} ${placeWords[place]}`, patch))),
+    ...checkCommands("checks.quick", "quick check", recipe.checks.quick),
+    ...checkCommands("checks.full", "full check", recipe.checks.full),
+    ...verifyCommands("verify", "verify", recipe.verify),
+    ...Object.entries(recipe.targets ?? {}).flatMap(([name, target]) => [
+      ...checkCommands(`targets.${name}.full`, `${name} full check`, target.full),
+      ...verifyCommands(`targets.${name}.verify`, `${name} verify`, target.verify),
+    ]),
+    ...(recipe.cleanup ? [{ path: "cleanup", label: "cleanup", command: recipe.cleanup }] : []),
+  ]
+}
 
 /** The Git checkout a folder is in, or the folder itself outside Git; resolved, so one folder has one name. */
 export async function checkoutOf(git: Git, cwd: string): Promise<string> {
@@ -459,10 +540,10 @@ function issueLines(issue: z.core.$ZodIssue, under: PropertyKey[]): string[] {
  * port offset or a folder this branch lacks fails here rather than in a
  * process.
  */
-export async function readRecipe(git: Git, checkout: string, environment: ThreadEnvironment, recipesRoot?: string, where?: RecipeWhere, accounts?: RecipeAccounts): Promise<RecipeRead> {
+export async function readRecipe(git: Git, checkout: string, environment: ThreadEnvironment, recipesRoot?: string, where?: RecipeWhere, accounts?: RecipeAccounts, approvals?: RecipeApprovalCheck): Promise<RecipeRead> {
   // A project the account keeps is read from its mirror, brought up to date first if it's been a few seconds.
   if (accounts && recipesRoot) await accounts.forRead(await recipePath(git, recipesRoot, checkout), checkout)
-  const read = await readRecipeAsWritten(git, checkout, environment, recipesRoot)
+  const read = await readRecipeAsWritten(git, checkout, environment, recipesRoot, approvals)
   return where && read.kind === "ready" ? inPlace(read, where) : read
 }
 
@@ -474,7 +555,11 @@ export function inPlace<Read extends Extract<RecipeRead, { kind: "ready" }>>(rea
   return placed
 }
 
-async function readRecipeAsWritten(git: Git, checkout: string, environment: ThreadEnvironment, recipesRoot?: string): Promise<RecipeRead> {
+/**
+ * Without `approvals` a committed recipe is read as written: a test's, or a reader that runs nothing of it. Every
+ * reader that runs a recipe's commands passes the host's (`RecipeApprovals`).
+ */
+async function readRecipeAsWritten(git: Git, checkout: string, environment: ThreadEnvironment, recipesRoot?: string, approvals?: RecipeApprovalCheck): Promise<RecipeRead> {
   const saved = recipesRoot ? await recipePath(git, recipesRoot, checkout) : undefined
   const at = saved ? { saved } : {}
   const draft = saved ? await appDraft(saved, environment.app) : undefined
@@ -497,6 +582,10 @@ async function readRecipeAsWritten(git: Git, checkout: string, environment: Thre
   const parsed = RecipeSchema.safeParse(read.value)
   const problem = parsed.success ? await recipeProblem(parsed.data, checkout, environment) : recipeIssues(parsed.error)
   if (!parsed.success || problem) return { kind: "invalid", checkout, message: `${from}: ${problem}`, from, ...at }
+  if (from === committed) {
+    const unapproved = await committedWaiting(checkout, parsed.data, approvals)
+    if (unapproved) return { kind: "none", checkout, ...at, unapproved }
+  }
   const ready: RecipeRead = { kind: "ready", checkout, recipe: parsed.data, from, ...at }
   if (from === saved && team.kind !== "absent") ready.ignored = committed
   if (from === saved) {
@@ -1225,24 +1314,35 @@ export async function inputsDigest(git: Git, checkout: string, inputs: string[])
  * checking it against a Thread: what a new checkout takes from the main one
  * needs no ports. Undefined when there is none, or it doesn't parse.
  */
-export async function projectRecipe(git: Git, checkout: string, recipesRoot: string | undefined): Promise<Recipe | undefined> {
-  const read = await readProjectRecipe(git, checkout, recipesRoot)
+export async function projectRecipe(git: Git, checkout: string, recipesRoot: string | undefined, approvals?: RecipeApprovalCheck): Promise<Recipe | undefined> {
+  const read = await readProjectRecipe(git, checkout, recipesRoot, approvals)
   return read.kind === "recipe" ? read.recipe : undefined
 }
 
 /**
  * `projectRecipe`, saying which of three it found: no recipe at all, one, or
  * one it couldn't read (not JSON, not a recipe, or a file it couldn't open),
- * for a caller that must never take "unreadable" for "says nothing".
+ * for a caller that must never take "unreadable" for "says nothing". A
+ * committed recipe the person hasn't approved is no recipe (`unapproved`).
  */
-export type ProjectRecipeRead = { kind: "absent" } | { kind: "recipe"; recipe: Recipe } | { kind: "unreadable"; why: string }
+export type ProjectRecipeRead = { kind: "absent"; unapproved?: UnapprovedRecipe } | { kind: "recipe"; recipe: Recipe } | { kind: "unreadable"; why: string }
 
-export async function readProjectRecipe(git: Git, checkout: string, recipesRoot: string | undefined): Promise<ProjectRecipeRead> {
+export async function readProjectRecipe(git: Git, checkout: string, recipesRoot: string | undefined, approvals?: RecipeApprovalCheck): Promise<ProjectRecipeRead> {
   const unreadable = (error: Error): JsonRead => ({ kind: "invalid", message: error.message })
   const saved = recipesRoot ? await recipePath(git, recipesRoot, checkout).then(readJson).catch(unreadable) : { kind: "absent" as const }
   const read = saved.kind === "absent" ? await readJson(join(checkout, RECIPE_PATH)).catch(unreadable) : saved
   if (read.kind === "absent") return read
   if (read.kind === "invalid") return { kind: "unreadable", why: read.message }
   const parsed = RecipeSchema.safeParse(read.value)
-  return parsed.success ? { kind: "recipe", recipe: parsed.data } : { kind: "unreadable", why: recipeIssues(parsed.error) }
+  if (!parsed.success) return { kind: "unreadable", why: recipeIssues(parsed.error) }
+  const unapproved = saved.kind === "absent" ? await committedWaiting(checkout, parsed.data, approvals) : undefined
+  return unapproved ? { kind: "absent", unapproved } : { kind: "recipe", recipe: parsed.data }
+}
+
+/** A committed recipe as it waits for the person's approval, or undefined once they approved it as it's written. */
+async function committedWaiting(checkout: string, recipe: Recipe, approvals: RecipeApprovalCheck | undefined): Promise<UnapprovedRecipe | undefined> {
+  if (!approvals) return undefined
+  const fingerprint = recipeFingerprint(recipe)
+  const waiting = await approvals.waiting(checkout, fingerprint)
+  return waiting && { ...waiting, file: join(checkout, RECIPE_PATH), recipe, fingerprint }
 }

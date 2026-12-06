@@ -30,6 +30,8 @@ export const cloudStartCode = chunk(() => import("@/components/composer/cloud-st
 
 /** An agent's asks over the composer, their cards and words, read once a Thread on screen has one (`agent-asks-slot.tsx`). */
 export const agentAsksCode = chunk(() => import("@/components/composer/agent-ask-card"))
+/** A committed recipe's card over the composer, its commands and Approve (`recipe-approval-slot.tsx`). */
+export const recipeApprovalCode = chunk(() => import("@/components/composer/recipe-approval-card"))
 /** An agent's questions over the composer and in the Inbox: their tabs, answers and Send (`question-form-slot.tsx`). */
 export const questionFormCode = chunk(() => import("@/components/composer/question-form"))
 /** A cloud Thread's machine notice above the composer, read when a Thread has one (`machine-notice.tsx`). */

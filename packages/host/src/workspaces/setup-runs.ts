@@ -6,7 +6,7 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostCommand } from "../base/host-command.js"
 import { onWindows } from "../base/platform.js"
-import { RECIPE_PATH, RecipeSchema, recipeIssues, REFRESH_DEFAULT_SECONDS, type PrepareStep, type Recipe } from "./thread-recipe.js"
+import { RECIPE_PATH, recipeFingerprint, RecipeSchema, recipeIssues, REFRESH_DEFAULT_SECONDS, type PrepareStep, type Recipe, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { installedDigests } from "./checkout-install.js"
 
 /**
@@ -193,6 +193,8 @@ export async function runBaseSetup(options: {
   git: Git
   path: string
   given?: { version: number; recipe: unknown }
+  /** The person's approvals: a committed recipe's steps run only as they approved it. Without them (a test), as written. */
+  approvals?: RecipeApprovalCheck
   env: NodeJS.ProcessEnv
   /** The checkout's install record, which a Thread's start reads to skip what's done (`ThreadProcesses.prepared`). */
   done?: { read(checkout: string): Promise<Record<string, string>>; save(checkout: string, done: Record<string, string>): Promise<void> }
@@ -202,6 +204,7 @@ export async function runBaseSetup(options: {
   let recipe: Recipe | undefined
   let version: number | undefined
   let problem: string | undefined
+  let waits = false
   if (options.given) {
     const parsed = RecipeSchema.safeParse(options.given.recipe)
     source = "account"
@@ -216,6 +219,12 @@ export async function runBaseSetup(options: {
         const parsed = RecipeSchema.safeParse(JSON.parse(text))
         if (parsed.success) recipe = parsed.data
         else problem = `${RECIPE_PATH}: ${recipeIssues(parsed.error)}`
+        // Unapproved, the snapshot is built as if the project had no recipe; a Thread installs once the person approves.
+        if (recipe && (await options.approvals?.waiting(options.path, recipeFingerprint(recipe)))) {
+          source = "none"
+          recipe = undefined
+          waits = true
+        }
       } catch (error) {
         problem = `${RECIPE_PATH} isn't JSON: ${error instanceof Error ? error.message : String(error)}`
       }
@@ -225,7 +234,7 @@ export async function runBaseSetup(options: {
   if (version !== undefined) at.version = version
   if (problem) return { ...at, ok: false, ms: Math.round(performance.now() - began), steps: [], log: `${problem}\n` }
   const steps = recipe ? baseSteps(recipe) : []
-  if (!steps.length) return { ...at, ok: true, ms: Math.round(performance.now() - began), steps: [], log: recipe ? "The setup has no base steps.\n" : "The project has no recipe.\n" }
+  if (!steps.length) return { ...at, ok: true, ms: Math.round(performance.now() - began), steps: [], log: recipe ? "The setup has no base steps.\n" : waits ? `The project's ${RECIPE_PATH} waits for the person's approval, so none of it ran.\n` : "The project has no recipe.\n" }
   const run = await runSetupSteps(
     steps.map((step, index) => ({ name: `setup ${index + 1}`, command: step.command, timeoutMs: BASE_STEP_MS })),
     { cwd: options.path, env: options.env, why: "snapshot" },

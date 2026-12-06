@@ -74,6 +74,27 @@ export interface SetupProgress {
   checks: SetupStep
 }
 
+/**
+ * A recipe committed with the project that the person hasn't approved as it's written now, so nothing of it runs: the
+ * card above a Thread's composer shows it with Approve (`mako:recipe-approve`), its one answer.
+ */
+export interface RecipeApprovalView {
+  /** The project the approval is kept for: its GitHub repository, or a folder of this computer's. */
+  project: string
+  /** The text's fingerprint; approving records this one, so an edit made since asks again. */
+  fingerprint: string
+  /** The file, in the checkout: `.mako/recipe.json`. */
+  file: string
+  /** Every command it runs, named by where in the recipe it is, such as `setup` or `web`. */
+  commands: { label: string; command: string }[]
+  /** What it sets in agents' shells and its processes, as `NAME=value`. */
+  values: string[]
+  /** The ignored files it copies into each new checkout from the main one. */
+  carry?: string[]
+  /** The person approved another text of it before: someone changed it since. */
+  changed?: true
+}
+
 export type ThreadAppView =
   | {
       kind: "none"
@@ -81,6 +102,8 @@ export type ThreadAppView =
       root: string
       /** The Thread whose setup turn ended before it saved a recipe; it may be asking something. */
       stopped?: { title: string; conversation: string }
+      /** A committed recipe waiting for the person's approval. */
+      approval?: RecipeApprovalView
     }
   | { kind: "invalid"; project: string; root: string; message: string }
   | {

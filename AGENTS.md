@@ -5354,6 +5354,24 @@ writes `.mako/*` from Settings. What every project shares goes above the list (`
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
 
+A recipe committed with the project (`.mako/recipe.json`) runs only once the person approved it as it's written:
+whoever can push to the repository writes its commands, and Mako would run them as this computer's user, spares
+before any Thread exists. Every read of a recipe that runs or carries anything takes the host's `RecipeApprovals`
+(`readRecipe`, `projectRecipe`, `readProjectRecipe` and a machine's `runBaseSetup`), and an unapproved committed
+recipe reads as no recipe with `unapproved` beside it: spares don't install, new worktrees carry nothing of it, apps,
+checks, refresh and cleanup don't run, and its values stay out of agents' shells. An approval is the text's
+fingerprint (`recipeFingerprint`: the recipe as written out, keys in order, so spacing doesn't count and any change
+does) under the project (`recipeProjectKey`: its GitHub repository, else its folder), the last few texts of each
+kept in the account's preference `recipes.approved`, so a cloud machine runs a committed recipe only as the person
+approved it (it reads them, never writes, and reads again while one waits) and their other Macs don't ask again. A
+recipe the person or their agents saved in Mako comes first and is never asked about. The one place to answer is the
+card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s `approval`): every command, value and
+carried file, and Approve (`mako:recipe-approve`); the strip offers no setup meanwhile, and the primer doesn't send
+agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
+with `recipe_approve`, since it can run any command unasked anyway, and below full access only the person approves,
+since approving would run commands past the harness's own asking. `test-thread-processes.ts`, `test-app-capacity.ts`
+(spares) and `test-thread-worktrees.ts` (carry) cover it, and `test-recipe-approval-ui.mjs` draws the card.
+
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
 commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked

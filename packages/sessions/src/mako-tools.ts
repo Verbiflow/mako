@@ -374,6 +374,7 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
     },
   }],
   ["recipe_publish", { group: "recipe", say: () => ({ verb: verb("Publish", "Publishing", "Published"), what: "the recipe" }) }],
+  ["recipe_approve", { group: "recipe", say: () => ({ verb: verb("Approve", "Approving", "Approved"), what: "the committed recipe" }) }],
   ["app_status", { group: "app", say: () => ({ verb: READ, what: "the app's status" }) }],
   ["app_start", { group: "app", say: ({ args }) => ({ verb: START, what: app(args) }) }],
   ["app_stop", { group: "app", say: ({ args }) => ({ verb: STOP, what: app(args) }) }],

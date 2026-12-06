@@ -35,9 +35,11 @@ import { WorkspaceMoves } from "./moves.js"
 import { WorktreeLeaves } from "./worktree-leaves.js"
 import { moveablePlace, registerWorkspaceTools, repositoryPlace, workspaceTools } from "./tools.js"
 import { projectRecipe, type RecipeAccounts, type RecipeWhere } from "./thread-recipe.js"
+import type { RecipeApprovals } from "./recipe-approvals.js"
 export { BuildSlots } from "./build-slots.js"
 export { InstructionFiles } from "./instruction-files.js"
 export { RecipeAccounts } from "./thread-recipe.js"
+export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approvals.js"
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
 import { beginTrace, TraceRefresh } from "./app-probe.js"
@@ -159,6 +161,8 @@ export interface Workspaces {
   refresh: RecipeRefresh
   /** Where recipes run here: this computer or a cloud machine. */
   where: RecipeWhere | undefined
+  /** The person's approvals of committed recipes, which every reader that runs a recipe's commands passes. */
+  approvals: RecipeApprovals | undefined
   /** Whose app a key is, in words: a Worktree Thread's, or a folder's that Threads share. */
   whoseApp(app: AppKey): string | undefined
   /** The Worktree Thread an app belongs to, for the Room. */
@@ -182,6 +186,8 @@ export interface WorkspacesDeps {
   where?: RecipeWhere
   /** The account's authority for projects it keeps the recipes of. */
   recipes?: RecipeAccounts
+  /** The person's approvals of committed recipes: a committed recipe runs only as they approved it. */
+  approvals?: RecipeApprovals
   /** A fixture desk stops no one's apps. */
   readOnly: boolean
   store: ThreadStore | null
@@ -255,7 +261,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         if (!threadData) throw new Error("Thread data ownership is unavailable.")
         return threadData.ensure(thread)
       },
-    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.variables && { variables: deps.variables }) })
+    }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.approvals && { approvals: deps.approvals }), ...(deps.variables && { variables: deps.variables }) })
     : null
   const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
   const checkpointHistory = deps.liveHistory ?? childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
@@ -312,7 +318,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           await rm(environments.dataDir(AppKeySchema.parse(thread)), { recursive: true, force: true })
         },
       } : undefined, processes ? {
-        recipe: (checkout) => projectRecipe(git, checkout, recipes),
+        recipe: (checkout) => projectRecipe(git, checkout, recipes, deps.approvals),
         prepared: (checkout) => processes.prepared(checkout),
         savePrepared: (checkout, prepared) => processes.savePrepared(checkout, prepared),
         forgetPrepared: (checkout) => processes.forgetPrepared(checkout),
@@ -320,7 +326,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         spareInstall: spareInstaller({
           git,
           processes,
-          recipe: (checkout) => projectRecipe(git, checkout, recipes),
+          recipe: (checkout) => projectRecipe(git, checkout, recipes, deps.approvals),
           env: (values) => ({ ...commandEnvironment(), ...values }),
         }),
       } : undefined, deps.conversations, deps.ledger, deps.workingFolders, () => deps.subscribed?.on ?? true, async repoRoot => {
@@ -503,6 +509,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     appData,
     cold,
     where: deps.where,
+    approvals: deps.approvals,
     whoseApp,
     appOwner,
     fileHistory,
@@ -649,6 +656,8 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),
     traces: new TraceRefresh(),
     recipesRoot: workspaces.recipes,
+    ...(workspaces.approvals && { approvals: workspaces.approvals }),
+    tier: (id) => sessionAccessTier(live.session(id)),
     refresh: workspaces.refresh,
     where: workspaces.where,
     hasSecret: deps.hasSecret,
@@ -718,7 +727,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     emit({ type: "workspace-move-adjusted", conversationId, outcome })
     changed()
   }
-  const workspace = workspaceTools({ git, cwd, worktrees, moves, leaves, changed, adjusted, pullsOf: listBranchPulls, recipesRoot: workspaces.recipes })
+  const workspace = workspaceTools({ git, cwd, worktrees, moves, leaves, changed, adjusted, pullsOf: listBranchPulls, recipesRoot: workspaces.recipes, ...(workspaces.approvals && { approvals: workspaces.approvals }) })
   const place = async (id: string) => {
     const folder = cwd(id)
     if (!folder) throw new Error("Mako isn't running this conversation.")

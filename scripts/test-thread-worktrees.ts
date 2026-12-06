@@ -16,7 +16,9 @@ import { dirname, join } from "node:path"
 import { DatabaseSync, StatementSync } from "node:sqlite"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import type { Prepared } from "@mako/host/workspaces/thread-processes"
-import { inputsDigest, mirroredProject, projectRoot, recipePath, RecipeSchema, type Recipe } from "@mako/host/workspaces/thread-recipe"
+import { inputsDigest, mirroredProject, projectRecipe, projectRoot, readProjectRecipe, recipePath, RecipeSchema, RECIPE_PATH, type Recipe } from "@mako/host/workspaces/thread-recipe"
+import { RecipeApprovals } from "@mako/host/workspaces/recipe-approvals"
+import type { RecipeApproved } from "@mako/host/contracts/preferences"
 import { projectRepositories } from "@mako/host/git/repository-discovery"
 import { ThreadStore } from "@mako/host/threads/store"
 import { worktreeCheckout, worktreeSlug, type WorktreeBranchPull, type WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
@@ -1535,7 +1537,28 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   await noting.settled()
 }
 
+// A committed recipe someone else wrote carries nothing into a new worktree until the person approves it as written.
+{
+  const team = repository("team")
+  mkdirSync(join(team, ".mako"))
+  writeFileSync(join(team, RECIPE_PATH), JSON.stringify({ carry: [".env"] }))
+  git(team, "add", RECIPE_PATH)
+  git(team, "commit", "-q", "-m", "a recipe from the team")
+  let teamApproved: RecipeApproved = {}
+  const teamApprovals = new RecipeApprovals(gitRunner, { read: () => teamApproved, write: async (next) => { teamApproved = next } })
+  const teamWorktrees = new ThreadWorktreeService(gitRunner, join(root, "team-worktrees"), threads, async () => [], async () => [], undefined, { ...setup, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined, teamApprovals) })
+  const unasked = await teamWorktrees.prepare(randomUUID(), team, "Before it's approved")
+  assert.equal(existsSync(join(unasked.path, ".env")), false, "nothing the waiting recipe names comes along")
+  const waiting = await readProjectRecipe(gitRunner, team, undefined, teamApprovals)
+  assert.ok(waiting.kind === "absent" && waiting.unapproved)
+  await teamApprovals.approve(waiting.unapproved.project, waiting.unapproved.fingerprint)
+  await teamWorktrees.settled()
+  const approvedTeam = await teamWorktrees.prepare(randomUUID(), team, "Once it's approved")
+  assert.equal(readFileSync(join(approvedTeam.path, ".env"), "utf8"), "API=1\n", "approved, its carry comes along, on a spare made before the approval too")
+  await teamWorktrees.settled()
+}
+
 await worktrees.settled()
 threads.close()
 rmSync(root, { recursive: true, force: true })
-console.log("thread worktrees: names, subfolder, the recipe's carry and install outputs at any depth, one per conversation, attach, resume, in-use, dirty, branch kept, outside removal, spares (fill, claim, catch up, outputs that no longer fit their inputs, two hosts, orphans, idle), install records that travel only when the main checkout's proves them, virtual environments refused, credentials carried as copies and named at save, legacy secrets read as carry, carry links (a folder of links, a file link, made the worktree's own by worktree_bring, tracked paths refused), big copied folders measured with a link suggested, writes through links told from each checkout's own, a path inside an ignored folder, no recipe means nothing extra, inventory (landed, squashed, empty, dirty, in use, size), summaries (each answer following commits, one pass at a time shared by everyone who asked during the last), review (committed, renamed, untracked, diffs), merge (dirty, conflict, main dirty, merged), continue (moved staged, repeated, kept stash, drifted, one per Thread, joining it, abandoned, cut short, checkout busy), same names at once, loose worktrees, detached and mid-rebase removal, stale staging, the instruction files Git ignores with no recipe, a project folder of several repositories (one checkout mirroring it, its own instruction files, carry by project path, spares mirroring it taken whole and caught up per repository, spares replaced when its repositories change, a linked worktree beside its repository left out, one store row, per-repository review, fork joining, removal together, changes moved per repository, abandoned whole, on one branch it names), refusals")
+console.log("thread worktrees: a committed recipe carries nothing until approved; names, subfolder, the recipe's carry and install outputs at any depth, one per conversation, attach, resume, in-use, dirty, branch kept, outside removal, spares (fill, claim, catch up, outputs that no longer fit their inputs, two hosts, orphans, idle), install records that travel only when the main checkout's proves them, virtual environments refused, credentials carried as copies and named at save, legacy secrets read as carry, carry links (a folder of links, a file link, made the worktree's own by worktree_bring, tracked paths refused), big copied folders measured with a link suggested, writes through links told from each checkout's own, a path inside an ignored folder, no recipe means nothing extra, inventory (landed, squashed, empty, dirty, in use, size), summaries (each answer following commits, one pass at a time shared by everyone who asked during the last), review (committed, renamed, untracked, diffs), merge (dirty, conflict, main dirty, merged), continue (moved staged, repeated, kept stash, drifted, one per Thread, joining it, abandoned, cut short, checkout busy), same names at once, loose worktrees, detached and mid-rebase removal, stale staging, the instruction files Git ignores with no recipe, a project folder of several repositories (one checkout mirroring it, its own instruction files, carry by project path, spares mirroring it taken whole and caught up per repository, spares replaced when its repositories change, a linked worktree beside its repository left out, one store row, per-repository review, fork joining, removal together, changes moved per repository, abandoned whole, on one branch it names), refusals")

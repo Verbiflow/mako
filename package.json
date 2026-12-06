@@ -229,6 +229,7 @@
     "test:commit-authorship-ui": "node scripts/test-commit-authorship-ui.mjs",
     "test:account-threads-ui": "node scripts/test-account-threads-ui.mjs",
     "test:run-out-ui": "node scripts/test-run-out-ui.mjs",
+    "test:recipe-approval-ui": "node scripts/test-recipe-approval-ui.mjs",
     "test:cloud-archive-ui": "node scripts/test-cloud-archive-ui.mjs",
     "test:telemetry": "tsx scripts/test-telemetry.ts",
     "test:host": "tsx scripts/test-host.ts && tsx scripts/test-device-cli.ts && tsx scripts/test-repeated-calls.ts && tsx scripts/test-tls-groups.ts && tsx scripts/test-heap-watch.ts && tsx scripts/test-reader-history.ts && tsx scripts/test-storage.ts && tsx scripts/test-storage-reclaim.ts && tsx scripts/test-cold-records.ts",

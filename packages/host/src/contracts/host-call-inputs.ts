@@ -4132,6 +4132,7 @@ const inputs = {
   "mako:read-file": () => z.tuple([z.string()]),
   "mako:read-live-file": () =>
     z.tuple([z.string(), z.string(), z.literal("preview").optional()]),
+  "mako:recipe-approve": () => z.tuple([z.string(), z.string()]),
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
   "mako:remembered": () => z.tuple([]),
@@ -5399,6 +5400,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pull-requests", "git"],
   ["mako:read-file", "workspaces"],
   ["mako:read-live-file", "conversations"],
+  ["mako:recipe-approve", "workspaces"],
   ["mako:relaunch", "application"],
   ["mako:remembered", "conversations"],
   ["mako:repo-avatar", "git"],

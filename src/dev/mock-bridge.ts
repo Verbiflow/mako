@@ -1444,6 +1444,7 @@ export function installMockBridge() {
     projectAppSetup: async () => {
       throw new Error("The mock desk runs no apps; ?app=<scenario> shows one.")
     },
+    approveRecipe: async () => {},
     worktreeRemoval: async (path: string) => {
       const suite = scene === "rail" ? railSuiteRemoval(path) : undefined
       if (suite) return suite
