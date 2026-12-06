@@ -1,3 +1,4 @@
+import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -1782,6 +1783,17 @@ export class CloudAccounts {
         return without
       }),
     }
+  }
+
+  /**
+   * How this device could be woken from another of the account's devices (`@mako/protocol/wake`), kept by the account
+   * with its record and listed with it. `unserved` from a cloud that keeps none yet.
+   */
+  async putWake(facts: WakeFacts): Promise<"sent" | "unserved"> {
+    const deviceId = await this.deviceId()
+    if (!deviceId) throw new CloudAccountError(localWords("This Mac isn't signed in to Mako."))
+    const response = await this.#call("devices.wake", "PUT", `/v1/devices/${encodeURIComponent(deviceId)}/wake`, WakeFactsSchema.parse(facts), false, [404])
+    return response.status === 404 ? "unserved" : "sent"
   }
 
   /**

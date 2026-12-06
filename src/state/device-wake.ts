@@ -2,9 +2,9 @@ import { createHook, createStore } from "@/state/store"
 
 /**
  * Waking a quiet device from another client, where something can (docs/device-network.md, section 4): the slot the
- * place picker's rows read for a device that's asleep, or off without a word. Nothing fills it in this build, so such
- * a row says how it's woken on the device (`quietFix`); the Wake work fills it with `provideDeviceWake` and every
- * row that can be woken shows its action, the desk's picker and the web app's sheet alike, with nothing else changed.
+ * place picker's rows read for a device that's asleep, or off without a word. The shared Wake (`@/lib/wake-device`)
+ * fills it once a client sets its driver, anew as what a row would say changes; a row with nothing to wake it says how
+ * it's woken on the device (`quietFix`).
  */
 
 /** A device the rows ask about: its ID, its name as the account lists it, and whether it's a Mac or a machine. */

@@ -25,6 +25,7 @@ export const loadDeviceCommands = () => import("./device-cli.js")
 export { MachineSetups, hostBuildCheckout, machineSetupCache } from "./machine-setup.js"
 export { declareMachineSetupMethods } from "./machine-setup-methods.js"
 export { DeviceSlots } from "./device-slots.js"
+export { DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./device-wake.js"
 export { declareDeviceSlotMethods, declareMachineThreadsChoice } from "./device-slot-methods.js"
 /** `mako-host machine`, loaded only for it. */
 export const loadMachineSetupCommand = () => import("./machine-setup-cli.js")

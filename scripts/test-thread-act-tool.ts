@@ -550,6 +550,27 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   assert.equal(await tool.act({ kind: "apex", device: "d", thread: "t", session: "s", access: "full" }, { action: "add", ssh: "ada@box", clientKey: "m3" }).then((answer) => "refused" in answer && answer.refused), "no-thread")
   assert.equal(await tool.act(agent("s-mine"), { action: "add", clientKey: "m4" }).then((answer) => "refused" in answer && answer.refused), "no-ssh")
   assert.deepEqual(await tool.act(agent("s-mine"), { action: "remove", ssh: "ada@box", clientKey: "m5" }), { outcome: "removed", left: true })
+
+  // Waking one of the person's devices: at any access, from another device's Apex too, answered once the device
+  // answers or with why it didn't and the fix; asked again under one key, it's one wake.
+  const woken: string[] = []
+  const waker = new MachineTool({
+    conversationOf: () => "mine",
+    tier: () => "auto",
+    setups: () => undefined,
+    wake: () => ({
+      wakeAndWait: async (device: string) => {
+        woken.push(device)
+        return device === "Studio" ? { answered: true as const, by: "mini" } : { answered: false as const, by: "mini", why: "box didn't wake.", fix: "Turn on wake-on-LAN on box." }
+      },
+    }),
+  })
+  assert.deepEqual(await waker.act(agent("s-mine"), { action: "wake", device: "Studio", clientKey: "w1" }), { outcome: "awake", device: "Studio", by: "mini" })
+  assert.deepEqual(await waker.act(agent("s-mine"), { action: "wake", device: "Studio", clientKey: "w1" }), { outcome: "awake", device: "Studio", by: "mini" })
+  assert.deepEqual(woken, ["Studio"], "one key, one wake")
+  assert.deepEqual(await waker.act({ kind: "apex", device: "d", thread: "t", session: "s", access: "auto" }, { action: "wake", device: "box", clientKey: "w2" }), { outcome: "not-awake", device: "box", by: "mini", why: "box didn't wake.", fix: "Turn on wake-on-LAN on box." })
+  assert.equal(await waker.act(agent("s-mine"), { action: "wake", clientKey: "w3" }).then((answer) => "refused" in answer && answer.refused), "no-device")
+  assert.equal(await tool.act(agent("s-mine"), { action: "wake", device: "Studio", clientKey: "w4" }).then((answer) => "refused" in answer && answer.refused), "unavailable", "a host that can't wake says so")
   assert.equal(hostCallReplay(MACHINE_TOOL.channel), MACHINE_TOOL.replay)
   assert.ok(MACHINE_TOOL.mcp.description.length < 700, "its description stays short")
 }

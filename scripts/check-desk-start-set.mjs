@@ -69,8 +69,12 @@ const START_BYTES = 1_162_000
  * Raised 1.3 KB more that day for a move another device refused for a harness it lacks: the notice's Install on that
  * device and its wait draw with the composer (`cloud-moves.ts`); reading the device's harnesses and the install load
  * with the start-elsewhere code (`deviceMoveFix`, `installForMove`).
+ * Raised 1.6 KB the same day for Wake (docs/device-wake.md): the composer's notice over a Thread whose device is asleep
+ * draws its Wake and "Waking Studio…" in the first paint (`useWake`, `@/lib/wake-state`); the rest of Wake, its plan,
+ * its driver and its button, loads after it as a piece of its own (`deskWakeCode`), and the build regroups the account
+ * state that piece shares into chunks of their own.
  */
-const PAINT_BYTES = 2_793_500
+const PAINT_BYTES = 2_795_100
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

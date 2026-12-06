@@ -7,6 +7,7 @@ import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
 import { mockCloudTurnOn } from "./mock-cloud-turn-on"
 import type { CloudAccount, CloudBrowserSession, CloudDevice, CloudKeptSignIn, CloudPerson, CloudSignInRow, CloudSignInsState, HostEvent } from "@/lib/types"
+import { wakeTrouble, type WakeWaited } from "@mako/protocol/wake"
 
 type CloudSignInHarness = CloudSignInRow["harness"]
 
@@ -107,15 +108,22 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
   }
   const threadsSaid = params.get("threads")
   const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
+  // `?wake`: the account's Macs say how they're woken, this Mac and Studio on one wired network, so Studio, asleep, offers
+  // Wake, sent from this Mac; gpu-rig sleeps on a network none of the others is on. `wake=fail`: Studio never answers.
+  // `wake=off`: this Mac is set not to wake for network access, and Settings offers turning that on.
+  const wakeSaid = params.get("wake")
+  const home = "a1b2c3d4e5f60718"
+  const wakeOf = (mac: string, lan: string, wakes: "on" | "off" = "on"): Partial<CloudDevice> => (wakeSaid === null ? {} : { wake: { links: [{ mac, medium: "ethernet", lan }], wakes, setup: true, at: Date.now() } })
+  Object.assign(thisMac, wakeOf("02:00:00:00:00:01", home, wakeSaid === "off" ? "off" : "on"))
   let others: CloudDevice[] = params.get("devices") === "one" ? [] : [
     // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off), on a link that's up.
     machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
-    machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) }),
+    machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3), ...wakeOf("02:00:00:00:00:03", "0f0e0d0c0b0a0908") }),
     machine({ id: MOCK_MACHINES.behind, name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledFrom: { city: "San Francisco", region: "California", country: "US" }, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) }),
     params.has("stale-mac")
-      ? { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.1.37", lastSeenAt: minutesAgo(2), link: { up: true, at: minutesAgo(30), quiet: false } }
-      : { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5), ...params.has("mac-asleep") && { link: { up: false, at: minutesAgo(60 * 5), quiet: true, why: "sleep" as const } } },
-    { ...thisMac, id: "d3", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" }, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
+      ? { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.1.37", lastSeenAt: minutesAgo(2), link: { up: true, at: minutesAgo(30), quiet: false }, ...wakeOf("02:00:00:00:00:02", home) }
+      : { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5), ...wakeOf("02:00:00:00:00:02", home), ...params.has("mac-asleep") && { link: { up: false, at: minutesAgo(60 * 5), quiet: true, why: "sleep" as const } } },
+    { ...thisMac, wake: undefined, id: "d3", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" }, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
   ]
   const browser = (session: Partial<CloudBrowserSession> & Pick<CloudBrowserSession, "id">): CloudBrowserSession => ({
     method: "github",
@@ -257,6 +265,24 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     },
     cloudSignInCancel: async () => (account.state.status === "signing-in" ? signedOut() : account),
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
+    // Sent from this Mac, Studio answers three seconds later (its link up), or never under `wake=fail`.
+    wakeDevice: async (device: string): Promise<WakeWaited> => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000))
+      const target = others.find((each) => each.id === device || each.name === device)
+      if (wakeSaid === "fail" || !target) {
+        const trouble = wakeTrouble(target?.name ?? device, target?.wake, target?.wake?.links ?? [])
+        return { answered: false, by: thisMac.name, why: trouble.why, fix: trouble.fix }
+      }
+      target.lastSeenAt = minutesAgo(0)
+      target.link = { up: true, at: minutesAgo(0), quiet: false }
+      return { answered: true, by: thisMac.name }
+    },
+    wakeFacts: async () => thisMac.wake ?? null,
+    wakeTurnOn: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_200))
+      if (thisMac.wake) thisMac.wake = { ...thisMac.wake, wakes: "on" }
+      return thisMac.wake ?? { links: [], wakes: "unknown" as const, at: Date.now() }
+    },
     cloudSignInHolders: async () => ({
       holders: [
         { harness: "claude", kind: "sign-in" as const, devices: [thisMac.id, ...others.filter((device) => device.name === "Studio").map((device) => device.id)], state: "connected" },
