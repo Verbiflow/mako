@@ -654,7 +654,9 @@ function applyToActive(event: HostEvent) {
       applicationStore.set({ installation: event.installation })
       break
     case "app-command":
-      runCommand(event.command)
+      // The Edit menu's Undo and Redo are answered where the composer's code is (`draft-history.ts`).
+      if (event.command.startsWith("edit.")) dispatchEvent(new CustomEvent("mako:edit", { detail: event.command }))
+      else runCommand(event.command)
       break
     case "app-open-project":
       void actions.newConversationIn(event.path)

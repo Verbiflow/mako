@@ -167,6 +167,9 @@ const SUITES = [
   [22, "test:stage-panes-ui", MAC],
   [6, "test:turn-fold-ui", MAC],
   [15, "test:turn-wait-ui", MAC],
+  // Left out until the composer kept its own undo (2026-12-06): ⌘Z did nothing after a pasted chip.
+  [20, "test:clipboard-ui", MAC],
+  [20, "test:composer-undo-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
