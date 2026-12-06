@@ -114,11 +114,11 @@ const SUITES = [
   // 41 s on this Mac). test:commit-authorship-ui failed there before its window was sized (`atSize`), and hasn't run
   // there since. test:app-setup-ui passed two runner runs of three: mako's app page, out of reach, didn't open in the
   // third. test:phone-composer-ui failed once on reduced motion, which `withMotion` fixed, then once more on the
-  // runner: the sheet didn't close on a flick.
+  // runner: the sheet didn't close on a flick. test:apex-handoff-ui passed four runner runs, then read the sender's
+  // held line empty just after it showed.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
-  [14, "test:apex-handoff-ui", MAC],
   [22, "test:apex-proposal-ui", MAC],
   [38, "test:apex-route-ui", MAC],
   [6, "test:apex-suggestions-ui", MAC],
