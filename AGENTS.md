@@ -7932,7 +7932,12 @@ Mako carries on never shows "Turn failed", only the quiet line or the
 continuation. An agent that signs in as the account it's launched on
 (`accountSignIn`: agy) and answers `auth_required` as its session opens has
 that account signed out, so the start fails as `auth`, whose card offers Sign
-in, never asking which of the agent's own methods to use; where its log says
+in, never asking which of the agent's own methods to use. The driver says its
+session closed as it ends that process, before the start rejects; while the
+start is still waited on (`Resident.starting`) the conversation keeps its
+status, so it goes from starting to failed and never says "closed" with no
+error between (a window drops its notices on closed; the Linux proof read it
+as the outcome, 8 of 11 main runs on 2026-12-06). Where its log says
 it only couldn't reach Google to check (a refresh that timed out, t3code
 #41406) the start fails as `network`, and goes again by itself. A launch whose
 account stops working in a process that runs on (`AcpLaunch.lifetime`: agy on

@@ -182,10 +182,16 @@ export class LiveEvents {
       const finishedRequest = resident.snapshot.requests.find(
         (request) => request.status === "dispatching"
       )
+      // A driver ends the process of a start that failed, and says its session closed, before the start rejects with
+      // why (`nativeStart` still waits on it). That isn't the conversation closing: the start's end says what it is,
+      // failed with its reason or waiting to go again. Said closed in between, a window drops the session's notices and
+      // reads it as ended with no error, and a signed-out first start flashes "closed" before its Sign in.
+      const startFailing = event.session.status === "closed" && resident.starting?.bindingId === bindingId && !resident.closing
       resident.snapshot = {
         ...resident.snapshot,
         session: {
           ...event.session,
+          ...startFailing && { status: previousStatus },
           title: event.session.title ?? resident.snapshot.session.title,
           usage: carriedUsage(resident.snapshot.session, event.session),
           configOptions: carriedOptions(resident.snapshot.session, event.session),
