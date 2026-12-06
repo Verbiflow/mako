@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { getDocument, PDFWorker, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist"
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
+import { PreviewFailure } from "./preview-failure"
+import { usePreviewFailure } from "./preview-recovery"
 
 /** One rendered page at a time; closing the preview releases its worker and document. */
 export default function PdfDocument({ url, name, expanded = false }: { url: string; name: string; expanded?: boolean }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
   const [pageNumber, setPageNumber] = useState(1)
-  const [error, setError] = useState(false)
+  // Its reader reads it again on the first failure, which hands this a new URL; the next is said.
+  const { failed: error, fail } = usePreviewFailure()
   const [width, setWidth] = useState(500)
-  const fail = useCallback(() => setError(true), [])
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export default function PdfDocument({ url, name, expanded = false }: { url: stri
     port.addEventListener("error", fail)
     void loading.promise.then(
       (pdf) => { if (current) setDocument(pdf) },
-      () => { if (current) setError(true) }
+      () => { if (current) fail() }
     )
     return () => {
       current = false
@@ -43,7 +45,7 @@ export default function PdfDocument({ url, name, expanded = false }: { url: stri
 
   return (
     <div ref={host} className={`${expanded ? "h-full" : "max-h-[60vh]"} overflow-y-auto bg-background`}>
-      {error ? <p role="status" className="p-4 text-ui text-muted-foreground">This document could not be previewed. Open the original file to view it.</p> : (
+      {error ? <PreviewFailure what="document" /> : (
         <>
           <div className="sticky top-0 z-10 flex items-center justify-center gap-3 bg-popover px-3 py-2 text-label">
             <button type="button" disabled={!document || pageNumber === 1} onClick={() => setPageNumber((page) => page - 1)} className="pressable px-2 py-1 hover:bg-fill-hover disabled:opacity-40">Previous page</button>

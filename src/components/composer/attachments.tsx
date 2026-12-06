@@ -8,6 +8,8 @@ import {
 } from "@mako/host/contracts/file-preview"
 import { InlineFilePreview } from "@/components/transcript/file-preview"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
+import { PreviewFailure } from "@/components/viewer/preview-failure"
+import { PreviewRecoveryContext } from "@/components/viewer/preview-recovery"
 import { FileIcon } from "@/components/ui/file-icon"
 import { resolveMarkdownMedia } from "@/lib/markdown-media"
 import { Prose } from "@/components/transcript/markdown"
@@ -555,12 +557,12 @@ const Thumbnail = memo(function Thumbnail({
             <InlineFilePreview path={item.stagedPath} name={item.name} mimeType={item.mimeType} initiallyOpen />
           ) : preview ? (
             <InlineFilePreview path={item.name} name={item.name} mimeType={item.mimeType} initiallyOpen sizeKnown={item.size !== undefined} resolvedFile={{ path: item.name, previewUrl: preview, contents: "", binary: true, truncated: false, size: item.size ?? 0, mimeType: item.mimeType }} />
+          ) : loaded?.kind === "unavailable" ? (
+            <PreviewRecoveryContext value={{ retry: () => { loaded.retry(); return true }, path: item.stagedPath }}>
+              <PreviewFailure what="file" reason="Its copy couldn't be read. Try again, or remove it and attach it again." />
+            </PreviewRecoveryContext>
           ) : (
-            <p className="px-4 py-6 text-ui text-muted-foreground">
-              {loaded?.kind === "unavailable"
-                ? "This file could not be previewed. Reattach it to try again."
-                : "Loading preview…"}
-            </p>
+            <p className="px-4 py-6 text-ui text-muted-foreground">Loading preview…</p>
           ) : null}
           {drawable ? (
             <Action tone="tonal" className="m-2 self-end" onClick={() => { setOpen(false); setDrawing(true) }}>

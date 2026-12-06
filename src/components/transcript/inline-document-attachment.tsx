@@ -6,6 +6,8 @@ import { AssetPreviewContext, useAssetPreview } from "@/components/viewer/asset-
 import { toast } from "sonner"
 import { downloadInlineDocument, inlineDocument } from "@/lib/inline-document"
 import { formatBytes } from "@/lib/attachments"
+import { PreviewFailure } from "@/components/viewer/preview-failure"
+import { PreviewRecoveryContext, type PreviewRecovery } from "@/components/viewer/preview-recovery"
 const RichFilePreview = lazy(
   () => import("@/components/viewer/rich-file-preview")
 )
@@ -40,13 +42,24 @@ export function InlineDocumentAttachment({
         error:
           error instanceof Error
             ? error.message
-            : "This attachment could not be previewed.",
+            : "This attachment couldn't be read.",
       }
     }
   }, [open, name, mimeType, data])
   useAssetPreview(result?.file, mode, result?.error)
   const enlarged = collection?.enlarged ?? localEnlarged
+  // Its bytes are the transcript's own: nothing reads them again, and saving them is what opens them elsewhere.
+  const recovery = useMemo<PreviewRecovery>(() => ({
+    download: () => {
+      try {
+        downloadInlineDocument({ name, mimeType, data })
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "This attachment couldn't be downloaded.")
+      }
+    },
+  }), [name, mimeType, data])
   return (
+    <PreviewRecoveryContext value={recovery}>
     <div
       ref={host}
       className="not-prose my-3 overflow-hidden asset-surface bg-raised text-ui"
@@ -73,17 +86,7 @@ export function InlineDocumentAttachment({
         <button
           type="button"
           className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover"
-          onClick={() => {
-            try {
-              downloadInlineDocument({ name, mimeType, data })
-            } catch (error) {
-              toast.error(
-                error instanceof Error
-                  ? error.message
-                  : "This attachment could not be downloaded."
-              )
-            }
-          }}
+          onClick={recovery.download}
         >
           Download
         </button>
@@ -96,9 +99,7 @@ export function InlineDocumentAttachment({
       {open ? (
         <div className="border-t border-hairline">
           {result?.error ? (
-            <p role="status" className="p-4 text-ui text-muted-foreground">
-              {result.error}
-            </p>
+            <PreviewFailure what="attachment" reason={result.error} />
           ) : result?.file ? (
             <>
               {!result.file.binary ? (
@@ -130,5 +131,6 @@ export function InlineDocumentAttachment({
       ) : null}
       {result?.file && !collection ? <ExpandedFilePreview file={result.file} name={name} mode={mode} open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Expand preview"]') ?? null} /> : null}
     </div>
+    </PreviewRecoveryContext>
   )
 }

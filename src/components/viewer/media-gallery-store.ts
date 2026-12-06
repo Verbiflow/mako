@@ -12,6 +12,8 @@ export interface GalleryItem {
   element(): Element | null
   /** Asks its owner to read the file, for an item the lightbox reaches before the page did. */
   request(): void
+  /** Asks its owner to read the file again, for a URL the lightbox couldn't load (`PreviewRecovery.retry`). */
+  retry(quiet?: boolean): boolean
 }
 
 /**

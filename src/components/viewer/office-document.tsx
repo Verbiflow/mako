@@ -10,6 +10,8 @@ import { scheduleFileInspection } from "@/lib/file-inspections"
 import { visiblePreviewDeadline } from "@/lib/preview-deadline"
 import { usePrefs } from "@/state/prefs"
 import type { OfficeFormat } from "@mako/host/contracts/file-preview"
+import { PreviewFailure } from "./preview-failure"
+import { usePreviewFailure } from "./preview-recovery"
 
 const asset = (path: string) =>
   new URL(
@@ -102,6 +104,7 @@ export default function OfficeDocument({
   const [started, setStarted] = useState(false)
   const theme = usePrefs((prefs) => prefs.theme)
   const options = useMemo(() => loaded ? { ...loaded.options, theme } : undefined, [loaded, theme])
+  const { fail } = usePreviewFailure()
   useEffect(() => {
     const controller = new AbortController()
     releaseJob.current = scheduleFileInspection(
@@ -111,7 +114,7 @@ export default function OfficeDocument({
           controller.abort()
           viewer.current?.destroy()
           releaseJob.current?.()
-          setError("Preview took too long. Open the original in your editor.")
+          setError("The preview took too long.")
         }, 20_000)
         void Promise.all([
           readOfficeInput(url, controller.signal),
@@ -124,7 +127,7 @@ export default function OfficeDocument({
                 controller.abort()
                 viewer.current?.destroy()
                 releaseJob.current?.()
-                setError("Preview took too long. Open the original in your editor.")
+                setError("The preview took too long.")
               })
               setLoaded({ buffer, options })
             }
@@ -133,10 +136,12 @@ export default function OfficeDocument({
             if (!controller.signal.aborted) {
               clearTimeout(timer.current)
               releaseJob.current?.()
+              // Its URL didn't load: its reader reads it again once, which hands this a new one.
+              if (!fail()) return
               setError(
                 failure instanceof Error
                   ? failure.message
-                  : "This document could not be previewed."
+                  : "This document didn't load."
               )
             }
           }
@@ -153,7 +158,7 @@ export default function OfficeDocument({
         )
     )
     return () => releaseJob.current?.()
-  }, [url, format])
+  }, [url, format, fail])
   const onStateChange = useCallback((state: ViewerState) => {
     if (state.error) {
       clearTimeout(timer.current)
@@ -162,7 +167,7 @@ export default function OfficeDocument({
       setError(
         state.error instanceof Error
           ? state.error.message
-          : "This document could not be previewed."
+          : "This document couldn't be drawn."
       )
     }
     if (state.ready) {
@@ -173,12 +178,7 @@ export default function OfficeDocument({
   }, [])
   // I/O has a wall-clock deadline. Rendering has a visible-time deadline because
   // browsers suspend the library's paint and fitting callbacks in hidden tabs.
-  if (error)
-    return (
-      <p role="status" className="p-4 text-ui text-muted-foreground">
-        {error}
-      </p>
-    )
+  if (error) return <PreviewFailure what="document" reason={error} />
   if (!loaded)
     return (
       <p role="status" className="p-4 text-ui text-faint">
