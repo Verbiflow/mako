@@ -1,7 +1,9 @@
 import ts from "typescript"
 import { format, resolveConfig } from "prettier"
+import { z } from "zod"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 
 /**
  * Handlers and the client call list live in electron/ and in @mako/host's
@@ -13,11 +15,31 @@ const parse = (path) =>
 const electron = parse("tsconfig.electron.json")
 const host = parse("packages/host/tsconfig.json")
 const hostSource = resolve("packages/host/src")
+/**
+ * Every workspace package's exports, read from its sources too (each builds
+ * src/ into dist/). Through their built declarations a handler's argument
+ * typed in @mako/sessions was `any` in a worktree that hadn't built it, and
+ * stale wherever the build was older than the source.
+ */
+const WorkspaceManifest = z.object({
+  name: z.string(),
+  exports: z.record(z.string(), z.union([z.string(), z.object({ default: z.string() }).transform((target) => target.default)])).default({}),
+})
+const workspacePaths = {}
+for (const folder of readdirSync("packages")) {
+  const manifest = join("packages", folder, "package.json")
+  if (!existsSync(manifest)) continue
+  const { name, exports } = WorkspaceManifest.parse(JSON.parse(readFileSync(manifest, "utf8")))
+  for (const [subpath, built] of Object.entries(exports)) {
+    const source = /^\.\/dist\/(.+)\.js$/.exec(built)
+    if (source) workspacePaths[join(name, subpath)] = [resolve("packages", folder, "src", source[1])]
+  }
+}
 const program = ts.createProgram([...electron.fileNames, ...host.fileNames], {
   ...electron.options,
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
-  paths: { "@mako/host/*": [`${hostSource}/*`] },
+  paths: { ...workspacePaths, "@mako/host/*": [`${hostSource}/*`] },
   rootDir: undefined,
   outDir: undefined,
   noEmit: true,
