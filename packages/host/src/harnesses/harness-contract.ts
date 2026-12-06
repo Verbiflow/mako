@@ -310,6 +310,19 @@ export const HARNESS_CONTRACT = {
   cost: { area: "usage", label: "Cost", asks: "What a session cost.", declared: "`usage.cost`", proof: "`test-usage-declarations.ts`", read: ({ usage }) => usage.cost },
   limits: { area: "usage", label: "Limits", asks: "Each account's limits, and another account offered as one nears its limit.", declared: "`usage.limitSwitch`, `accounts.accountUsage`", proof: "`scripts/test-limit-or-cut.ts`; the harness's usage tests", read: ({ usage }) => usage.limitSwitch },
   contextBreakdown: { area: "usage", label: "Context breakdown", asks: "What fills the context window, itemized.", declared: "`live.contextBreakdown`", proof: "the harness's live context test", read: ({ capabilities }) => capabilities.contextBreakdown },
+  limitsRead: {
+    area: "usage", label: "Limits kept current",
+    asks: "Its accounts' limits read again by themselves: each minute while a usage surface is shown, as often as its read's cost allows, and every few minutes while a window is open where its plan is spent outside Mako too (its web app, its own CLI).",
+    declared: "`accounts.usedElsewhere`, `accounts.shownReads`",
+    proof: "`scripts/test-account-usage.ts`",
+    read: ({ definition }) => family(definition.accounts, (accounts) => {
+      const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`
+      const shown = accounts.usedElsewhere ? "each minute through that read" : accounts.shownReads ? `every ${minutes(accounts.shownReads.everyMs)}: ${accounts.shownReads.reason}` : "each minute"
+      return accounts.usedElsewhere
+        ? implemented(`Read every ${minutes(accounts.usedElsewhere.everyMs)} while a window is open, in one request: ${accounts.usedElsewhere.reason} While a usage surface is shown, ${shown}.`)
+        : byDefault(`Read when asked and after a turn on it; while a usage surface is shown, ${shown}.`)
+    }),
+  },
   outsideMako: { area: "usage", label: "Spend outside Mako", asks: "Spend its own store records, sessions outside Mako included.", declared: "`usageHistory`", proof: "`test:usage`", read: ({ usage }) => usage.outsideMako },
 
   // ── Accounts and sign-in

@@ -154,6 +154,12 @@ export function mergeWindows(
   return { ...previous, windows: orderWindows([...kept, ...windows]), readAt }
 }
 
+/**
+ * How often the accounts in use are read again while a usage surface (Settings › Usage, the identity menu, the
+ * composer meter's popover) is shown in some window, and how often that window says it still shows one.
+ */
+export const USAGE_SHOWN_MS = 60_000
+
 /** A window this full makes the account worth switching from. */
 export const LIMIT_NEAR_PERCENT = 90
 /** An account offered instead must be at most this full in its binding window. */

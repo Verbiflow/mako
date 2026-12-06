@@ -61,9 +61,10 @@ import type { ProviderRegistry } from "./registry.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { AccountHolds, type AccountHold, type AccountHolder } from "./account-holds.js"
 import { AccountUsageReadings } from "./account-usage-readings.js"
+import type { UsageViewers } from "./usage-viewers.js"
 import { AccountCooldowns } from "./account-cooldowns.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, spentUntil, spentWindowName, unreadUsage, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import { bindingWindow, LIMIT_NEAR_PERCENT, limitOffer, USAGE_SHOWN_MS, spentUntil, spentWindowName, unreadUsage, windowsAt, type AccountLimitOffer, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import type { FallbackAccount } from "../contracts/fin-fallback.js"
 import { CredentialRevisions } from "./credential-revisions.js"
 import { AccountSignIns, SignInRecoveryWriteError, type VerifiedSignIn } from "./account-sign-ins.js"
@@ -115,16 +116,16 @@ const ELSEWHERE_TICK_MS = 60_000
 /** The longest a failing read elsewhere waits before trying again. */
 const ELSEWHERE_BACKOFF_MS = 60 * 60_000
 /**
- * The longest one harness's read elsewhere is waited for. Past it the read counts as failed (and backs off), so the
- * job ends: one stuck in a Keychain ask nobody answered stayed open for good, never ran again, and was named in every
- * later hold of the host's thread as though it held it.
+ * The longest one harness's read elsewhere, or for a usage surface someone looks at, is waited for. Past it the read
+ * counts as failed (and backs off), so the job ends: one stuck in a Keychain ask nobody answered stayed open for good,
+ * never ran again, and was named in every later hold of the host's thread as though it held it.
  */
 const ELSEWHERE_READ_DEADLINE_MS = 30_000
 
 /** `reading`, or a failed reading once `ms` pass without it: the read goes on, but nothing waits for it. */
-async function withDeadline(reading: Promise<AccountUsage>, ms: number): Promise<AccountUsage> {
+async function withDeadline<T>(reading: Promise<T>, ms: number): Promise<T | Exclude<AccountUsage, { status: "ok" }>> {
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<AccountUsage>((resolve) => {
+  const late = new Promise<Exclude<AccountUsage, { status: "ok" }>>((resolve) => {
     timer = setTimeout(() => resolve({ status: "error", detail: `No reading in ${ms / 1_000} s` }), ms)
     timer.unref()
   })
@@ -825,6 +826,22 @@ export class HarnessAccounts {
         due.set(capability.provider, { at: Date.now() + wait, wait })
       }
     }, { needs })
+  }
+
+  /**
+   * Re-reads, while anyone looks at a usage surface (`UsageViewers`), the accounts in use of every harness: each
+   * minute through its cheaper reader where it has one (`usedElsewhere`), else through its own, no more often than
+   * that read's cost allows (`shownReads`). One job for every window, which holds no timer while nobody looks.
+   */
+  watchShown(jobs: Pick<HostJobs, "every">, viewers: UsageViewers, shown: JobDemand): () => void {
+    return jobs.every("account-usage-shown", USAGE_SHOWN_MS, async () => {
+      if (!viewers.any()) return
+      await Promise.all(this.capabilities.list().map(async (capability) => {
+        const every = capability.usedElsewhere ? USAGE_SHOWN_MS : capability.shownReads?.everyMs ?? USAGE_SHOWN_MS
+        const active = (await this.capabilityAccounts(capability)).filter((account) => account.active && !account.missing && !account.signedOut && !account.removing)
+        await Promise.all(active.map((account) => withDeadline(this.usage.readShown(capability.provider, account.name, every, capability.usedElsewhere?.read, this.revisions.holder(capability.provider)), ELSEWHERE_READ_DEADLINE_MS)))
+      }))
+    }, { needs: [shown] })
   }
 
   /** The same offer in a sentence, for a headless run's notice. */

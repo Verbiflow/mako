@@ -61,6 +61,9 @@ function parseCredits(value: JsonValue | undefined): UsageBalance | null {
   return { label: "Credits", remaining: balance, unit: "credits" }
 }
 
+/** The scope of the code review window, which the usage endpoint reads beside the plan's own. */
+export const CODE_REVIEW_SCOPE = "Code review"
+
 /**
  * ChatGPT's `wham/usage`, shared by Codex and OpenCode's OpenAI login.
  * Upstream shape: codex-rs/backend-client RateLimitStatusPayload.
@@ -83,7 +86,7 @@ export function parseChatGptUsage(
     }
   }
   windows.push(
-    ...parseRateLimit(fields.get("code_review_rate_limit"), now, "Code review")
+    ...parseRateLimit(fields.get("code_review_rate_limit"), now, CODE_REVIEW_SCOPE)
   )
   const usage: Extract<AccountUsage, { status: "ok" }> = {
     status: "ok",

@@ -24,6 +24,7 @@ import { TONE_TEXT } from "@/lib/usage-meter-words"
 import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
+import { useUsageShown } from "@/state/usage-shown"
 
 /**
  * Plan limits for every account Mako can see, grouped by the harness that
@@ -47,6 +48,7 @@ function useMinuteClock(): number {
 }
 
 export function AccountLimits({ density }: { density: Density }) {
+  useUsageShown()
   const groups = useAccounts(accountGroups)
   const loaded = useAccounts((state) => state.loadedAt !== undefined)
   if (groups.length === 0)
@@ -288,7 +290,7 @@ function PageAccount({
         </div>
       ) : quietUsage && !usage ? null : (
         <div className={cn(switchable && "pl-7", quietUsage && "animate-enter")}>
-          <UsageLines usage={usage} label={label} density="page" className="mt-3" />
+          <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="page" className="mt-3" />
           <Footer usage={usage} account={account} label={label} density="page" className="mt-2.5" />
         </div>
       )}
@@ -348,7 +350,7 @@ function MenuHarness({ group }: { group: AccountGroup }) {
       </h3>
       {sole ? (
         <div className="px-2">
-          <UsageLines usage={soleUsage} label={provider.label} density="menu" className="mt-1" />
+          <UsageLines usage={soleUsage} label={provider.label} active={Boolean(sole.active)} density="menu" className="mt-1" />
           <Footer usage={soleUsage} account={sole} label={provider.label} density="menu" className="mt-1" />
         </div>
       ) : (
@@ -405,7 +407,7 @@ function MenuAccount({
       ) : (
         heading
       )}
-      <UsageLines usage={usage} label={label} density="menu" className="mt-0.5" />
+      <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="menu" className="mt-0.5" />
       <Footer usage={usage} account={account} label={label} density="menu" className="mt-1" />
     </div>
   )
@@ -433,7 +435,7 @@ function MenuChoice({ account, label }: { account: ProviderAccount; label: strin
       </SwitchButton>
       <span
         className="shrink-0 text-label text-faint tabular"
-        title={usage && usage.status !== "ok" ? statusText(usage, label) : undefined}
+        title={usage && usage.status !== "ok" ? statusText(usage, label, Boolean(account.active)) : undefined}
       >
         {account.removing ? (
           "Removing"
@@ -513,11 +515,14 @@ function SwitchMark({ account, busy }: { account: ProviderAccount; busy: boolean
 export function UsageLines({
   usage,
   label,
+  active,
   density,
   className,
 }: {
   usage: AccountUsage | undefined
   label: string
+  /** The account in use, which is read again while a usage surface is open (`useUsageShown`); another only as one opens. */
+  active: boolean
   density: Density
   className?: string
 }) {
@@ -535,7 +540,7 @@ export function UsageLines({
         className={cn("block text-label text-faint", className)}
         title={usage.status === "error" ? usage.detail : undefined}
       >
-        {statusText(usage, label)}
+        {statusText(usage, label, active)}
       </span>
     )
   if (usage.windows.length === 0)
@@ -632,14 +637,14 @@ function ResetCreditAction({ account, label }: { account: ProviderAccount; label
   )
 }
 
-function statusText(usage: AccountUsage, label: string): string {
+function statusText(usage: AccountUsage, label: string, active: boolean): string {
   if (usage.status === "stale-token")
     return usage.detail ?? `Usage appears the next time ${label} runs`
   if (usage.status === "missing-credentials")
     return "Signed out — sign in to see usage"
   if (usage.status === "unavailable")
     return usage.detail ?? "Usage isn't available for this login"
-  return "Couldn't read usage. It retries in a minute."
+  return active ? "Couldn't read usage. Mako tries again while this is open." : "Couldn't read usage. Mako tries again when you next open this."
 }
 
 /** The same states in the few words a one-line row has room for. */

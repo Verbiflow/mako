@@ -236,6 +236,7 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       ? credentialFingerprint([agySignInDirectory(name), await readFile(signInFile(env, name), "utf8").catch(() => null),
         await readFile(join(root.dir("antigravity", name), "kind.json"), "utf8").catch(() => null)])
       : credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
+    shownReads: { everyMs: 5 * 60_000, reason: "Each read of its limits starts agy, a binary of over 200 MB." },
     // A saved key's account never reaches here (`withApiKeyAccounts` answers for it).
     async accountUsage(name) {
       const base = childProcessEnv(process.env)

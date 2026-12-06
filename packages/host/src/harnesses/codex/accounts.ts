@@ -42,7 +42,7 @@ import { childProcessEnv } from "../../base/child-environment.js"
 import { publishFile, publisherFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
 import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapability } from "../account-capability.js"
-import { chatGptUsage } from "../chatgpt-usage.js"
+import { chatGptUsage, CODE_REVIEW_SCOPE } from "../chatgpt-usage.js"
 import { chainFingerprint, jwtExpiry, objectValue, placeSecret, removeSecret, replaceFile, WITHHELD, type CloudSignInCapability, type CloudSignInMirror } from "../cloud-sign-in.js"
 import { rpcRequest, runDiscovery, withDiscoveryRpc } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
@@ -450,6 +450,17 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
   return usageForDir(name === "default" ? join(homedir(), HOME) : root.dir("codex", name))
 }
 
+/**
+ * The account's limits from ChatGPT's usage endpoint alone, one request with the stored token and never Codex's
+ * app-server, for what Mako reads while nobody asked (`usedElsewhere`). Its code review window is left out, as Codex's
+ * own reading leaves it out, so an account's rows keep one shape whichever read they came from.
+ */
+async function usageElsewhere(root: AccountRoot, name: string): Promise<AccountUsage> {
+  if (isApiKeyAccount(name)) return { status: "unavailable", detail: "Usage is billed to your API key." }
+  const usage = await usageForDir(name === "default" ? join(homedir(), HOME) : root.dir("codex", name))
+  return usage.status === "ok" ? { ...usage, windows: usage.windows.filter((window) => window.scope !== CODE_REVIEW_SCOPE) } : usage
+}
+
 async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProcesses, name: string, executables?: CodexExecutables): Promise<AccountUsage | null> {
   const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
   const executable = await resolveCodexExecutable(env, executables)
@@ -646,6 +657,11 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: codexHome(env) }),
     accountUsage: (name) => isApiKeyAccount(name) ? Promise.resolve({ status: "unavailable", detail: "Usage is billed to your API key." }) : accountUsage(root, processes, name, executables),
+    usedElsewhere: {
+      everyMs: 5 * 60_000,
+      reason: "ChatGPT, the Codex CLI and Codex in an editor spend the same plan limits, on this computer or any other.",
+      read: (name) => usageElsewhere(root, name),
+    },
     cloudSignIn: codexCloudSignIn,
     credentialRevision: async (name, _env, hold = unheld) => {
       const home = name === "default" ? join(homedir(), HOME) : null

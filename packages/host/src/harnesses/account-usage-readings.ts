@@ -10,6 +10,8 @@ export type UsageAmendment = (previous: AccountUsage | undefined) => AccountUsag
 
 interface CachedUsage {
   usage: AccountUsage
+  /** When it was read or amended, so a look can tell a reading taken moments ago from one about to expire. */
+  at: number
   expiresAt: number
 }
 
@@ -18,12 +20,15 @@ const USAGE_RETRY_MS = 15_000
 /** How old a kept reading may be before a failed refresh stops covering for it. */
 const LAST_GOOD_MS = 30 * 60_000
 const SPENT_THROTTLE_MS = 20_000
+/** Half a look's minute (`USAGE_SHOWN_MS`): a reading this much short of its pace is read again, as a look's timer drifts. */
+const SHOWN_SLACK_MS = 30_000
 
 /**
  * One reading per account, read on demand and kept until it stops being true.
  *
  * Nothing polls, but for limits a harness's login spends where Mako can't
- * see (`usedElsewhere`, read through `readElsewhere`). A reading is read
+ * see (`usedElsewhere`, read through `readElsewhere`) and while someone looks
+ * at a usage surface (`readShown`). A reading is read
  * again when it is asked for after it expired: a minute after a good read (sooner on a failed one), at once when
  * one of its windows resets, and whenever the account was spent — a turn
  * ended in Mako, the harness wrote to its session store from anywhere, or a
@@ -110,6 +115,34 @@ export class AccountUsageReadings {
     if (cached && Date.now() < cached.expiresAt) return cached.usage
     const pending = this.reads.get(key)
     if (pending) return pending
+    return this.readThrough(provider, name, reader, hold, false)
+  }
+
+  /**
+   * The account read again for someone looking at its usage (`UsageViewers`): a reading younger than `everyMs` (less
+   * half a look's minute, so a look's own jitter never skips one) stands; an older one is read anew, through `cheaper`
+   * where the harness has it (`usedElsewhere`) and the full reader otherwise. Listeners hear what was read whether it
+   * moved or not, so the age a surface shows stays true; a failed cheaper read changes nothing shown.
+   */
+  async readShown(provider: AccountProvider, name: string, everyMs: number, cheaper?: (name: string) => Promise<AccountUsage>, hold?: CredentialHold): Promise<AccountUsage | undefined> {
+    const key = `${provider}:${name}`
+    const cached = this.cache.get(key)
+    if (cached && Date.now() - cached.at < everyMs - SHOWN_SLACK_MS) return undefined
+    const pending = this.reads.get(key)
+    if (pending) return pending
+    if (cheaper) return this.readThrough(provider, name, cheaper, hold, true)
+    this.cache.delete(key)
+    const usage = await this.read(provider, name)
+    for (const listener of this.listeners) listener(provider, name, usage)
+    return usage
+  }
+
+  /**
+   * A read through a cheaper reader than the account's own: kept, and told to listeners when it moved (`always`:
+   * whatever it read). A failed one is kept nowhere, since the full reader would have read further.
+   */
+  private async readThrough(provider: AccountProvider, name: string, reader: (name: string) => Promise<AccountUsage>, hold: CredentialHold | undefined, always: boolean): Promise<AccountUsage> {
+    const key = `${provider}:${name}`
     const capability = this.capabilities.get(provider)
     // Through the host's held reads (`hold`): the revision before and after the read is one Keychain read, or an
     // attribute check that asks nobody, rather than two reads of the secret every few minutes.
@@ -118,9 +151,16 @@ export class AccountUsageReadings {
     if (result.status !== "ok" || this.reads.has(key)) return result
     if (await capability?.credentialRevision(name, undefined, hold).catch(() => undefined) !== revision) return result
     const before = this.lastGood.get(key)
-    const usage: AccountUsage = { ...result, readAt: Date.now() }
+    // A cheaper reader may not see the plan's name or its reset credits (Codex's are read only through its app-server):
+    // those stand from the last full reading, as everything it does say replaces what that reading said.
+    const usage: AccountUsage = {
+      ...result,
+      ...result.plan === undefined && before?.plan !== undefined && { plan: before.plan },
+      ...result.resetCredits === undefined && before?.resetCredits && { resetCredits: before.resetCredits },
+      readAt: Date.now(),
+    }
     this.store(key, usage, Date.now())
-    if (!sameWindows(before, usage)) for (const listener of this.listeners) listener(provider, name, usage)
+    if (always || !sameWindows(before, usage)) for (const listener of this.listeners) listener(provider, name, usage)
     return usage
   }
 
@@ -239,7 +279,7 @@ export class AccountUsageReadings {
 
   private store(key: string, usage: AccountUsage, now: number, retry = usage.status !== "ok"): void {
     const expiresAt = Math.min(now + (retry ? USAGE_RETRY_MS : USAGE_FRESH_MS), nextReset(usage, now) ?? Infinity)
-    this.cache.set(key, { usage, expiresAt })
+    this.cache.set(key, { usage, at: now, expiresAt })
     if (usage.status !== "ok" || retry) return
     this.lastGood.set(key, usage)
     const split = key.indexOf(":")

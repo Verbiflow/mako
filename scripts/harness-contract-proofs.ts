@@ -163,6 +163,7 @@ export const CONTRACT_PROOFS = {
   cost: recorded("cost"),
   limits: (harness) => script(harness, "usage", "limits") ?? mentions(["test-account-usage.ts"], harness),
   contextBreakdown: (harness) => script(harness, "context") ?? mentions(["test-session-usage.ts"], harness),
+  limitsRead: (harness) => mentions(["test-account-usage.ts"], harness),
   outsideMako: (harness) => mentions(["test-usage.ts"], harness),
   accounts: (harness) => script(harness, "accounts") ?? mentions(["test-account-threads.ts", "test-account-profiles.ts"], harness),
   signIn: (harness) => script(harness, "connection", "sign-in", "login", "auth") ?? mentions(["test-sign-in-pause.ts", "test-acp-authentication.ts", "test-account-login.ts", "test-account-profiles.ts"], harness),

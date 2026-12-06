@@ -40,10 +40,19 @@ interface AccountCapabilityBase
   /**
    * Limits this login spends where Mako can't see it, such as the harness's
    * web app: Mako re-reads the account in use every `everyMs` while a window
-   * is open, through `read`, which must cost one request and start no
-   * process. A failed read changes nothing shown and waits twice as long.
+   * is open, and each minute while a usage surface is shown, through `read`,
+   * which must cost one request and start no process. The plan's name and
+   * reset credits, where `read` can't say them, stand from the account's full
+   * reading. A failed read changes nothing shown and waits twice as long.
    */
   usedElsewhere?: { everyMs: number; reason: string; read(name: string): Promise<AccountUsage> }
+  /**
+   * How often the account in use may be read again through `accountUsage` while a usage surface is shown (Settings ›
+   * Usage, the identity menu, the meter's popover), when once a minute is dearer than a look is worth: a read that
+   * starts the harness's own binary. Once a minute when unsaid. A harness with `usedElsewhere` is read through that,
+   * each minute, instead.
+   */
+  shownReads?: { everyMs: number; reason: string }
   /**
    * Spend one of the account's reset credits to empty its windows. The same
    * `attempt` repeated after a lost answer spends nothing more.
