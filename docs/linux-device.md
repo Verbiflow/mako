@@ -123,8 +123,11 @@ ends the join, and the container stops and keeps its name, so `docker run`
 can't run again; `docker start mako-device` starts it with a new code, which
 `docker logs` shows. The image builds for x64 and arm64, as Docker's own
 system is unless `--platform` says otherwise. On x64 the host runs on Node's
-pointer-compressed build, which Node publishes for x64 only; on arm64 it runs
-Node's own build, as a machine set up over SSH does.
+pointer-compressed build; on arm64 Node's own build, since Node's arm64
+pointer-compressed one needs glibc 2.38 and the image is Debian 12. A machine
+set up over SSH runs the same, and on arm64 with glibc 2.38 or later (Ubuntu
+24.04, Debian 13) the pointer-compressed build, which held an idle host in
+about a fifth less memory (182 MB against 230, 2026-12-06).
 
 ## As a service
 

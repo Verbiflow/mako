@@ -4021,7 +4021,8 @@ after still turns it. Over SSH, the first way a Mac's sheet offers (`ssh` on `De
 (`usage/machine-setup.ts`, `MachineSetups`): the person's own `ssh` with
 `BatchMode` and `StrictHostKeyChecking=accept-new`, one POSIX script on its
 stdin (`machine-setup-script.ts`) that lays the host out as the Linux image
-does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's on x64; the Mac's own
+does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's, pointer-compressed on
+arm64 too where its glibc runs that build, `machineNodeBuild`; the Mac's own
 build from `hostBuildCheckout`, `npm ci --omit=dev --workspace @mako/host`
 there, pruned), joins with `mako-host join --json` and runs it as
 `mako-host.service` does. The code is the person's to approve on the account's

@@ -21,7 +21,8 @@ export type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProb
  * Settings › Devices, an agent's `machine` tool and `mako-host machine add` all take (`MachineSetups`). It needs only
  * that the person can `ssh` there with a key (no password typed, no root), and it carries everything else:
  *
- * - Node, as Mako's Linux image runs it (`MACHINE_NODE`, runtime/host/Dockerfile's on x64), checked by its sha256;
+ * - Node, as Mako's Linux image runs it (`MACHINE_NODE`, runtime/host/Dockerfile's), pointer-compressed on arm64 too
+ *   where the machine's glibc runs that build (`machineNodeBuild`), checked by its sha256;
  * - this Mac's own host build (`packedBuild`: the lockfile and each workspace's files, as scripts/linux-host/prepare.mjs
  *   gives the image), installed there by `npm ci` for the machine's own system, so its host is the Mac's to the commit;
  * - the join: the machine shows a code, which the person approves on the account's own page, signed in, exactly as
@@ -32,21 +33,46 @@ export type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProb
  * Running it again on the same machine updates its host to this Mac's build and keeps its device.
  */
 
-/** Node as the host runs it on Linux: x64 is the image's pointer-compressed build (runtime/host/Dockerfile), arm64 Node's own. */
+/**
+ * Node as the host runs it on Linux, as the image installs it (runtime/host/Dockerfile): x64 is Node's
+ * pointer-compressed build, as the Mac runs inside Electron's Helper, arm64 Node's own. Node's arm64 pointer-compressed
+ * build is built against glibc 2.38 (Ubuntu 24.04, Debian 13; the image is Debian 12): a machine whose glibc runs it
+ * runs it, and on arm64 Debian 13 it held an idle host in 182 MB where Node's own held 230 (PSS, 2026-12-06).
+ */
 export const MACHINE_NODE = {
-  version: "24.22.3",
+  version: "24.23.0",
   x64: {
-    url: "https://unofficial-builds.nodejs.org/download/release/v24.22.3/node-v24.22.3-linux-x64-pointer-compression.tar.gz",
-    sha256: "384aa2ac9edc33519952f35fd82363382257602907234e2712b43588f4cdc8e8",
+    url: "https://unofficial-builds.nodejs.org/download/release/v24.23.0/node-v24.23.0-linux-x64-pointer-compression.tar.gz",
+    sha256: "ba2a27957230a421e4b7fa54a9622940802fe8a994093f49abf90a90aa9e9bb1",
   },
   arm64: {
-    url: "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz",
-    sha256: "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8",
+    url: "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.gz",
+    sha256: "bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd",
+  },
+  arm64PointerCompressed: {
+    url: "https://unofficial-builds.nodejs.org/download/release/v24.23.0/node-v24.23.0-linux-arm64-pointer-compression.tar.gz",
+    sha256: "5dba1c53ccc8baa9c9a1dae788b7b6fc72144fce1f607b03f4ca782cefff7b15",
+    glibc: [2, 38],
   },
 } as const
 
 /** Node 24's Linux builds need glibc 2.28 or later. */
 const GLIBC_NEEDED = [2, 28] as const
+
+/** One of `MACHINE_NODE`'s builds, by the name its download is kept under on this Mac. */
+export interface MachineNodeBuild {
+  name: string
+  url: string
+  sha256: string
+}
+
+/** The Node build a machine of `arch` whose glibc is `glibc` runs: pointer-compressed wherever that build runs. */
+export function machineNodeBuild(arch: MachineArch, glibc: string): MachineNodeBuild {
+  if (arch === "x64") return { name: "x64-pointer-compression", ...MACHINE_NODE.x64 }
+  const compressed = MACHINE_NODE.arm64PointerCompressed
+  if (glibcAtLeast(glibc, compressed.glibc)) return { name: "arm64-pointer-compression", url: compressed.url, sha256: compressed.sha256 }
+  return { name: "arm64", ...MACHINE_NODE.arm64 }
+}
 
 export type MachineArch = "x64" | "arm64"
 
@@ -134,9 +160,9 @@ export function machineArch(uname: string): MachineArch | undefined {
   return undefined
 }
 
-function glibcOk(version: string): boolean {
+function glibcAtLeast(version: string, [neededMajor, neededMinor]: readonly [number, number]): boolean {
   const [major = 0, minor = 0] = version.split(".").map(Number)
-  return major > GLIBC_NEEDED[0] || (major === GLIBC_NEEDED[0] && minor >= GLIBC_NEEDED[1])
+  return major > neededMajor || (major === neededMajor && minor >= neededMinor)
 }
 
 /** What ssh's own words on a failed connection mean, and the one thing that fixes each. */
@@ -342,13 +368,13 @@ export class MachineSetups {
       const arch = machineArch(machine.arch)
       if (machine.os !== "Linux" || !arch) return fail("unsupported", `Mako runs on Linux x64 and arm64 machines; ${target.destination} is ${machine.os} ${machine.arch}.`)
       if (!machine.glibc) return fail("unsupported", `${target.destination} has no glibc (it may be Alpine); Mako's host needs a glibc Linux such as Ubuntu, Debian or Fedora.`)
-      if (!glibcOk(machine.glibc)) return fail("unsupported", `${target.destination} has glibc ${machine.glibc}; Mako's host needs ${GLIBC_NEEDED.join(".")} or later (Ubuntu 20.04, Debian 10 or newer).`)
+      if (!glibcAtLeast(machine.glibc, GLIBC_NEEDED)) return fail("unsupported", `${target.destination} has glibc ${machine.glibc}; Mako's host needs ${GLIBC_NEEDED.join(".")} or later (Ubuntu 20.04, Debian 10 or newer).`)
 
       at = "send"
       this.#set(setup, { step: "send" })
       const { paths, build } = await packedBuild(root)
       if (machine.node !== MACHINE_NODE.version) {
-        const node = await this.#node(arch)
+        const node = await this.#node(machineNodeBuild(arch, machine.glibc))
         const sent = await this.#send(target, `node-v${MACHINE_NODE.version}.tar.gz`, createReadStream(node), signal)
         if (signal.aborted) return fail("stopped", "Stopped.")
         if (sent.code !== 0) return this.#sshFailed(sent, target.destination, fail)
@@ -420,16 +446,15 @@ export class MachineSetups {
     fail(said?.[1] === "start" ? "start" : "install", `${doing}: ${said?.[2]?.trim() || ran.stderr.trim().split("\n").at(-1) || "no words"}`)
   }
 
-  /** Node's Linux build for `arch`, downloaded once to this Mac and checked by its sha256. */
-  async #node(arch: MachineArch): Promise<string> {
-    const { url, sha256 } = MACHINE_NODE[arch]
-    const file = join(this.#deps.cacheRoot, `node-v${MACHINE_NODE.version}-linux-${arch}.tar.gz`)
+  /** One of Node's Linux builds, downloaded once to this Mac and checked by its sha256. */
+  async #node({ name, url, sha256 }: MachineNodeBuild): Promise<string> {
+    const file = join(this.#deps.cacheRoot, `node-v${MACHINE_NODE.version}-linux-${name}.tar.gz`)
     if (existsSync(file)) return file
     await mkdir(this.#deps.cacheRoot, { recursive: true })
     const response = await fetch(url)
-    if (!response.ok) throw new Error(`Downloading Node for ${arch} Linux: ${response.status}`)
+    if (!response.ok) throw new Error(`Downloading Node (linux-${name}): ${response.status}`)
     const bytes = Buffer.from(await response.arrayBuffer())
-    if (createHash("sha256").update(bytes).digest("hex") !== sha256) throw new Error(`Node for ${arch} Linux didn't match its sha256`)
+    if (createHash("sha256").update(bytes).digest("hex") !== sha256) throw new Error(`Node (linux-${name}) didn't match its sha256`)
     const part = `${file}.${process.pid}.part`
     await writeFile(part, bytes)
     await rename(part, file)
