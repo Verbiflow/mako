@@ -1,6 +1,7 @@
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 import { AGY_STEP, agyApiError, agyStepError } from "@mako/sessions"
+import type { AcpPromptFailure } from "../acp-source.js"
 
 /** One step of a conversation's store, as agy numbers and types it; an error step's payload is read, others' aren't. */
 export interface AgyStoredStep { idx: number; step_type: number; payload: Uint8Array | null }
@@ -42,7 +43,21 @@ function errorPayload(database: ReturnType<typeof openReadOnly>["database"], idx
 
 /** The failure an error step names, worded as the turn's failure is classified: `429 RESOURCE_EXHAUSTED: You exceeded your current quota.` */
 export function agyStepFailure(payload: Uint8Array | null): string {
+  return agyPromptFailure(payload).error
+}
+
+/**
+ * An error step as the prompt's failure: its words (`agyStepFailure`), and where Google asked the person to verify
+ * their account, that it's this account's permission and the page Google named for it, as the failure's one action.
+ */
+export function agyPromptFailure(payload: Uint8Array | null): AcpPromptFailure {
   const text = agyStepError(payload)?.replace(/^(?:agent executor error:\s*)?(?:generating and executing:\s*)?/, "")
   const api = text ? agyApiError(text) : undefined
-  return api ? `${api.code} ${api.status}: ${api.message}` : text?.split("\n")[0] || "Antigravity reported an executor error. See its message in the conversation."
+  const error = api ? `${api.code} ${api.status}: ${api.message}` : text?.split("\n")[0] || "Antigravity reported an executor error. See its message in the conversation."
+  if (!api?.verify) return { error }
+  return {
+    error,
+    failureEvidence: { kind: "permission", source: "native-error" },
+    ...api.verify.url && { failureLink: { url: api.verify.url, label: "Verify your Google account" } },
+  }
 }

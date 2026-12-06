@@ -7556,7 +7556,10 @@ inviting a round trip that cannot work. A failed transfer carries the same
 kind, and a start that fails for no classifiable reason while reopening a
 session is `resume-failed`. The banner for a failed thread uses the same
 description. `test-provider-failure.ts` covers the texts, priority,
-retriability and start failures.
+retriability and start failures. A failure the person fixes on a page of the
+provider's carries that page (`failureLink`, which the host checks before it
+keeps it: Antigravity's 403 `VALIDATION_REQUIRED` names Google's verification
+page), and the failure row's first button opens it, then Send again.
 
 Every `ChatMessage` projected from a native store carries a `MessageAnchor`
 (`packages/host/src/contracts/message-anchor.ts`): the entry's index plus the

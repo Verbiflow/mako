@@ -17,6 +17,8 @@ export type RecoveryAction =
   /** Tell the person when the limit resets, without sending anything. */
   | { kind: "remind-at"; at: number }
   | { kind: "sign-in" }
+  /** Open the page the harness named that clears the failure (`LiveRequest.failureLink`): Google's account verification. */
+  | { kind: "open"; url: string; label: string }
   /** Compact the conversation, then send the message again once that finished. */
   | { kind: "compact" }
   /** Start a new thread with this message. */
@@ -79,7 +81,7 @@ const NO_FRESH_ESCAPE = new Set<LiveRequest["failure"]>(["auth", "permission", "
  * makes is kept; only where they're said changes.
  */
 export function requestRecovery(
-  request: Pick<LiveRequest, "status" | "failure" | "nativeDelivery" | "interruption" | "retry">,
+  request: Pick<LiveRequest, "status" | "failure" | "nativeDelivery" | "interruption" | "retry" | "failureLink">,
   context: RecoveryContext
 ): RequestRecovery {
   const now = context.now ?? Date.now()
@@ -122,8 +124,12 @@ export function requestRecovery(
     : unsaved ? { kind: "continue", reason: "not-saved" }
       : undefined
 
+  // The page its harness named clears it, so it's the one thing to do: verify the account, then send again.
+  const link: RecoveryAction | undefined = failed && request.failureLink ? { kind: "open", ...request.failureLink } : undefined
+
   let primary: RecoveryAction | undefined
-  if (reset !== undefined) primary = { kind: "resume-at", at: reset, label: `${evidence === "never" ? "Resume" : "Send a copy"} at ${clockText(reset, now)}` }
+  if (link) primary = link
+  else if (reset !== undefined) primary = { kind: "resume-at", at: reset, label: `${evidence === "never" ? "Resume" : "Send a copy"} at ${clockText(reset, now)}` }
   else if (carryOn) primary = carryOn
   else if (failed && (request.failure === "auth" || request.failure === "sign-in-check")) primary = { kind: "sign-in" }
   else if (failed && request.failure === "permission") primary = settings
@@ -147,7 +153,7 @@ export function requestRecovery(
   return {
     title: reset !== undefined ? "Usage limit reached" : unsaved ? "Mako couldn't save this conversation" : recovery.title,
     description: reset !== undefined ? `resets ${clockText(reset, now)}` : undefined,
-    guidance: recoveryGuidance(request, evidence, { ...context, compacted: context.compacted, reset: reset !== undefined }),
+    guidance: link ? `${link.label} on the page it opens, then send the message again.` : recoveryGuidance(request, evidence, { ...context, compacted: context.compacted, reset: reset !== undefined }),
     // A conversation Mako couldn't save is a fault of Mako's, not a wait.
     tone: unsaved ? "danger" : reset !== undefined || request.failure === "rate-limited" || request.status !== "failed" ? "caution" : "danger",
     delivery: recovery.delivery,
@@ -269,6 +275,8 @@ export function recoveryLabel(action: RecoveryAction): string {
       return "Notify me at reset"
     case "sign-in":
       return "Sign in"
+    case "open":
+      return action.label
     case "compact":
       return "Compact and retry"
     case "fresh":

@@ -66,9 +66,11 @@ export function agyConversationPath(env: NodeJS.ProcessEnv, id: string): string 
 /**
  * A Gemini API error as agy words it, in a failed attempt's step, its executor's failure and its log:
  * `Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: [map[…]]` (a Gemini API
- * key), or `RESOURCE_EXHAUSTED (code 429): Individual quota reached. … Resets in 4m42s.` (a Google sign-in). `limit`:
+ * key), or `RESOURCE_EXHAUSTED (code 429): Individual quota reached. … Resets in 4m42s.` (a Google sign-in), which agy
+ * 1.5 may follow with the HTTP response's JSON body, pretty-printed or compact, after control characters. `limit`:
  * the account's quota or rate limit refused it, by its status (429, `RESOURCE_EXHAUSTED`) or its reason
- * (`QUOTA_EXHAUSTED`); `resetsAt` when the error names the moment (`quotaResetTimeStamp`).
+ * (`QUOTA_EXHAUSTED`, as a Go map's `reason:…` or the body's `"reason": "…"`); `resetsAt` when the error names the
+ * moment (`quotaResetTimeStamp`, either way).
  */
 export interface AgyApiError {
   code: number
@@ -78,13 +80,79 @@ export interface AgyApiError {
   resetsAt?: number
   /** The Gemini API quota that refused it, by the length its `quotaId` names (`…PerMinute`, `…PerDay`). */
   window?: string
+  /**
+   * Google wants the person to verify their account first (a 403 whose body's `ErrorInfo` says `VALIDATION_REQUIRED`):
+   * an unverified Google account signs in and lists models, then fails every turn. `url` is the page Google named for
+   * it, only where it is Google's own sign-in continuation (`GOOGLE_VERIFICATION_PAGE`).
+   */
+  verify?: { url?: string }
 }
 
 const API_ERROR = /\bError (\d{3}), Message: (.*?), Status: ([A-Z_]+|\d{3}[^,]*)(?:, Details: |$)/s
-const STATUS_ERROR = /\b([A-Z][A-Z_]{3,}) \(code (\d{3})\): ([^\n]*)/
+// The message ends at the first control character: agy 1.5 writes the response's status line and body after one.
+const STATUS_ERROR = /\b([A-Z][A-Z_]{3,}) \(code (\d{3})\): (\P{Cc}*)/u
 const QUOTA_WINDOWS: readonly (readonly [RegExp, string])[] = [[/PerMinute\b/, "Per-minute limit"], [/PerHour\b/, "Hourly limit"], [/PerDay\b/, "Daily limit"]]
-const QUOTA_ID = /\bquotaId:([A-Za-z]+)/
-const RESET_STAMP = /\bquotaResetTimeStamp:(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))/
+const QUOTA_ID = /\bquotaId"?\s*:\s*"?([A-Za-z]+)/
+const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/
+const RESET_STAMP = /\bquotaResetTimeStamp"?\s*:\s*"?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))/
+
+/**
+ * The page Google names for verifying an account, and nothing else: its sign-in continuation on accounts.google.com,
+ * with no whitespace, control character, backslash or fragment, as T3 Code allows it (#41210).
+ */
+export const GOOGLE_VERIFICATION_PAGE = /^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s\p{Cc}\\#]+$/u
+const ErrorBody = z.object({ error: z.object({ details: z.array(z.unknown()) }) })
+const ValidationInfo = z.object({
+  "@type": z.literal("type.googleapis.com/google.rpc.ErrorInfo"),
+  reason: z.literal("VALIDATION_REQUIRED"),
+  metadata: z.object({ validation_url: z.string().catch("") }).partial().nullish(),
+})
+
+/** Each `{"error": …}` object the text carries whole, parsed: the HTTP bodies agy appends to its errors. */
+function errorBodies(text: string): z.infer<typeof ErrorBody>[] {
+  const bodies: z.infer<typeof ErrorBody>[] = []
+  for (const start of text.matchAll(/\{\s*"error"\s*:/g)) {
+    const json = balancedObject(text, start.index)
+    if (json === undefined) continue
+    try {
+      const body = ErrorBody.safeParse(JSON.parse(json)).data
+      if (body) bodies.push(body)
+    } catch {
+      // Not JSON after all: the words around it still read.
+    }
+  }
+  return bodies
+}
+
+/** The object that opens at `start`, up to the brace that closes it, strings' braces aside; undefined when it never closes. */
+function balancedObject(text: string, start: number): string | undefined {
+  let depth = 0
+  let quoted = false
+  let escaped = false
+  for (let at = start; at < text.length; at += 1) {
+    const char = text[at]
+    if (quoted) {
+      if (escaped) escaped = false
+      else if (char === "\\") escaped = true
+      else if (char === '"') quoted = false
+    } else if (char === '"') quoted = true
+    else if (char === "{") depth += 1
+    else if (char === "}" && --depth === 0) return text.slice(start, at + 1)
+  }
+  return undefined
+}
+
+/** Google's ask to verify the account, where an error body carries one, and the page it named if that page is Google's. */
+function verification(text: string): AgyApiError["verify"] {
+  for (const body of errorBodies(text))
+    for (const detail of body.error.details) {
+      const info = ValidationInfo.safeParse(detail).data
+      if (!info) continue
+      const url = info.metadata?.validation_url
+      return url && GOOGLE_VERIFICATION_PAGE.test(url) ? { url } : {}
+    }
+  return undefined
+}
 
 export function agyApiError(text: string): AgyApiError | undefined {
   const api = API_ERROR.exec(text)
@@ -92,10 +160,11 @@ export function agyApiError(text: string): AgyApiError | undefined {
   const [code, status, message] = api ? [api[1]!, api[3]!, api[2]!] : named ? [named[2]!, named[1]!, named[3]!] : []
   if (!code || !status || message === undefined) return undefined
   const resetsAt = Date.parse(RESET_STAMP.exec(text)?.[1] ?? "")
-  const limit = code === "429" || status === "RESOURCE_EXHAUSTED" || /\breason:QUOTA_EXHAUSTED\b/.test(text)
+  const limit = code === "429" || status === "RESOURCE_EXHAUSTED" || QUOTA_EXHAUSTED.test(text)
   const quota = QUOTA_ID.exec(text)?.[1]
   const window = quota ? QUOTA_WINDOWS.find(([pattern]) => pattern.test(quota))?.[1] : undefined
-  return { code: Number(code), status, message: message.trim(), limit, ...Number.isFinite(resetsAt) && { resetsAt }, ...limit && window && { window } }
+  const verify = code === "403" ? verification(text) : undefined
+  return { code: Number(code), status, message: message.trim(), limit, ...Number.isFinite(resetsAt) && { resetsAt }, ...limit && window && { window }, ...verify && { verify } }
 }
 
 /** "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)": Gemini's words, then its code and status. */
@@ -157,6 +226,36 @@ const textAt = (fields: ProtoFields, field: number) => {
 /** A `google.protobuf.Timestamp`'s instant, in epoch ms. */
 const instantAt = (fields: ProtoFields) => numberAt(fields, 1) * 1000 + Math.floor(numberAt(fields, 2) / 1e6) || undefined
 
+/**
+ * agy's model numbers, for a call whose store names no model of its own, as T3 Code's usage reader lists them
+ * (cross-checked there against ccusage's Antigravity parser and agent-cost-dashboard).
+ */
+const AGY_MODEL_IDS = new Map<number, string>([
+  [246, "gemini-2.5-pro"], [312, "gemini-2.5-flash"], [313, "gemini-2.5-flash-thinking"], [329, "gemini-2.5-flash-thinking"],
+  [330, "gemini-2.5-flash-lite"], [281, "claude-sonnet-4"], [282, "claude-sonnet-4"], [290, "claude-opus-4"], [291, "claude-opus-4"],
+  [333, "claude-sonnet-4-5"], [334, "claude-sonnet-4-5"], [340, "claude-haiku-4-5"], [341, "claude-haiku-4-5"], [342, "gpt-oss-120b-medium"],
+  [1026, "claude-opus-4-6"], [1035, "claude-sonnet-4-6"], [1016, "gemini-3.1-pro"], [1036, "gemini-3.1-pro"], [1037, "gemini-3.1-pro"],
+  [1018, "gemini-3-flash-preview"], [1084, "gemini-3-flash-preview"], [1047, "gemini-3-flash-preview"], [1020, "gemini-3.5-flash-medium"],
+  [1021, "gemini-3.1-flash-image"], [1050, "gemini-3.1-flash-lite"], [1071, "gemini-3.6-flash-high"], [1072, "gemini-3.6-flash-medium"],
+  [1073, "gemini-3.6-flash-low"], [1132, "gemini-3.5-flash-high"], [1133, "gemini-3.5-flash-high"], [1187, "gemini-3.5-flash-extra-low"],
+  [1196, "gemini-3.6-flash"], [1266, "gemini-3.6-flash"], [1298, "gemini-3.7-flash-high"], [1299, "gemini-3.7-flash-medium"],
+  [1300, "gemini-3.7-flash-low"], [1301, "gemini-3.7-flash-tiered"], [1318, "gemini-3.8-flash-high"], [1319, "gemini-3.8-flash-medium"],
+  [1320, "gemini-3.8-flash-low"], [1322, "gemini-3.8-flash-tiered"], [1402, "claude-opus-5-5"], [1417, "gemini-4-argon"],
+  [1418, "gemini-4-argon"], [1419, "gemini-4-argon"], [1427, "gemini-4-carbon"], [1437, "gemini-4-carbon"], [1525, "gemini-4-hydrogen"],
+  [1526, "gemini-4-hydrogen"], [1527, "gemini-4-hydrogen"], [1532, "gemini-4-neon"], [1533, "gemini-4-neon"],
+  [1537, "gemini-pro-orchestrator-neon"], [1667, "gemini-pro-orchestrator"], [1669, "gemini-4-hydrogen-orchestrator"],
+  [1681, "gemini-pro-orchestrator-argon"],
+])
+
+/**
+ * The model a call ran: a name of a model it keeps (`gemini-…`, `claude-…`, `gpt-…`, or the picker's "Gemini 4 Neon
+ * (High)"), else the one its number names, else any other name but a placeholder of agy's (`model_…`).
+ */
+function agyModelName(names: readonly string[], numbered: string | undefined): string {
+  const concrete = names.find((name) => /^(?:gemini|claude|gpt)[-\s]/i.test(name))
+  return concrete ?? numbered ?? names.find((name) => name && !/^model[_-]/i.test(name)) ?? ""
+}
+
 /** One model call's spend as the CLI's store keeps it, under the ids it gives the call. */
 export interface AgyStoredCall {
   ids: string[]
@@ -177,6 +276,8 @@ export function agyStoredCalls(blob: Uint8Array, row: "step" | "generation"): Ag
   const data = row === "step" ? root : messageAt(root, 1)
   const model = row === "step" ? messageAt(data, 24) : data
   const names = row === "step" ? [textAt(model, 12), textAt(model, 8)] : [textAt(model, 19), textAt(model, 21)]
+  // A call that names no model of its own is named by its model's number (step 1 of 24, generation 3).
+  const numbered = AGY_MODEL_IDS.get(numberAt(model, row === "step" ? 1 : 3))
   const at = row === "step" ? instantAt(messageAt(data, 8)) ?? instantAt(messageAt(data, 1)) : instantAt(messageAt(messageAt(data, 9), 4))
   const own = messageAt(data, row === "step" ? 9 : 4)
   // An attempt (`RetryInfo`) with no error (3) whose usage is the call's own, ids and counts alike, is the attempt that
@@ -188,7 +289,7 @@ export function agyStoredCalls(blob: Uint8Array, row: "step" | "generation"): Ag
   return usages.flatMap((usage) => {
     const tokens = agyStoredTokens(usage)
     if (!tokenSum(tokens)) return []
-    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: names.find(Boolean) ?? "", ...(at && { at }), tokens }]
+    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: agyModelName(names, numbered ?? AGY_MODEL_IDS.get(numberAt(usage, 1))), ...(at && { at }), tokens }]
   })
 }
 
