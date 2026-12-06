@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { monitorEventLoopDelay } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
@@ -18,6 +17,7 @@ import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
+import { longestHold } from "./lib/loop-hold.ts"
 
 // A journal keeps the source of a fully covered history instead of a copy of
 // it once the record store holds the session; it reads the history back on
@@ -607,18 +607,23 @@ async function sweepsAStoreLikeThePerson() {
 
     // A turn at work, as a Mac whose Fins always run has one: the sweep moves every other copy meanwhile, a pause
     // apart and with the loop turning, and leaves only the working conversation's own for a sweep that finds it quiet.
-    const loop = monitorEventLoopDelay({ resolution: 10 })
-    loop.enable()
-    const busy = await host.settleHistoryCopies(0, 300)
-    loop.disable()
+    // The loop is judged by the CPU its thread used in its busiest gap (`longestHold`), with a loose bound on the clock.
+    // By the clock alone (`monitorEventLoopDelay`, under 500 ms) it failed twice on a Linux runner on 2026-12-06, at 503
+    // and 512 ms, beside another lane, where a Mac reads 17 ms by the clock and 16 of CPU, beside two more copies of this
+    // test as well. The holds this guards against were the loop's own work: a few hundred journals measured in one go
+    // held it 136 ms, and a 150 MB copy measured at once 150 (`settleNow`), each over this budget.
+    let busy!: Awaited<ReturnType<typeof host.settleHistoryCopies>>
+    const hold = await longestHold(async () => { busy = await host.settleHistoryCopies(0, 300) })
     // The running conversation's own rows stay until its journal closes: it counts as a copy too.
     assert.equal(busy.copies, kept.length + 1, JSON.stringify({ ...busy, journals: busy.journals.length }))
     assert.equal(busy.deferred, 1, "only the conversation at work keeps its copy for now")
     assert.deepEqual(busy.journals.map((entry) => entry.id).sort(), [...kept].sort(), "every other copy is looked at while the turn works")
     for (const entry of busy.journals)
       assert.equal(entry.keptBecause, "the conversation went on in 2 sessions, none of them the one its history came from")
-    const heldMs = loop.max / 1e6
-    assert.ok(heldMs < 500, `the sweep left the loop free: held ${Math.round(heldMs)} ms at most`)
+    const held = `its busiest gap used ${Math.round(hold.busiest.cpuMs)} ms of the loop's CPU, its longest ran ${Math.round(hold.ms)} ms by the clock`
+    assert.ok(hold.busiest.cpuMs < 100, `the sweep left the loop free: ${held}`)
+    assert.ok(hold.ms < 3_000, `the sweep left the loop free: ${held}`)
+    console.log(`sweep beside a turn at work: ${held}`)
     assert.ok(host.workOf(running) && host.workOf(running)!.status !== "waiting", "the turn works on, undisturbed")
     assert.equal(f.sent.length, 1, "nothing more sent to it")
     const stillBusy = await host.settleHistoryCopies(0, 300)
