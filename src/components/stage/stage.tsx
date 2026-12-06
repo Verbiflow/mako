@@ -38,7 +38,6 @@ import { cn } from "@/lib/utils"
 import { ArrowLeftIcon, MoonIcon } from "lucide-react"
 import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { ago, quietFix, quietTitle } from "@/lib/quiet-device"
-import { deskWakeCode } from "@/desk/pieces"
 import { Ticking } from "@/components/ui/ticking"
 import { confirmContinue } from "@/components/composer/continue-notice"
 import { useCloudContinues } from "@/state/cloud-continues"
@@ -382,7 +381,7 @@ const CompanionBody = memo(function CompanionBody({
     )
   return (
     <div data-device-off className="h-full">
-      <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes, files and agents show here once it's back.`} action={<WakeOrContinue device={off} />} />
+      <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes, files and agents show here once it's back.`} action={<ContinueFromPanel device={off} />} />
     </div>
   )
 })
@@ -412,23 +411,7 @@ function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | undef
   )
 }
 
-/**
- * The off panel's actions: Wake, where another device is awake on its network (`deskWakeCode`, read as the panel
- * shows), and Continue in the cloud when its Thread may go.
- */
-function WakeOrContinue({ device }: { device: string }) {
-  const wake = deskWakeCode.use()
-  useEffect(() => {
-    void deskWakeCode.read().catch(() => undefined)
-  }, [])
-  return (
-    <span className="flex flex-col items-center gap-2">
-      {wake ? <wake.PanelWake device={device} /> : null}
-      <ContinueFromPanel device={device} />
-    </span>
-  )
-}
-
+/** The one thing to do for a device that's off, when its Thread may go: Continue in the cloud. Else it waits. */
 function ContinueFromPanel({ device }: { device: string }) {
   const offer = useAcp((state) => {
     const active = activeAcp(state)

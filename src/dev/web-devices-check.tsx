@@ -11,7 +11,6 @@ import { WebClient, WebClientContext } from "@/web-client/client"
 import { WebDevices } from "@/web-client/devices"
 import { Group } from "@/web-client/settings-rows"
 import { applyTheme } from "@/web-client/theme"
-import { fixtureWakeFacts, installFixtureWake } from "./wake-fixture"
 import "../web-client/style.css"
 
 /*
@@ -25,9 +24,6 @@ import "../web-client/style.css"
  */
 
 const search = new URLSearchParams(location.search)
-// `?wake=ready|fail|slow`: gpu-rig, quiet, and the Mac say how they're woken, on one wired network, so gpu-rig's row
-// offers Wake, sent through the Mac (`wake-fixture.ts`).
-const WAKE = search.get("wake")
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -46,9 +42,9 @@ const devices: WebDevice[] = [
   { id: BROWSER, kind: "browser", name: "Safari on iPhone", platform: "iOS 26.0", appVersion: null, enrolledBy: "browser", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 2), lastSeenAt: minutesAgo(1) },
   // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off).
   { id: ONLINE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 6), lastSeenAt: minutesAgo(2), ...threadsLink(search.get("threads")) },
-  { id: QUIET, kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3), ...(WAKE !== null && { wake: fixtureWakeFacts("02:00:00:00:00:03") }) },
+  { id: QUIET, kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) },
   { id: BEHIND, kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledBy: "device-code", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) },
-  { id: MAC, kind: "desktop", name: "Ada's MacBook Pro", platform: "macOS 26.0", appVersion: "0.4.0", enrolledBy: "browser", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 9), lastSeenAt: minutesAgo(1), ...(WAKE !== null && { link: { up: true, at: minutesAgo(1), quiet: false }, wake: fixtureWakeFacts("02:00:00:00:00:01") }) },
+  { id: MAC, kind: "desktop", name: "Ada's MacBook Pro", platform: "macOS 26.0", appVersion: "0.4.0", enrolledBy: "browser", enrolledFrom: home, createdAt: minutesAgo(60 * 24 * 9), lastSeenAt: minutesAgo(1) },
   { id: TERMINAL, kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: frankfurt, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
 ]
 
@@ -70,8 +66,6 @@ accountListStore.set({
   // `?why=sleep|quit|sign-out`: what it said as it went, as the account's stream carries it.
   quietWhy: new Map(QUIET_WHY ? [[QUIET, QUIET_WHY]] : []),
 })
-
-installFixtureWake(BROWSER, WAKE)
 
 let removalsFail = false
 /** How often Settings › Account › Devices read the devices' records again. */

@@ -219,9 +219,8 @@ reach in a hook (`usePlaceFixes`, `useWebPlaceFixes`): a machine this Mac set up
 setup's steps on its row; a Mac behind on Mako is asked over the account (`mako:device-update` relaying the
 gateway-allowed `mako:place-update`, the same check and Install once agents finish as Settings › Updates), its row
 reading "Updating…" until the account lists it current (`askDeviceUpdate`); anything else says what to do on the
-device. Wake is a slot (`src/state/device-wake.ts`, `provideDeviceWake`), filled by the shared Wake
-([device-wake.md](device-wake.md)): a row another device on its network can wake offers Wake; any other asleep or
-silent row says how it's woken there.
+device. Wake is a slot (`src/state/device-wake.ts`, `provideDeviceWake`): with nothing in it, an asleep or silent row
+says how it's woken there; once the Wake work fills it, those rows offer its action.
 
 **Built:** signing in there from here. A harness installed on a device and not signed in, whose sign-in Mako runs
 (`nativeLogin`), is said with **Sign in on build-box** ahead of the nearest harness (`placeHarnessBlock` kind

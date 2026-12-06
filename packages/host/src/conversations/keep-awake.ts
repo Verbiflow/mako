@@ -82,9 +82,6 @@ export function recountsWork(event: { type: "live-batch"; batch: WorkBatch } | {
   return event.type === "cloud-account" || event.type === "cloud-sign-ins"
 }
 
-/** The assertion's name while it holds for a device that woke this one, with no agent at work. */
-export const WOKEN_ASSERTION = "Mako: woken from another device"
-
 export function assertionName(agents: number): string {
   return `Mako: ${agents} ${agents === 1 ? "agent" : "agents"} working`
 }
@@ -120,9 +117,6 @@ export class KeepAwake {
   #attempt = 0
   #firstFailed: number | undefined
   #stopped = false
-  /** Until when idle sleep is held for a device that woke this one (`holdFor`), with no agent at work; 0 for none. */
-  #wokenUntil = 0
-  #wokenTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(options: KeepAwakeOptions) {
     this.#options = options
@@ -160,23 +154,8 @@ export class KeepAwake {
     return state
   }
 
-  /**
-   * Holds idle sleep off for `ms` whatever works, after another of the person's devices woke this one
-   * (`@mako/protocol/wake`): a Mac woken by a magic packet goes back to sleep within a minute unless something holds it,
-   * and the person who pressed Wake is about to send it work. It's said as no hold of agents: windows show none.
-   */
-  holdFor(ms: number): void {
-    if (this.#stopped) return
-    this.#wokenUntil = Math.max(this.#wokenUntil, Date.now() + ms)
-    clearTimeout(this.#wokenTimer)
-    this.#wokenTimer = setTimeout(() => void this.refresh(), this.#wokenUntil - Date.now() + 50)
-    this.#wokenTimer.unref?.()
-    void this.refresh()
-  }
-
   stop(): void {
     this.#stopped = true
-    clearTimeout(this.#wokenTimer)
     clearTimeout(this.#coalesce)
     clearTimeout(this.#linger)
     this.#end()
@@ -188,16 +167,6 @@ export class KeepAwake {
     const settings = await this.#readSettings()
     if (this.#stopped) return
     const agents = settings.on ? this.#options.working() + (this.#options.serving?.() ?? 0) : 0
-    const woken = this.#wokenUntil > Date.now()
-    if (agents === 0 && woken) {
-      // Woken by another device: held, but said to windows as no agents' hold.
-      clearTimeout(this.#linger)
-      this.#linger = undefined
-      this.#asked = undefined
-      if (await this.#start()) this.#tell(`hold idle ${WOKEN_ASSERTION}`)
-      this.#publish({ kind: "rest" })
-      return
-    }
     if (agents === 0) {
       this.#asked = undefined
       this.#tell(undefined)

@@ -55,7 +55,7 @@ const REMOVED_KEPT = 1_024
 export const REMOVED_HELD_MS = CONNECTION_TOKEN_LONGEST_MS + 15 * 60_000
 
 /** Interfaces that aren't the device's own network: tunnels, VPNs, VM and container bridges, Apple's peer links. */
-export const NOT_LOCAL_NETWORK = /^(?:lo|bridge|utun|ipsec|ppp|tun|tap|wg|zt|tailscale|vmenet|vmnet|vboxnet|veth|docker|br-|virbr|podman|cni|cali|flannel|lxc|lxd|incus|awdl|llw|anpi|ap\d|gif|stf|vEthernet)/i
+const NOT_LOCAL_NETWORK = /^(?:lo|bridge|utun|ipsec|ppp|tun|tap|wg|zt|tailscale|vmenet|vmnet|vboxnet|veth|docker|br-|virbr|podman|cni|cali|flannel|lxc|lxd|incus|awdl|llw|anpi|ap\d|gif|stf|vEthernet)/i
 
 /**
  * The addresses a device's local-network listener binds: each private IPv4 address (RFC 1918) of an interface that is
@@ -70,7 +70,7 @@ export function localNetworkAddresses(interfaces: NodeJS.Dict<NetworkInterfaceIn
   return [...found].sort()
 }
 
-export function privateIPv4(address: string): boolean {
+function privateIPv4(address: string): boolean {
   const [a = -1, b = -1] = address.split(".").map(Number)
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }

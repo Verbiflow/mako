@@ -1,4 +1,3 @@
-import type { WakeFacts } from "@mako/protocol/wake"
 import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
@@ -34,7 +33,7 @@ import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, Vari
 import type { CommitAuthor, GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { GitHubCloudAccount } from "../contracts/github-sign-in.js"
 import type { CloudConnectionInput } from "../contracts/cloud-access.js"
-import type { CloudAccount as CloudAccountView, CloudDevice } from "../contracts/cloud-account.js"
+import type { CloudAccount as CloudAccountView } from "../contracts/cloud-account.js"
 import type { BaseStanding } from "../contracts/cloud-turn-on.js"
 import { CloudSignInHarnessSchema } from "../contracts/cloud-sign-ins.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
@@ -98,8 +97,6 @@ export interface CloudAccount {
   threadMachine?(cloudThread: string): Promise<ThreadMachine | null>
   /** Keeps a cloud Thread's machine awake until `until`, or no longer (null). */
   keepAwake?(cloudThread: string, until: number | null): Promise<ThreadMachine>
-  /** Tells the account how this device could be woken from another (`@mako/protocol/wake`); `unserved` from a cloud that keeps none. */
-  putWake?(facts: WakeFacts): Promise<"sent" | "unserved">
   /** Whether a cloud Thread's agents may have a desktop, read (`on` undefined) or set; null from a cloud without the switch. */
   threadDesktop?(cloudThread: string, on?: boolean): Promise<ThreadDesktop | null>
   /** Who the account's cloud commits are authored as, with Mako's bot as its gateway names it; null from a cloud that keeps none. */
@@ -234,7 +231,7 @@ export interface CloudAccount {
   /** This Mac's claim on a message that waited for one of its Sessions, before it runs it here (`CloudAccount.claimWaiting`). */
   claimWaiting?(session: string, id: string): Promise<WaitingClaim>
   /** The account's devices, by ID and name, and which is this one. */
-  devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake">>>; current: string }>
+  devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string }>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
@@ -720,7 +717,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     signIns: async () => sync?.current(),
     sendCheckpoint: (threadId, checkpoint, file, sent) => cloud.sendCheckpoint(threadId, checkpoint, file, sent),
     quiet: (note, record) => cloud.quiet(note, record),
-    putWake: (facts) => cloud.putWake(facts),
     owner: (ask) => cloud.owner(ask),
     handOverMove: (threadId, move, request) => cloud.handOverMove(threadId, move, request),
     refuseMove: (threadId, move, reason) => cloud.refuseMove(threadId, move, reason),

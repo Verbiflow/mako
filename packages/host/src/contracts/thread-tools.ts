@@ -284,11 +284,10 @@ export const MACHINE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "machine",
     description: localWords(
-      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. On full access add and remove start now; otherwise it says how the person does it. wake wakes one asleep."
+      "Set up a Linux machine the person has (a server, a VM) as one of their Mako devices, as Settings › Devices does: from this Mac over SSH it installs Mako's host there as that machine's user, joins it to their account and runs it, so Threads and Fins run there (agents_start place: device:<name>). It joins only once the person approves its code on their account's page: tell them the page and code; you can't approve it. On full access add and remove start now; otherwise it says how the person does it."
     ),
     fields: {
-      action: "read (how each setup stands), add, remove (out of the account, and Mako off it), or wake.",
-      device: "wake: its name.",
+      action: "read (how each setup stands), add, or remove (out of the account, and Mako off it).",
       ssh: localWords("add, remove: how this Mac reaches it, as you'd ssh there: user@host, host, user@host:port or a name from ~/.ssh/config. add needs only that this Mac can ssh there with a key; run again, it updates it."),
       name: "add: its name in the account; its hostname by default.",
       harnesses: localWords("add: harnesses to install there (claude, codex, opencode…); by default the ones on this Mac."),

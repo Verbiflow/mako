@@ -10,7 +10,7 @@ import type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native
 import type { LivePermissionRequest } from "@mako/host/contracts/providers-acp"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { workingThreads, type WorkingSnapshot } from "@mako/host/conversations/cloud-handoffs"
-import { KeepAwake, WOKEN_ASSERTION, assertionName, keepAwakeHold, mayChangeWork, recountsWork } from "@mako/host/conversations/keep-awake"
+import { KeepAwake, assertionName, keepAwakeHold, mayChangeWork, recountsWork } from "@mako/host/conversations/keep-awake"
 import { SLEEP_WATCH_HELPER, sleepWatchHelper } from "@mako/host/conversations/sleep-handoff"
 
 /**
@@ -158,26 +158,6 @@ try {
     await awake.refresh()
     await settle()
     assert.deepEqual((await awake.state()).hold, { kind: "rest" }, "and rests once the lease ends")
-    awake.stop()
-  }
-
-  {
-    // Woken by another device: idle sleep is held for the time asked with no agent at work, said to windows as no
-    // agents' hold, and let go when it runs out; work starting meanwhile takes the hold over by its own name.
-    const { awake, work, newest } = harness()
-    awake.holdFor(60)
-    await settle()
-    await settle()
-    assert.deepEqual(newest()?.told, [`hold idle ${WOKEN_ASSERTION}`], "a woken Mac holds idle sleep off")
-    assert.deepEqual((await awake.state()).hold, { kind: "rest" }, "and windows show no agents' hold")
-    work.agents = 1
-    await awake.refresh()
-    await settle()
-    assert.deepEqual(newest()?.told.at(-1), "hold idle Mako: 1 agent working", "an agent starting takes the hold over")
-    work.agents = 0
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    await settle()
-    assert.deepEqual(newest()?.told.at(-1), "release", "and once the time and the work are over, it's let go")
     awake.stop()
   }
 

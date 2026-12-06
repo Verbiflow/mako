@@ -32,8 +32,6 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
  */
 export const cloudStartCode = chunk(() => import("@/components/composer/start-elsewhere-code"))
 
-/** Wake (`wake-piece.ts`): read sets the desk's driver, so every quiet device's surface offers it; the off panel's button. */
-export const deskWakeCode = chunk(() => import("@/desk/wake-piece").then((wake) => (wake.bindDeskWake(), wake)))
 /** Search over the conversation: its field, toggles and results (`search-view.tsx`). */
 export const searchCode = chunk(() => import("@/components/search/search-pane"))
 /** The context meter's popover: the context's fill, the conversation's spend and the harness's total (`context-meter.tsx`). */
@@ -68,6 +66,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * handed back, not read again.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, elementPickCode, branchSearchCode, ...idleChunks()]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

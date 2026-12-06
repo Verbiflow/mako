@@ -306,15 +306,13 @@ async function checkWindow() {
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-place-action="${nasKey}"]'))`), false, "no second press while it goes")
   await both("cloud-start-13b-updating", [...composer, "[data-place-picker]"])
   await until(`document.querySelector('[data-place-option="${nasKey}"]')?.innerText.replace(/\\s+/g, ' ').trim() === 'nas Online'`, "nas updated, online")
-  // Studio and this Mac on one wired network (`&wake`): Studio's row offers Wake in place of the words, the shared Wake
-  // (`@/lib/wake-device`) its quiet line has, says "Waking Studio…" while it's sent, and the row is Online once it answers.
-  await open("&mac-asleep&wake", false)
-  await openPicker()
-  const woken = (await listed()).find(([, said]) => said.startsWith("Studio "))[0]
-  await until(`document.querySelector('[data-place-action="${woken}"]')?.innerText.trim() === 'Wake Studio'`, "Wake Studio, sent from this Mac")
-  await click(`[data-place-action="${woken}"]`)
-  await until(`document.querySelector('[data-place-action="${woken}"]')?.innerText.trim() === 'Waking Studio…'`, "Waking Studio… on its row")
-  await until(`!document.querySelector('[data-place-action="${woken}"]') && !/Asleep/.test(document.querySelector('[data-place-option="${woken}"]')?.innerText ?? '')`, "Studio back on its row")
+  // The Wake slot filled: a sleeping device's row offers its action in place of the words.
+  await evaluate(`import('/src/state/device-wake.ts').then(({ provideDeviceWake }) => (provideDeviceWake((device) => ({ label: 'Wake ' + device.name, run: () => { window.__woke = device.name } })), true))`)
+  const studioKey = places.find(([, said]) => said.startsWith("Studio "))[0]
+  await until(`document.querySelector('[data-place-action="${studioKey}"]')?.innerText.trim() === 'Wake Studio'`, "Wake Studio, once something wakes")
+  await click(`[data-place-action="${studioKey}"]`)
+  assert.equal(await evaluate("window.__woke"), "Studio")
+  await evaluate(`import('/src/state/device-wake.ts').then(({ provideDeviceWake }) => (provideDeviceWake(undefined), true))`)
   // A Mac that's on and behind on Mako: asked over the account, it installs once its turns end, then takes Threads.
   await open("&stale-mac", false)
   await openPicker()

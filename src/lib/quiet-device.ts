@@ -27,9 +27,9 @@ export function quietTitle(name: string, why?: QuietWhy): string {
 }
 
 /**
- * The one thing that brings a quiet device back, done on it: open Mako there, sign it in, or wake it by hand. Where
- * another of the account's devices is awake on its network, a surface shows Wake in this line's place
- * (`@/lib/wake-device`). Once it's back, every screen says so by itself.
+ * The one thing that brings a quiet device back, done on it: no other device can wake it (a sleeping Mac answers no
+ * network call), open Mako there or sign it in, so a sleeping one says how it's woken. Once it's back, every screen
+ * says so by itself.
  */
 export function quietFix(name: string, why?: QuietWhy): string {
   if (why === "sleep") return `Wake ${name}: press a key or open its lid. Mako reconnects by itself.`

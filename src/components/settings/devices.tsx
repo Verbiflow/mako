@@ -2,9 +2,6 @@ import { localWords } from "@mako/protocol/computer-words"
 import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import { quietFix } from "@/lib/quiet-device"
-import { useWake } from "@/lib/wake-state"
-import { WakeAction } from "@/components/ui/wake-action"
-import type { WakeFacts } from "@mako/protocol/wake"
 import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { ArrowUpRightIcon, CheckIcon, CopyIcon, GlobeIcon, LaptopIcon, MonitorSmartphoneIcon, PlusIcon, ServerIcon, TerminalIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -92,16 +89,6 @@ export interface DevicesProps {
   threadsBusy?: string
   /** Add a machine over SSH from here, where this window's host can reach one (a Mac's); left out in a browser. */
   ssh?: SshSetupProps
-  /** Whether the account's other devices can wake this one, and turning that on, where this window's host can (a Mac's). */
-  ownWake?: OwnWake
-}
-
-/** This device's own wake facts, as its host reads them, and turning waking on once, as the person allows it there. */
-export interface OwnWake {
-  facts: WakeFacts | null | undefined
-  busy: boolean
-  failure?: string | undefined
-  turnOn(): void
 }
 
 /** What holds Add a machine: a dialog in a window, a sheet from the bottom on a phone. It draws the title. */
@@ -161,7 +148,6 @@ export function Devices(props: DevicesProps) {
       onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
       onThreads={props.onThreads && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
       threadsBusy={props.threadsBusy === device.id}
-      ownWake={device.id === current ? props.ownWake : undefined}
       current={device.id === current}
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
@@ -327,9 +313,7 @@ function DeviceRow({
   onTakeBack,
   onThreads,
   threadsBusy,
-  ownWake,
 }: {
-  ownWake?: OwnWake | undefined
   form: DevicesProps["form"]
   device: DeviceRecord
   current: boolean
@@ -355,11 +339,8 @@ function DeviceRow({
   const joined = joinedLine(device)
   const facts = deviceFacts(device)
   const standing = [healthWords(health, now, why), reach, runsWords(runs)].filter(Boolean).join(" · ")
-  // Quiet, the one thing that brings it back: Wake, where another of the account's devices is awake on its network
-  // (`useWake`); otherwise what to do on it, and, under it, what would let it be woken from here next time.
-  const wake = useWake(health.state === "quiet" ? { id: device.id, name: device.name, quiet: true } : undefined)
-  const waking = wake.kind === "ready" || wake.kind === "waking" || wake.kind === "failed"
-  const fix = health.state === "quiet" && !waking ? quietFix(device.name, why) : undefined
+  // Quiet, the one thing that brings it back, done there: nothing on this device can wake it or open Mako on it.
+  const fix = health.state === "quiet" ? quietFix(device.name, why) : undefined
   const touch = form === "touch"
   const body = (
     <div className="min-w-0 flex-1">
@@ -402,12 +383,6 @@ function DeviceRow({
               {fix}
             </p>
           ) : null}
-          {health.state === "quiet" ? (
-            <div data-device-wake={wake.kind} className="pl-3">
-              <WakeAction state={wake} explain className={wake.kind === "unable" ? cn("block text-label text-faint", touch ? "text-pretty" : "truncate") : undefined} />
-            </div>
-          ) : null}
-          {ownWake ? <OwnWakeLine own={ownWake} name={device.name} /> : null}
           {holds?.length ? (
             <p data-device-holds className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label text-faint">
               <span>{localWords("Signed in to")}</span>
@@ -716,37 +691,5 @@ function MachineJoined({
         )}
       </div>
     </div>
-  )
-}
-
-/**
- * This device's own row: whether the account's other devices can wake it while it sleeps. Off, the one setup that
- * turns it on (macOS asks for the person's password once); on, but only on Wi-Fi with nothing on its network to
- * answer for it, what would let it wake. Nothing while it reads, or where it can't say.
- */
-function OwnWakeLine({ own, name }: { own: OwnWake; name: string }) {
-  const facts = own.facts
-  if (!facts || facts.links.length === 0) return null
-  if (facts.wakes === "off" && facts.setup) {
-    return (
-      <div data-own-wake="off" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-faint">
-        <span className="min-w-0 flex-1 text-pretty">{`Your other devices can't wake ${name} while it sleeps.`}</span>
-        <Action size="xs" tone="ghost" disabled={own.busy} onClick={own.turnOn} data-own-wake-on>
-          {own.busy ? <Spinner /> : null}
-          Let them wake it
-        </Action>
-        {own.failure ? <span className="basis-full text-caution">{own.failure}</span> : null}
-      </div>
-    )
-  }
-  if (facts.wakes === "off") return null
-  const wifiOnly = facts.links.every((link) => link.medium === "wifi")
-  const proxied = facts.links.some((link) => link.proxy === true)
-  return (
-    <p data-own-wake={wifiOnly && !proxied ? "wifi" : "on"} className="mt-0.5 text-label text-pretty text-faint">
-      {wifiOnly && !proxied
-        ? `Your other devices can wake ${name} over Ethernet, or on Wi-Fi with an Apple TV or HomePod on this network.`
-        : `Your other devices on this network can wake ${name} while it sleeps.`}
-    </p>
   )
 }

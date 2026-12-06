@@ -22,7 +22,6 @@ import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, placedSnapshot
 import { listedFins } from "@mako/host/contracts/children"
 import { checkPlanItem, listedApex } from "@mako/host/contracts/apexes"
 import { PhoneApexScreen } from "./phone-apex-screen"
-import { fixtureWakeFacts, installFixtureWake } from "./wake-fixture"
 import "../web-client/style.css"
 
 /**
@@ -32,8 +31,6 @@ import "../web-client/style.css"
  */
 
 const search = new URLSearchParams(location.search)
-const WAKE = search.get("wake")
-const MINI = "a0000000-0000-4000-8000-00000000057d"
 // By project unless `?view=` says otherwise: the checks on this page read the list's projects.
 chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) => view === search.get("view")) ?? "project")
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
@@ -119,14 +116,10 @@ accountListStore.set({
         [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: { up: true, at: new Date().toISOString(), quiet: false } }],
       ])
     : new Map([
-        [DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false }, ...(WAKE !== null && { wake: fixtureWakeFacts("02:00:00:00:00:02") }) }],
+        [DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false } }],
         [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: { up: true, at: new Date().toISOString(), quiet: false } }],
-        // `?wake=ready|fail|slow`: Studio and the Mac mini beside it say how they're woken, on one wired network, so the
-        // quiet line offers Wake, sent through the mini.
-        ...(WAKE !== null ? [[MINI, { id: MINI, kind: "desktop" as const, name: "Mac mini", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false }, wake: fixtureWakeFacts("02:00:00:00:00:07") }] as const] : []),
       ]),
 })
-
 
 // No copy in the account (`&copy=none`): none of its Threads can be read while their Mac is off.
 if (LISTED === "off" && NO_COPY) copyMissingStore.set({ missing: new Map(accountListStore.get().rows.map((listed) => [listed.conversation, "none"])) })
@@ -168,7 +161,7 @@ mako.liveSnapshot = async (id) => {
   return answered(id)
 }
 /** `forget()`: the Apex's transcript let go, as a reload leaves it, so its next open reads it from its owner. */
-const phoneApex = {
+Reflect.set(window, "phoneApex", {
   forget: () => unloadLive(APEX_CONVERSATION),
   // The Mac back: no longer quiet, and its row says its plan as it stands now, its merge word given meanwhile.
   back: () => {
@@ -179,11 +172,7 @@ const phoneApex = {
     // Read live from the Mac again, as `WebConversations` does once it's back: its roster, its turn, its asks.
     applyLiveSnapshot({ ...apexSnapshot(), epoch: `back-${Date.now()}` })
   },
-}
-Reflect.set(window, "phoneApex", phoneApex)
-
-// Woken (`?wake`), Studio comes back as `phoneApex.back()` has it.
-installFixtureWake("fixture-phone", WAKE, () => phoneApex.back())
+})
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>

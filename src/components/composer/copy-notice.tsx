@@ -2,7 +2,6 @@ import { MoonIcon } from "lucide-react"
 import type { ComposerNotice } from "@/extend/notices"
 import { copyAge } from "@/lib/format"
 import { quietLine, type QuietLine } from "@/lib/quiet-device"
-import { useWake, wakingWords } from "@/lib/wake-state"
 import { activeAcp, useAcp } from "@/state/acp"
 import { shallowEqual } from "@/state/store"
 
@@ -30,22 +29,18 @@ export function useReadingCopy(): string | null {
  */
 export function useCopyNotice(): ComposerNotice | null {
   const copy = useCopyLine()
-  // Wake, where another of the account's devices is awake on its network (`useWake`): the line's one action.
-  const wake = useWake(copy && { name: copy.device, quiet: true })
   if (!copy) return null
   const { device, line } = copy
-  const fix = wake.kind === "waking" ? wakingWords(wake) : wake.kind === "failed" ? `${wake.why} ${wake.fix}` : line.fix
   return {
     id: "device-copy",
-    tone: wake.kind === "waking" ? "progress" : "info",
+    tone: "info",
     icon: <MoonIcon className="text-muted-foreground" />,
     title: line.title,
     keepTitle: true,
     // The fix on the line itself, plainly, before since when: a short line cuts the time first.
-    description: line.description ? `${fix} · ${line.description}` : fix,
-    detail: <p>{`${fix} You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
-    ...((wake.kind === "ready" || wake.kind === "failed") && { actions: [{ label: wake.kind === "ready" ? `Wake ${device}` : "Wake again", onClick: wake.wake, primary: true, title: wake.kind === "ready" ? `Sent from ${wake.by}, on its network` : undefined }] }),
-    data: { "data-copy-notice": true, "data-wake": wake.kind },
+    description: line.description ? `${line.fix} · ${line.description}` : line.fix,
+    detail: <p>{`${line.fix} You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
+    data: { "data-copy-notice": true },
   }
 }
 

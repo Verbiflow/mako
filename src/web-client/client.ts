@@ -9,8 +9,6 @@ import { ARCHIVE_PLANS, Gateway, type WebAccount, type WebConnection } from "./g
 import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
 import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
-import { setWakeDriver } from "@/lib/wake-device"
-import { webWakeDriver } from "./wake-web"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
 export interface WebClientOptions {
@@ -82,9 +80,6 @@ export class WebClient {
       () => undefined
     )
     client.list.start()
-    // Wake, wherever a quiet device shows: sent through the gateway to the device on its network (`webWakeDriver`).
-    setWakeDriver(webWakeDriver(client))
-    client.#stops.push(() => setWakeDriver(undefined))
     client.#stops.push(reportAttention(gateway))
     client.#stops.push(
       watchReturns({

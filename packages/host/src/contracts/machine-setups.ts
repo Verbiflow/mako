@@ -115,9 +115,7 @@ export function machineSetupLine(setup: MachineSetup): string {
 
 /** The agents' `machine` tool (`mako:machines-act`). */
 export interface MachineActInput {
-  action: "read" | "add" | "remove" | "wake"
-  /** wake: the device, by its name as the account lists it. */
-  device?: string
+  action: "read" | "add" | "remove"
   ssh?: string
   name?: string
   harnesses?: string[]
@@ -134,10 +132,7 @@ export type MachineActResult =
   | { outcome: "under-way"; setup: MachineSetup; next: string }
   | { outcome: "failed"; setup: MachineSetup; next: string }
   | { outcome: "removed"; left: boolean }
-  /** wake: the device answered, from `by`'s packet; or it didn't, with why and the one fix, done on it next time it's awake. */
-  | { outcome: "awake"; device: string; by: string }
-  | { outcome: "not-awake"; device: string; by: string; why: string; fix: string }
-  | { refused: "unavailable" | "no-thread" | "no-ssh" | "no-device" | "failed" | "cloud-machine" | "the-persons"; why: string }
+  | { refused: "unavailable" | "no-thread" | "no-ssh" | "failed" | "cloud-machine" | "the-persons"; why: string }
 
 /** What an agent does after each answer. */
 export const AFTER_MACHINE = {

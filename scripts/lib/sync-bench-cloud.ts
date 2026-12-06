@@ -25,7 +25,6 @@ import { accountStream, type AccountEvent } from "@mako/protocol/account-events"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { mayReplace, sameListed, type ListedSession, type SessionListings } from "@mako/protocol/thread-listing"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import type { WebConnection } from "../../src/web-client/gateway.ts"
 
 /**
@@ -53,17 +52,6 @@ export interface BenchCloud {
   /** A cloud Thread with a machine assigned, for an in-process machine runtime to link as; undefined to skip that hop. */
   cloudThread(): Promise<CloudThreadPlace | undefined>
   close(): Promise<void>
-}
-
-/**
- * The fake cloud's own: what each device said of how it's woken (`PUT /v1/devices/<id>/wake`), and facts a proof puts
- * in the list for a device in place of what it said, so a packet goes to an address no device on the network has.
- */
-export interface FakeBenchCloud extends BenchCloud {
-  wakeSaid(device: string): WakeFacts | undefined
-  pinWake(device: string, facts: WakeFacts): void
-  /** A device's link as the list says it (with `links`), undefined before it ever linked. */
-  linkOf(device: string): { up: boolean } | undefined
 }
 
 /** Runtimes' Sessions reports as the account took them: frames, rows they listed and said gone, and their bytes. */
@@ -152,10 +140,9 @@ const TOKEN_SECONDS = 300
  * and token renewal, the account's stream and list, each runtime's link, clients calling a runtime or following one of
  * its conversations, and a cloud Thread's stream. The account's list is kept as a gateway keeps it: each runtime's
  * `sessions` report replaces the rows it may (`mayReplace`), and a row that changes as a list shows it (`sameListed`) is
- * said on the account's stream at once. It decides no presence, so a quiet device is never said; with `links`, each
- * device's `link` on the list says whether its runtime is linked now, as the account's does.
+ * said on the account's stream at once. It decides no presence, so a quiet device is never said.
  */
-export async function fakeCloud(options: { links?: boolean } = {}): Promise<FakeBenchCloud> {
+export async function fakeCloud(): Promise<BenchCloud> {
   const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS })
   const account = { id: randomUUID(), name: "Sync Bench", email: "sync-bench@example.com", image: null, entitlements: ["cloud"] }
   const devices = new Map<string, Device>()
@@ -166,10 +153,6 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
   const sockets = new Set<ServerSocket>()
   const threadWatch = new Set<string>()
   const counted: AccountReports = { frames: 0, rows: 0, gone: 0, bytes: 0 }
-  // Each device's runtime links open now, and when its last one opened or closed: its `link` on the list.
-  const linked = new Map<string, { open: number; at: string }>()
-  const wakeSaid = new Map<string, WakeFacts>()
-  const wakePinned = new Map<string, WakeFacts>()
 
   // Signed as a gateway signs them (an Ed25519 key, as its retired one), and published where it publishes its keys, so a
   // device's direct listener checks a token here as it would a real cloud's.
@@ -188,11 +171,7 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     const claims = z.object({ did: z.string(), exp: z.number() }).safeParse(JSON.parse(Buffer.from(value.split(".")[1] ?? "", "base64url").toString() || "null")).data
     return claims && claims.exp > Date.now() / 1000 ? devices.get(claims.did) : undefined
   }
-  const publicDevice = ({ credential: _credential, ...device }: Device) => {
-    const link = linked.get(device.id)
-    const wake = wakePinned.get(device.id) ?? wakeSaid.get(device.id)
-    return { ...device, enrolledBy: "browser" as const, lastSeenAt: new Date().toISOString(), ...(options.links && link && { link: { up: link.open > 0, at: link.at, quiet: link.open === 0 } }), ...(wake && { wake }) }
-  }
+  const publicDevice = ({ credential: _credential, ...device }: Device) => ({ ...device, enrolledBy: "browser" as const, lastSeenAt: new Date().toISOString() })
   const device = (kind: Device["kind"], name: string, platform: string, appVersion: string | null): Device => {
     const made: Device = { id: randomUUID(), kind, name, platform, appVersion, credential: `mako_dc_${createHash("sha256").update(randomUUID()).digest("base64url")}`, createdAt: new Date().toISOString() }
     devices.set(made.id, made)
@@ -273,12 +252,6 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     if (!caller) return send(401, { title: "The connection token isn't valid here" })
     if (request.method === "GET" && url.pathname === "/v1/sessions") return send(200, { sessions: [...rows.values()], seq: events.length, quiet: [] } satisfies SessionListings)
     if (request.method === "GET" && url.pathname === "/v1/devices") return send(200, { devices: [...devices.values()].map(publicDevice), current: caller.id })
-    if (request.method === "PUT" && url.pathname === `/v1/devices/${caller.id}/wake`) {
-      const said = WakeFactsSchema.safeParse(await json(request))
-      if (!said.success) return send(400, { title: "Those aren't a device's wake facts" })
-      wakeSaid.set(caller.id, said.data)
-      return send(204)
-    }
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, { signIns: [], kept: [] })
     if (request.method === "DELETE" && url.pathname === `/v1/devices/${caller.id}`) {
       devices.delete(caller.id)
@@ -328,11 +301,6 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
   }
   /** A runtime's link, carried to the fake gateway frame by frame; its reports also make the account's list. */
   const bridgeRuntime = (ws: ServerSocket, runtimeId: string) => {
-    const deviceId = /^d-(.+)$/.exec(runtimeId)?.[1]
-    if (deviceId) {
-      linked.set(deviceId, { open: (linked.get(deviceId)?.open ?? 0) + 1, at: new Date().toISOString() })
-      ws.once("close", () => linked.set(deviceId, { open: Math.max(0, (linked.get(deviceId)?.open ?? 1) - 1), at: new Date().toISOString() }))
-    }
     void gateway.connectRuntime().then((link) => {
       ws.on("message", (data) => {
         const text = String(data)
@@ -390,12 +358,6 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     name: "fake",
     local: true,
     reported: () => ({ ...counted }),
-    wakeSaid: (id) => wakeSaid.get(id),
-    pinWake: (id, facts) => void wakePinned.set(id, facts),
-    linkOf: (id) => {
-      const link = linked.get(id)
-      return link && { up: link.open > 0 }
-    },
     presence: false,
     account: async () => ({ email: account.email }),
     async signIn(page) {
