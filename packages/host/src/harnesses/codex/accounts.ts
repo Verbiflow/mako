@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import type { AccountRemoval, AccountUsage, HarnessAccount, ResetCreditOutcome } from "../../contracts/accounts.js"
+import { apiKeyLabel, type AccountRemoval, type AccountUsage, type HarnessAccount, type ResetCreditOutcome } from "../../contracts/accounts.js"
 import {
   KeyTokens,
   credentialFingerprint,
@@ -61,6 +61,7 @@ function nativeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Settings and stores retain their origin; auth and its storage policy stay private. */
 const HOME = ".codex"
+const CODEX_KEY_NAME = "OpenAI API key"
 export function codexHome(env: NodeJS.ProcessEnv = process.env) {
   return env.CODEX_HOME || join(homedir(), HOME)
 }
@@ -225,14 +226,22 @@ function parseCodexAuth(contents: string): CodexAuth {
   return parseCodexAuthValue(value)
 }
 
-/** Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart. */
-async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity">> {
+/**
+ * Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart.
+ * A login on an API key has neither: its key's ending names it (`apiKeyLabel`).
+ */
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label">> {
   try {
     const credentials = await readCodexCredentials(dir)
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
     const workspace = auth.accountId ?? claims.accountId
-    return { ...(claims.email !== undefined && { email: claims.email }), ...(workspace !== undefined && { identity: `chatgpt:${workspace}` }) }
+    const key = credentials && !auth.accessToken ? stringValue(jsonFields(credentials).get("OPENAI_API_KEY")) : undefined
+    return {
+      ...(claims.email !== undefined && { email: claims.email }),
+      ...(workspace !== undefined && { identity: `chatgpt:${workspace}` }),
+      ...(key && { label: apiKeyLabel(CODEX_KEY_NAME, key) }),
+    }
   } catch {
     return {}
   }
@@ -601,6 +610,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
     mode: "selectable",
     nativeLogin: true,
     label: "Codex",
+    keyName: CODEX_KEY_NAME,
     loginCommand: "codex login",
     listAccounts: (selection) => listAccounts(root, selection),
     async addApiKey(name, key) {

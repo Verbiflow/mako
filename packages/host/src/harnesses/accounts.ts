@@ -45,7 +45,7 @@ import type {
   HarnessAccount,
   SelectedAccount,
 } from "../contracts/accounts.js"
-import { sameLogin } from "../contracts/accounts.js"
+import { accountIdentity, sameLogin } from "../contracts/accounts.js"
 import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
@@ -735,7 +735,7 @@ export class HarnessAccounts {
     for (const account of accounts)
       readings.push({ ...account, active: account === active, usage: account === active ? usage : await this.usage.read(harness, account.name) })
     const offer = accounts.length > 1 ? limitOffer(harness, readings, now, true) : null
-    return { account: active.email ?? active.name, until: spent.until, ...(offer?.to && { instead: offer.to.email ?? offer.to.name }) }
+    return { account: accountIdentity(active), until: spent.until, ...(offer?.to && { instead: accountIdentity(offer.to) }) }
   }
 
   /**
@@ -778,8 +778,8 @@ export class HarnessAccounts {
       const limit = (usage ? spentUntil(usage, now, model) : undefined) ?? await this.cooledDown(harness, account.name, model, now)
       standing.push({
         name: account.name,
-        // As the person knows it: Mako names the accounts it adds by a random id, so the email, where it has one.
-        label: account.email ?? account.name,
+        // As the person knows it: Mako names the accounts it adds by a random id, which nobody would recognize.
+        label: accountIdentity(account),
         active: account === active,
         ...(limit && { spent: limit }),
         ...(unreadUsage(usage) && { unread: true as const }),
@@ -832,7 +832,7 @@ export class HarnessAccounts {
     const offer = await this.limitOffer(harness)
     if (!offer?.to) return null
     const percent = (side: AccountLimitOffer["from"]) => `${Math.round(side.window?.usedPercent ?? 0)}%`
-    return `${this.label(harness)} account ${offer.from.email ?? offer.from.name} is at ${percent(offer.from)} of its limit. ${offer.to.email ?? offer.to.name} is at ${percent(offer.to)}. Switch in Settings → Agents.`
+    return `${this.label(harness)} account ${accountIdentity(offer.from)} is at ${percent(offer.from)} of its limit. ${accountIdentity(offer.to)} is at ${percent(offer.to)}. Switch in Settings → Agents.`
   }
 
   /* ------------------------------------------------------------ internals */

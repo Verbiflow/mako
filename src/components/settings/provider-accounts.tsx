@@ -186,7 +186,7 @@ function AccountActions({ account, renewable }: { account: ProviderAccount; rene
         <Action
           size="xs"
           tone="ghost"
-          aria-label={`Remove ${account.email ?? account.name}`}
+          aria-label={`Remove ${accountIdentity(account)}`}
           disabled={busy}
           onClick={() => void accountActions.remove(account.harness, account.name)}
           className="font-normal text-faint hover:not-disabled:text-negative"

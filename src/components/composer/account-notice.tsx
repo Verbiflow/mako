@@ -16,6 +16,7 @@ import { useLimitBack, type LimitBack } from "@/state/limit-back"
 import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 import { limitTime } from "@/lib/account-health"
+import { accountIdentity } from "@/lib/account-identity"
 import { shallowEqual } from "@/state/store"
 import type { ComposerNotice, ComposerNoticeAction, ComposerNoticeChoice } from "@/extend/notices"
 import type { LimitPlace } from "@mako/host/contracts/agents"
@@ -293,9 +294,9 @@ function limitText(offer: AccountLimitOffer, label: string, onward: RunOut | und
     : { title: `${from} is near its ${label} limit`, description: room }
 }
 
-/** An account as a line names it: its email, as the person knows it (Mako's own names are random ids), else its name. */
-function offerName(account: { name: string; email?: string }): string {
-  return account.email ?? (account.name === "default" ? "your terminal's login" : account.name)
+/** An account as a line names it (`accountIdentity`), the CLI's own login in words that read mid-sentence. */
+function offerName(account: AccountLimitOffer["from"]): string {
+  return account.name === "default" && !account.email && !account.label ? "your terminal's login" : accountIdentity(account)
 }
 
 /** The account a Thread's binding is pinned to, if any (`ProviderBinding.account`). */
