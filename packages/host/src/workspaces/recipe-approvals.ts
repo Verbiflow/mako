@@ -46,6 +46,8 @@ export async function recipeProjectKey(git: Git, checkout: string): Promise<stri
 export class RecipeApprovals implements RecipeApprovalCheck {
   readonly #git: Git
   readonly #store: RecipeApprovalStore
+  /** What a full-access agent saved on a machine, which records no approvals: approved while this host runs. */
+  readonly #vouched = new Set<string>()
   #readAt = 0
 
   constructor(git: Git, store: RecipeApprovalStore) {
@@ -55,6 +57,7 @@ export class RecipeApprovals implements RecipeApprovalCheck {
 
   async waiting(checkout: string, fingerprint: string): Promise<RecipeWait | undefined> {
     const project = await recipeProjectKey(this.#git, checkout)
+    if (this.#vouched.has(`${project} ${fingerprint}`)) return undefined
     let kept = this.#store.read()?.[project]
     if (!kept?.prints.includes(fingerprint) && this.#store.refresh && Date.now() - this.#readAt > MACHINE_READ_MS) {
       this.#readAt = Date.now()
@@ -68,6 +71,15 @@ export class RecipeApprovals implements RecipeApprovalCheck {
   /** Whether approvals can be recorded here: not on a cloud machine, which only reads the person's. */
   get writable(): boolean {
     return this.#store.write !== undefined
+  }
+
+  /**
+   * Approves a recipe as the person or a full-access agent saved it in Mako: where approvals are recorded it's recorded
+   * like the person's own, and on a cloud machine it holds while this host runs.
+   */
+  async vouch(project: string, fingerprint: string): Promise<void> {
+    if (this.writable) return this.approve(project, fingerprint)
+    this.#vouched.add(`${project} ${fingerprint}`)
   }
 
   /** Records the person's approval of `fingerprint` for `project`, as the card that showed its commands named them. */
@@ -104,13 +116,14 @@ export function recipeApprovalView(unapproved: UnapprovedRecipe): RecipeApproval
   const view: RecipeApprovalView = {
     project: unapproved.project,
     fingerprint: unapproved.fingerprint,
-    file: RECIPE_PATH,
+    file: unapproved.draft ? `draft version ${unapproved.draft.version}` : RECIPE_PATH,
     commands: recipeCommands(recipe).map(({ label, command }) => ({ label, command })),
     values: [...new Set(values)],
   }
   const carried = (recipe.carry ?? []).map((entry) => entry.path)
   if (carried.length) view.carry = carried
-  if (unapproved.changed) view.changed = true
+  if (unapproved.changed && !unapproved.draft) view.changed = true
+  if (unapproved.draft) view.draft = unapproved.draft
   return view
 }
 
@@ -120,8 +133,11 @@ export function unapprovedWords(unapproved: UnapprovedRecipe, fullAccess: boolea
   const who = fullAccess
     ? "This Thread is on full access, so recipe_approve approves it if the person asked for it or it's plainly what they want; read its commands first."
     : "Only the person approves it: the card above this Thread's composer shows its commands with Approve. Until then run what you need yourself on this Thread's ports."
+  const what = unapproved.draft
+    ? `This Thread's draft recipe (version ${unapproved.draft.version}) was saved below full access, so nothing of it runs until the person approves it as it's written now, not even in this Thread: not its setup, processes, checks or the files it carries. Publishing waits for that too.`
+    : `This project commits a recipe (${RECIPE_PATH})${unapproved.changed ? " that changed since the person approved it" : ""}, and nothing of it runs until the person approves it as it's written now: not its setup, processes, checks or the files it carries.`
   return [
-    `This project commits a recipe (${RECIPE_PATH})${unapproved.changed ? " that changed since the person approved it" : ""}, and nothing of it runs until the person approves it as it's written now: not its setup, processes, checks or the files it carries.`,
+    what,
     commands.length ? `It runs: ${commands.join("; ")}.` : undefined,
     who,
   ].filter(Boolean).join(" ")

@@ -17,6 +17,10 @@ import { setupAgentLabel, startProjectSetup, useSetupAgent } from "@/state/proje
 import { actions } from "@/state/session"
 import { showSetupFor, threadAppDriver, useThreadApp } from "@/state/thread-app"
 import { localWords } from "@mako/protocol/computer-words"
+import { TerminalSquareIcon } from "lucide-react"
+import type { RecipeApprovalView } from "@mako/host/contracts/thread-app"
+import { RecipeApprovalDetails } from "@/components/composer/recipe-approval-card"
+import { approvalTitle, useApproveRecipe } from "@/state/recipe-approval"
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 function close() {
@@ -68,7 +72,8 @@ export function AppPart({ root }: { root: string }) {
       </div>
       {failure ? <MendLine mend={failure} /> : null}
       {!setup && !failure ? <p className="text-ui text-faint"><Shimmer text="Reading the recipe…" /></p> : null}
-      {setup?.recipe.kind === "none" ? <NotSetUp setup={setup} /> : null}
+      {setup?.recipe.kind === "none" && setup.recipe.approval ? <Waiting key={setup.recipe.approval.fingerprint} root={setup.root} approval={setup.recipe.approval} approved={read} /> : null}
+      {setup?.recipe.kind === "none" && !setup.recipe.approval ? <NotSetUp setup={setup} /> : null}
       {setup?.recipe.kind === "invalid" ? <Broken setup={setup} message={setup.recipe.message} file={setup.recipe.file} /> : null}
       {setup?.recipe.kind === "ready" ? <Recipe state={setup.recipe} root={setup.root} /> : null}
     </section>
@@ -80,7 +85,7 @@ export function ProjectState({ setup }: { setup: ProjectAppSetup | null | undefi
   if (setup === undefined) return <Skeleton className="h-[18px] w-16 shrink-0" />
   if (setup === null) return <span className="shrink-0 text-label text-faint">Couldn’t read</span>
   const { recipe } = setup
-  if (recipe.kind === "none") return <Chip>Not set up</Chip>
+  if (recipe.kind === "none") return recipe.approval ? <Chip tone="attention">Waiting for approval</Chip> : <Chip>Not set up</Chip>
   if (recipe.kind === "invalid") return <Chip tone="negative">Recipe broken</Chip>
   return <span className="max-w-[16rem] shrink-0 truncate text-label text-muted-foreground">{runsSummary(recipe.recipe)}</span>
 }
@@ -92,6 +97,28 @@ function runsSummary(recipe: RecipeView): string {
   return [shown || "No processes", checks ? plural(checks, "check") : ""].filter(Boolean).join(" · ")
 }
 
+
+/**
+ * A recipe the person hasn't approved as it's written (committed with the project, or a draft an agent below full
+ * access saved), as the card over a Thread's composer shows it, with the same Approve.
+ */
+function Waiting({ root, approval, approved }: { root: string; approval: RecipeApprovalView; approved: () => void }) {
+  const { busy, approve } = useApproveRecipe(root, approval, approved)
+  return (
+    <div className="flex flex-col gap-3 bg-raised p-4" data-recipe-approval={approval.fingerprint}>
+      <div className="flex items-center gap-2 text-ui font-medium">
+        <TerminalSquareIcon aria-hidden className="size-3.5 shrink-0 text-attention" />
+        <span className="min-w-0">{approvalTitle(approval)}</span>
+      </div>
+      <RecipeApprovalDetails approval={approval} tall />
+      <div>
+        <Action tone="solid" size="md" data-recipe-approve disabled={busy} onClick={approve}>
+          Approve
+        </Action>
+      </div>
+    </div>
+  )
+}
 
 function NotSetUp({ setup }: { setup: ProjectAppSetup }) {
   const agent = useSetupAgent()

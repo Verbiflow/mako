@@ -398,11 +398,16 @@ export interface RecipeWait {
   changed?: true
 }
 
-/** A committed recipe waiting for the person's approval: what they'd approve, and where. */
+/** A recipe waiting for the person's approval: what they'd approve, and where. */
 export interface UnapprovedRecipe extends RecipeWait {
   file: string
   recipe: Recipe
   fingerprint: string
+  /**
+   * Set for a draft saved in Mako rather than the committed file: an agent below full access saved it, so it runs only
+   * once the person approves it (`RecipeApprovals.vouch` approves what the person and full-access agents save).
+   */
+  draft?: { version: number; by?: string }
 }
 
 /**
@@ -567,6 +572,8 @@ async function readRecipeAsWritten(git: Git, checkout: string, environment: Thre
     const from = join(recipeVersions(saved), `${draft.version}.json`)
     const problem = await recipeProblem(draft.recipe, checkout, environment)
     if (problem) return { kind: "invalid", checkout, message: `${from}: ${problem}`, from, ...at }
+    const unapproved = await draftWaiting(checkout, from, draft, approvals)
+    if (unapproved) return { kind: "none", checkout, ...at, unapproved }
     const ready: RecipeRead = { kind: "ready", checkout, recipe: draft.recipe, from, saved, version: draft.version, draft: draft.parent === undefined ? {} : { parent: draft.parent } }
     if (await lstat(join(checkout, RECIPE_PATH)).then(() => true, () => false)) ready.ignored = join(checkout, RECIPE_PATH)
     return ready
@@ -1337,6 +1344,18 @@ export async function readProjectRecipe(git: Git, checkout: string, recipesRoot:
   if (!parsed.success) return { kind: "unreadable", why: recipeIssues(parsed.error) }
   const unapproved = saved.kind === "absent" ? await committedWaiting(checkout, parsed.data, approvals) : undefined
   return unapproved ? { kind: "absent", unapproved } : { kind: "recipe", recipe: parsed.data }
+}
+
+/**
+ * A draft as it waits for the person's approval, or undefined once it's approved as it's written: what an agent below
+ * full access saves runs nothing, not even in its own Thread, until the person sees its commands.
+ */
+async function draftWaiting(checkout: string, file: string, draft: RecipeVersion, approvals: RecipeApprovalCheck | undefined): Promise<UnapprovedRecipe | undefined> {
+  if (!approvals) return undefined
+  const fingerprint = recipeFingerprint(draft.recipe)
+  const waiting = await approvals.waiting(checkout, fingerprint)
+  if (!waiting) return undefined
+  return { project: waiting.project, file, recipe: draft.recipe, fingerprint, draft: draft.by ? { version: draft.version, by: draft.by } : { version: draft.version } }
 }
 
 /** A committed recipe as it waits for the person's approval, or undefined once they approved it as it's written. */
