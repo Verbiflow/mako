@@ -59,6 +59,8 @@
     "test:page-fit-ui": "node scripts/test-page-fit-ui.mjs",
     "test:show-versions-ui": "node scripts/test-show-versions-ui.mjs",
     "test:agent-load-ui": "node scripts/test-agent-load-ui.mjs",
+    "test:image-marks": "tsx scripts/test-image-marks.ts",
+    "test:image-markup-ui": "node scripts/test-image-markup-ui.mjs",
     "test:history-ui": "node scripts/test-history-ui.mjs",
     "test:folder-hold-ui": "node scripts/test-folder-hold-ui.mjs",
     "test:phone-scroll-ui": "node scripts/test-phone-scroll-ui.mjs",

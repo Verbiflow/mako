@@ -5355,6 +5355,24 @@ attaching a picture asks for it ahead). The original loads in the lightbox.
 `tsx --tsconfig tsconfig.app.json scripts/test-attachment-pipeline.ts`
 holds all of it and prints what sending a 10 MB picture costs.
 
+A picture in a draft can be drawn on before it's sent: Draw in its tile's
+preview on the desk, a tap on its tile in the web app. The editor
+(`components/composer/image-markup.tsx`, its code read only when it opens
+through `image-markup-slot.tsx`, never with the window) has a pen, arrows,
+rectangles and words in five inks (`--ink-*`, the picture's and not the
+theme's), undo and redo. The marks are kept in the picture's own pixels
+(`src/lib/image-marks.ts`), and one painter draws the view and the file, so
+Done hands back a PNG at the original's size with what was drawn in it. On
+the desk it takes the attachment's place through `add(files, replacing)`:
+the same record, anchor and number, staged as any file is; a staging that
+lands after a replacement leaves the replacement alone. In the web app the
+new picture is read as any picked file (`readPicked`). Keys: Esc cancels,
+⌘Z and ⇧⌘Z undo and redo, ⌘↩ is Done, P/A/R/T a tool, 1-5 an ink; under a
+finger the picture takes the screen, Cancel and Done above it and its tools
+below at 44 px. `npm run test:image-marks` holds the model, and
+`test:image-markup-ui` draws, undoes, cancels and sends on the mock desk and
+the phone, light and dark.
+
 The textarea holds each chip's label (`@`, which its mark covers, then its
 words: `draftView` in `src/lib/draft-view.ts`), never its token or anchor,
 which stay in the saved draft. A conversation's token is 50 to 100

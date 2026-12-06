@@ -592,6 +592,8 @@ export function Composer() {
   }, [addRecord])
 
   const addAttachments = attachments.add
+  // A picture drawn on before sending, in its attachment's place.
+  const replaceAttachment = useCallback((item: Attachment, file: File) => void addAttachments([{ ...item, file }], item), [addAttachments])
   useEffect(() => {
     const attach = (event: ComposerAttachEvent) => {
       const references = event.detail.files.length ? addAttachments(event.detail.files) : ""
@@ -1374,6 +1376,7 @@ export function Composer() {
           <AttachmentStrip
             items={stripItems}
             onRemove={removeAttachmentTile}
+            onReplace={replaceAttachment}
           />
 
           <div
