@@ -50,8 +50,43 @@ function estimateAt(price: ModelPrice | null, model: string | undefined, usage: 
   return amount !== null ? { amount, currency: "USD", table: CURRENT_PRICE_TABLE.id } : null
 }
 
+/** What a call's tokens cost at list prices, by type, and what its cache reads saved against reading the same input uncached. */
+export interface PriceParts {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  /** Its cache reads at the input rate, less what they cost: what the cache saved, at API prices. */
+  saved: number
+}
+
 /**
- * Prices one read's calls, as `priceEstimate` does: a summary prices every call in the ledger, tens of
+ * `estimateUsageCost`'s amount by type, at the same rates (long context, a one-hour cache write, fast mode), for the
+ * share of a cost each type of token is and what the cache saved; `null` for a model the table doesn't list.
+ */
+export function priceParts(model: string | undefined, usage: UsageTokenCounts, at = Date.now()): PriceParts | null {
+  return partsAt(listedPrice(pricingKey(model), at), model, usage)
+}
+
+function partsAt(price: ModelPrice | null, model: string | undefined, usage: UsageTokenCounts): PriceParts | null {
+  if (!price) return null
+  const fast = usage.fast || fastModel(model)
+  if (fast && !price.fast) return null
+  const contextTokens = usage.input + usage.cacheRead + usage.cacheWrite
+  const active: Rates = price.longContext && !usage.summed && contextTokens > price.longContext.threshold ? price.longContext : price
+  const hour = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite)
+  const scale = (fast ? price.fast ?? 1 : 1) / 1_000_000
+  return {
+    input: usage.input * active.input * scale,
+    output: usage.output * active.output * scale,
+    cacheRead: usage.cacheRead * active.cacheRead * scale,
+    cacheWrite: ((usage.cacheWrite - hour) * active.cacheWrite + hour * (active.cacheWrite1h ?? active.cacheWrite)) * scale,
+    saved: usage.cacheRead * Math.max(0, active.input - active.cacheRead) * scale,
+  }
+}
+
+/**
+ * Prices one read's calls, as `priceEstimate` and `priceParts` do: a summary prices every call in the ledger, tens of
  * thousands over 90 days, by a few dozen models, and working a model's table key out is a run of string tests, so
  * each model's is worked out once. Made for one read and kept by nothing after it.
  */
@@ -60,6 +95,10 @@ export class CallPricer {
 
   estimate(model: string | undefined, usage: UsageTokenCounts, at: number): CostEstimate | null {
     return estimateAt(this.#price(model, at), model, usage)
+  }
+
+  parts(model: string | undefined, usage: UsageTokenCounts, at: number): PriceParts | null {
+    return partsAt(this.#price(model, at), model, usage)
   }
 
   #price(model: string | undefined, at: number): ModelPrice | null {

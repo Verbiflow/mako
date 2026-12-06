@@ -258,6 +258,7 @@ try {
 
   await keptLedger(join(root, "ledger"))
   await ninetyDays(join(root, "ninety-days"))
+  await savingsAndSplit(join(root, "savings"))
   await invalidLedgerState(join(root, "invalid-ledger"))
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -720,6 +721,55 @@ async function ninetyDays(root: string): Promise<void> {
   again.close()
   ledger.close()
   console.log("Ninety days: the ledger keeps them, one from before reads its files again once and keeps its events, an older build's cut is noted and mended, and the digest says days past the month")
+}
+
+/**
+ * What the cache saved and the cost by type: each cache read at its model's input rate less its cache read rate, at
+ * list prices; each call's cost shared out by what its types cost at list prices, scaled to the cost it counts as (a
+ * harness's own, or Mako's estimate); a model with no list price splits nothing and saves nothing. A model's own
+ * periods sum to its row.
+ */
+async function savingsAndSplit(root: string): Promise<void> {
+  await mkdir(root, { recursive: true })
+  const now = Date.now()
+  const ledger = new UsageLedger(join(root, "ledger.sqlite"))
+  const at = (ms: number) => new Date(ms).toISOString()
+  const event = (key: string, model: string, ms: number, counts: { input: number; cacheRead: number; cacheWrite: number; output: number }, extra: { reportedCost?: number } = {}) =>
+    ({ key, source: "Bench", session: "s", timestamp: at(ms), model, cwd: "/work/savings", ...counts, ...extra })
+  ledger.advanceStore("Bench", "one", 1, [
+    // List: 0.4 input + 0.2 cache read + 0.2 output = 0.8; the harness said 1.00, so each part is 1.25x. Saved: 1M x (4 - 0.2).
+    event("a", "claude-opus-5-5", now - 60_000, { input: 100_000, cacheRead: 1_000_000, cacheWrite: 0, output: 10_000 }, { reportedCost: 1 }),
+    // Mako's estimate, a day before, under the long-context line: 0.02 input + 0.02 cache read + 0.01 output; saved 200K x (2 - 0.1).
+    event("b", "gpt-6.1-sol", now - 86_400_000, { input: 10_000, cacheRead: 200_000, cacheWrite: 0, output: 1_000 }),
+    // A harness's price for a model no list names: no split, nothing saved.
+    event("c", "swe-1.6", now - 120_000, { input: 50_000, cacheRead: 500_000, cacheWrite: 0, output: 5_000 }, { reportedCost: 0.3 }),
+  ])
+  const summary = await usageSummary([], join(root, "no-mako-user"), join(root, "home"), undefined, { now, ledger, env: {} })
+  const month = usageWindow(summary, "month")
+  near(month.total.cacheSavings ?? null, 3.8 + 0.38, "the cache saved its reads' input rate less their own")
+  near(month.total.cost, 1 + 0.05 + 0.3)
+  const split = month.total.typeCost
+  assert.ok(split)
+  near(split.input, 0.5 + 0.02, "input, scaled to the harness's own price and Mako's estimate")
+  near(split.cacheRead, 0.25 + 0.02)
+  near(split.output, 0.25 + 0.01)
+  near(split.cacheWrite, 0)
+  near(month.total.cost - (split.input + split.cacheRead + split.cacheWrite + split.output), 0.3, "the unlisted model's cost stays unsplit")
+  const opus = month.models.find((model) => model.model === "claude-opus-5-5")
+  near(opus?.cacheSavings ?? null, 3.8, "each model says its own")
+  near(month.models.find((model) => model.model === "swe-1.6")?.cacheSavings ?? null, 0)
+  for (const model of month.models) {
+    const periods = model.periods ?? []
+    assert.ok(periods.length > 0, `${model.model} has periods`)
+    assert.ok(Math.abs(periods.reduce((sum, [, cost]) => sum + cost, 0) - model.cost) < 1e-6 * periods.length, `${model.model}'s periods add up to its cost, each to a millionth`)
+    assert.equal(periods.reduce((sum, [, , , tokens]) => sum + tokens, 0), model.input + model.output + model.cacheRead + model.cacheWrite)
+    for (const [index] of periods) assert.ok(index >= 0 && index < month.periods.length)
+  }
+  const gpt = month.models.find((model) => model.model === "gpt-6.1-sol")
+  assert.equal(gpt?.periods?.length, 1)
+  assert.equal(month.periods[gpt?.periods?.[0]?.[0] ?? -1]?.sources.Bench?.tokens !== undefined, true, "its period is the day it spent in")
+  ledger.close()
+  console.log("Savings and split: the cache's savings at list prices, each call's cost by type scaled to the cost it counts as, an unlisted model unsplit, and each model's own periods")
 }
 
 async function putOpenCodeDatabases(homeRoot: string): Promise<void> {
