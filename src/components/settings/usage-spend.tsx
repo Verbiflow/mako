@@ -16,6 +16,7 @@ import { useThreads } from "@/state/threads"
 import { loadUsage } from "@/state/usage"
 import { UsageChart } from "./usage-chart"
 import { TypeSplit } from "./usage-share-bar"
+import { UsagePrices } from "./usage-prices"
 import type { UsageModelRow } from "./usage-model-dialog"
 import { periodLabel, share, shortPath, valueOf, type UsageMetric, type UsageSeries } from "./usage-figures"
 import { localWords } from "@mako/protocol/computer-words"
@@ -99,14 +100,14 @@ export function SpendOverview() {
       ) : (
         <>
           {read.error ? <p className="text-label text-faint" data-usage-error>Couldn&rsquo;t read usage again: {read.error} These are the figures read before.</p> : null}
-          <WindowSpend window={window} metric={metric} truncated={read.summary.truncated} />
+          <WindowSpend window={window} metric={metric} truncated={read.summary.truncated} reread={() => setGeneration((value) => value + 1)} />
         </>
       )}
     </section>
   )
 }
 
-function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metric: UsageMetric; truncated: boolean }) {
+function WindowSpend({ window, metric, truncated, reread }: { window: UsageWindow; metric: UsageMetric; truncated: boolean; reread: () => void }) {
   const [focus, setFocus] = useState<string | null>(null)
   const descriptors = useThreads((state) => state.descriptors)
   if (!window.total.messages) return <Empty>Nothing spent {SINCE[window.id]}. Spend appears here as agents work on this machine.</Empty>
@@ -158,10 +159,11 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
                 <span aria-hidden className={cn("size-2 shrink-0", entry?.ink)} />
                 {source.harness ? <HarnessIcon harness={source.harness} className="size-3.5" /> : <span aria-hidden className="size-3.5 shrink-0" />}
                 <span className="min-w-0 truncate text-ui">{source.source}</span>
-                <span className="shrink-0 text-label text-faint tabular-nums">
+                <span className="min-w-0 shrink-[4] truncate text-label text-faint tabular-nums">
                   {source.sessions ? plural(source.sessions, "session") : plural(source.messages, "call")}
                   {outside?.state === "absent" ? " · only what ran in Mako" : ""}
                   {billed && !unpriced ? ` · ${billed}` : ""}
+                  {source.ownCost ? " · your price" : ""}
                 </span>
                 <span className="flex-1" />
                 <span className="w-12 shrink-0 text-right text-label text-faint tabular-nums">{unpriced ? "" : share(value, total)}</span>
@@ -176,11 +178,12 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
 
       <Totals window={window} />
       <Billed window={window} />
+      <UsagePrices window={window} onChange={reread} />
       <Breakdowns window={window} metric={metric} />
 
       <p className="text-label leading-relaxed text-faint" data-estimate-policy>
         Read only from session files on this machine and Mako&rsquo;s own records, its commit drafts included. No figure here is a bill: each is what the tokens cost at API prices, a harness&rsquo;s own where it prices them and, where it prices none, Mako&rsquo;s estimate from API list prices
-        {window.priceTables?.length ? ` read ${window.priceTables.join(", ")}` : ""}, marked ≈. A subscription is billed by its plan, whatever its tokens would cost at API prices; discounts and billing adjustments are not included. {localWords("Days start at midnight on this Mac’s clock.")}
+        {window.priceTables?.length ? ` read ${window.priceTables.join(", ")}` : ""}, marked ≈{window.total.ownCost ? ", or the price you set for a model with none" : ""}. A subscription is billed by its plan, whatever its tokens would cost at API prices; discounts and billing adjustments are not included. {localWords("Days start at midnight on this Mac’s clock.")}
         {truncated ? " Some session records could not be read, so these totals may be low; the host log names them." : ""}
         {window.incomplete?.length ? ` ${NAMES.format(window.incomplete)} recorded some of ${window.incomplete.length === 1 ? "its" : "their"} usage as incomplete, so these totals may be low.` : ""}
       </p>
@@ -189,8 +192,9 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
 }
 
 /**
- * What reading the cache saved, a headline beside the total: each cache read at its model's input rate less what it
- * cost, at API prices. Always Mako's estimate, so always "≈"; nothing from a host from before it.
+ * What reading the cache saved, a headline beside the total and quieter than it: each cache read at its model's input
+ * rate less what it cost, at API prices, often more than the total itself, so it never reads as the figure that was
+ * spent. Always Mako's estimate, so always "≈"; nothing from a host from before it.
  */
 function CacheSavings({ totals }: { totals: UsageTotals }) {
   const saved = totals.cacheSavings ?? 0
@@ -199,7 +203,7 @@ function CacheSavings({ totals }: { totals: UsageTotals }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-usage-savings title="What these cache reads would have cost more as uncached input, at the API list price of each model; Mako's estimate.">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="tabular-nums text-title font-semibold" data-usage-savings-amount>≈ {formatUsd(saved)}</span>
+        <span className="tabular-nums text-ui font-medium" data-usage-savings-amount>≈ {formatUsd(saved)}</span>
         <span className="text-ui text-faint">saved by the cache</span>
       </div>
       <span className="text-label text-faint tabular-nums">{share(totals.cacheRead, input)} of input read from it, at API prices</span>
@@ -210,18 +214,20 @@ function CacheSavings({ totals }: { totals: UsageTotals }) {
 /** Where the window's cost and tokens went by type, and how its cost was priced. */
 function Totals({ window }: { window: UsageWindow }) {
   const { total } = window
-  const estimated = total.estimatedCost ?? 0
+  const own = total.ownCost ?? 0
+  const estimated = Math.max(0, (total.estimatedCost ?? 0) - own)
   return (
     <div className="@container flex flex-col gap-5 bg-shell/55 px-4 pt-3.5 pb-4" data-usage-totals>
       <TypeSplit totals={total} />
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 @xl:grid-cols-4" data-usage-priced>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 @xl:auto-cols-fr @xl:grid-flow-col @xl:grid-cols-none" data-usage-priced>
         <Figure label="As harnesses priced it" value={formatUsd(total.reportedCost ?? 0)} />
         <Figure
           label="Cost at API list prices"
           value={estimated > 0 ? `≈ ${formatUsd(estimated)}` : formatUsd(0)}
           title={estimated > 0 ? estimateSource(window.priceTables ?? []) : undefined}
         />
-        <Figure label="Without a known price" value={`${formatTokens(total.unpricedTokens ?? 0)} tokens`} />
+        {own > 0 ? <Figure label="At your prices" value={`≈ ${formatUsd(own)}`} title="Models with no list price, at the price you set below." data-usage-own /> : null}
+        {own > 0 && !total.unpricedTokens ? null : <Figure label="Without a known price" value={`${formatTokens(total.unpricedTokens ?? 0)} tokens`} />}
         <Figure label="Model calls" value={formatCount(total.messages)} />
       </dl>
     </div>
@@ -285,9 +291,9 @@ function Billed({ window }: { window: UsageWindow }) {
   )
 }
 
-function Figure({ label, value, title }: { label: string; value: string; title?: string }) {
+function Figure({ label, value, title, ...data }: { label: string; value: string; title?: string; "data-usage-own"?: boolean }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5" title={title}>
+    <div className="flex min-w-0 flex-col gap-0.5" title={title} {...data}>
       <dt className="truncate text-label text-faint">{label}</dt>
       <dd className="truncate text-ui tabular-nums">{value}</dd>
     </div>
@@ -357,7 +363,8 @@ function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetr
                 >
                   {harnessOf.get(model.source) ? <HarnessIcon harness={harnessOf.get(model.source) ?? ""} className="size-3.5" /> : <span aria-hidden className="size-3.5 shrink-0" />}
                   <span className="min-w-0 truncate">{model.model}</span>
-                  <span className="shrink-0 truncate text-label text-faint">{model.source}</span>
+                  <span className="min-w-0 shrink-[4] truncate text-label text-faint">{model.source}</span>
+                  {model.ownCost ? <span className="min-w-0 shrink-[4] truncate text-label text-faint" data-usage-own-cost>· your price</span> : null}
                 </BreakdownRow>
               ))
             : by === "period"

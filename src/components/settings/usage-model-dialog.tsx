@@ -68,7 +68,7 @@ export function UsageModelDialog({
         </div>
         <div className="flex min-h-0 flex-col gap-6 overflow-y-auto px-5 pt-4 pb-5">
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4" data-usage-model-figures>
-            <Figure label="Cost" value={priced ? `${mark}${formatUsd(model.cost)}` : "Unpriced"} faint={!priced} />
+            <Figure label={model.ownCost ? "Cost at your price" : "Cost"} value={priced ? `${mark}${formatUsd(model.cost)}` : "Unpriced"} faint={!priced} />
             <Figure label="Tokens" value={formatTokens(tokens)} />
             <Figure label="Per 1M tokens" value={priced && tokens ? `${mark}${formatUsdRate((model.cost / tokens) * 1_000_000)}` : "—"} faint={!priced} />
             <Figure label="Cache hit" value={input ? formatShare(model.cacheRead, input) : "—"} title="Of the input it read, the share served from the cache." />
@@ -76,7 +76,9 @@ export function UsageModelDialog({
           {model.periods ? <UsageChart window={own} metric={measure} series={series} focus={null} name="model" subject={`of ${model.model}`} /> : null}
           <TypeSplit totals={model} />
           <p className="text-label leading-relaxed text-faint" data-usage-model-basis>
-            {priced
+            {priced && model.ownCost
+              ? `At the price you set for ${model.model}, which no list names, marked ≈. The split by type is at your rates.`
+              : priced
               ? estimated
                 ? model.reportedCost
                   ? `At API prices: ${model.source}'s own where it priced a call, Mako's estimate from list prices where it didn't, marked ≈. The split by type is Mako's.`
