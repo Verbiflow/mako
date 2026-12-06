@@ -94,7 +94,9 @@ Each step is the cloud's, in order:
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
 4. **Handed over.** What changed since goes the same way, then the owner sends the destination the hand-over
    (`mako:move-hand-over`: a `MoveHandOverRequest`, its arrival first, then each start, each paused turn's
-   continuation and each waiting message, all encoded as for the cloud). The destination:
+   continuation and each waiting message, all encoded as for the cloud). Each start names its Session's title here,
+   since a harness whose own session keeps none (Codex's) would go on untitled there and the account's list would call
+   the Thread "Codex session" (found by the live proof). The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
      the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
    - claims the move in its store (`ThreadStore.claim`), each Session one generation on, and records the answer;

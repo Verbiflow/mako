@@ -199,6 +199,11 @@ const PlanSessionSchema = z.object({
   modeId: z.string().optional(),
   tuning: SessionSettingsSchema.optional(),
   /**
+   * Its title here, which its start there names: a harness whose own session keeps none (Codex's) would otherwise go
+   * on untitled there, and the account's list would call the Thread "Codex session".
+   */
+  title: z.string().optional(),
+  /**
    * The account its binding is pinned to (`work`), which it runs on in the cloud too: its start there names it, so the
    * machine asks for that account's sign-in and Mako Cloud keeps the pin the person's device sent.
    */
@@ -362,7 +367,7 @@ export type CloudMovesOptions = {
   /** The records of the open Fins the Thread leads that report through the account, which its move carries (`Agents.carriedTree`). */
   carriedTree?(thread: ThreadId): MoveTree | undefined
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
-  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode"> | undefined
+  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
   checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }>; project?: string } | undefined
   /**
@@ -1136,6 +1141,7 @@ export class CloudMoves {
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
       if (remembered?.settings) planned.tuning = remembered.settings
+      if (session.title) planned.title = session.title
       const account = this.#options.live.pinnedAccount?.(conversation, harness)
       if (account) planned.account = account
       sessions.push(planned)
@@ -1427,6 +1433,7 @@ export class CloudMoves {
       if (session.modeId) options.modeId = session.modeId
       if (session.tuning) options.tuning = session.tuning
       if (session.account) options.account = session.account
+      if (session.title) options.title = session.title
       calls.push({ channel: "mako:live-start", args: [session.harness, session.cwd ?? plan.folder, options], key: `start\0${session.conversationId}` })
     }
     // A wait the Thread's agent armed ends here; its agent hears so there, to arm it again: named among what the

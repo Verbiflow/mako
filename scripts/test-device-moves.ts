@@ -72,7 +72,7 @@ type Device = {
   /** The version of device moves it says: none for a Mako from before them. */
   moves?: number
   /** Each conversation's session here as a move asks for it. */
-  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null }>
+  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
   checkouts: PlacedCheckouts
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
@@ -270,7 +270,7 @@ try {
   const conversation = randomUUID()
   const placed = mac.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }, mac.store.person())
   mac.store.attachWorktree({ path: checkout, thread: placed.thread, repoRoot: checkout, project: checkout, branch: "mako/fix", base: sh(checkout, "rev-parse", "HEAD") })
-  mac.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: checkout, currentMode: null })
+  mac.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: checkout, currentMode: null, title: "Fix the flaky test" })
 
   // Studio → build-box: the cloud's steps, the destination's store the keeper.
   {
@@ -287,6 +287,7 @@ try {
     assert.deepEqual(linux.opened, [`codex n-1 in ${here}`], "resumed natively, in its folder there")
     const start = linux.invoked.find((each) => each.channel === "mako:live-start")
     assert.deepEqual(start?.args.slice(0, 2), ["codex", here], "started there in the folder there, not the Mac's")
+    assert.equal(z.object({ title: z.string().optional() }).loose().parse(start?.args[2]).title, "Fix the flaky test", "under its title here, which Codex's own session doesn't keep")
     const session = placed.session
     const there = linux.store.execution(session)
     assert.equal(there?.state, "here", "build-box runs it")
