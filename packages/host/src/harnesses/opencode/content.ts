@@ -36,8 +36,10 @@ export function openCodeEventUpdates(content: OpenCodeContent, event: OpenCodeEv
       content.carry(event.data.sessionID, event.data.assistantMessageID)
       return []
     // Their content arrives as the deltas and tool results above; a call's progress, and when a step's model sent its
-    // first token (`session.step.first-token`), have nothing to draw.
+    // first token (`session.step.first-token`), have nothing to draw. 2.4.5's `session.tool.durable` is a durable
+    // execute's saved state, for a restarted server to take the call over; the call draws from its own events.
     case "session.tool.progress":
+    case "session.tool.durable":
     case "session.reasoning.ended":
     case "session.tool.input.delta":
     case "session.tool.input.ended":
