@@ -48,7 +48,12 @@ async function connectMain() {
         async eval(expression) {
           const id = ++n
           const reply = await new Promise((r) => { pending.set(id, r); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } })) })
-          if (reply.error || reply.result?.exceptionDetails) throw new Error(JSON.stringify(reply.error ?? reply.result.exceptionDetails).slice(0, 800))
+          if (reply.error || reply.result?.exceptionDetails) {
+            const alive = (() => { try { process.kill(pkg.child.pid, 0); return true } catch { return false } })()
+            const log = await readFile(join(pkg.clientFolder, "logs", "desktop.log"), "utf8").catch(() => "")
+            console.log("main eval failed", JSON.stringify(reply.error ?? reply.result.exceptionDetails).slice(0, 400), "main alive:", alive, "exit:", pkg.child?.exitCode, pkg.child?.signalCode, "\n" + log.split("\n").slice(-25).join("\n"))
+            return null
+          }
           return reply.result.result.value
         },
       }
@@ -270,6 +275,19 @@ try {
     await delay(15_000)
     await pkg.bridge("terminalKill", [session.id]).catch(() => undefined)
     return { session: session.id }
+  })
+  await phase("hop", async () => {
+    const N = 300
+    const viaWindow = await evalR(`(async () => { const t = []; for (let i = 0; i < ${N}; i++) { const s = performance.now(); await window.mako.pauseAllState(); t.push(performance.now() - s) } t.sort((a, b) => a - b); return { p50: t[${N} >> 1], p95: t[Math.floor(${N} * 0.95)], mean: t.reduce((a, b) => a + b) / ${N} } })()`)
+    const { runtimeLocation } = await import(join(tree, "packages/host/src/transport/service.ts"))
+    const { invokeRuntimeEncoded } = await import(join(tree, "packages/host/src/transport/connection.ts"))
+    const socket = runtimeLocation(pkg.profile).socket
+    const t = []
+    for (let i = 0; i < N; i++) { const s = performance.now(); await invokeRuntimeEncoded(socket, "hop-probe", "mako:pause-all-state", []); t.push(performance.now() - s) }
+    t.sort((a, b) => a - b)
+    const direct = { p50: t[N >> 1], p95: t[Math.floor(N * 0.95)], mean: t.reduce((a, b) => a + b) / N }
+    console.log("hop", JSON.stringify({ viaWindow, direct }))
+    return { viaWindow, direct }
   })
   report.final = await snapshot("final")
   await writeFile(join(out, "report.json"), JSON.stringify(report, null, 2))

@@ -41,5 +41,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: handles-${{ matrix.run }}
-          path: ~/handles-out/report.json
+          path: |
+            ~/handles-out/report.json
+            ~/handles-out/profile/logs
+            ~/handles-out/profile-ui-packaged-probe/logs
           if-no-files-found: ignore
