@@ -2,7 +2,7 @@ import { agyExecutable } from "./executable.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, ANTIGRAVITY_VOCABULARY, inclusiveTokens } from "@mako/sessions/harnesses"
 import { z } from "zod"
 import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
-import { AntigravityAgents } from "./agents.js"
+import { agyChildUpdate, AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
 import { antigravityCompaction } from "./compaction.js"
 import { antigravityOwnTurns } from "./own-turns.js"
@@ -110,7 +110,7 @@ export const antigravityAcp: ProviderAcpSource = {
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent`, `swarm` and `run_workflow` calls, the subagent and workflow agent records agy keeps beside the conversation, their summaries and transcripts.",
     spend: "Each subagent's and workflow agent's model calls, from the steps of its own conversation in agy's store: agy's prompt reply counts the parent's only.",
-    observe: (input) => new AntigravityAgents(input) },
+    child: agyChildUpdate, observe: (input) => new AntigravityAgents(input) },
   // Checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home (`antigravityBackground`).
   backgroundStop: { kind: "ends-on-stop", how: "Stop sends `session/cancel`, with or without a running turn, and agy ends what it left running: an `IsDaemon` command (its call fails) and a standing `schedule` (a cron with `IsDaemon`, which completes). A background command without `IsDaemon`, a timer and a `run_workflow` hold their turn, so the cancel ends them; Mako then ends what a cancelled workflow's script left in agy's group. `session/close` ends them too, and Mako ends the commands of an agy that dies without it (`commandGroups`), the next host those of one that outlived its host or died with it. Each firing of a standing schedule, and the run agy starts on its own as a conversation opens after it died, is a turn of agy's own, read from its store (`antigravityOwnTurns`)." },
   observeBackground: antigravityBackground,
@@ -131,7 +131,10 @@ export const antigravityAcp: ProviderAcpSource = {
     via: "A prompt sent while a turn runs ends the running prompt and carries the turn on, read at its next step.", wire: "concurrent-prompt" },
   // agy 1.5.16 lists Default, Accept edits and Plan; it has no session mode that asks nothing (`yolo`, `bypass` are
   // unknown, `auto` needs a sandbox not rolled out), and `--dangerously-skip-permissions` holds for the whole process.
-  // So Full access runs in Accept edits and Mako answers every tool's request itself.
+  // So Full access runs in Accept edits and Mako answers every tool's request itself. Still so on 1.5.22 on macOS
+  // (2026-12-05): every session the person's Google sign-in opened listed those three, and in a scratch home on a Gemini
+  // key `session/set_mode` `auto` answered "Auto mode is not available: it needs the OS terminal sandbox and may not be
+  // rolled out to you yet". agy offers Auto per account where it's rolled out; a session that lists it isn't mapped yet.
   access: { default: "ask", native: { ask: "default", edits: "accept-edits", plan: "plan" }, answered: { full: "accept-edits" } },
   liveFiles: (input) => new AgyLiveFiles(input),
   // agy waits on a model stream that stopped with no limit and logs nothing: 11 minutes of silence on the person's Mac.

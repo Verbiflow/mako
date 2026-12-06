@@ -112,10 +112,25 @@ export function elicitationQuestion(
   return null
 }
 
+/** A question id that numbers it (`q10`): its words before the number, and the number. */
+const NUMBERED = /^(\D*)(\d+)$/
+
 /**
- * A form's questions. A choice followed by an optional free-form field for it (`<id>_other`, a plain string: agy
- * 1.5.22's `ask_question` sends `q1` with its choices and `q1_other` "Optional free-form answer to: …") is one
- * question that takes Other, whose words go back in that field (`others`). Null when a property can't be asked.
+ * Questions in the order their ids number them, where every id is the same words and a number: a form sent as an object
+ * whose keys were sorted as text (agy 1.5.22's `ask_question`, ten or more: q1, q10, q2) is asked q1, q2, … q10.
+ */
+function numbered(questions: LiveInputQuestion[]): LiveInputQuestion[] {
+  const ids = questions.map((question) => NUMBERED.exec(question.id))
+  const prefix = ids[0]?.[1]
+  if (!ids.every((id) => id && id[1] === prefix)) return questions
+  return questions.map((question, index) => ({ question, n: Number(ids[index]![2]) })).sort((a, b) => a.n - b.n).map(({ question }) => question)
+}
+
+/**
+ * A form's questions. A choice, or a pick of several, followed by an optional free-form field for it (`<id>_other`, a
+ * plain string: agy 1.5.22's `ask_question` sends `q1` with its choices and `q1_other` "Optional free-form answer to:
+ * …") is one question that takes Other, whose words go back in that field (`others`). Null when a property can't be
+ * asked.
  */
 export function elicitationForm(
   properties: Record<string, ElicitationPropertySchema>,
@@ -126,8 +141,8 @@ export function elicitationForm(
   for (const [id, property] of Object.entries(properties)) {
     const base = id.endsWith("_other") ? id.slice(0, -"_other".length) : undefined
     const chosen = base === undefined ? undefined : questions.find((question) => question.id === base)
-    if (chosen && chosen.valueType === "string" && chosen.options.length && !chosen.required && !required.has(id) &&
-      ElicitationProperty.isString(property) && !property.enum && !property.oneOf) {
+    if (chosen && (chosen.valueType === "string" || chosen.valueType === "string-array") && chosen.options.length && !chosen.required &&
+      !required.has(id) && ElicitationProperty.isString(property) && !property.enum && !property.oneOf) {
       chosen.allowOther = true
       others.set(chosen.id, id)
       continue
@@ -136,7 +151,7 @@ export function elicitationForm(
     if (!question) return null
     questions.push(question)
   }
-  return { questions, others }
+  return { questions: numbered(questions), others }
 }
 
 export function elicitationContent(
@@ -152,7 +167,16 @@ export function elicitationContent(
       continue
     }
     const other = others.get(question.id)
-    if (other && !question.options.some((option) => (option.value ?? option.label) === values[0])) {
+    const offered = new Set(question.options.map((option) => option.value ?? option.label))
+    // A pick of several keeps the choices it picked and sends the person's own words beside them, in the free-form field.
+    if (other && question.valueType === "string-array") {
+      const picked = values.filter((value) => offered.has(value))
+      const own = values.filter((value) => !offered.has(value) && value.trim())
+      if (picked.length) content[question.id] = picked
+      if (own.length) content[other] = own.join("\n")
+      continue
+    }
+    if (other && !offered.has(values[0] ?? "")) {
       content[other] = values[0] ?? ""
       continue
     }

@@ -1,0 +1,117 @@
+{
+  "harness": "antigravity",
+  "source": "Written from agy 1.5.22's call_mcp_tool arguments (`callMcpToolArgs`: ServerName, ToolName and Arguments, each required, read from the binary) in the update shape agy 1.5.22 sends every call (its name, args mirrored, rawInput), with the kind and title t3code recorded for the tool on agy 1.5.12 (pingdotgg/t3code 7f928416b2).",
+  "native": {
+    "version": "1.5.22",
+    "origin": "written"
+  },
+  "about": "A call to a server agy lists to its model by name only (one in the person's own mcp_config.json) goes through call_mcp_tool: it draws as that server's tool, its input the arguments, and not as an unknown tool.",
+  "session": {
+    "settings": {
+      "model": null
+    }
+  },
+  "steps": [
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "5f0c2a6e-1b7d-4c8e-9a3f-2d6e8b1c4a70",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_13347576314095519317",
+            "name": "call_mcp_tool",
+            "args": {
+              "ServerName": "chrome-devtools",
+              "ToolName": "navigate_page",
+              "Arguments": {
+                "url": "https://example.com"
+              }
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "MCP Tool navigate_page",
+            "rawInput": {
+              "ServerName": "chrome-devtools",
+              "ToolName": "navigate_page",
+              "Arguments": {
+                "url": "https://example.com"
+              }
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "call_13347576314095519317",
+            "title": "MCP Tool navigate_page",
+            "name": "mcp__chrome-devtools__navigate_page",
+            "toolKind": "execute",
+            "status": "in_progress",
+            "input": "{\n  \"url\": \"https://example.com\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "5f0c2a6e-1b7d-4c8e-9a3f-2d6e8b1c4a70",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_13347576314095519317",
+            "name": "call_mcp_tool",
+            "args": {
+              "ServerName": "chrome-devtools",
+              "ToolName": "navigate_page",
+              "Arguments": {
+                "url": "https://example.com"
+              }
+            },
+            "status": "completed",
+            "kind": "execute",
+            "title": "MCP Tool navigate_page",
+            "rawInput": {
+              "ServerName": "chrome-devtools",
+              "ToolName": "navigate_page",
+              "Arguments": {
+                "url": "https://example.com"
+              }
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Navigated to https://example.com"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "call_13347576314095519317",
+            "title": "MCP Tool navigate_page",
+            "status": "completed",
+            "input": "{\n  \"url\": \"https://example.com\"\n}",
+            "output": "Navigated to https://example.com",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    }
+  ]
+}

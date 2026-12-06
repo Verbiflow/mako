@@ -647,28 +647,7 @@
           }
         }
       },
-      "decoded": [
-        {
-          "kind": "update",
-          "update": {
-            "kind": "plan",
-            "entries": [
-              {
-                "content": "Write the module",
-                "status": "in_progress"
-              },
-              {
-                "content": "Run the checks",
-                "status": "pending"
-              },
-              {
-                "content": "Write a walkthrough",
-                "status": "pending"
-              }
-            ]
-          }
-        }
-      ]
+      "decoded": []
     },
     {
       "message": {
@@ -717,7 +696,28 @@
           }
         }
       },
-      "decoded": []
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "in_progress"
+              },
+              {
+                "content": "Run the checks",
+                "status": "pending"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "message": {
@@ -2721,28 +2721,7 @@
           }
         }
       },
-      "decoded": [
-        {
-          "kind": "update",
-          "update": {
-            "kind": "plan",
-            "entries": [
-              {
-                "content": "Write the module",
-                "status": "completed"
-              },
-              {
-                "content": "Run the checks",
-                "status": "completed"
-              },
-              {
-                "content": "Write a walkthrough",
-                "status": "in_progress"
-              }
-            ]
-          }
-        }
-      ]
+      "decoded": []
     },
     {
       "message": {
@@ -2791,7 +2770,28 @@
           }
         }
       },
-      "decoded": []
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "completed"
+              },
+              {
+                "content": "Run the checks",
+                "status": "completed"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "in_progress"
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "message": {
@@ -3181,28 +3181,7 @@
           }
         }
       },
-      "decoded": [
-        {
-          "kind": "update",
-          "update": {
-            "kind": "plan",
-            "entries": [
-              {
-                "content": "Write the module",
-                "status": "completed"
-              },
-              {
-                "content": "Run the checks",
-                "status": "completed"
-              },
-              {
-                "content": "Write a walkthrough",
-                "status": "completed"
-              }
-            ]
-          }
-        }
-      ]
+      "decoded": []
     },
     {
       "message": {
@@ -3251,7 +3230,28 @@
           }
         }
       },
-      "decoded": []
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "Write the module",
+                "status": "completed"
+              },
+              {
+                "content": "Run the checks",
+                "status": "completed"
+              },
+              {
+                "content": "Write a walkthrough",
+                "status": "completed"
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "message": {

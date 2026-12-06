@@ -750,8 +750,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           observeUsage(read.observations ?? [])
           return
         }
-        live.liveFiles?.files.observe(params.update)
         if (live.agents?.observe(params) === "child") return
+        // After the child filter: a child's call isn't the transcript's, so neither is what its output files say.
+        live.liveFiles?.files.observe(params.update)
         followCalls(live, params.update)
         approvals?.observe?.(params)
         live.compaction?.observe(params.update)

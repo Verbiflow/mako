@@ -65,6 +65,33 @@ for (const type of ["string", "array"] as const) {
   assert.equal(elicitationForm({ q1: { type: "array", items: { type: "string", enum: [] } } }, new Set()), null, "a property no question can ask cancels the form")
 }
 
+// agy 1.5.22's ask_question with a pick of several: its `q1_other` makes it take Other too, and the person's own words go
+// back there beside the choices picked. Ten or more questions come as keys sorted as text (q1, q10, q2) and are asked in
+// their numbers' order.
+{
+  const other = (words: string) => ({ type: "string" as const, title: "Other", description: `Optional free-form answer to: ${words}` })
+  const choice = (words: string) => ({ type: "string" as const, title: words, oneOf: [{ const: "1", title: "Yes" }, { const: "2", title: "No" }] })
+  const checks = { type: "array" as const, title: "Which checks should run?", items: { anyOf: [{ const: "1", title: "Types" }, { const: "2", title: "Unit tests" }, { const: "3", title: "Fuzzing" }] } }
+  const properties: Record<string, Parameters<typeof elicitationForm>[0][string]> = {}
+  for (const n of [1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    const words = `Question ${n}?`
+    properties[`q${n}`] = n === 2 ? checks : choice(words)
+    properties[`q${n}_other`] = other(n === 2 ? checks.title : words)
+  }
+  const form = elicitationForm(properties, new Set())
+  assert.ok(form)
+  assert.deepEqual(form.questions.map((question) => question.id), ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11"], "asked in their numbers' order")
+  const picks = form.questions.find((question) => question.id === "q2")
+  assert.deepEqual(picks && [picks.valueType, picks.allowOther, picks.options.length], ["string-array", true, 3], "a pick of several takes Other")
+  assert.equal(form.others.get("q2"), "q2_other")
+  assert.deepEqual(elicitationContent(form.questions, { q2: ["1", "3"] }, form.others), { q2: ["1", "3"] }, "choices alone go back as the choices")
+  assert.deepEqual(elicitationContent(form.questions, { q2: ["1", "Only the integration suite"] }, form.others), { q2: ["1"], q2_other: "Only the integration suite" }, "the person's own words go beside the choices, in the free-form field")
+  assert.deepEqual(elicitationContent(form.questions, { q2: ["Nothing yet"] }, form.others), { q2_other: "Nothing yet" }, "words alone go back in the free-form field alone")
+  // Ids that don't all number their questions keep the order the form gave.
+  const named = elicitationForm({ name: { type: "string", title: "Name" }, q2: choice("Two?"), q1: choice("One?") }, new Set())
+  assert.deepEqual(named?.questions.map((question) => question.id), ["name", "q2", "q1"])
+}
+
 // An ACP provider contributes encoding through the same capability as a direct SDK driver.
 const nativeEncoding = () => "a".repeat(64)
 const nativePromptIdentity = { kind: "accepted-message-id", evidence: "Future ACP fixture with a proven message receipt" } as const

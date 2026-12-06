@@ -123,7 +123,7 @@
   "packages/sessions/src/record-evidence.ts": 1,
   "packages/sessions/src/record-orphans.ts": 3,
   "packages/sessions/src/record-repack.ts": 4,
-  "packages/sessions/src/record-store.ts": 19,
+  "packages/sessions/src/record-store.ts": 18,
   "packages/sessions/src/review.ts": 1,
   "packages/sessions/src/tool-identity.ts": 2,
   "packages/sessions/src/unread-index.ts": 1,

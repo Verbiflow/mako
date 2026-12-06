@@ -1,0 +1,483 @@
+{
+  "harness": "antigravity",
+  "source": "agy 1.5.22 acp in a scratch home against a scripted Gemini endpoint (2026-12-05, pair subagent-command): the parent invoked a subagent that ran `echo marker-9`, and agy forwarded the subagent's run_command, with its permission request, onto the parent's session as `<childConversationId>:<toolCallId>`.",
+  "native": {
+    "version": "1.5.22",
+    "origin": "captured"
+  },
+  "about": "A subagent's call agy forwards to its parent's session draws nothing in the parent's reply, live or replayed: the subagent's row shows its work. Its permission request still asks the person.",
+  "session": {
+    "settings": {
+      "model": null
+    }
+  },
+  "steps": [
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "8f0ab8a9-89ce-4f3e-804d-6ed18b25d781",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "Run `echo marker-9` in the shell and report what it printed.",
+              "Role": "Run the marker command",
+              "TypeName": "self"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "Run `echo marker-9` in the shell and report what it printed.",
+              "Role": "Run the marker command",
+              "TypeName": "self"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool",
+            "id": "8f0ab8a9-89ce-4f3e-804d-6ed18b25d781",
+            "title": "Run invoke_subagent",
+            "name": "invoke_subagent",
+            "toolKind": "other",
+            "status": "in_progress",
+            "input": "{\n  \"Prompt\": \"Run `echo marker-9` in the shell and report what it printed.\",\n  \"Role\": \"Run the marker command\",\n  \"TypeName\": \"self\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "8f0ab8a9-89ce-4f3e-804d-6ed18b25d781",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "Run `echo marker-9` in the shell and report what it printed.",
+              "Role": "Run the marker command",
+              "TypeName": "self"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "Run `echo marker-9` in the shell and report what it printed.",
+              "Role": "Run the marker command",
+              "TypeName": "self"
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "tool-update",
+            "id": "8f0ab8a9-89ce-4f3e-804d-6ed18b25d781",
+            "title": "Run invoke_subagent",
+            "status": "completed",
+            "input": "{\n  \"Prompt\": \"Run `echo marker-9` in the shell and report what it printed.\",\n  \"Role\": \"Run the marker command\",\n  \"TypeName\": \"self\"\n}",
+            "output": "(undefined)",
+            "details": "(undefined)",
+            "attachments": "(undefined)"
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "be80fdce-1cc4-4307-9200-567dd9c51503:0322674e-e0e4-49af-9862-ef5cd7a7f487",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "echo marker-9",
+            "rawInput": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "request": "session/request_permission",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "be80fdce-1cc4-4307-9200-567dd9c51503:0322674e-e0e4-49af-9862-ef5cd7a7f487",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            },
+            "status": "pending",
+            "kind": "execute",
+            "title": "echo marker-9",
+            "rawInput": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            }
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      },
+      "decoded": [
+        {
+          "kind": "effect",
+          "effect": {
+            "type": "ask",
+            "ask": {
+              "request": {
+                "title": "echo marker-9",
+                "kind": "execute",
+                "options": [
+                  {
+                    "optionId": "allow",
+                    "name": "Allow",
+                    "kind": "allow_once"
+                  },
+                  {
+                    "optionId": "deny",
+                    "name": "Deny",
+                    "kind": "reject_once"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "be80fdce-1cc4-4307-9200-567dd9c51503:0322674e-e0e4-49af-9862-ef5cd7a7f487",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "echo marker-9",
+            "rawInput": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "be80fdce-1cc4-4307-9200-567dd9c51503:0322674e-e0e4-49af-9862-ef5cd7a7f487",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            },
+            "status": "completed",
+            "kind": "execute",
+            "title": "echo marker-9",
+            "rawInput": {
+              "CommandLine": "echo marker-9",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Print the marker"
+            },
+            "rawOutput": {
+              "output": "Created At: 2026-12-05T16:47:14-08:00\nCompleted At: 2026-12-05T16:47:15-08:00\nCommand exited with code 0.\n\nCommand output:\nmarker-9\r\n",
+              "exit_code": 0
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Created At: 2026-12-05T16:47:14-08:00\nCompleted At: 2026-12-05T16:47:15-08:00\nCommand exited with code 0.\n\nCommand output:\nmarker-9\r\n"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n\nThe "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "\n\nThe "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "subagent "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "subagent "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "ran "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "ran "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "it: "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "it: "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "it "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "it "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "printed "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "printed "
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "be66aa79-0408-43fb-b6ed-64c1f4cf14f4",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "marker-9."
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "marker-9."
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "response": "session/prompt",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 3600,
+            "outputTokens": 120,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 3720
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "usage": {
+              "tokens": {
+                "input": 3600,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 120
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "observed": "spent",
+        "tokens": {
+          "input": 2400,
+          "output": 80,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        }
+      },
+      "decoded": [
+        {
+          "kind": "state",
+          "patch": {
+            "usage": {
+              "tokens": {
+                "input": 6000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 200
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -626,6 +626,20 @@ export const SCENARIOS: Scenario[] = [
     }],
   },
   {
+    name: "todos-refused",
+    about: "A todo list, then an empty one the harness may refuse: what the list shows after it.",
+    needs: ["todos"],
+    files: { "notes.md": NOTES },
+    turns: [{
+      prompt: "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Then send it again with no items. Don't run commands or change files.",
+      steps: [
+        { call: (tools) => todos(tools, [{ id: "qa", content: "QA sign-off", status: "in_progress" }, { id: "ship", content: "Ship the release", status: "pending" }]) },
+        { call: (tools) => todos(tools, []) },
+        { text: "The list stays at two steps: QA signs off, then the release ships." },
+      ],
+    }],
+  },
+  {
     name: "todos-over-two-turns",
     about: "A todo list in the first turn, updated in the second.",
     needs: ["todos"],
@@ -763,6 +777,28 @@ export const SCENARIOS: Scenario[] = [
           },
         },
         { text: "The release ships on Friday, and the branch freezes on Friday." },
+      ],
+    }],
+  },
+  {
+    name: "subagent-command",
+    about: "A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
+    needs: ["subagent"],
+    files: { "notes.md": NOTES },
+    turns: [{
+      prompt: "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports.",
+      steps: [
+        {
+          subagent: {
+            description: "Run the marker command",
+            prompt: "Run `echo marker-9` in the shell and report what it printed.",
+            steps: [
+              { call: (tools) => tools.shell("echo marker-9", "Print the marker") },
+              { text: "It printed marker-9." },
+            ],
+          },
+        },
+        { text: "The subagent ran it: it printed marker-9." },
       ],
     }],
   },  {
