@@ -45,6 +45,7 @@ export async function navigate(window, url) {
     contents.on("render-process-gone", died)
     try {
       await window.loadURL("about:blank")
+      await releaseLeftPage(contents)
       const loading = window.loadURL(url)
       if (kill && attempt === 1) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
       await loading
@@ -57,6 +58,27 @@ export async function navigate(window, url) {
     } finally {
       contents.off("render-process-gone", died)
     }
+  }
+}
+
+/**
+ * Collects the garbage of the page `contents` just left (call it at about:blank, before the next load), so the next
+ * page starts with none of its predecessor's descriptors.
+ *
+ * Chromium keeps a same-site page's renderer for the next page, and on Linux each response a page loaded holds a
+ * shared-memory descriptor in that renderer until a garbage collection frees what held it. A dev server's page is
+ * about 1,100 unbundled modules, about 700 descriptors held at once, and a collection doesn't always come between
+ * loads: on CI's Linux runners three or four such loads in a row climbed to about 4,100, where every later response
+ * failed (`net::ERR_INSUFFICIENT_RESOURCES`), a code chunk then failed to load, and the page said "New couldn't load"
+ * (composer-edges-ui's phone New, 2026-12-06). Collected between loads, the renderer never held more than about 200.
+ */
+export async function releaseLeftPage(contents) {
+  const attached = contents.debugger.isAttached()
+  if (!attached) contents.debugger.attach("1.3")
+  try {
+    await contents.debugger.sendCommand("HeapProfiler.collectGarbage")
+  } finally {
+    if (!attached) contents.debugger.detach()
   }
 }
 
