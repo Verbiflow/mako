@@ -1,17 +1,6 @@
 import type { Terminal } from "@xterm/xterm"
 import { Unicode11Addon } from "@xterm/addon-unicode11"
 import { WebglAddon } from "@xterm/addon-webgl"
-import { TERMINAL_SYMBOLS_FAMILY } from "@/lib/terminal-symbols"
-
-/**
- * The family a terminal draws with: the person's choice, or the system's monospace (`--font-mono`), then the symbols
- * font for the prompt icons neither has (`terminal-symbols.ts`). A trailing comma in the person's choice is dropped:
- * the canvas ignores a font list it can't parse, and draws in its default instead.
- */
-export function terminalFontFamily(chosen: string, style: CSSStyleDeclaration): string {
-  const family = (chosen.trim() || style.getPropertyValue("--font-mono").trim()).replace(/[\s,]+$/, "") || "monospace"
-  return `${family}, "${TERMINAL_SYMBOLS_FAMILY}"`
-}
 
 /**
  * Rows at 1.15 of the font's own line: 16 px at the 12 px default. At 1.4 a row was 20 px, a dock showed a fifth fewer

@@ -9,7 +9,6 @@ import {
   TERMINAL_MINIMUM_CONTRAST,
   drawWithWebgl,
   measureUnicode11,
-  terminalFontFamily,
 } from "@/lib/terminal-renderer"
 import { cn } from "@/lib/utils"
 import { usePrefs } from "@/state/prefs"
@@ -79,7 +78,7 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
       disableStdin: true,
       cursorStyle: "bar",
       cursorInactiveStyle: "none",
-      fontFamily: terminalFontFamily(fontFamily, style),
+      fontFamily: fontFamily || style.getPropertyValue("--font-mono"),
       fontSize,
       lineHeight: TERMINAL_LINE_HEIGHT,
       minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST,

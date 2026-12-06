@@ -90,54 +90,6 @@ async function check() {
     )
     await evaluate("document.fonts.ready.then(() => true)")
     await capture("dark.png")
-    const onScreen = `'[data-terminal-active="true"]'`
-    // Prompt icons (Nerd Font glyphs) draw from the bundled symbols font, which loaded before any terminal measured.
-    assert.deepEqual(
-      [...new Set(await call("return f.symbolsLoadedAtOpen"))],
-      [true],
-      "Every terminal opens once the symbols font has loaded"
-    )
-    const glyphs = await call("return f.promptGlyphs")
-    const codePoint = (glyph) => `U+${glyph.codePointAt(0).toString(16).toUpperCase()}`
-    // A Mac's own monospace may have a few of them (the powerline ones); what it lacks must come from the symbols font.
-    // GitHub's and Node's icons are in no system font.
-    for (const glyph of glyphs) {
-      const pixels = await call(`return f.glyphPixels(${JSON.stringify(glyph)}, ${onScreen})`)
-      const fromSymbols = pixels.likeSymbols && !pixels.likeWithout
-      assert.ok(
-        pixels.inked > 0 && (fromSymbols || pixels.likeWithout) && (fromSymbols || !["\uf113", "\ue718"].includes(glyph)),
-        `${codePoint(glyph)} draws through ${pixels.family}, from the symbols font where the code font lacks it: ${JSON.stringify(pixels)}`
-      )
-    }
-    // On screen: GitHub's and Node's cells change once the font leaves the list (they draw nothing), and come back with
-    // it. WebGL draws the branch (U+E0A0) and the powerline separators itself, so only the DOM fallback needs the font
-    // for those.
-    const cells = new Map()
-    for (const glyph of ["\uf113", "\ue718"])
-      cells.set(glyph, await call(`return f.glyphCell(${JSON.stringify(glyph)}, ${onScreen})`))
-    const cellPixels = async () =>
-      Promise.all([...cells].map(async ([glyph, rect]) => [glyph, (await capturedPage(page, rect)).toBitmap()]))
-    const withSymbols = await cellPixels()
-    const family = await call(`return f.setFontFamily(undefined, ${onScreen})`)
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    await capture("without-symbols-dark.png")
-    for (const [glyph, pixels] of await cellPixels())
-      assert.ok(
-        !pixels.equals(withSymbols.find(([each]) => each === glyph)[1]),
-        `${codePoint(glyph)} draws differently without the symbols font`
-      )
-    await call(`f.setFontFamily(${JSON.stringify(family)}, ${onScreen})`)
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    for (const [glyph, pixels] of await cellPixels())
-      assert.ok(
-        pixels.equals(withSymbols.find(([each]) => each === glyph)[1]),
-        `${codePoint(glyph)} draws as it did once the symbols font is back`
-      )
-    await evaluate("document.documentElement.classList.add('light')")
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    await capture("prompt-light.png")
-    await evaluate("document.documentElement.classList.remove('light')")
-    await new Promise((resolve) => setTimeout(resolve, 80))
     const beforeResize = await call("return f.metrics.resizes")
     await evaluate(
       "(() => { const viewport = document.querySelector('.terminal-viewport'); viewport.style.paddingRight = `${parseFloat(getComputedStyle(viewport).paddingRight) + 1}px` })()"
@@ -148,6 +100,7 @@ async function check() {
       beforeResize,
       "Sub-cell resize must not send PTY resize"
     )
+    const onScreen = `'[data-terminal-active="true"]'`
     assert.ok(
       await call(`return f.drawsWithWebgl(${onScreen})`),
       "The terminal on screen draws with WebGL"
@@ -387,7 +340,6 @@ async function check() {
         burstChunks: 100,
         acknowledgements: burstAcks,
         webgl: "passed",
-        promptGlyphs: "passed",
         webglContextLoss: "passed",
         rendererRecovery: "passed",
         reconnect: "passed",
