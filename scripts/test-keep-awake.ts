@@ -20,7 +20,7 @@ import { SLEEP_WATCH_HELPER, sleepWatchHelper } from "@mako/host/conversations/s
  */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 /** Waits for what no promise says is done, such as a count started by a timer, up to 10 seconds. */
-async function until(done: () => unknown, what: string): Promise<void> {
+async function until(done: () => boolean, what: string): Promise<void> {
   for (const deadline = Date.now() + 10_000; !done(); await settle()) if (Date.now() > deadline) throw new Error(`${what} never came`)
 }
 
@@ -174,7 +174,7 @@ try {
     const { awake, work, newest } = harness()
     const woken = Date.now()
     awake.holdFor(1_000)
-    await until(() => newest()?.told.length, "the woken count")
+    await until(() => Boolean(newest()?.told.length), "the woken count")
     assert.deepEqual(newest()?.told, [`hold idle ${WOKEN_ASSERTION}`], "a woken Mac holds idle sleep off")
     assert.deepEqual((await awake.state()).hold, { kind: "rest" }, "and windows show no agents' hold")
     work.agents = 1
