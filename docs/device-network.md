@@ -303,6 +303,13 @@ the harness's own sign-in run there), and `placeRowFix`'s action for a device th
 take one. A device chosen is asked of the Thread's device as `mako:thread-move` with `to`, and the strip says "Moving
 to build-box", then "Moved to build-box" (`WebMove.to`); a cloud Thread comes back to any device that runs Threads.
 `test-web-desk-ui.mjs` drives it in a laptop's browser and at a phone's size, dark and light.
+PR 10, the harness switch on the phone and in the laptop's browser: a device ready on another harness than the
+Thread's (`PlaceHarnessBlock` kind `switch`) says which on its row with **Use Claude Code**, which makes it the
+composer's harness as the desk's fix does (`setComposerHarness`) and gives way to the composer. The laptop's browser
+runs the desk's own composer, whose chip already switched harnesses; the phone's chip now does too: its sheet lists
+the harnesses where the Thread runs (the device's `mako:place-harnesses`, or the cloud's), one not signed in there
+listed and not choosable, and the next message goes on on the one chosen with the whole conversation, as the desk
+sends a switch (`acp.handoff`, `mako:live-transfer` on the Thread's owner). Then the Thread moves.
 
 ## 6. Agents
 
@@ -351,3 +358,5 @@ turn is handed off.
    refusing with the check's fix, and an open Thread's place list on the desk.
 9. Move to… on the phone and in the laptop's browser: every device and the cloud, each weighed with its one fix, and a
    cloud Thread brought back to any device.
+10. Use <harness> on a move's row on the phone and in the laptop's browser, and the phone's composer choosing the
+    harness a Thread goes on with, as the desk's does.
