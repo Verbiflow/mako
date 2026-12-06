@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     "./amounts": "./dist/amounts.js",
+    "./amount-shares": "./dist/amount-shares.js",
     "./processes": "./dist/processes.js",
     "./private-pipe": "./dist/private-pipe.js",
     "./jsonl": "./dist/jsonl.js",

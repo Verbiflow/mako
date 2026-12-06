@@ -3,6 +3,7 @@ import { ChevronRightIcon } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { CompactionControl } from "./compaction-control"
 import { formatUsd, formatTokens } from "@/lib/format"
+import { formatPercent } from "@mako/sessions/amount-shares"
 import { harnessLabel } from "@/lib/harness-label"
 import type { Capability, ContextBreakdown, ContextCategory, HarnessUsage, LiveRequest, LiveSessionUsage, TokenCounts } from "@/lib/types"
 import { settledTurns, useThreadChanges } from "@/state/thread-changes"
@@ -103,7 +104,7 @@ export function UsageDetails({
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-ui">Context</span>
           <span className="text-label text-faint tabular-nums">
-            {fraction !== undefined ? `${Math.round(fraction * 100)}%` : before !== undefined ? "Compacted" : measures ? "After the first reply" : "Not reported"}
+            {fraction !== undefined ? formatPercent(fraction * 100) : before !== undefined ? "Compacted" : measures ? "After the first reply" : "Not reported"}
           </span>
         </div>
         {fraction !== undefined && usage.used !== undefined && usage.size ? (

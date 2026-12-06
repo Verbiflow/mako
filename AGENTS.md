@@ -3078,9 +3078,15 @@ passed off as one, and neither is a bill. Every model call Mako makes itself
 `usage/helper-runs/`, with what asked for it, and Settings › Usage lists each
 purpose as a source. `npm run usage -- <conversation>` prints one
 conversation's ledger with where each number came from. Every surface says
-a token count and a dollar amount through `@mako/sessions/amounts`
-(`formatTokens`: K, M, B, T in three figures; `formatUsd`: cents below $10,
-whole dollars grouped above), and a figure is "at API prices", never "spent":
+a token count, a dollar amount, a share and a count through
+`@mako/sessions/amounts` (`formatTokens`: compact in three figures, K, M, B,
+T in English; `formatUsd`: cents below $10, whole dollars grouped above) and
+`amount-shares` (`formatUsdRate`, `formatShare`, `formatPercent`,
+`formatCount`, apart so the desk's first paint doesn't load them), each in the
+person's locale through `Intl` ("1,24 Mio.", "1 294 $", "124万") while the
+words stay English, and a limit's reset time likewise (`resetWords`); nothing
+pins `en-US`. The runtime locale's formats are made once at load: a module
+holds no cache (`check-host-module-state`). A figure is "at API prices", never "spent":
 a subscription is billed by its plan. The usage ledger keeps each event's
 reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real

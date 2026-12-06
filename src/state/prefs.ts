@@ -4,7 +4,7 @@ import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, 
 import { createHook, createStore } from "@/state/store"
 import { threadFolderKey } from "@/lib/thread-folders"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
-import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
+import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
 import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
 

@@ -8,6 +8,7 @@ import { billedWithDollars, billedWords } from "@/lib/billed-units"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatTokens, formatUsd } from "@/lib/format"
+import { formatCount } from "@mako/sessions/amount-shares"
 import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { setPref, usePrefs } from "@/state/prefs"
@@ -414,7 +415,7 @@ function meteredTokens(totals: UsageTotals): number {
 }
 
 function plural(count: number, noun: string): string {
-  return `${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`}`
+  return `${formatCount(count)} ${count === 1 ? noun : `${noun}s`}`
 }
 
 /** Where Mako's estimate came from: each table's day and its sources. */

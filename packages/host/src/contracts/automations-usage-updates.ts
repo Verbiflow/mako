@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { USAGE_WINDOWS, type UsageWindowId } from "./usage-windows.js"
 
 /**
  * Where the app is in the update cycle.
@@ -81,9 +82,6 @@ export const UsagePeriodSchema = z.lazy(() => z.object({
 }))
 export type UsagePeriod = z.infer<typeof UsagePeriodSchema>
 
-/** The windows Settings › Usage reads, shortest first; the ledger keeps the longest. */
-export const USAGE_WINDOWS = ["day", "week", "month"] as const
-export type UsageWindowId = (typeof USAGE_WINDOWS)[number]
 
 /**
  * Local usage over one window, every figure summed by the host in one pass
@@ -130,3 +128,5 @@ export function usageWindow(summary: UsageSummary, id: UsageWindowId): UsageWind
   if (!window) throw new Error(`The usage summary has no ${id} window`)
   return window
 }
+
+export { USAGE_WINDOWS, type UsageWindowId }
