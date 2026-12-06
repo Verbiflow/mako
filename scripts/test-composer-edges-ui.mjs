@@ -59,15 +59,21 @@ async function check() {
   const guard = guardElectronCheck({ app, page, name: "The composer edges UI check", ms: 200_000 })
   page.debugger.attach("1.3")
   const evaluate = (code) => page.executeJavaScript(code)
+  /** `code`'s answer, or `quiet` once the page has said nothing for 10 s: a busy page never answers, and said so nowhere. */
+  const quiet = Symbol("quiet")
+  const answer = (code) => Promise.race([evaluate(code).catch(() => false), new Promise((done) => setTimeout(done, 10_000, quiet))])
   const until = async (code, label = code) => {
     guard.at(label)
     const deadline = Date.now() + 30_000
-    while (!(await evaluate(code).catch(() => false))) {
+    for (let said = await answer(code); !said || said === quiet; said = await answer(code)) {
+      if (said === quiet) console.error(`The page hasn't answered for 10 s, waiting for ${label}`)
       if (Date.now() > deadline) {
+        // What the page showed, said before its picture is taken, so a timeout on a machine nobody can look at says
+        // what it was waiting on even when the picture doesn't come.
+        const shown = await answer("JSON.stringify({ at: location.href, text: document.body?.innerText.replace(/\\s+/g, ' ').slice(0, 600), dialogs: [...document.querySelectorAll('[role=dialog]')].map((dialog) => dialog.innerText.replace(/\\s+/g, ' ').slice(0, 300)) })")
+        console.error(`Timed out waiting for ${label}: ${shown === quiet ? "the page didn't answer" : shown}`)
         await writeFile(join(root, "failure.png"), (await capturedPage(page)).toPNG())
-        // What the page showed, so a timeout on a machine nobody can look at says what it was waiting on.
-        const shown = await evaluate("JSON.stringify({ at: location.href, text: document.body?.innerText.replace(/\\s+/g, ' ').slice(0, 600), dialogs: document.querySelectorAll('[role=dialog]').length })").catch((error) => String(error))
-        throw new Error(`Timed out waiting for ${label}: ${shown}`)
+        throw new Error(`Timed out waiting for ${label}`)
       }
       await new Promise((done) => setTimeout(done, 50))
     }
@@ -102,6 +108,21 @@ async function check() {
       assert.ok(row, `${selector}, ${where}`)
       assert.deepEqual(row, composer, `${selector} lines up with the composer, ${where}`)
     }
+  }
+  /**
+   * New opened by `button` (an expression for it), then its place chip. A press before the list's code has settled can
+   * be dropped, so New is pressed again while its address isn't `/new`, and only then. Once it's at `/new`, what it shows
+   * is waited on and never pressed for again: a later press acted on a New already open, and a chip that didn't come
+   * was hidden behind the presses rather than said.
+   */
+  const openNew = async (button, form) => {
+    const opened = "location.pathname.endsWith('/new')"
+    for (let tries = 0; tries < 8 && !(await evaluate(opened)); tries += 1) {
+      await evaluate(`${button}?.click(); true`)
+      for (let waited = 0; waited < 3_000 && !(await evaluate(opened)); waited += 100) await new Promise((done) => setTimeout(done, 100))
+    }
+    await until(opened, `New's address, ${form}`)
+    await until("Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))", `New's place chip, ${form}`)
   }
   const stack = ["[data-composer-notices] > div:last-of-type"]
   const list = "[data-notice-list]"
@@ -313,14 +334,7 @@ async function check() {
       // The phone's floating New, else the rail's.
       const newThread = "(document.querySelector('.web-fab[aria-label=\"New thread\"]') ?? [...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim())))"
       await until(`Boolean(${newThread})`, `New, ${form}`)
-      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped. Each press is
-      // given three seconds to open it: pressed again while a slow machine is still opening it, it closed again.
-      const chipShown = "Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))"
-      for (let tries = 0; tries < 8 && !(await evaluate(chipShown)); tries += 1) {
-        await evaluate(`${newThread}?.click(); true`)
-        for (let waited = 0; waited < 3_000 && !(await evaluate(chipShown)); waited += 100) await new Promise((done) => setTimeout(done, 100))
-      }
-      await until(chipShown, `New's place chip, ${form}`)
+      await openNew(newThread, form)
       await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")
       await until("document.querySelectorAll('[data-place-option]').length >= 5", `the places, ${form}`)
       const rows = await evaluate("[...document.querySelectorAll('[data-place-option]')].map((row) => [row.innerText.replace(/\\s+/g, ' ').trim(), !row.disabled])")
@@ -354,11 +368,7 @@ async function check() {
   await load("/scripts/web-desk.html?webapp&places&theme=dark", 1440, 900)
   const laptopNew = "[...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim()))"
   await until(`Boolean(${laptopNew})`, "New in a laptop's browser, again")
-  for (let tries = 0; tries < 20 && !(await evaluate("Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))")); tries += 1) {
-    await evaluate(`${laptopNew}?.click(); true`)
-    await new Promise((done) => setTimeout(done, 500))
-  }
-  await until("Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))", "New's place chip")
+  await openNew(laptopNew, "laptop, again")
   await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")
   await until(`Boolean(document.querySelector('[data-place-option="${BOX}"]'))`, "build-box listed")
   await evaluate(`document.querySelector('[data-place-option="${BOX}"]').click(); true`)
@@ -380,8 +390,10 @@ async function check() {
   await evaluate("document.querySelector('[data-device-sign-in-offer]').click(); true")
   await until("document.querySelector('[data-device-sign-in]')?.dataset.deviceSignIn === 'waiting'", "the sign-in under way on build-box")
   assert.equal(await evaluate("document.querySelector('[data-device-sign-in-page]').href"), "https://auth.example.com/device")
-  // The earlier sheets' exits settled before the picture, never an endless one (a spinner, a skeleton).
-  await evaluate("Promise.all(document.getAnimations().filter((each) => Number.isFinite(each.effect?.getComputedTiming().endTime)).map((each) => each.finished.catch(() => undefined))).then(() => true)")
+  // The earlier sheets' exits settled before the picture, never an endless one (a spinner, a skeleton). Only what's
+  // running is waited on: a paused animation never finishes, and under reduced motion the page pauses its sweeps
+  // (`visible-animation.ts`), which held this wait until the check's time ran out on the Mac runner.
+  await until("document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity)", "the sheets settled before the sign-in's picture")
   await capture("web-places-sign-in.png")
   await evaluate("import('/src/web-client/theme.ts').then(({ applyTheme }) => (applyTheme('light'), true))")
   await capture("web-places-sign-in-light.png")
