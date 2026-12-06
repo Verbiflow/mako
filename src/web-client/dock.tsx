@@ -16,7 +16,8 @@ import { latestPendingQuestion, activeInputQuestions, type LiveInputQuestion } f
 import type { LivePermissionRequest, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
 import { PromptQueue } from "@/components/composer/prompt-queue"
-import { useReadingCopy, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
+import { useCopyLine, useReadingCopy, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
+import { QuietDeviceLine } from "./quiet-line"
 import type { QueueTarget } from "@/state/acp-queue"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedBody, queuedEditKey, saveQueuedEdit, useEditStanding, useQueuedEdit } from "@/state/queued-edit"
 import { readDraft } from "./drafts"
@@ -163,6 +164,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   // Read from its Mac's copy while that Mac is off: a message waits in the account for it, its words alone, so nothing
   // to attach and no choices to make here, as on the desk.
   const waits = useReadingCopy() !== null
+  // Its Mac off, what it is and what brings it back, over the words, as the desk's notice says it.
+  const quiet = useCopyLine()?.line
   // Where the line over the field names the Session, the placeholder doesn't say its harness again.
   const whom = sendsTo ? "" : ` ${harness}`
   const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
@@ -234,7 +237,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             foldStatus
             // A suggested next prompt, once a turn the person sent here completes; never while something above asks.
             suggests={!ask && !fin && !addressee && !waits}
-            header={partOf && (threadId ?? listedThread) ? <PartOfApexLine thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
+            header={quiet ? <QuietDeviceLine line={quiet} /> : partOf && (threadId ?? listedThread) ? <PartOfApexLine thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
             hold={asksFirst && ask?.kind !== "question" && !running ? <StaleSend words={asksFirst} onSure={() => setSure(true)} /> : undefined}
           />
         )}

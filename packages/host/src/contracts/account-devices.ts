@@ -1,3 +1,4 @@
+import type { QuietWhy } from "@mako/protocol/thread-listing"
 import type { CloudDevice } from "./cloud-account.js"
 
 /**
@@ -98,17 +99,24 @@ export function deviceHealth(device: Pick<DeviceRecord, "createdAt" | "lastSeenA
   return { state: "quiet", since: Math.min(seen, facts.now) }
 }
 
-/** "Online now", "Quiet since 14:02" (the day too once it isn't today's), "Never connected". */
-export function healthWords(health: DeviceHealth, now: number): string {
+/** How a quiet device's line starts, by what it said as it went (`QuietDevice.why`); one that said nothing is quiet. */
+const QUIET_SINCE = { sleep: "Asleep", quit: "Mako closed", "sign-out": "Signed out" } satisfies Record<QuietWhy, string>
+
+/**
+ * "Online now", "Quiet since 14:02" (the day too once it isn't today's), "Never connected". A quiet device that said
+ * why it went names it: "Asleep since 14:02", "Mako closed since 14:02", "Signed out since 14:02".
+ */
+export function healthWords(health: DeviceHealth, now: number, why?: QuietWhy): string {
   if (health.state === "online") return "Online now"
   if (health.state === "never") return "Never connected"
+  const said = why ? QUIET_SINCE[why] : "Quiet"
   const since = new Date(health.since)
   const today = new Date(now)
   const sameDay = since.getFullYear() === today.getFullYear() && since.getMonth() === today.getMonth() && since.getDate() === today.getDate()
   const time = since.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-  if (sameDay) return `Quiet since ${time}`
+  if (sameDay) return `${said} since ${time}`
   const day = since.toLocaleDateString(undefined, { month: "short", day: "numeric", year: since.getFullYear() === today.getFullYear() ? undefined : "numeric" })
-  return `Quiet since ${day}, ${time}`
+  return `${said} since ${day}, ${time}`
 }
 
 /**

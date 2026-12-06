@@ -62,7 +62,7 @@ const SUITES = [
   [64, "test:fin-transitions-ui", MAC],
   [43, "test:workspace-ui", MAC],
   [49, "test:side-rail-ui", MAC],
-  [22, "test:account-threads-ui", MAC],
+  [40, "test:account-threads-ui", MAC],
   [23, "test:apex-folders-ui", MAC],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.

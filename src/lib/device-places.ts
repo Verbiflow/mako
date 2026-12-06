@@ -1,4 +1,5 @@
 import type { DeviceRuns } from "@mako/host/contracts/account-devices"
+import type { QuietWhy } from "@mako/protocol/thread-listing"
 
 /*
  * What a Mac's window knows of the account's devices from the conversations it holds: its own, and the ones its host
@@ -13,13 +14,19 @@ export interface PlacedConversation {
   /** Where it runs when not on this Mac, by its device's name. */
   elsewhere?: string | undefined
   quietSince?: number | undefined
+  /** Why its device went quiet, where it said (`QuietDevice.why`). */
+  quietWhy?: QuietWhy | undefined
   /** Set on a Fin. */
   parent?: unknown
   threadId?: string | undefined
 }
 
+/** Why a device went quiet, as a number for `placeCounts` (`w`): its place in this list, from 1. */
+const QUIET_WHYS = ["sleep", "quit", "sign-out"] as const satisfies readonly QuietWhy[]
+
 /**
- * A few numbers a place, each under a letter before its name (`t` Threads, `f` Fins, `q` quiet since, `h` heard): a
+ * A few numbers a place, each under a letter before its name (`t` Threads, `f` Fins, `q` quiet since, `w` why it went
+ * quiet, `h` heard): a
  * flat record a store's selector compares by its numbers, so a token streaming somewhere wakes nothing. This Mac's
  * own are under the empty name. Sessions fold into their Threads; a Fin counts as a Fin, not a Thread.
  */
@@ -31,7 +38,10 @@ export function placeCounts(conversations: Iterable<PlacedConversation>) {
     const place = conversation.elsewhere ?? ""
     if (conversation.elsewhere !== undefined) {
       if (conversation.quietSince === undefined) counted[`h${place}`] = 1
-      else counted[`q${place}`] = Math.max(counted[`q${place}`] ?? 0, conversation.quietSince)
+      else {
+        counted[`q${place}`] = Math.max(counted[`q${place}`] ?? 0, conversation.quietSince)
+        if (conversation.quietWhy) counted[`w${place}`] = QUIET_WHYS.indexOf(conversation.quietWhy) + 1
+      }
     }
     if (conversation.parent) {
       counted[`f${place}`] = (counted[`f${place}`] ?? 0) + 1
@@ -49,6 +59,8 @@ export function placeCounts(conversations: Iterable<PlacedConversation>) {
 export interface DeviceEvidence {
   runs: Map<string, DeviceRuns>
   quiet: Map<string, string>
+  /** Why each quiet device went, where it said. */
+  why: Map<string, QuietWhy>
   heard: Set<string>
 }
 
@@ -59,7 +71,7 @@ export interface DeviceEvidence {
  * conversations it listed are from before and say nothing of now, and each device's own record says how it stands.
  */
 export function deviceEvidence(counts: Readonly<Record<string, number>>, devices: ReadonlyArray<{ id: string; name: string }>, current: string, connected: boolean): DeviceEvidence {
-  const evidence: DeviceEvidence = { runs: new Map(), quiet: new Map(), heard: new Set() }
+  const evidence: DeviceEvidence = { runs: new Map(), quiet: new Map(), why: new Map(), heard: new Set() }
   for (const device of devices) {
     const place = device.id === current ? "" : device.name
     const threads = counts[`t${place}`] ?? 0
@@ -68,7 +80,11 @@ export function deviceEvidence(counts: Readonly<Record<string, number>>, devices
     if (!connected || device.id === current) continue
     const quietSince = counts[`q${place}`]
     if (counts[`h${place}`]) evidence.heard.add(device.id)
-    else if (quietSince !== undefined) evidence.quiet.set(device.id, new Date(quietSince).toISOString())
+    else if (quietSince !== undefined) {
+      evidence.quiet.set(device.id, new Date(quietSince).toISOString())
+      const why = QUIET_WHYS[(counts[`w${place}`] ?? 0) - 1]
+      if (why) evidence.why.set(device.id, why)
+    }
   }
   return evidence
 }

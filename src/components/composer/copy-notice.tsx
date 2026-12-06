@@ -1,7 +1,7 @@
 import { MoonIcon } from "lucide-react"
 import type { ComposerNotice } from "@/extend/notices"
 import { copyAge } from "@/lib/format"
-import { quietLine } from "@/lib/quiet-device"
+import { quietLine, type QuietLine } from "@/lib/quiet-device"
 import { activeAcp, useAcp } from "@/state/acp"
 import { shallowEqual } from "@/state/store"
 
@@ -22,25 +22,40 @@ export function useReadingCopy(): string | null {
 
 /**
  * Above the composer, while the conversation on screen is another device's, read from the copy that device keeps in
- * the account because it's off: that it's asleep or offline and since when, the copy's age where it misses something
- * (`quietLine`), and that a message sent now waits in the account and runs there once it's back. Gone once the device
+ * the account because it's off: what it is (asleep, Mako closed there, signed out, or asleep or offline where it said
+ * nothing), the one thing that brings it back, and since when, the copy's age where it misses something (`quietLine`);
+ * and in its detail that a message sent now waits in the account and runs there once it's back. Gone once the device
  * answers again, since its next snapshot carries no copy.
  */
 export function useCopyNotice(): ComposerNotice | null {
-  const copy = useAcp((state) => {
-    const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? { at: active.copy.at, where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy } : undefined
-  }, shallowEqual)
+  const copy = useCopyLine()
   if (!copy) return null
-  const device = copy.where ?? "Its computer"
-  const line = quietLine({ name: device, copyAt: copy.at, ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
+  const { device, line } = copy
   return {
     id: "device-copy",
     tone: "info",
     icon: <MoonIcon className="text-muted-foreground" />,
     title: line.title,
-    ...(line.description && { description: line.description }),
+    keepTitle: true,
+    // The fix on the line itself, plainly, before since when: a short line cuts the time first.
+    description: line.description ? `${line.fix} · ${line.description}` : line.fix,
     detail: <p>{`${line.fix} You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
     data: { "data-copy-notice": true },
   }
+}
+
+/**
+ * The conversation on screen read from its device's copy, that device being off: the device's name, the copy's time,
+ * and its quiet line (`quietLine`: what it is, what brings it back, since when). Undefined while it's live. The desk's
+ * notice and the phone's composer say it from this, in the same words.
+ */
+export function useCopyLine(): { device: string; at: number; line: QuietLine } | undefined {
+  const copy = useAcp((state) => {
+    const active = activeAcp(state)
+    return active?.kind === "live" && active.copy ? { at: active.copy.at, where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy } : undefined
+  }, shallowEqual)
+  if (!copy) return undefined
+  const device = copy.where ?? "Its computer"
+  const line = quietLine({ name: device, copyAt: copy.at, ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
+  return { device, at: copy.at, line }
 }

@@ -249,16 +249,20 @@ async function checkDesk() {
       const named = [...document.querySelectorAll("button")].filter(visible).map((button) => (button.getAttribute("aria-label") || button.innerText || "").trim()).filter((words) => /^(Allow once|Allow always|Refuse|Stop all|Stop)$/.test(words))
       const composer = [...document.querySelectorAll("textarea")].filter(visible).map((node) => node.getAttribute("placeholder") || "").find(Boolean) ?? null
       const notices = [...document.querySelectorAll("[data-apex-last-known], [data-quiet-strip], [data-diagnosis], [data-continue]")].filter(visible).length
-      const said = ["Last known", "asleep or offline", "waits in your account", "continue in the cloud"].filter((words) => document.body.innerText.includes(words))
-      return { answers, named, composer, notices, said }
+      const said = ["Last known", "waits in your account", "continue in the cloud"].filter((words) => document.body.innerText.includes(words))
+      // What the Mac is and what brings it back, said once, by the composer.
+      const stage = document.body.innerText.split("Studio is asleep or offline").length - 1
+      return { answers, named, composer, notices, said, stage }
     })()`)
     assert.equal(offControls.answers, 0, `Mac off: no answer or check: ${JSON.stringify(offControls)}`)
     assert.deepEqual(offControls.named, [], `Mac off: no approval, Stop all or Stop: ${JSON.stringify(offControls)}`)
     assert.equal(offControls.composer, "Message — waits until it's back", `Mac off: the composer says its message waits: ${JSON.stringify(offControls)}`)
-    // The bar's moon and the composer say the Mac is off; nothing else does: no "Last known", no asleep line or card,
+    // The bar's moon and the composer say the Mac is off, the composer what it is and what brings it back; nothing else
+    // does: no "Last known", no asleep card or strip,
     // no message-waits line, no "can't continue in the cloud" card.
     assert.equal(offControls.notices, 0, `Mac off: no notice says it again: ${JSON.stringify(offControls)}`)
     assert.deepEqual(offControls.said, [], `Mac off: no notice's words on screen: ${JSON.stringify(offControls)}`)
+    assert.equal(offControls.stage, 1, `Mac off: the composer says what it is and what brings it back, once: ${JSON.stringify(offControls)}`)
     await capture("apex-agents-mac-off-1280-dark.png")
     await evaluate("window.webDeskCheck.back(), true")
     await until("!document.querySelector('[data-place=\"quiet\"]')", "the Mac back, the moon gone")

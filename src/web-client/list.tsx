@@ -26,6 +26,7 @@ import type { LiveMarkState } from "@/lib/live-mark-state"
 import { Spinner } from "@/components/ui/spinner"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { copyAge, formatRelative } from "@/lib/format"
+import { quietTitle } from "@/lib/quiet-device"
 import { cn } from "@/lib/utils"
 import { useAccountList, type AccountListState } from "./account-list"
 import { useWebClient } from "./client"
@@ -585,7 +586,7 @@ function waitingOn(thread: WebThread): number | undefined {
 
 function threadLabel(thread: WebThread, detail: string, unread: boolean): string {
   const harnesses = [...new Set(thread.sessions.map((session) => webHarnessLabel(session.row.harness)))].join(", ")
-  return `${shownTitle(thread)}. ${unread ? "Unread. " : ""}${detail}. ${harnesses}.${thread.quietSince ? ` ${thread.where} is asleep or offline, seen ${copyAge(Date.parse(thread.quietSince))}.` : ""}`
+  return `${shownTitle(thread)}. ${unread ? "Unread. " : ""}${detail}. ${harnesses}.${thread.quietSince ? ` ${quietTitle(thread.where, thread.quietWhy)}, seen ${copyAge(Date.parse(thread.quietSince))}.` : ""}`
 }
 
 /** When this browser first saw each Thread at work, for one whose owner doesn't say when its run started. */

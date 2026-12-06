@@ -313,8 +313,8 @@ async function checkWindow() {
     const studioRow = `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].find(row => row.innerText.includes("Retry the webhooks"))`
     await until(`Boolean(${studioRow}?.querySelector('[data-last-seen]'))`, "the quiet Studio's row saying when it was last seen")
     assert.equal(await evaluate(`${studioRow}.querySelector('[data-last-seen]').innerText`), "seen 3h", "in the row's time column, told apart from an idle row's time")
-    assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /on Studio, last seen 3 hours ago/)
-    assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /(^|\n)on Studio, last seen 3 hours ago/)
+    assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /Studio is asleep or offline, last seen 3 hours ago/, "what it is, by what it said going (nothing, here), and when it was last seen")
+    assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /(^|\n)Studio is asleep or offline, last seen 3 hours ago/)
     assert.doesNotMatch(await evaluate(`${studioRow}.getAttribute('aria-label')`), /working|needs your approval/, "nothing there shown at work or asking")
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 40 })
     await settle()

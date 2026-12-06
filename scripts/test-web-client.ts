@@ -1067,7 +1067,7 @@ test("a device that can't be reached is said by the stage that failed, with the 
     const found = diagnose(reach({ mac }))
     return [found?.stage, found?.headline, found?.fix, found?.causes.length]
   }
-  assert.deepEqual(stage({ ...studio, why: "sleep" }), ["asleep", "Studio is asleep", "Wake Studio; Mako reconnects by itself.", 0], "it said it was going to sleep: nothing to guess")
+  assert.deepEqual(stage({ ...studio, why: "sleep" }), ["asleep", "Studio is asleep", "Wake Studio: press a key or open its lid. Mako reconnects by itself.", 0], "it said it was going to sleep: nothing to guess")
   assert.deepEqual(stage({ ...studio, why: "quit" }), ["closed", "Mako is closed on Studio", "Open Mako on Studio.", 0])
   assert.deepEqual(stage({ ...studio, why: "sign-out" }), ["signed-out", "Studio is signed out of Mako", "Sign in to Mako on Studio with this account.", 0])
   assert.deepEqual(stage(studio), ["asleep", "Studio is asleep or offline", "Wake Studio or check its network; Mako reconnects by itself.", 3], "it said nothing: what it may be, most likely first")

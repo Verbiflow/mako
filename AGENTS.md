@@ -3744,7 +3744,8 @@ the card leaves by itself once the device answers. The stage comes from what
 the device said as it went: its runtime's `going-quiet` reason, which the
 account carries as `QuietDevice.why` on `device-quiet`. The stages are:
 
-- `sleep`: asleep. Wake it.
+- `sleep`: asleep. Wake it: press a key or open its lid. Nothing on another
+  device can wake it, so the fix says what to do on it.
 - `quit`: Mako is closed. Open Mako there.
 - `sign-out`: signed out. Sign in there.
 - No reason: it dropped. It's asleep or offline; wake it or check its
@@ -3754,8 +3755,20 @@ account carries as `QuietDevice.why` on `device-quiet`. The stages are:
 - A link that fails while the account doesn't call the device quiet: its
   network. Mako reconnects by itself.
 
-The desk's notice over the composer and its panels say the same words
-(`quietTitle`, `quietFix`). A read the network failed is asked once more; a change never is
+A quiet device's stage and fix are said plainly wherever it shows, in the same
+words (`quietTitle`, `quietFix`, `quietLine`), never only in Copy diagnostics:
+
+- A Thread on it: on a phone or tablet, over the composer's words
+  (`QuietDeviceLine`), whether the Thread is read from its copy or only its
+  waiting messages show; in a laptop's browser and on the desk, the notice
+  over the composer (`useCopyNotice`), the fix on its line. The bar's moon
+  stays; no card or strip says it again.
+- Settings › Account › Devices, on every form: "Asleep since 14:02" ("Mako
+  closed", "Signed out"; "Quiet" where it said nothing), its fix under it.
+- A row in the rail or the phone's list: its tip and spoken label
+  ("Studio is asleep, last seen 3 hours ago").
+
+The desk's stage panels say them too. A read the network failed is asked once more; a change never is
 (`Gateway.rest`). An account whose Mac was never heard from gets Connect your
 Mac (`connect-mac.tsx`), which ticks itself from `device-joined` and the Mac's
 first rows or answer; a Mac the account calls quiet connected before, and gets
@@ -3805,7 +3818,8 @@ Both take only a gateway-signed connection token for the device's own account
 and the same actor rule as the gateway. A device removed or signed out
 (`device-removed` on the account's stream) loses every direct connection at
 once: listeners close its connections and refuse its tokens
-(`DirectRoutesHost.revoke`), and clients stop reaching it directly
+(`DirectRoutesHost.revoke`), across a host restart too (`direct/removed.json`,
+held `REMOVED_HELD_MS`, past its last token's life), and clients stop reaching it directly
 (`DirectRoutedSession.removed`). A browser takes only the tailnet
 route: no browser trusts a LAN IP's self-signed certificate, and an https page
 can't open `ws://`. Cloud machines don't listen; the gateway is their only

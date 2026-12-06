@@ -111,7 +111,12 @@ is open on it:
   - each other device's listener closes the removed device's connections,
     saying `closing forbidden` first, with code 4003, and refuses its tokens
     from then on, though they're good for minutes yet
-    (`DirectRoutesHost.revoke`);
+    (`DirectRoutesHost.revoke`). The refusal is kept in the host's data
+    folder (`direct/removed.json`) and read before the listener starts, so a
+    host that restarts within the token's life still refuses it. It's held
+    for `REMOVED_HELD_MS`: the longest a connection token lives (5 minutes),
+    plus 15 for a clock behind the cloud's; by then every token the device
+    was given has run out, and the gateway gives it no more;
   - each other device's clients drop their direct connection to it and reach
     it only through the gateway, which refuses it
     (`DirectRoutedSession.removed`), on a Mac and in a browser alike;

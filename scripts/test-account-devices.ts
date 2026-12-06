@@ -99,6 +99,10 @@ test("health: this device, the account's word, then when it was last seen", () =
   assert.equal(healthWords({ state: "never" }, T), "Never connected")
   assert.match(healthWords({ state: "quiet", since: T - 3 * 3_600_000 }, T), /^Quiet since \d{1,2}[:.]\d{2}/)
   assert.match(healthWords({ state: "quiet", since: T - 12 * 24 * 3_600_000 }, T), /^Quiet since \D+ ?\d|^Quiet since \d+ \D+/, "another day's says the day")
+  // A device that said why it went names it.
+  assert.match(healthWords({ state: "quiet", since: T - 3 * 3_600_000 }, T, "sleep"), /^Asleep since \d{1,2}[:.]\d{2}/)
+  assert.match(healthWords({ state: "quiet", since: T - 3 * 3_600_000 }, T, "quit"), /^Mako closed since /)
+  assert.match(healthWords({ state: "quiet", since: T - 3 * 3_600_000 }, T, "sign-out"), /^Signed out since /)
 })
 
 test("only a known older release needs Mako's update", () => {
@@ -444,7 +448,7 @@ test("a Mac's window says the account's word on a device only while its own link
     { kind: "live", key: "b", threadId: "t1" },
     { kind: "live", key: "c", elsewhere: "build-box", threadId: "t2" },
     { kind: "live", key: "d", elsewhere: "build-box", threadId: "t3", parent: { thread: "t2" } },
-    { kind: "live", key: "e", elsewhere: "Studio", threadId: "t4", quietSince: since },
+    { kind: "live", key: "e", elsewhere: "Studio", threadId: "t4", quietSince: since, quietWhy: "sleep" },
     { kind: "live", key: "f", elsewhere: "a cloud machine", threadId: "t5" },
     { kind: "starting", key: "g" },
   ])
@@ -452,6 +456,7 @@ test("a Mac's window says the account's word on a device only while its own link
   assert.deepEqual([...linked.runs], [[uuid(1), { threads: 1, fins: 0 }], [BOX, { threads: 1, fins: 1 }], [STUDIO, { threads: 1, fins: 0 }]], "Sessions fold into Threads, a Fin is a Fin, the cloud's are nobody's")
   assert.deepEqual([...linked.heard], [BOX], "a machine that lists work the account doesn't call quiet is there")
   assert.deepEqual([...linked.quiet], [[STUDIO, new Date(since).toISOString()]], "a quiet Mac is quiet since the account last heard it")
+  assert.deepEqual([...linked.why], [[STUDIO, "sleep"]], "and why it went, as it said going")
   assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-600) }, { current: false, heard: linked.heard.has(BOX), now: T }), { state: "online" })
 
   // The Mac's link to the account is down: the conversations its host listed are from before. What ran there is
@@ -460,6 +465,7 @@ test("a Mac's window says the account's word on a device only while its own link
   assert.deepEqual([...unlinked.runs], [...linked.runs])
   assert.equal(unlinked.heard.size, 0, "no device is called there on rows from before")
   assert.equal(unlinked.quiet.size, 0, "nor quiet")
+  assert.equal(unlinked.why.size, 0, "nor why")
   assert.deepEqual(deviceHealth({ createdAt: at(-600), lastSeenAt: at(-600) }, { current: false, heard: unlinked.heard.has(BOX), now: T }), { state: "never" })
 })
 

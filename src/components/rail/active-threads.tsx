@@ -18,6 +18,7 @@ import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
 import { archivedLive, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { copyAge, formatRelative, workspaceName } from "@/lib/format"
+import { quietTitle } from "@/lib/quiet-device"
 import {
   foldedThreadState,
   presenceThreadStatus,
@@ -113,10 +114,11 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const routed = useWindowRoutes((state) => state.routes !== null)
   // A cloud Thread on one of the person's own machines is marked, and named, as that machine.
   const place = presence.placedOn ? runPlace(false, "runtime") : runPlace(presence.elsewhere === CLOUD_WHERE, presence.elsewhereKind)
-  // Its device can't be heard: nothing there is shown at work, and the row says when it was last seen instead.
+  // Its device can't be heard: nothing there is shown at work, and the row says when it was last seen instead; its tip
+  // says what the device is, by what it said as it went ("Studio is asleep").
   const lastSeen = presence.quietSince === undefined ? undefined : `last seen ${copyAge(presence.quietSince)}`
   const placeName = presence.placedOn ?? presence.elsewhere
-  const where = placeName ? `on ${placeName}${lastSeen ? `, ${lastSeen}` : ""}` : undefined
+  const where = placeName ? (lastSeen ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `on ${placeName}`) : undefined
   const label =
     presence.status === "needs-permission"
       ? attentionLine("approval", presence.waitingOn)
@@ -185,7 +187,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
       {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
       <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
         {quiet ? (
-          <span data-last-seen title={`Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
+          <span data-last-seen title={placeName ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
             {/* "seen", so it doesn't read as an idle row's time of its last change. */}
             seen {formatRelative(presence.quietSince!)}
           </span>

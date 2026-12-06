@@ -157,7 +157,7 @@ async function check() {
     assert.equal(names[0], "Safari on iPhone", "this browser first")
     assert.match(await deviceRow("Safari on iPhone"), /^Safari on iPhone\nThis browser\nBrowser · iOS 26\.0\nOnline now/)
     assert.match(await deviceRow("build-box"), /^build-box\nLinux machine · x64 · Ubuntu 24\.04 · Mako 0\.4\.0\nOnline now · 2 Threads\nJoined .+ from Frankfurt, Germany, with a code you approved/)
-    assert.match(await deviceRow("gpu-rig"), /\nLinux machine · x64 · Debian 13 · Mako 0\.4\.0\nQuiet since (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}[:.]\d{2}/)
+    assert.match(await deviceRow("gpu-rig"), /\nLinux machine · x64 · Debian 13 · Mako 0\.4\.0\nQuiet since (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}[:.]\d{2}[^\n]*\nWake gpu-rig or check its network; Mako reconnects by itself\.\n/, "quiet without a word: what brings it back, under it")
     assert.match(await deviceRow("nas"), /^nas\nNeeds Mako's update\nLinux machine · arm64 · Alpine 3\.22 · Mako 0\.1\.37\nOnline now/)
     assert.match(await deviceRow("Ada's MacBook Pro"), /\nMac · macOS 26\.0 · Mako 0\.4\.0\nOnline now · 1 Thread\n/)
     // A fact keeps its dot behind it: no line of a row's facts starts with one, however narrow the row.
@@ -283,6 +283,15 @@ async function check() {
     window.setContentSize(390, 844)
     await devices("touch", "web-phone", "sheet")
     console.log("Phone: the account's devices, a removal asked with what stops, a machine added from a sheet and said as it joins, a wait that runs out, a removal that fails in the sheet")
+    // A machine that said why it went: its line names the stage, and under it the one thing that brings it back.
+    for (const [why, words, fix] of [["sleep", "Asleep", "Wake gpu-rig: press a key or open its lid. Mako reconnects by itself."], ["quit", "Mako closed", "Open Mako on gpu-rig."], ["sign-out", "Signed out", "Sign in to Mako on gpu-rig with this account."]]) {
+      await open("touch", `?why=${why}`)
+      await until(`Boolean(${rowOf("gpu-rig")})`, `gpu-rig, ${why}`)
+      const said = await deviceRow("gpu-rig")
+      assert.match(said, new RegExp(`\\n${words} since [^\\n]+\\n${fix.replace(/[.]/g, "\\.")}\\n`), `${why}: ${said}`)
+      if (why === "sleep") await both("web-phone-devices-asleep")
+    }
+    console.log("Phone: a quiet machine's row names why it went, asleep, Mako closed or signed out, with the one thing that brings it back")
   }
 
   if (parts.has("widths")) {
