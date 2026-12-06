@@ -5974,8 +5974,7 @@ web host's `close()`.
 
 `npm run dev:fixtures` plus `?mock` is an explicit fixture mode for deterministic
 edge cases, not the default UI verification path. Changes to host handler
-arguments require `npm run generate:host-inputs`, which reads every workspace
-package from source, so it needs no build first; `npm run test:web` checks drift
+arguments require `npm run generate:host-inputs`; `npm run test:web` checks drift
 and rejects invalid requests before dispatch. The web gateway stays loopback-only
 and same-origin; the host endpoint is a private local socket.
 
