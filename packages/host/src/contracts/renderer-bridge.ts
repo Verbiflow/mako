@@ -145,7 +145,7 @@ import type { Memory } from "./memory.js"
 import type { ClusterProposal, RouteAnswer, RouteAsk, RouteMove, RouteMoved, RoutedSend, RoutingRecord } from "./routing.js"
 import type { ApexBelongs, ApexElsewhere, ApexFiled, ApexUnfiled } from "./apex-belonging.js"
 import type { SessionReaderHistory } from "./session-reader.js"
-import type { AccountHarness, AccountLogin, AccountLoginResult, AccountProvider, AccountRemovalOutcome, AccountRemovalPlan, AccountUsage, AccountCatalog, ResetCreditOutcome } from "./accounts.js"
+import type { AccountHarness, AccountLogin, AccountLoginKind, AccountLoginResult, AccountProvider, AccountRemovalOutcome, AccountRemovalPlan, AccountUsage, AccountCatalog, ResetCreditOutcome } from "./accounts.js"
 
 export interface BridgeTransport {
   nativeWindowVideo?: boolean
@@ -807,6 +807,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     accounts: () => invokeTrustedHost<AccountCatalog>("mako:accounts"),
     startAccountLogin: (harness: AccountHarness, renew?: string) =>
       invokeTrustedHost<AccountLogin>("mako:account-login-start", harness, renew),
+    startAccountKindLogin: (harness: AccountHarness, kind: AccountLoginKind) =>
+      invokeTrustedHost<AccountLogin>("mako:account-kind-login-start", harness, kind),
     waitAccountLogin: (id: string) =>
       invokeTrustedHost<AccountLoginResult>("mako:account-login-wait", id),
     submitAccountLoginCode: (id: string, code: string) =>

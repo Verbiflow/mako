@@ -18,11 +18,14 @@ import { errorMessage } from "../../base/error-message.js"
 import { agyExecutable } from "./executable.js"
 import { ensureAgyAccountDirectory } from "./account-directory.js"
 import { readAgyUsage, runAgyUsage } from "./usage.js"
+import { accountKind, agyKindSignIn, ANTIGRAVITY_KINDS, kindEnv, kindPlan, kindSignedIn, readAccountKind, writeAccountKind, writeAgySettings, type AgyAccountKind } from "./account-kinds.js"
 
 /**
  * Antigravity in the cloud runs on a Gemini API key: a key account's, through the path every key-taking harness shares
  * (`withApiKeyAccounts`), or the `GEMINI_API_KEY` this Mac's own sign-in runs under. agy keeps a Google sign-in in the
- * system keychain, or for an account Mako keeps in a file of its own on this Mac, so a Google sign-in stays here.
+ * system keychain, or for an account Mako keeps in a file of its own on this Mac, so a Google sign-in stays here; so
+ * does a Gemini Enterprise one, whose refresh token agy renews in place (two copies would spend each other's), and an
+ * Agent Platform one, whose credentials are the person's Google Cloud credentials on this Mac.
  */
 export const antigravityCloudSignIn: CloudSignInCapability = {
   async export(env) {
@@ -33,7 +36,7 @@ export const antigravityCloudSignIn: CloudSignInCapability = {
     throw new Error("Antigravity's sign-in on a machine is a Gemini API key")
   },
   remove: async () => false,
-  unshared: localWords("Cloud Threads run Antigravity on a Gemini API key; a Google sign-in stays on this Mac."),
+  unshared: localWords("Cloud Threads run Antigravity on a Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this Mac."),
 }
 
 /** What would sign agy in as someone else than an account's own sign-in: a key, Google's other credentials, a gateway. */
@@ -78,11 +81,13 @@ async function signInEnv(name: string, base: NodeJS.ProcessEnv): Promise<NodeJS.
  * `antigravity-cli` links that sign-in's file. A refresh agy makes there replaces the link with the new file, which then
  * goes back where the account keeps it.
  */
-async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessEnv): Promise<{ env: NodeJS.ProcessEnv; done(): Promise<void> }> {
+async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessEnv, kind: AgyAccountKind | undefined): Promise<{ env: NodeJS.ProcessEnv; done(): Promise<void> }> {
   const home = join(root.dir("antigravity", name), "usage-home")
   const own = signInFile(env, name)
   const placed = join(home, ".gemini", "antigravity-cli", SIGN_IN_FILE)
   await mkdir(dirname(placed), { recursive: true, mode: 0o700 })
+  // An Enterprise sign-in is read the way it signs in.
+  if (kind) await writeAgySettings(dirname(placed), kind)
   const there = await lstat(placed).catch(() => null)
   if (there && !there.isSymbolicLink()) await rm(placed, { force: true })
   if (!there?.isSymbolicLink()) await symlink(own, placed)
@@ -116,40 +121,69 @@ async function signInEmail(file: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * Each sign-in Mako keeps, by its kind: a Google or Gemini Enterprise one by the email its file names, told apart by
+ * kind so one person's two licenses stay two accounts; an Agent Platform one by the project and location it bills.
+ */
 async function managedSignIns(root: AccountRoot, selection: string | null): Promise<HarnessAccount[]> {
   const accounts: HarnessAccount[] = []
   const env = childProcessEnv(process.env)
   for (const name of await readdir(root.provider("antigravity")).catch(() => [])) {
     if (!isSignInName(name) || loginPending(root.dir("antigravity", name))) continue
     if (!(await stat(root.dir("antigravity", name)).catch(() => null))?.isDirectory()) continue
-    const account: HarnessAccount = { harness: "antigravity", name, dir: join(geminiFolder(env), agySignInDirectory(name)), active: selection === name, source: "mako", route: "managed" }
+    const appData = join(geminiFolder(env), agySignInDirectory(name))
+    const account: HarnessAccount = { harness: "antigravity", name, dir: appData, active: selection === name, source: "mako", route: "managed" }
+    const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
+    const plan = kindPlan(kind)
+    if (plan) account.plan = plan
+    if (kind?.kind === "agent-platform") {
+      account.label = `${kind.project} · ${kind.location}`
+      account.identity = `agent-platform:${kind.project}:${kind.location}:${kind.credentials ?? "adc"}`
+      if (!kindSignedIn(kind, appData, signInFile(env, name))) account.signedOut = true
+      accounts.push(account)
+      continue
+    }
     const email = await signInEmail(signInFile(env, name))
-    if (email) account.email = email
-    else if (!existsSync(signInFile(env, name))) account.signedOut = true
+    if (email) {
+      account.email = email
+      account.identity = `${kind?.kind ?? "google"}:${email.toLowerCase()}`
+    } else if (!existsSync(signInFile(env, name))) account.signedOut = true
     accounts.push(account)
   }
   return accounts
 }
 
-/** agy's own Google sign-in (`agy acp --login`), kept in the account's own app data dir: a new account, or one whose sign-in lapsed. */
-async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLoginTarget): Promise<AccountLoginLaunch> {
+/**
+ * agy's own Google sign-in (`agy acp --login`), kept in the account's own app data dir: a new account, or one whose
+ * sign-in lapsed. An account of another kind signs in through ACP's `authenticate` instead (`agyKindSignIn`), its kind
+ * kept beside it so signing in again asks the same.
+ */
+async function prepareAccountLogin(root: AccountRoot, { name, renew, kind: asked }: AccountLoginTarget): Promise<AccountLoginLaunch> {
   const base = childProcessEnv(process.env)
   const executable = agyExecutable(base)
   if (!executable) throw new Error("Antigravity isn't installed. Install it, then sign in.")
   const account = renew ? name : cleanAccountName(name)
   if (!isSignInName(account)) throw new Error("Pick a different account name")
   const dir = root.dir("antigravity", account)
+  let kind: AgyAccountKind | undefined
   if (renew) {
     if (!existsSync(dir)) throw new Error("That Antigravity account is gone. Refresh to see your accounts.")
+    kind = await readAccountKind(dir)
   } else {
+    // What the person typed is checked before anything is made.
+    kind = asked && await accountKind(asked.id, asked.fields)
     await mkdir(root.provider("antigravity"), { recursive: true, mode: 0o700 })
     await mkdir(dir, { mode: 0o700 })
-    await markLoginPending(dir).catch(async (error) => {
+    await markLoginPending(dir).then(() => kind && writeAccountKind(dir, kind)).catch(async (error) => {
       await rm(dir, { recursive: true, force: true })
       throw error
     })
   }
-  const env = { ...await signInEnv(account, base), AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+  const env = { ...kindEnv(kind, await signInEnv(account, base), base), AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+  if (kind) {
+    await writeAgySettings(join(geminiFolder(env), agySignInDirectory(account)), kind)
+    return agyKindSignIn({ kind, executable, env, appData: agySignInDirectory(account), dir })
+  }
   // It opens Google's page itself and reads back the code that page shows, or the address it ends on.
   return { kind: "command", executable, args: ["acp", "--login", "--app-data-dir", agySignInDirectory(account)], env, paste: "code" }
 }
@@ -187,20 +221,29 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
         return { ...env }
       }
       if (!existsSync(root.dir("antigravity", name))) throw new Error("This Antigravity account is no longer available. Choose another account in Settings → Agents.")
-      if (!existsSync(signInFile(env, name))) throw new HostFailureError("auth", "This Antigravity account is signed out. Sign in again in Settings → Agents.")
-      return signInEnv(name, env)
+      const kind = await readAccountKind(root.dir("antigravity", name))
+      const appData = join(geminiFolder(env), agySignInDirectory(name))
+      if (!(kind ? kindSignedIn(kind, appData, signInFile(env, name)) : existsSync(signInFile(env, name))))
+        throw new HostFailureError("auth", "This Antigravity account is signed out. Sign in again in Settings → Agents.")
+      const launched = kindEnv(kind, await signInEnv(name, env), env)
+      // agy starts signed in the way its settings name, so they're put back if anything changed them.
+      if (kind) await writeAgySettings(appData, kind)
+      return launched
     },
     selectedAccount: (name) => name && name !== "default" ? { name, dir: root.dir("antigravity", name) } : { name: "default" },
     credentialRevision: async (name, env = process.env) => name && name !== "default"
-      ? credentialFingerprint([agySignInDirectory(name), await readFile(signInFile(env, name), "utf8").catch(() => null)])
+      ? credentialFingerprint([agySignInDirectory(name), await readFile(signInFile(env, name), "utf8").catch(() => null),
+        await readFile(join(root.dir("antigravity", name), "kind.json"), "utf8").catch(() => null)])
       : credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY)]),
     // A saved key's account never reaches here (`withApiKeyAccounts` answers for it).
     async accountUsage(name) {
       const base = childProcessEnv(process.env)
       if (!name || name === "default") return readAgyUsage(base, unread)
+      const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
+      if (kind?.kind === "agent-platform") return { status: "unavailable", detail: "Agent Platform bills its use to your Google Cloud project." }
       if (!existsSync(signInFile(base, name))) return { status: "missing-credentials" }
       const own = withoutOtherSignIns(base)
-      const usage = await signInUsage(root, name, own)
+      const usage = await signInUsage(root, name, own, kind)
       try {
         // agy is found as the person's environment finds it; the read runs in the account's own home.
         return await readAgyUsage(own, unread, (executable) => runAgyUsage(executable, usage.env))
@@ -209,10 +252,16 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       }
     },
     nativeLogin: true,
+    loginKinds: ANTIGRAVITY_KINDS,
     prepareAccountLogin: (target) => prepareAccountLogin(root, target),
-    // agy has no status command for one app data dir: the sign-in file it wrote there is the proof.
+    // agy has no status command for one app data dir: the sign-in file it wrote there is the proof, or for Agent
+    // Platform, whose `authenticate` loaded its credentials, the settings it starts on.
     async confirmAccountLogin({ name }) {
-      if (!existsSync(signInFile(childProcessEnv(process.env), name))) throw new Error("Antigravity finished, but no sign-in was saved. Try again.")
+      const env = childProcessEnv(process.env)
+      const kind = await readAccountKind(root.dir("antigravity", name))
+      const appData = join(geminiFolder(env), agySignInDirectory(name))
+      if (!(kind ? kindSignedIn(kind, appData, signInFile(env, name)) : existsSync(signInFile(env, name))))
+        throw new Error("Antigravity finished, but no sign-in was saved. Try again.")
     },
     async removeAccount(name) {
       if (!name || name === "default") throw new Error("The terminal owns this sign-in.")

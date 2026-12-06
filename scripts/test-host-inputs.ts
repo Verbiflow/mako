@@ -21,6 +21,10 @@ assert.deepEqual(hostCallSchema("mako:account-login-start").parse(["claude", "wo
 assert.throws(() => hostCallSchema("mako:account-login-start").parse(["claude", 1]))
 assert.throws(() => hostCallSchema("mako:account-login-code").parse(["login"]))
 assert.equal(hostCallReplay("mako:account-login-start"), "never", "a second sign-in must not start after an uncertain disconnect")
+const kind = { id: "agent-platform", fields: { project: "my-project", location: "global" } }
+assert.deepEqual(hostCallSchema("mako:account-kind-login-start").parse(["antigravity", kind]), ["antigravity", kind], "an account of another kind names it and what was entered")
+assert.throws(() => hostCallSchema("mako:account-kind-login-start").parse(["antigravity", { id: "agent-platform", fields: { project: 1 } }]))
+assert.equal(hostCallReplay("mako:account-kind-login-start"), "never")
 assert.equal(hostCallReplay("mako:account-login-code"), "never", "a sign-in code is single-use")
 assert.equal(hostCallReplay("mako:account-login-wait"), "read", "waiting on a sign-in changes nothing")
 assert.equal(hostCallReplay("mako:account-login-cancel"), "replay", "cancelling an ended sign-in cancels nothing")

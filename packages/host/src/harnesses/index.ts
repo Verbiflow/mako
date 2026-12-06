@@ -16,7 +16,7 @@ import { nativeHarnesses } from "./native-runner.js"
 import { HarnessProfiles } from "./harness-profiles.js"
 import { ProviderProfileCache, providerProfilesPath } from "./provider-profile-cache.js"
 import type { HarnessAccounts } from "./accounts.js"
-import type { AccountHarness, AccountProvider } from "../contracts/accounts.js"
+import type { AccountHarness, AccountLoginKind, AccountProvider } from "../contracts/accounts.js"
 import { accountRemovalSessions, type AccountSessions } from "./account-removal-sessions.js"
 import { AccountLogins } from "./account-login.js"
 import type { ProviderConnectionAction } from "../contracts/provider-connection.js"
@@ -208,6 +208,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   const { accounts, logins } = harnesses
   methods.handle("mako:accounts", () => accounts.catalog())
   methods.handle("mako:account-login-start", (harness: AccountHarness, renew?: string) => logins.start(harness, renew))
+  methods.handle("mako:account-kind-login-start", (harness: AccountHarness, kind: AccountLoginKind) => logins.start(harness, undefined, kind))
   methods.handle("mako:account-login-wait", (id: string) => logins.wait(id))
   methods.handle("mako:account-login-code", (id: string, code: string) => logins.submitCode(id, code))
   methods.handle("mako:account-login-cancel", (id: string) => logins.cancel(id))

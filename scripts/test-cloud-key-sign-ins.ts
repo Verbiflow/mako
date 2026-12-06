@@ -101,7 +101,7 @@ try {
   // Signed in to Antigravity with Google alone (no key): nothing goes, and Settings says why in one quiet line.
   let state = await sync.check()
   assert.equal(row(state, "antigravity")?.status, "signed-out")
-  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key; a Google sign-in stays on this (Mac|computer)/)
+  assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this (Mac|computer)/)
   assert.ok(!fake.put.has("antigravity"))
   console.log("ok  Antigravity without a key sends nothing, and says its Google sign-in stays on this Mac")
 

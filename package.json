@@ -44,6 +44,7 @@
     "test:settings-rows-ui": "node scripts/test-settings-rows-ui.mjs",
     "test:search-keys-ui": "node scripts/test-search-keys-ui.mjs",
     "test:model-picker-ui": "node scripts/test-model-picker-ui.mjs",
+    "test:account-kinds-ui": "node scripts/test-account-kinds-ui.mjs",
     "test:palette-rank": "tsx --tsconfig tsconfig.app.json scripts/test-palette-rank.ts",
     "test:automations-ui": "node scripts/test-automations-ui.mjs",
     "test:open-project": "tsx scripts/test-open-project.ts && tsx scripts/test-chat-projects.ts",
