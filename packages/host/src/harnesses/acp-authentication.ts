@@ -12,6 +12,11 @@ interface AuthenticationFlow<Value> {
   signal: AbortSignal
   /** Nobody is here to choose a sign-in (`ProviderStartOptions.unattended`): a session that needs one fails at once. */
   unattended?: boolean
+  /**
+   * The agent signs in as the launch's account, never by a method chosen here (`ProviderAcpSource.accountSignIn`): what
+   * a session that needs a sign-in fails with instead of asking.
+   */
+  refuse?: (cause: unknown) => Error
 }
 
 export async function openAuthenticatedSession<Value>(
@@ -38,6 +43,7 @@ export async function openAuthenticatedSession<Value>(
     )
       throw error
     flow.signal.throwIfAborted()
+    if (flow.refuse) throw flow.refuse(error)
     if (flow.unattended) throw new HostFailureError("auth", UNATTENDED_SIGN_IN, { cause: error })
     const methods = flow.methods.filter((method) => !("type" in method))
     if (!methods.length)
