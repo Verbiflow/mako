@@ -1,6 +1,5 @@
 import { devinPinnedBuild } from "./pinned-build.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
-import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks } from "../harness-definition.js"
 import { createDevinHooks, createDevinMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
@@ -84,7 +83,7 @@ export const installDevin: ProviderModule = (host, context) => {
     skillEditing: { provider: "devin", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createDevinMcpEditing(),
     live: createAcpLiveDriver(acp, host, context),
-    decoder: acpDecoderSource(acp),
+    decoder: { provider: acp.provider, load: async () => (await import("../acp-decoder-source.js")).acpDecoderSource(acp) },
     profile: devinProfileLoader(context.stores, host.discovery),
     accounts: createDevinAccountCapability(host.accounts.root),
     acp,

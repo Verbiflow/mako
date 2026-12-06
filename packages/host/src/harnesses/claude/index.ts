@@ -6,7 +6,6 @@ import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createClaudeCommands, createClaudeHooks, createClaudeMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
 import { createClaudeLiveDriver } from "./live-driver.js"
-import { claudeDecoderSource } from "./decoder-source.js"
 import { withApiKeyAccounts } from "../api-key-accounts.js"
 import { claudeKeyEnvironment, claudeAccountCapability } from "./accounts.js"
 import { claudeMcpSource } from "./mcp.js"
@@ -84,7 +83,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
   skillEditing: { provider: "claude", route: "skill-registry", operations: ["import", "remove"] },
   mcpEditing: createClaudeMcpEditing(),
   live: createClaudeLiveDriver(context, host.accounts.root),
-  decoder: claudeDecoderSource,
+  decoder: { provider: "claude", load: async () => (await import("./decoder-source.js")).claudeDecoderSource },
   profile: createClaudeProfileLoader(host.discovery),
   accounts: withApiKeyAccounts(claudeAccountCapability(host.accounts.root), host.accounts.root, context.secrets.secrets, claudeKeyEnvironment),
   acp: lacks("Runs on the Claude Agent SDK"),

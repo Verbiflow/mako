@@ -1,32 +1,21 @@
 import { failureEvidenceOf, providerTextEvidence } from "../../../contracts/provider-failure.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { NO_NATIVE_PROMPT_IDENTITY } from "../../../contracts/native-prompt-identity.js"
 import { launchContext, observeNativeIdentity, reportedIdentity, reportedRuntime } from "../../../base/execution-context.js"
-import { NO_NATIVE_EXCLUSION } from "../../../contracts/execution-context.js"
 import { untilStopped } from "../../../contracts/live-side-questions.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError } from "../../prompt-dispatch.js"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { cursorLegacyIdentity, cursorSdkReportedSettings, cursorSdkSelection, cursorSdkStorePath, cursorStoreOrigin, normalizeCursorSdkModels, CURSOR_PLAN_OPTION } from "@mako/sessions"
+import { cursorLegacyIdentity, cursorSdkReportedSettings, cursorSdkSelection, cursorSdkStorePath, cursorStoreOrigin, normalizeCursorSdkModels } from "@mako/sessions"
 import { appendPromptAttachments } from "@mako/sessions/prompt-attachments"
 import type { SessionModel, SessionSettings } from "@mako/sessions/settings"
 import { mcpServerFailedEvent, messageEvent, TURN_FAILED } from "@mako/sessions/events"
-import type { ProviderBinding } from "../../../contracts/conversation-control.js"
-import type { NativeResumeEvidence } from "../../native-continuation.js"
-import { inspectNativeSession as inspectNativeSource } from "../../native-continuation.js"
-import { cursorProcessProbe } from "../process-probe.js"
 import { hostLog, hostWarn } from "../../../base/host-log.js"
 import { errorMessage } from "../../../base/error-message.js"
 import type { ProviderLaunchTrace } from "../../provider-launch.js"
 import { CONNECTION_LOST_STOP, RETRIES_EXHAUSTED_STOP, type LivePermissionResponse, type LiveSessionState, type PromptAttachment } from "../../../contracts/providers-acp.js"
 import { createLiveEngine, type LiveEngineApi } from "../../live-engine.js"
 import { acpMcpServers, unlaunchableMcpServers, migrateRetiredMakoMcpFile } from "../../../tools/index.js"
-import {
-  UNATTENDED_SIGN_IN,
-  type ProviderLiveDriver,
-  type ProviderStartOptions,
-  type ProviderSteerResult,
-} from "../../live-driver.js"
+import { UNATTENDED_SIGN_IN, type ProviderLiveDriver, type ProviderStartOptions, type ProviderSteerResult } from "../../live-driver.js"
 import type { CursorSdkAuth, CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
 import { CursorSdkClient, CursorSdkError, cursorLimitEvidence, cursorSdkPackages } from "./client.js"
 import { createCursorModelCache, cursorSettings, type CursorModelCache } from "./models.js"
@@ -35,27 +24,16 @@ import type { CursorSdkModelSelection, CursorTurnOutcome } from "@mako/sessions/
 import { cursorConfigOptions, CursorDecoder, type CursorEffect } from "./decoder.js"
 import { deliverDecoded, type Decoded, type DecodedSink } from "../../../contracts/native-decoding.js"
 import { nativeStream, streamRuntime, withFrame, type NativeStream } from "../../native-stream.js"
-import { cursorLegacyCheckpoint, cursorSdkCheckpoint } from "../resume.js"
-import { cursorTurnReader } from "../turn-outcome.js"
-import { cursorForkDeclined } from "./fork.js"
-import type {
-  SdkEvent,
-  SdkImage,
-  SdkImportSource,
-  SdkMcpServer,
-  SdkModelListItem,
-  SdkResult,
-  SdkRunResult,
-} from "./wire.js"
+import type { SdkEvent, SdkImage, SdkImportSource, SdkMcpServer, SdkModelListItem, SdkResult, SdkRunResult } from "./wire.js"
 import { cursorSdkExitReason } from "./wire.js"
 import type { CursorCheckpointCollector } from "./checkpoint-collector.js"
 import { applyLayerEnvironment, layerOf } from "../../mako-layer.js"
 import { cursorLayer } from "../layer.js"
 import { MEMORY_KILL } from "../../provider-process.js"
+import { CURSOR_CONTEXT_BREAKDOWN, CURSOR_NATIVE_IDENTITY, CURSOR_PREFETCH_VIA, CURSOR_SIDE_QUESTIONS, CURSOR_STEERING, cursorLiveDeclared } from "./live-declared.js"
 
 /** What a live conversation needs from its child beyond a probe. */
 export type CursorSdkLiveClient = CursorSdkProbeClient & Pick<CursorSdkClient, "exited" | "alive" | "kill"> & Partial<Pick<CursorSdkClient, "adopt">>
-const CURSOR_NATIVE_IDENTITY = { kind: "reported", via: "SDK child me" } as const
 
 /**
  * How long the run-ahead's child waits for the start that takes it: a cloud machine boots on the first keystroke of
@@ -523,47 +501,10 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
     return source
   }
 
-  const checkpoint = async (path: string, previous?: string): Promise<string | undefined> => {
-    const origin = cursorStoreOrigin(path, { stateRoot: dependencies.stateRoot(), home: dependencies.home })
-    if (!origin) return undefined
-    if (origin.origin === "sdk") return cursorSdkCheckpoint(dependencies.stores, dependencies.stateRoot(), origin.directoryName, previous)
-    return cursorLegacyCheckpoint(dependencies.stores, path, origin.sessionId)
-  }
-
-  /**
-   * SDK-store resume requires source-scoped process evidence in addition to
-   * the cooperating-host ledger. A `cursor-agent` store is only read here, so a CLI that
-   * still has it open loses nothing when the SDK continues from a copy.
-   */
-  const inspectNativeSession = async (binding: ProviderBinding): Promise<NativeResumeEvidence> => {
-    if (!binding.nativeId || !binding.path)
-      return { kind: "unavailable", reason: "The saved binding does not name a Cursor session store." }
-    const origin = cursorStoreOrigin(binding.path, { stateRoot: dependencies.stateRoot(), home: dependencies.home })
-    if (!origin)
-      return { kind: "unavailable", reason: "The saved binding does not point at a Cursor session store." }
-    const sourcePath = binding.path
-    if (origin.origin === "sdk") return inspectNativeSource(binding, cursorProcessProbe, async () => {
-      const current = await checkpoint(sourcePath, binding.checkpoint)
-      return current === undefined
-        ? { kind: "unavailable", reason: "The Cursor session store is missing or unreadable." }
-        : { kind: "available", checkpoint: current }
-    })
-    const current = await checkpoint(binding.path)
-    if (current === undefined)
-      return { kind: "unavailable", reason: "The Cursor session store is missing or unreadable." }
-    return { kind: "available", checkpoint: current, strategy: "copy" }
-  }
-
   return {
-    provider: "cursor",
-    launchEnvironment: { kind: "prepared", via: "SDK auth resolves its credential over the admitted account environment." },
-    compaction: { kind: "automatic", reason: "Cursor summarizes the conversation on its server when the context fills, and the summary shows in the thread. SDK 1.2.0 can ask for one (`Agent.summarize()`), which Mako doesn't send yet." },
-    goals: { kind: "mako", reason: "SDK 1.2.0 has no goal to set or read; Cursor's own goal tools stay inside its agent." },
-    review: { kind: "mako", reason: "Cursor's SDK has no review; Bugbot reviews pull requests on Cursor's servers." },
-    promptSuggestions: { kind: "unavailable", reason: "SDK 1.2.0 has no next-prompt suggestion." },
+    ...cursorLiveDeclared(dependencies),
     sideQuestions: {
-      kind: "fork",
-      via: "SDK 1.2.0 has no side question, so Mako copies the agent's store to a new agent, resumes it with read-only tools and asks it there; closing the side conversation deletes the copy.",
+      ...CURSOR_SIDE_QUESTIONS,
       async ask(id, { side, question, earlier, stream, signal }) {
         const live = requireLive(id)
         live.sides.set(side, stream)
@@ -581,49 +522,15 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
         if (live && !live.closed) await live.client.request("sideClose", { side })
       },
     },
-    approvalEvidence: { kind: "no-interactive-requests", reason: "Local SDK runs expose no interactive approval request or answer method. Native tool availability and workspace hooks enforce access." },
-    planning: { via: "setting", option: CURSOR_PLAN_OPTION.id, proposal: "createPlan's `plan` argument, built by a message that asks for the implementation",
-      feedback: { kind: "next-message", reason: "createPlan asks nothing, so the turn ends with the plan." } },
-    nativeAgents: { kind: "observed", via: "`task` tool calls and the subagent runs they start." },
-    nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool. Cursor's SDK answers no call before it runs but the shell's, so a refusal can't name `agents_start`; the instructions do.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a Thread switched off called no task tool and said it had none, as did that Thread resumed; one left on ran its task and its subagent was observed" } },
-    layer: cursorLayer.capabilities,
-    modelRoutes: { kind: "absent", reason: "Cursor's SDK runs its models through Cursor's own service and takes no endpoint of the person's." },
-    accountContinuation: { kind: "resumes", via: "Every account is a key over the one SDK store (`~/.mako/cursor-sdk`), so `Agent.resume` under another account's key opens the same agent: the SDK keeps no account on it, and each run sends the conversation from the client (`conversation_state` blob ids, each blob read from the local store over the run's stream, sealed with the agent's own key).", verified: "Read from @cursor/sdk 1.4.1's code, 2026-12-03 (`scripts/prove-cursor-account-switch.ts`), since Cursor's model runs only on its service: no account in the agent store, the key and team passed per call, and the service reading each blob from the client. Not run against the service with two accounts; a refusal hands off with history." },
-    questions: { kind: "unavailable", reason: "Cursor doesn't offer its model `askQuestion` in a local SDK run, in agent or Plan mode, even when the run asks for the tool by name. A question that did come would be declined by the SDK itself." },
-    attachments: {
-      images: { kind: "inline", via: "The SDK's `images`, each image's bytes and type (`promptImages`)." },
-      files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words (`promptText`)." },
-    },
     contextBreakdown: {
-      kind: "itemized",
-      via: "Each checkpoint's `token_details.breakdown`: Cursor's own estimate by category (system prompt, tools, rules, skills, MCP, subagents, conversation), summing to its reading.",
+      ...CURSOR_CONTEXT_BREAKDOWN,
       read(id) {
         const breakdown = requireLive(id).decoder.breakdown
         return breakdown ? Promise.resolve(breakdown) : Promise.reject(new Error("Cursor has not measured this session's context yet; it does after the next model call."))
       },
     },
-    modeSwitching: { kind: "single", reason: "The SDK runs one mode, agent; Plan is a setting chosen with each message." },
-    // Verified 2026-10-16 (SDK 1.0.31, `scripts/test-cursor-fork.ts`): each
-    // run records the root it checkpointed last, the next run starts from
-    // it, and a new agent indexed at a first run's root, its store a clone of
-    // the source's, was resumed by the SDK and recalled the first turn's
-    // codeword and not the second's.
-    fork: {
-      kind: "native",
-      point: "run",
-      via: "A new SDK agent whose store is a clone of the source's blobs and whose index row starts at the root the run checkpointed last (`runs.latest_checkpoint_ref_json`), resumed with `Agent.resume`.",
-      declines: (source) => Promise.resolve(cursorForkDeclined(dependencies.stores, dependencies.stateRoot(), source)),
-    },
-    // Verified 2026-09-27 (SDK 1.0.31): a shell the SDK moved to the
-    // background completed its call and died as its run finished; the local
-    // executor disposes every shell it started when the run ends.
-    backgroundStop: { kind: "ends-with-turn", evidence: "The local SDK disposes the shells a run started when the run ends, and a run stays running while a subagent it started works, so neither outlives its turn, and Stop ends the run." },
-    idleWindow: {
-      ms: 2 * 60_000,
-      evidence: "Measured 2026-11-19 (scripts/bench-cursor-idle.ts, SDK 1.4.0 and 1.4.1 alike): Mako's child rests at 182-201 MB after twelve turns of local reads and shell output (113 MB of results), and a new child opens the same agent to ready in 0.25-0.36 s at 142-146 MB, which typing in the composer hides (prewarm); production's working Cursor Fins hold 211 MB (fin-cost.json p75). Ten minutes kept that memory eight minutes longer to save a third of a second.",
-    },
     startPrefetch: {
-      via: "The SDK's child, spawned as a session spawns it, until it answers `hello` with the SDK loaded, with the SDK's packages read alongside, and kept; once signed in, the account's models (1.3–1.5 s of a start, 2026-10-20), asked on that child and kept an hour for the start.",
+      via: CURSOR_PREFETCH_VIA,
       files: async () => cursorSdkPackages(),
       // A start that comes while it loads takes it as it is (`take`), so its stop is not this run's to act on.
       run: async (env, cwd, owner) => {
@@ -678,30 +585,6 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
       },
       release: () => ahead?.release(),
     },
-    turnRecovery: {
-      kind: "continues",
-      accepted: "The run ID the SDK returns for the sent message.",
-      exit: "The SDK child's exit, unless Mako closed it, settles the running turn and the session failed and disconnected in one update.",
-      tests: ["scripts/test-turn-recovery-live.mjs"],
-    },
-    resume: {
-      kind: "native",
-      via: "`Agent.resume` over the SDK's local store; a `cursor-agent` store is imported into it first.",
-      wake: "The next message starts a new SDK child that resumes the agent; a run its killed child left active is expired by the next one (`run-records.ts`).",
-      checkpoint,
-      inspect: inspectNativeSession,
-      readTurn: cursorTurnReader(dependencies.stores, dependencies.stateRoot, dependencies.home ?? homedir()),
-      elsewhere: {
-        via: "The SDK child files the agent under the new folder in its store (`relocateCursorAgent`), which finds an agent only under its own folder, then `Agent.resume`.",
-        verified: "scripts/test-cursor-relocate.ts against SDK 1.0.31: not found from another folder as saved, resumed there with its checkpoint once filed; with real turns, the moved agent remembered its turn and its shell ran in the new folder after running in the old one.",
-      },
-    },
-    nativeIdentity: CURSOR_NATIVE_IDENTITY,
-    nativeExclusion: NO_NATIVE_EXCLUSION,
-    nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
-    modes: CURSOR_SDK_MODES,
-    defaultMode: CURSOR_SDK_DEFAULT_MODE,
-    available: () => true,
     start: async (cwd, options) => {
       const { trace } = options
       if (sessions.get(options.conversationId)?.closed === false)
@@ -962,14 +845,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
         throw error
       }
     },
-    // Verified 2026-10-31 (SDK 1.2.0): a steer sent 20 s into a foreground
-    // `sleep 150` cut it short within 0.5 s and the model answered it; one
-    // sent while a `task` subagent worked was held until the subagent
-    // returned 136 s later, then delivered. The SDK answers a steer it holds
-    // when its run ends (`revert_to_followup`), and its words go as the next
-    // message: the queued one it came from is put back, else the client sends it. On 2026-11-03 a cloud Thread's steer
-    // was held 88 s, to its turn's end: the person's steer that isn't delivered within a second restarts the turn.
-    steering: { kind: "supported", lands: "interrupt", landing: "confirm", answersOnEnd: true, hears: "at once, cutting a running command short; a running subagent finishes first", via: "A message sent while a run works cuts a running command short and the model continues with it; a running subagent finishes first. One the run ends before taking goes as the next message.", async steer(id, input): Promise<ProviderSteerResult> {
+    steering: { ...CURSOR_STEERING, async steer(id, input): Promise<ProviderSteerResult> {
       const live = requireLive(id)
       if (live.state.status !== "running" || live.state.nativeRunId !== input.expectedRunId)
         return { kind: "not-accepted", reason: "The Cursor turn had already changed, so it goes as the next message." }

@@ -1,7 +1,6 @@
 import { grokPinnedBuild } from "./pinned-build.js"
 import { grokExecutable } from "./executable.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
-import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks } from "../harness-definition.js"
 import { createGrokCommands, createGrokHooks, createGrokMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
@@ -99,7 +98,7 @@ export const installGrok: ProviderModule = (host, context) => {
     skillEditing: { provider: "grok", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createGrokMcpEditing(),
     live: createAcpLiveDriver(acp, host, context),
-    decoder: acpDecoderSource(acp),
+    decoder: { provider: acp.provider, load: async () => (await import("../acp-decoder-source.js")).acpDecoderSource(acp) },
     profile,
     accounts: withApiKeyAccounts(grokAccountCapability(host.accounts.root, host.discovery), host.accounts.root, context.secrets.secrets, grokKeyEnvironment),
     acp,

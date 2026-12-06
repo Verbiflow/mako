@@ -7,7 +7,6 @@ import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabil
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { codexAccountCapability } from "./accounts.js"
-import { codexDecoderSource } from "./decoder-source.js"
 import { codexMcpSource } from "./mcp.js"
 import { codexNativeRunner } from "./native-runner.js"
 import { createCodexProcessProbe } from "./process-probe.js"
@@ -86,7 +85,7 @@ export const installCodex: ProviderModule = (host, context) => {
     skillEditing: { provider: "codex", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createCodexMcpEditing(),
     live: createCodexLiveDriver(probe, context, executables),
-    decoder: codexDecoderSource,
+    decoder: { provider: "codex", load: async () => (await import("./decoder-source.js")).codexDecoderSource },
     profile: codexProfileLoader(host.discovery, executables),
     accounts: codexAccountCapability(host.accounts.root, host.discovery, executables),
     acp: lacks("Runs on Codex’s app-server"),

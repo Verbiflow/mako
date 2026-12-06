@@ -111,12 +111,15 @@ const CaptureLineSchema = z.union([
   z.object({ closed: z.literal(true) }),
 ])
 
+/** Every harness's decoder, each loaded as a host loads it at its first use (`DecoderLoader`). */
+const loadedDecoders = new Map(await Promise.all(providerHost.decoders.list().map(async (loader) => [loader.provider, await loader.load()] as const)))
+
 export function decoders(): ProviderDecoderSource[] {
-  return providerHost.decoders.list()
+  return [...loadedDecoders.values()]
 }
 
 export function decoderFor(harness: string): ProviderDecoderSource {
-  const source = providerHost.decoders.get(harness)
+  const source = loadedDecoders.get(harness)
   if (source) return source
   throw new Error(`No harness named ${harness}. Decoders: ${decoders().map((decoder) => decoder.provider).join(", ")}`)
 }

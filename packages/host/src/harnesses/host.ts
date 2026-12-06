@@ -6,7 +6,7 @@ import type { CommandGroupLedger } from "../base/command-groups.js"
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { ProviderAcpSource } from "./acp-source.js"
 import type { ProviderConnectionCapability } from "./connection-capability.js"
-import type { ProviderDecoderSource } from "./decoder-source.js"
+import type { DecoderLoader } from "./decoder-source.js"
 import type { HarnessRecord } from "./harness-definition.js"
 import type { NativeRunner } from "./native-runner.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
@@ -38,7 +38,7 @@ export interface ProviderHost {
   artifactPreviews: ProviderRegistry<ProviderArtifactPreview>
   liveDrivers: LiveDrivers
   /** Each harness's native-event decoder, for fixtures and the decode tool. */
-  decoders: ProviderRegistry<ProviderDecoderSource>
+  decoders: ProviderRegistry<DecoderLoader>
   nativeRunners: ProviderRegistry<NativeRunner>
   acpSources: ProviderRegistry<ProviderAcpSource>
   profiles: ProviderRegistry<ProviderProfileLoader>
