@@ -83,6 +83,30 @@ async function check() {
     await mouse("mousePressed", point)
     await mouse("mouseReleased", point)
   }
+  // The top of the history, reached as a reader reaches it: with the wheel, which tells the transcript the reader has
+  // left its end. Moved there by script (`scrollIntoView`), the transcript still follows its end, as it does until the
+  // reader moves, and anything that changed in it a moment later (a row finishing its drawing on a slow runner) took it
+  // back there: the opening went off the top from under the pointer before its tip's delay was up, and the tip never
+  // showed (CI, 13 times in two and a half days).
+  const toTheTop = async () => {
+    const scroller = "document.querySelector('[data-kept-opening]').closest('.scroll-fade-scroller')"
+    const end = Date.now() + 5000
+    while (await evaluate(`${scroller}.scrollTop > 0`)) {
+      if (Date.now() > end) throw new Error("Timed out: wheeling to the top of the history")
+      const point = await center(scroller)
+      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX: 0, deltaY: -400 })
+      await frame()
+    }
+  }
+  /**
+   * The kept opening's tip as the pointer shows it: the pointer rests on the opening, and the tip says `words`. Known by
+   * its words, since the rail's tip (`rail-tip.tsx`) is a `role="tooltip"` too and would pass for it.
+   */
+  const hoverOpening = async (words, what) => {
+    await toTheTop()
+    await mouse("mouseMoved", await center("document.querySelector('[data-kept-opening]')"))
+    await until(`document.querySelector('[data-slot="tooltip-content"]')?.textContent.includes(${JSON.stringify(words)})`, what, 4000)
+  }
   const field = "[data-composer] textarea"
   const copyTitle = "Plan the billing ledger migration"
   const recordsTitle = "Audit the webhook signatures"
@@ -116,24 +140,15 @@ async function check() {
       const placeholder = await evaluate(`document.querySelector(${JSON.stringify(field)}).placeholder`)
       assert.match(placeholder, /continues from this transcript in a new .+ session/, `the composer offers a transcript continuation: ${placeholder}`)
       // Its tip, as a hover shows it, at the top of the history.
-      await evaluate("document.querySelector('[data-kept-opening]').scrollIntoView({ block: 'center' }); true")
-      await pause(200)
-      const mark = await center("document.querySelector('[data-kept-opening]')")
-      await mouse("mouseMoved", mark)
-      await until("Boolean(document.querySelector('[data-slot=\"tooltip-content\"], [role=\"tooltip\"]'))", "the opening's tip", 4000)
-      const tip = await evaluate("(document.querySelector('[data-slot=\"tooltip-content\"]') ?? document.querySelector('[role=\"tooltip\"]')).textContent")
-      assert.match(tip, /can't resume it and newer versions of Mako can't read it again/)
+      await hoverOpening("can't resume it and newer versions of Mako can't read it again", "the opening's tip")
       await capture(`kept-copy-${theme}.png`)
       await mouse("mouseMoved", { x: 640, y: 20 })
 
       // The session whose records Mako kept.
       await openRow(recordsTitle)
       await until("document.querySelector('[data-kept-opening]')?.textContent.startsWith('Kept by Mako')", "the records' opening line")
-      await evaluate("document.querySelector('[data-kept-opening]').scrollIntoView({ block: 'center' }); true")
       assert.match(await evaluate(`document.querySelector(${JSON.stringify(field)}).placeholder`), /^Reply — Mako restores this session and .+ resumes it$/, "a session whose records Mako keeps resumes natively")
-      const recordsMark = await center("document.querySelector('[data-kept-opening]')")
-      await mouse("mouseMoved", recordsMark)
-      await until("(document.querySelector('[data-slot=\"tooltip-content\"]') ?? document.querySelector('[role=\"tooltip\"]'))?.textContent.includes('resumes it as the same session')", "the records' tip", 4000)
+      await hoverOpening("resumes it as the same session", "the records' tip")
       await pause(200)
       await capture(`kept-records-${theme}.png`)
       await mouse("mouseMoved", { x: 640, y: 20 })
