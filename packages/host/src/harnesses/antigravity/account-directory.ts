@@ -13,8 +13,9 @@ import { errorMessage } from "../../base/error-message.js"
  * uses (`antigravity-cli`), so a conversation one account started opens under another. Proven on agy 1.5.22 against a
  * scripted Gemini endpoint (`scripts/prove-antigravity-account-switch.ts`): a conversation started under key A was
  * opened with `session/load` under key B, whose request carried A's turn with B's key. `conversation_summaries.db`
- * stays each folder's own: agy rebuilds it from the conversations, and a database file linked across folders would
- * keep its write-ahead log beside the link.
+ * stays each folder's own: agy rebuilds it from the conversations, a database file linked across folders would keep its
+ * write-ahead log beside the link, and it's what agy resumes from as it starts, so no two live agy share one
+ * (`claimAgyRunDirectory`).
  */
 export const AGY_SHARED_ENTRIES = ["conversations", "brain", "annotations", "implicit"] as const
 

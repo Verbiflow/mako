@@ -59,6 +59,7 @@ async function agyAcp(agy: string, env: NodeJS.ProcessEnv, cwd: string) {
   const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd, env, routesCalls: false, dataRoot: join(root, "mako data") })
   assert.ok(launch, "the launch")
   const child = spawn(agy, launch.args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
+  child.once("close", () => launch.ended?.())
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-8_000) })
   const pending = new Map<number, PromiseWithResolvers<unknown>>()

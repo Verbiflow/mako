@@ -1,9 +1,10 @@
 import { watch, type FSWatcher } from "node:fs"
 import { open, readdir, readFile, stat } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
-import { agyConversationCalls, agyConversationPath, agyStepCallId, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, type AgyWorkflowOrigin } from "@mako/sessions"
+import { agyConversationCalls, agyConversationPath, agyRunDirectory, agyStepCallId, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, type AgyWorkflowOrigin } from "@mako/sessions"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 import type { TokenCounts } from "../../contracts/providers-acp.js"
@@ -96,6 +97,8 @@ interface ChildSpend {
 export class AntigravityAgents implements AcpAgentObserver {
   private readonly input: Input
   private readonly data: string | undefined
+  /** The summaries of the folder the session's agy runs in, where it says whether each subagent runs (`agyRunDirectory`). */
+  private readonly summaries: string
   private readonly prompts = new Map<string, string>()
   private readonly emitted = new Map<string, string>()
   private readonly calls = new Map<string, string>()
@@ -114,6 +117,7 @@ export class AntigravityAgents implements AcpAgentObserver {
     this.since = input.since ?? Date.now()
     const conversation = agyConversationPath(input.env, input.nativeId)
     this.data = conversation && dirname(dirname(conversation))
+    this.summaries = join(input.env.GEMINI_HOME || join(input.env.HOME || homedir(), ".gemini"), agyRunDirectory(input.env), "conversation_summaries.db")
     for (const agent of input.observedAgents ?? []) this.emitted.set(agent.nativeId, JSON.stringify(agent))
     this.schedule(0)
   }
@@ -239,7 +243,7 @@ export class AntigravityAgents implements AcpAgentObserver {
   }
 
   private async readWorkflow(data: string, child: string, origin: AgyWorkflowOrigin): Promise<NativeAgentObservation> {
-    const status = summaryOf(join(data, "conversation_summaries.db"), child)
+    const status = summaryOf(this.summaries, child)
     const last = await lastStep(join(data, "brain", child, ".system_generated", "logs", "transcript.jsonl"))
     const words = last?.type === "PLANNER_RESPONSE" && !last.tool_calls?.length ? last.content?.trim() : undefined
     return {
@@ -259,7 +263,7 @@ export class AntigravityAgents implements AcpAgentObserver {
   private async read(data: string, parent: string, record: z.infer<typeof AgySubagentRecord>): Promise<NativeAgentObservation> {
     const child = record.conversationId
     const toolId = record.spawnStepIndex === undefined ? undefined : this.callOf(data, parent, record.spawnStepIndex)
-    const status = summaryOf(join(data, "conversation_summaries.db"), child)
+    const status = summaryOf(this.summaries, child)
     const last = await lastStep(join(data, "brain", child, ".system_generated", "logs", "transcript.jsonl"))
     const killed = record.state === "SUBAGENT_STATE_KILLED" || status?.killed
     const idle = status?.status === "CASCADE_RUN_STATUS_IDLE"

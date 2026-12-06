@@ -47,6 +47,24 @@ export function agyDataDirectory(env: NodeJS.ProcessEnv): string {
   if (profile && (env.GEMINI_API_KEY ? keyProfile.test(profile) : signInProfile.test(profile))) return profile
   return env.GEMINI_API_KEY ? AGY_KEY_DATA : AGY_CLI_DATA
 }
+/**
+ * Where Mako keeps the app data dirs an account's launches run in beside its own folder, while that one is taken by
+ * another running agy: `mako-antigravity-runs/<account's folder>/<n>`. agy 1.5.22 resumes, as it starts, every
+ * conversation its folder's `conversation_summaries.db` says was running, whichever process runs it, so two agy on one
+ * folder take each other's turns (`claimAgyRunDirectory`).
+ */
+export const AGY_RUNS = "mako-antigravity-runs"
+/** The app data dir a launch runs in (`MAKO_AGY_RUN_DIRECTORY`): its account's folder, or one of Mako's beside it. */
+export function agyRunDirectory(env: NodeJS.ProcessEnv): string {
+  const account = agyDataDirectory(env)
+  const run = env.MAKO_AGY_RUN_DIRECTORY
+  return run && (run === account || isAgyRunOf(account, run)) ? run : account
+}
+/** Whether `directory` is one Mako runs `account`'s launches in beside its own folder. */
+export function isAgyRunOf(account: string, directory: string): boolean {
+  const [runs, of, slot, ...rest] = directory.split("/")
+  return runs === AGY_RUNS && of === account && !rest.length && /^(?:[1-9]\d{0,3}|idle)$/.test(slot ?? "")
+}
 /** Whether a data folder's conversations are the shared store's, linked (`ensureAgyAccountDirectory`). */
 function linksShared(gemini: string, directory: string): boolean {
   try {
@@ -862,7 +880,7 @@ export class AntigravityProvider implements SessionProvider {
     const root = this.root(file.path)
     if (!root) return null
     const nativeId = basename(file.path, ".db")
-    const db = this.stores.open(join(root.path, "conversation_summaries.db"))
+    const db = this.stores.open(this.summariesListing(root.path, "conversation_id", nativeId))
     try {
       const row = summary.safeParse(db.prepare("SELECT title, preview, workspace_uris, last_modified_time, step_count FROM conversation_summaries WHERE conversation_id = ?").get(nativeId)).data
       if (!row || !row.step_count) return null
@@ -884,7 +902,7 @@ export class AntigravityProvider implements SessionProvider {
   async children(path: string): Promise<ChildTranscript[] | null> {
     const root = this.root(path)
     if (!root) return null
-    const db = this.stores.open(join(root.path, "conversation_summaries.db"))
+    const db = this.stores.open(this.summariesListing(root.path, "parent_conversation_id", basename(path, ".db")))
     const listed: ChildTranscript[] = []
     try {
       if (!linksChildren(db)) return []
@@ -920,6 +938,33 @@ export class AntigravityProvider implements SessionProvider {
       }
       return listed
     } finally { db.close() }
+  }
+  /**
+   * The summaries that list a conversation (`conversation_id`) or its subagents (`parent_conversation_id`): its store's
+   * own, else those of a folder agy runs on that store, where agy writes the rows of what it runs: an account's own
+   * (`ensureAgyAccountDirectory`), or one Mako ran a launch in beside it (`AGY_RUNS`). The store's own when none does.
+   */
+  private summariesListing(root: string, column: "conversation_id" | "parent_conversation_id", nativeId: string): string {
+    const own = join(root, "conversation_summaries.db")
+    if (basename(root) !== AGY_CLI_DATA || this.lists(own, column, nativeId)) return own
+    const others: string[] = []
+    for (const name of existsSync(this.home) ? readdirSync(this.home) : [])
+      if ((name === AGY_KEY_DATA || accountProfile(name)) && linksShared(this.home, name)) others.push(join(this.home, name, "conversation_summaries.db"))
+    const runs = join(this.home, AGY_RUNS)
+    for (const account of existsSync(runs) ? readdirSync(runs) : [])
+      for (const slot of readdirSync(join(runs, account), { withFileTypes: true }))
+        if (slot.isDirectory() && isAgyRunOf(account, `${AGY_RUNS}/${account}/${slot.name}`)) others.push(join(runs, account, slot.name, "conversation_summaries.db"))
+    return others.find((other) => this.lists(other, column, nativeId)) ?? own
+  }
+  private lists(database: string, column: "conversation_id" | "parent_conversation_id", nativeId: string): boolean {
+    if (!existsSync(database)) return false
+    try {
+      const db = this.stores.open(database)
+      try { return db.prepare(`SELECT 1 FROM conversation_summaries WHERE ${column} = ? LIMIT 1`).get(nativeId) !== undefined }
+      finally { db.close() }
+    } catch {
+      return false
+    }
   }
   async read(path: string) {
     const file = await this.stat(path)

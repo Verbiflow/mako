@@ -57,7 +57,7 @@ export function createAcpLiveDriver(
   /** The agent as a start spawns it, and the `initialize` it's sent first. */
   const acpPrefetchLaunch = async (base: NodeJS.ProcessEnv, cwd: string): Promise<PrefetchLaunch | undefined> => {
     const env = { ...base }
-    const spec = await source.launch({ cwd, appPath: context.appRoot, execPath: process.execPath, env })
+    const spec = await source.launch({ cwd, appPath: context.appRoot, execPath: process.execPath, env, warmup: true })
     if (!spec) return undefined
     delete env.CLAUDECODE
     delete env.CLAUDE_CODE_ENTRYPOINT
