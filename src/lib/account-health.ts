@@ -1,5 +1,6 @@
 import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { resetWords } from "@mako/host/contracts/account-usage"
+import { accountIdentity, type AccountNaming } from "@mako/host/contracts/accounts"
 import { accountQuota, type ModelQuota } from "@/lib/model-readings"
 import type { AccountUsage } from "@/lib/types"
 import type { ProviderAccount } from "@/state/accounts"
@@ -86,12 +87,12 @@ export function healthLoud(health: AccountHealth): boolean {
 }
 
 /**
- * An account as the person knows it: its email (Mako names the accounts it adds by a random id, which nobody would
- * recognize), else its name, the CLI's own login "Your terminal's login" with none. Two orgs can share an email, so
- * where another listed account has the same one, its plan, else its name, tells them apart: "work@example.com · Team".
+ * An account as the person knows it (`accountIdentity`, the one rule every place that names an account follows). Two
+ * orgs can share an email, so where another listed account has the same one, its plan, else its name, tells them
+ * apart: "work@example.com · Team".
  */
-export function accountLabel(account: Pick<ProviderAccount, "name" | "email" | "plan">, peers: readonly Pick<ProviderAccount, "name" | "email">[] = []): string {
-  const base = account.email ?? (account.name === "default" ? "Your terminal's login" : account.name)
+export function accountLabel(account: AccountNaming & Pick<ProviderAccount, "plan">, peers: readonly Pick<ProviderAccount, "name" | "email">[] = []): string {
+  const base = accountIdentity(account)
   const shared = account.email !== undefined && peers.some((peer) => peer.name !== account.name && peer.email?.toLowerCase() === account.email?.toLowerCase())
   return shared ? `${base} · ${account.plan ?? account.name}` : base
 }

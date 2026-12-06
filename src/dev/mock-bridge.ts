@@ -58,7 +58,7 @@ import type { SideConversation, SideExchange, SideQuestionCommand } from "@mako/
 import { reviewDisplayText, type ReviewTarget } from "@mako/host/contracts/live-reviews"
 import { REVIEW_FENCE, type ReviewReport } from "@mako/sessions/review"
 import { confirmAccount, type ExecutionContext } from "@mako/host/contracts/execution-context"
-import type { AccountRemovalOutcome, AccountRemovalWait } from "@mako/host/contracts/accounts"
+import { apiKeyLabel, type AccountRemovalOutcome, type AccountRemovalWait } from "@mako/host/contracts/accounts"
 import type { FolderRecovery, SignInHold, SignInReadiness } from "@mako/host/contracts/live-conversations"
 import type { FolderHold } from "@mako/host/contracts/folder-hold"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
@@ -2434,6 +2434,7 @@ export function installMockBridge() {
           ] },
         ] },
       ] satisfies AccountProviderInfo[]
+      const MOCK_KEY_NAMES = new Map([["antigravity", "Gemini API key"], ["claude", "Anthropic API key"], ["codex", "OpenAI API key"], ["grok", "xAI API key"]])
       const pasteKinds = new Map<string, NonNullable<AccountLogin["paste"]>>([["claude", "code"], ["grok", "address"], ["devin", "code"]])
       const pageUrls = new Map([
         ["claude", "https://claude.ai/oauth/authorize?code=true&client_id=fixture"],
@@ -2588,10 +2589,12 @@ export function installMockBridge() {
       }
       return {
         accounts: async () => ({ providers, accounts: list }),
-        addAccountKey: async (harness) => {
+        addAccountKey: async (harness, key) => {
           const name = "key." + crypto.randomUUID()
+          // Named as the host names a saved key: what its provider calls it and its last four characters.
+          const label = apiKeyLabel(MOCK_KEY_NAMES.get(harness) ?? "API key", key)
           list = [...list.map(account => account.harness === harness ? { ...account, active: false } : account),
-            { harness, name, dir: "", active: true, source: "mako", route: "managed", authType: "api" }]
+            { harness, name, label, dir: "", active: true, source: "mako", route: "managed", authType: "api" }]
         },
         captureAccount: async () => {},
         selectAccount: async (harness: string, name: string | null) => {
