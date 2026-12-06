@@ -13,6 +13,7 @@ import {
   TERMINAL_MINIMUM_CONTRAST,
   drawWithWebgl,
   measureUnicode11,
+  terminalFontFamily,
 } from "@/lib/terminal-renderer"
 import {
   createTerminalWriter,
@@ -108,7 +109,7 @@ export function useTerminalRenderer(
       cursorBlink: true,
       cursorStyle: "bar",
       cursorInactiveStyle: "outline",
-      fontFamily: style.getPropertyValue("--font-mono"),
+      fontFamily: terminalFontFamily("", style),
       fontSize: 12,
       lineHeight: TERMINAL_LINE_HEIGHT,
       minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST,
@@ -326,8 +327,7 @@ export function useTerminalRenderer(
     const host = hostRef.current
     if (!terminal || !host) return
     terminal.options.fontSize = fontSize
-    terminal.options.fontFamily =
-      fontFamily || getComputedStyle(host).getPropertyValue("--font-mono")
+    terminal.options.fontFamily = terminalFontFamily(fontFamily, getComputedStyle(host))
     lastSize.current = undefined
     fit()
     let disposed = false

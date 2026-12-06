@@ -148,7 +148,8 @@
    * Geist for the interface, the platform's own monospace for code. Shipping
    * a webfont for code is a mistake on a desktop app: SF Mono is already
    * installed, already hinted for this display, and is what every other
-   * native tool renders code in.
+   * native tool renders code in. The terminal adds a symbols-only font after
+   * it for prompt icons (`src/lib/terminal-symbols.ts`), and nothing else.
    */
   --font-sans:
     "Geist Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text",

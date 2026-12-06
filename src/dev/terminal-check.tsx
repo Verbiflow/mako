@@ -2,7 +2,9 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { Terminal } from "@xterm/xterm"
-import { TerminalPanel } from "@/components/inspector/terminal-panel"
+// The dock's own way in: the panel opens once the prompt icons' font has loaded.
+import { TerminalPanel } from "@/components/inspector/terminal-lazy"
+import { TERMINAL_SYMBOLS_FAMILY } from "@/lib/terminal-symbols"
 import { WorkspaceFocusContext } from "@/components/stage/workspace-focus-context"
 import type { TerminalEvent, TerminalSession } from "@mako/host/contracts/terminal"
 import { installMockBridge } from "./mock-bridge"
@@ -14,12 +16,20 @@ const cwd = "/Users/developer/projects/mako"
 const listeners = new Set<(event: TerminalEvent) => void>()
 const terminals: Terminal[] = []
 const originalOpen = Terminal.prototype.open
+/** For each terminal as it opened, whether the prompt icons' font had loaded: xterm measures its glyphs then. */
+export const symbolsLoadedAtOpen: boolean[] = []
 Terminal.prototype.open = function (parent: HTMLElement) {
   terminals.push(this)
+  symbolsLoadedAtOpen.push(
+    [...document.fonts].some((face) => face.family.includes(TERMINAL_SYMBOLS_FAMILY) && face.status === "loaded")
+  )
   originalOpen.call(this, parent)
 }
+/** A Starship prompt (the branch U+E0A0, Node U+E718) and a powerline one (U+E0B0, U+E0B2 between segments, U+F113). */
+export const promptGlyphs = ["\ue0a0", "\ue718", "\uf113", "\ue0b0", "\ue0b2"]
 const history = [
-  "\x1b[36m~/projects/mako\x1b[0m  \x1b[35mmain\x1b[0m",
+  "\x1b[1;36m~/projects/mako\x1b[0m on \x1b[1;35m\ue0a0 main\x1b[0m \x1b[1;31m[!?]\x1b[0m via \x1b[1;32m\ue718 v22.11.0\x1b[0m",
+  "\x1b[30;46m ~/projects/mako \x1b[36;45m\ue0b0\x1b[30;45m \uf113 main \x1b[0;35m\ue0b0\x1b[0m  \x1b[33m\ue0b2\x1b[30;43m 184 ms \x1b[0m",
   "$ npm run dev",
   "",
   "  \x1b[32mVITE\x1b[0m  ready in 184 ms",
@@ -151,6 +161,62 @@ export function loseWebglContext(scope = "") {
   const canvases = document.querySelectorAll<HTMLCanvasElement>(`${scope} .xterm-screen canvas`.trim())
   const context = [...canvases].map((canvas) => canvas.getContext("webgl2")).find((found) => found !== null)
   context?.getExtension("WEBGL_lose_context")?.loseContext()
+}
+/**
+ * How `glyph` rasterises in the terminal under `scope`'s font list, compared with the list without the symbols font and
+ * with that font alone: pixels of a 2D canvas at the terminal's size, as xterm's glyph atlas draws them.
+ */
+export function glyphPixels(glyph: string, scope = "") {
+  const element = document.querySelector(`${scope} .xterm`.trim())
+  const terminal = terminals.findLast((entry) => entry.element === element)!
+  const size = Math.round(terminal.options.fontSize! * devicePixelRatio)
+  const family = terminal.options.fontFamily!
+  const draw = (list: string) => {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = size * 3
+    const context = canvas.getContext("2d")!
+    context.font = `${size}px ${list}`
+    // On the baseline, not the top: "top" is placed by the first font's metrics, which differ between the lists.
+    context.fillText(glyph, size, size * 2)
+    return context.getImageData(0, 0, canvas.width, canvas.height).data
+  }
+  const drawn = draw(family)
+  const same = (other: Uint8ClampedArray) => drawn.every((value, index) => value === other[index])
+  return {
+    family,
+    inked: drawn.filter((value, index) => index % 4 === 3 && value > 0).length,
+    likeSymbols: same(draw(`"${TERMINAL_SYMBOLS_FAMILY}"`)),
+    likeWithout: same(draw(withoutSymbols(family))),
+  }
+}
+function withoutSymbols(family: string) {
+  return family.replace(`, "${TERMINAL_SYMBOLS_FAMILY}"`, "")
+}
+/**
+ * Where `glyph` is drawn on the screen of the terminal under `scope`, as a rectangle of page pixels: its cell and the
+ * one after, which a 1 em icon reaches into.
+ */
+export function glyphCell(glyph: string, scope = "") {
+  const element = document.querySelector(`${scope} .xterm`.trim())
+  const terminal = terminals.findLast((entry) => entry.element === element)!
+  const buffer = terminal.buffer.active
+  const screen = element!.querySelector(".xterm-screen")!.getBoundingClientRect()
+  const width = screen.width / terminal.cols
+  const height = screen.height / terminal.rows
+  for (let row = 0; row < terminal.rows; row++) {
+    const column = buffer.getLine(buffer.viewportY + row)?.translateToString(false).indexOf(glyph) ?? -1
+    if (column >= 0)
+      return { x: Math.floor(screen.x + column * width), y: Math.floor(screen.y + row * height), width: Math.ceil(width * 2), height: Math.ceil(height) }
+  }
+  return undefined
+}
+/** Takes the symbols font out of the terminal under `scope`'s list, or puts it back; returns the list it had. */
+export function setFontFamily(family: string | undefined, scope = "") {
+  const element = document.querySelector(`${scope} .xterm`.trim())
+  const terminal = terminals.findLast((entry) => entry.element === element)!
+  const had = terminal.options.fontFamily!
+  terminal.options.fontFamily = family ?? withoutSymbols(had)
+  return had
 }
 export function rendererCount() {
   return terminals.length

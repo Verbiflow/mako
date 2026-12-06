@@ -5160,7 +5160,11 @@ and only while a window watches. `test:issue-links` covers it.
 - **Every number carries its noun.** A bare `33%` next to a bare `$6.62` is
   decoration that looks like information. Write `context 141K/400K` and
   `$6.62 spent`.
-- Geist for UI, the platform monospace for code. Do not ship a code webfont.
+- Geist for UI, the platform monospace (or the person's own choice) for code. Do not ship a code webfont. The one
+  exception is the terminal's symbols-only Nerd Font, Symbols Nerd Font Mono (`src/lib/terminal-symbols.ts`), named
+  after the code font as a fallback for the code points it lacks: prompt themes (Starship, oh-my-zsh, powerlevel10k)
+  draw their branch, language and file icons from Nerd Font code points no system font has, and without it each drew
+  blank. It holds icons only, so every letter still comes from the code font; never bundle a whole patched code font.
 - **A terminal draws like a terminal app** (`src/lib/terminal-renderer.ts`, both the Terminal dock and an app's
   output). It draws with WebGL while it's on screen (`drawWithWebgl`; a hidden one gives its context back, a lost
   context leaves it in xterm's DOM renderer until it shows again): a screen of per-cell colour cost the DOM renderer
@@ -5168,7 +5172,11 @@ and only while a window watches. `test:issue-links` covers it.
   11's, so an emoji takes two cells; rows are 1.15 of the font's line (16 px at 12 px); text a program colours too
   close to its background is moved to 3:1 against it. The ANSI colours are tokens (`--terminal-red` … in
   `src/index.css`): each bright one a step lighter than its normal one, white the text's own in the dark theme and
-  black the page's ink in the light one. `npm run test:terminal-ui` holds WebGL on screen and the fall back.
+  black the page's ink in the light one. The symbols font loads with the panel's code when the first terminal opens,
+  never in the desk's start (`terminal-lazy.tsx`), and no terminal opens before it has: xterm rasterises each glyph
+  into its atlas once, and an icon drawn before the font arrived stayed blank. The web client has no terminals and
+  carries no copy of it. `npm run test:terminal-ui` holds WebGL on screen, the fall back, and prompt icons drawn from
+  the symbols font.
 - Two curves: `--ease-out` for everything that arrives, `--ease-swift` for
   everything that leaves — exits faster than entrances. Entrances stay under
   250ms and nothing animates from `scale(0)`. Anything triggered by keyboard
