@@ -1,9 +1,10 @@
 import { remarkHeadingAnchors } from "./markdown-headings"
-import { unified, type Plugin, type PluggableList } from "unified"
+import { unified, type Plugin, type PluggableList, type Transformer } from "unified"
 import remarkParse from "remark-parse"
 import remarkGfm from "remark-gfm"
 import remarkRehype from "remark-rehype"
-import type { Root as MarkdownRoot } from "mdast"
+import type { Code, Root as MarkdownRoot } from "mdast"
+import { visit } from "unist-util-visit"
 import type { Root } from "hast"
 import { remarkFileCitations } from "./citation-markdown"
 import { remarkPromptReferences } from "./prompt-markdown"
@@ -13,8 +14,31 @@ export function prosePlugins(
   references?: Parameters<typeof remarkPromptReferences>[0] | null
 ): PluggableList {
   return references
-    ? [remarkGfm, [remarkPromptReferences, references], remarkFileCitations, remarkHeadingAnchors]
-    : [remarkGfm, remarkFileCitations, remarkHeadingAnchors]
+    ? [remarkGfm, [remarkPromptReferences, references], remarkFileCitations, remarkHeadingAnchors, remarkClosedFences]
+    : [remarkGfm, remarkFileCitations, remarkHeadingAnchors, remarkClosedFences]
+}
+
+/**
+ * Marks a fenced code block whose closing fence was written (`data-fence="closed"` on its `code`). Markdown draws a
+ * fence left open as code to the end of the text, so an answer that stopped partway draws its last block as whole;
+ * what runs it (Run on a shell block) must know it may not be.
+ */
+export function remarkClosedFences(): Transformer<MarkdownRoot> {
+  return (tree, file) => {
+    const text = String(file)
+    visit(tree, "code", (node: Code) => {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start === undefined || end === undefined) return
+      const lines = text.slice(start, end).split("\n")
+      // The first and last lines without the quote or list marks around them: the fences, if it has both.
+      const opening = /^[\s>]*(`{3,}|~{3,})/.exec(lines[0] ?? "")?.[1]
+      const closing = lines.length > 1 ? /^[\s>]*(`{3,}|~{3,})\s*$/.exec(lines.at(-1) ?? "")?.[1] : undefined
+      if (!opening || !closing || closing[0] !== opening[0] || closing.length < opening.length) return
+      node.data ??= {}
+      node.data.hProperties = { ...node.data.hProperties, "data-fence": "closed" }
+    })
+  }
 }
 
 export function parseProse(text: string): Root {
@@ -22,7 +46,8 @@ export function parseProse(text: string): Root {
     .use(remarkParse)
     .use(prosePlugins())
     .use(remarkRehype, { allowDangerousHtml: true })
-  return parser.runSync(parser.parse(text))
+  // The text goes with its tree: a plugin that reads the source (`remarkClosedFences`) reads it as React Markdown's do.
+  return parser.runSync(parser.parse(text), text)
 }
 
 /**

@@ -443,6 +443,8 @@
     "test:ci-downloads": "node scripts/test-ci-downloads.mjs",
     "test:run-suite": "node scripts/test-run-suite.mjs",
     "test:shiver-card-ui": "node scripts/test-shiver-card-ui.mjs",
+    "test:shell-run": "tsx --tsconfig tsconfig.app.json scripts/test-shell-run.ts",
+    "test:shell-run-ui": "node scripts/test-shell-run-ui.mjs",
     "test:transcript-send-ui": "node scripts/test-transcript-send-ui.mjs",
     "test:transcript-rows-ui": "node scripts/test-transcript-rows-ui.mjs",
     "test:sent-attachment-ui": "node scripts/test-sent-attachment-ui.mjs",
