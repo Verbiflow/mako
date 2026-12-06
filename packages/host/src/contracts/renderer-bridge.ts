@@ -38,6 +38,7 @@ import type { WorktreeRetentionSettings, WorktreeRetentionReport, ThreadWorktree
 import type { MergeMethod } from "./git-actions.js"
 import type { PullRequestSearchRequest, PullRequestSearchResult } from "./pull-request-search.js"
 import type { IssueSearchRequest, IssueSearchResult } from "./issue-search.js"
+import type { BoardIssueDetail, BoardIssueRequest } from "./thread-issues.js"
 import type { Board, BoardPullDetail, BoardPullRequest, BoardRequest } from "./project-pulls.js"
 import type { ChatFolders } from "./chat-folders.js"
 import type { ChangeUsage, LostVersion, ThreadChangeSummary } from "./thread-changes.js"
@@ -1222,6 +1223,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectBoard: (request: BoardRequest) => invokeTrustedHost<Board>("mako:project-board", request),
     /** One pull request a board listed: its words, checks, reviews and files. */
     boardPull: (request: BoardPullRequest) => invokeTrustedHost<BoardPullDetail>("mako:board-pull", request),
+    /** One issue a board listed: its words, labels and assignees, and the Threads linked to it. */
+    boardIssue: (request: BoardIssueRequest) => invokeTrustedHost<BoardIssueDetail>("mako:board-issue", request),
     createPull: (options: {
       title: string
       body: string

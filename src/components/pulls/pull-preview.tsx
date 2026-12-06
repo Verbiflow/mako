@@ -9,6 +9,8 @@ import { PullGlyph, IssueGlyph } from "@/components/pulls/board-rows"
 import { pullNote } from "@/components/pulls/board-words"
 import { openBoardRow } from "@/components/pulls/open-board-row"
 import { readBoardPull } from "@/state/project-board"
+import { CodePiece } from "@/components/ui/code-piece"
+import { chunk } from "@/lib/code-chunk"
 import { formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { desktop } from "@/state/desktop"
@@ -16,10 +18,17 @@ import { desktop } from "@/state/desktop"
 /*
  * The page's preview of the selected row, on the page's right: what it is, where it stands, its checks and reviews,
  * and its description. Enter opens a pull request as a tab; the preview reads its words when it's shown, never again
- * on its own.
+ * on its own. An issue's shows its description and the Threads linked to it, read again when the host says its links
+ * changed, and Start a Thread (T).
  */
 
 type Detail = { key: string; detail?: BoardPullDetail; failed?: true }
+
+/**
+ * An issue's words and Threads, code of its own read as an issue is first previewed: kept out of the desk's first
+ * paint, and out of `desk/pieces.ts`, whose every piece a check of the rail's identity row bundles.
+ */
+const issueFactsCode = chunk(() => import("@/components/pulls/issue-details"))
 
 function usePullDetail(pull: BoardPull | undefined): Detail | undefined {
   const [held, setHeld] = useState<Detail>()
@@ -41,7 +50,7 @@ function usePullDetail(pull: BoardPull | undefined): Detail | undefined {
   return held?.key === key ? held : undefined
 }
 
-export function BoardPreview({ row, multi, project }: { row: BoardPull | BoardIssue; multi: ReadonlySet<string>; project?: string }) {
+export function BoardPreview({ row, multi, project, onStart }: { row: BoardPull | BoardIssue; multi: ReadonlySet<string>; project?: string; onStart?: (issue: BoardIssue) => void }) {
   const pull = "head" in row ? row : undefined
   const issue = "head" in row ? undefined : row
   const held = usePullDetail(pull)
@@ -69,21 +78,34 @@ export function BoardPreview({ row, multi, project }: { row: BoardPull | BoardIs
       ) : (
         <>
           {issue?.labels.length ? <p className="mt-2 text-label text-muted-foreground">{issue.labels.join(", ")}</p> : null}
-          <div className="mt-4"><Action tone="quiet" size="sm" onClick={() => void desktop.openUrl(row.url)}>Open on GitHub <Keys keys={["↵"]} /></Action></div>
+          <div className="mt-4 flex items-center gap-2">
+            {issue && onStart ? <Action tone="quiet" size="sm" data-start-thread onClick={() => onStart(issue)}>Start a Thread <Keys keys={["T"]} /></Action> : null}
+            <Action tone="quiet" size="sm" onClick={() => void desktop.openUrl(row.url)}>Open on GitHub <Keys keys={["↵"]} /></Action>
+          </div>
+          {issue ? (
+            // The issue's words and Threads load as an issue is first previewed (`issueFactsCode`).
+            <CodePiece code={issueFactsCode} what="The issue" fallback={<FactsSkeleton />}>
+              {({ IssueDetails }) => <IssueDetails issue={issue} />}
+            </CodePiece>
+          ) : null}
         </>
       )}
     </aside>
   )
 }
 
-function PullFacts({ held }: { held: Detail | undefined }) {
-  if (!held) return (
+function FactsSkeleton() {
+  return (
     <div className="mt-6 flex flex-col gap-2">
       <Skeleton className="h-3 w-40" />
       <Skeleton className="h-3 w-56" />
       <Skeleton className="h-3 w-48" />
     </div>
   )
+}
+
+function PullFacts({ held }: { held: Detail | undefined }) {
+  if (!held) return <FactsSkeleton />
   if (held.failed || !held.detail) return <p className="mt-6 text-label text-faint">GitHub didn't answer for this one. It's read again when you come back to it.</p>
   const { detail } = held
   const shown = detail.checks.filter((check) => check.state !== "skipped")

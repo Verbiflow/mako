@@ -176,7 +176,7 @@ export class WebConversations {
       if (promoting && this.#row(promoting)) return this.#answerFor(promoting, channel, args)
       if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
       if (channel === "mako:project-board") return this.#board(args)
-      if (channel === "mako:board-pull") return this.#boardPull(args)
+      if (channel === "mako:board-pull" || channel === "mako:board-issue") return this.#boardPull(channel, args)
       const conversation = conversationCallId(channel, args) ?? this.#ownerAsked(channel, args)
       if (conversation) return this.#answerFor(conversation, channel, args)
       // No owner to ask: the null the bridge declares, so links are drawn as they are, unchecked (`file-references.ts`).
@@ -425,11 +425,12 @@ export class WebConversations {
     return { kind: request.kind, projects, repositories, pulls, issues, ...(viewer && { viewer }) }
   }
 
-  async #boardPull(args: readonly unknown[]): Promise<Json | CopyAnswer | null | undefined> {
+  /** One pull request or issue a board listed, asked of the device whose board listed its repository. */
+  async #boardPull(channel: "mako:board-pull" | "mako:board-issue", args: readonly unknown[]): Promise<Json | CopyAnswer | null | undefined> {
     const request = BoardPullSchema.parse(args[0])
     const owner = this.#boardOwners.get(request.repository.toLowerCase())
-    if (!owner) throw new Error("Open the list this pull request is in first.")
-    return this.#answerFor(owner, "mako:board-pull", [request])
+    if (!owner) throw new Error("Open the list this is in first.")
+    return this.#answerFor(owner, channel, [request])
   }
 
   #ownerAsked(channel: string, args: readonly unknown[]): string | undefined {

@@ -36,9 +36,11 @@ export interface BoardListProps {
   onOpen: (key: string) => void
   /** The page's wider rows: the project each row is of, by repository key. */
   projectOf?: (row: Row) => string | undefined
+  /** Start a Thread from an issue; absent where there's no project folder to start it in. */
+  onStart?: (issue: BoardIssue) => void
 }
 
-export function BoardList({ place, kind, rows, projects, now, selected, onSelect, onOpen, projectOf }: BoardListProps) {
+export function BoardList({ place, kind, rows, projects, now, selected, onSelect, onOpen, projectOf, onStart }: BoardListProps) {
   const grouping = usePullsView((state) => state[place].grouping)
   const folded = usePullsView((state) => state[place].folded)
   const panel = place === "panel"
@@ -79,7 +81,7 @@ export function BoardList({ place, kind, rows, projects, now, selected, onSelect
                 onOpen: () => onOpen(row.key),
                 ...(projectOf && { wide: { project: projectOf(row) } }),
               }
-              return "head" in row ? <PullRow key={row.key} pull={row} {...props} /> : <IssueRow key={row.key} issue={row} {...props} />
+              return "head" in row ? <PullRow key={row.key} pull={row} {...props} /> : <IssueRow key={row.key} issue={row} {...props} {...(onStart && { onStart: () => onStart(row) })} />
             })}
             {rest > 0 ? (
               <button

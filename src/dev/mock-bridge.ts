@@ -4,7 +4,7 @@ import { getMako } from "@/lib/bridge"
 import { harnessLabel } from "@/lib/harness-label"
 import { movedWords } from "@mako/host/contracts/fin-fallback"
 import { limitWindowName } from "@mako/host/contracts/limit-window"
-import { mockBoard, mockPullDetail } from "@/dev/mock-board"
+import { mockBoard, mockIssueDetail, mockPullDetail } from "@/dev/mock-board"
 import type { AccountRoom, LimitNoticeChoice, LimitWaitChoice, LimitWaitUntil } from "@mako/host/contracts/agents"
 import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { fixtureHarnesses } from "./harness-fixtures"
@@ -2207,6 +2207,7 @@ export function installMockBridge() {
     pullBranches: async () => ["main", "release"],
     // The Apex scene's project has no GitHub remote, so its rail is the one its checks measure.
     boardPull: async (request) => mockPullDetail(request),
+    boardIssue: async (request) => mockIssueDetail(request),
     projectBoard: async (request) => scene === "apex" ? { kind: request.kind, projects: request.folders.map((folder) => ({ folder, repositories: [] })), repositories: {}, pulls: [], issues: [] } : mockBoard(request),
     createPull: async (options) => {
       if (!sinceWorktree) return null

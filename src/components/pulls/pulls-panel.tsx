@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CircleDotIcon, RotateCwIcon } from "lucide-react"
-import { boardReading, multiRepositoryKeys, type BoardIssue, type BoardKind, type BoardPull } from "@mako/host/contracts/project-pulls"
+import { boardReading, multiRepositoryKeys, repositoryKey, type BoardIssue, type BoardKind, type BoardPull } from "@mako/host/contracts/project-pulls"
 import { TabReading } from "@/components/stage/side-tab"
 import { useListKeys } from "@/components/ui/use-list-keys"
 import { IconAction } from "@/components/ui/kit"
@@ -11,6 +11,7 @@ import { ProblemLines } from "@/components/pulls/board-rows"
 import { copyReference } from "@/components/pulls/board-words"
 import { usePanelFolders } from "@/components/pulls/pulls-offered"
 import { openBoardRow } from "@/components/pulls/open-board-row"
+import { folderOfRepository, startThreadFromIssue } from "@/components/pulls/start-from-issue"
 import { readBoard, useBoardWatch, useIssueBoard, usePullBoard } from "@/state/project-board"
 import { setPullsView, usePullsView } from "@/state/pulls-view"
 import { desktop } from "@/state/desktop"
@@ -96,6 +97,10 @@ export function PullsPanel() {
   const byKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows])
   const multi = useMemo(() => multiRepositoryKeys(board.projects), [board.projects])
   const pick = (next: BoardKind) => setPullsView("panel", { view: next, selected: undefined })
+  const start = (issue: BoardIssue) => {
+    const folder = folderOfRepository(board.projects, repositoryKey(issue.repository))
+    if (folder) void startThreadFromIssue(issue, folder)
+  }
   // The panel's keys while focus is in it: the conversation's keys stay the conversation's.
   useListKeys({
     root,
@@ -109,6 +114,7 @@ export function PullsPanel() {
       const row = key ? byKey.get(key) : undefined
       if (event.key === "o" && row) { void desktop.openUrl(row.url); return true }
       if (event.key === "c" && row) { copyReference(row); return true }
+      if (event.key === "t" && row && !("head" in row)) { start(row); return true }
       if (event.key === "r") { void readBoard(folders, view, "refresh"); return true }
       if (event.key === "]" || event.key === "[") return stepSection(root.current, "panel", key, event.key === "]" ? 1 : -1, (next) => setPullsView("panel", { selected: next }))
       return false
@@ -138,6 +144,7 @@ export function PullsPanel() {
             selected={selected}
             onSelect={(key) => setPullsView("panel", { selected: key })}
             onOpen={(key) => { const row = byKey.get(key); if (row) openBoardRow(row, multi) }}
+            onStart={start}
           />
         )}
       </div>

@@ -10,6 +10,7 @@ import { ProblemLines } from "@/components/pulls/board-rows"
 import { copyReference } from "@/components/pulls/board-words"
 import { BoardPreview } from "@/components/pulls/pull-preview"
 import { openBoardRow } from "@/components/pulls/open-board-row"
+import { folderOfRepository, startThreadFromIssue } from "@/components/pulls/start-from-issue"
 import { useProjectGroups } from "@/state/project-settings"
 import { readBoard, useBoardWatch, useIssueBoard, usePullBoard } from "@/state/project-board"
 import { setPullsView, usePullsView, type BoardGrouping } from "@/state/pulls-view"
@@ -22,7 +23,7 @@ import { everyWhileShown } from "@/lib/window-shown"
  * panel (by next step: Ready to merge, Needs attention, Waiting on checks, Draft, then the week's merged and closed),
  * wider (author, project), with views (All, Needs you, Mine, Issues), a search, Group by repository (g), and a preview
  * of the selected row on the page's right. j/k walk, [ and ] step between sections, Enter opens a pull request as a
- * tab; Escape goes back.
+ * tab, T starts a Thread from an issue; Escape goes back.
  */
 
 type Filter = "all" | "needs" | "mine" | "issues"
@@ -95,6 +96,10 @@ function PullsPage({ given }: { given?: readonly string[] }) {
     setPullsView("page", { selected: undefined })
   }
   const openRow = (key: string) => { const row = byKey.get(key); if (row) openBoardRow(row, multi) }
+  const start = (issue: BoardIssue) => {
+    const folder = folderOfRepository(board.projects, repositoryKey(issue.repository))
+    if (folder) void startThreadFromIssue(issue, folder)
+  }
 
   useListKeys({
     root,
@@ -110,6 +115,7 @@ function PullsPage({ given }: { given?: readonly string[] }) {
       const row = key ? byKey.get(key) : undefined
       if (event.key === "o" && row) { void desktop.openUrl(row.url); return true }
       if (event.key === "c" && row) { copyReference(row); return true }
+      if (event.key === "t" && row && !("head" in row)) { start(row); return true }
       if (event.key === "r") { void readBoard(folders, kind, "refresh"); return true }
       if (event.key === "g") { setPullsView("page", { grouping: grouping === "repository" ? "state" : "repository" }); return true }
       if (event.key === "]" || event.key === "[") return stepSection(root.current, "page", key, event.key === "]" ? 1 : -1, (next) => setPullsView("page", { selected: next }))
@@ -173,11 +179,12 @@ function PullsPage({ given }: { given?: readonly string[] }) {
               onSelect={(key) => setPullsView("page", { selected: key })}
               onOpen={openRow}
               projectOf={(row) => projectOfRepository.get(repositoryKey(row.repository))}
+              onStart={start}
             />
           )}
         </ListPage>
       </div>
-      {shown ? <BoardPreview row={shown} multi={multi} project={projectOfRepository.get(repositoryKey(shown.repository))} /> : null}
+      {shown ? <BoardPreview row={shown} multi={multi} project={projectOfRepository.get(repositoryKey(shown.repository))} onStart={start} /> : null}
     </section>
   )
 }

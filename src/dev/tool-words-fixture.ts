@@ -31,6 +31,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "pull_request_status", args: {}, output: `branch: mako/tool-words\npullRequest:\n  number: 374\n  url: ${PULL}\n  merge: GitHub would merge it now` },
   { tool: "pull_request_rerun", args: {}, output: "Re-running the failed jobs of 1 GitHub Actions run on the pushed commit. pull_request_status shows them as they go." },
   { tool: "pull_request_merge", args: {}, output: "Merged #374 into main (squash). The branch is kept." },
+  { tool: "issue_link", args: { issue: "820" }, output: "Linked acme/api#820 (open): Billing webhooks stall after an outage. This Thread is marked Done once every issue linked to it is closed." },
   { tool: "thread_history", args: { action: "search", query: "exit code" }, output: "hits: []" },
   { tool: "show", args: { files: [{ path: "/fixture/mako/docs/rows-after.png", caption: "The rows after" }] }, output: "Shown to the person in your reply: rows-after.png. Don't embed these again." },
   { tool: "worktree_status", args: {}, output: "editsIn: this Thread's worktree" },

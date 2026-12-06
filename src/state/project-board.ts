@@ -13,6 +13,7 @@ import {
   type BoardPullRequest,
   type BoardRepository,
 } from "@mako/host/contracts/project-pulls"
+import { issueKey, type BoardIssueDetail, type BoardIssueRequest } from "@mako/host/contracts/thread-issues"
 
 /**
  * Projects' pull requests and issues, one cache for the right panel and the Pull requests page (`mako:project-board`).
@@ -171,4 +172,32 @@ function useBoardOf<Row>(folders: readonly string[], kind: BoardKind, held: Read
 export function readBoardPull(request: BoardPullRequest): Promise<BoardPullDetail> {
   if (!hasBridge()) return Promise.reject(new Error("Pull requests are read on a computer."))
   return getMako().boardPull(request)
+}
+
+/** One issue a board listed, opened: its words and the Threads linked to it. Read when shown, never kept here. */
+export async function readBoardIssue(request: BoardIssueRequest): Promise<BoardIssueDetail> {
+  if (!hasBridge()) throw new Error("Issues are read on a computer.")
+  const detail = await getMako().boardIssue(request)
+  // The row's count of Threads follows what its view just read, before the next reading of the list.
+  const key = issueKey(request.repository, request.number)
+  boardStore.set((state) => {
+    const rows = state.issues[repositoryKey(request.repository)]
+    const at = rows?.findIndex((row) => issueKey(row.repository, row.number) === key) ?? -1
+    if (!rows || at < 0 || (rows[at]!.threads ?? 0) === detail.threads.length) return {}
+    const next = [...rows]
+    next[at] = { ...rows[at]!, threads: detail.threads.length }
+    return { issues: { ...state.issues, [repositoryKey(request.repository)]: next } }
+  })
+  return detail
+}
+
+/**
+ * Calls `changed` each time the host says an issue's links to Threads changed (`issue-links`), so its view reads it
+ * again. Heard by the view, not the session, so the desk's start set doesn't carry the board. Returns the unsubscribe.
+ */
+export function followIssueLinks(repository: string, number: number, changed: () => void): () => void {
+  const key = issueKey(repository, number)
+  return getMako().onEvent((event) => {
+    if (event.type === "issue-links" && event.issues.includes(key)) changed()
+  })
 }

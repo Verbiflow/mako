@@ -6,7 +6,8 @@ import { viewer } from "@/state/viewer"
 
 /**
  * Enter on a row. A pull request opens as a tab of its own, the diff tab every change opens in: its files as GitHub's
- * patches, with its state, checks and reviews in the tab's note. An issue opens on GitHub, where it's answered.
+ * patches, with its state, checks and reviews in the tab's note. An issue opens on GitHub, where it's answered; its
+ * view's Start a Thread (T) is how work on it begins here (`startThreadFromIssue`).
  */
 export function openBoardRow(row: BoardPull | BoardIssue, multi: ReadonlySet<string> = new Set()): void {
   if (!("head" in row)) {
