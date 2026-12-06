@@ -36,6 +36,8 @@ import type { SshOpenRequest, SshStream } from "./ssh.js"
  *   repeat goes through the gateway, where the device joins the run it already started (by operation ID). Routes are
  *   tried again with backoff (`DIRECT_RETRY_MS`), and at once after a wake or a network change; one that comes back
  *   takes the runtime's streams again.
+ * - **Removal.** A device removed from the account (`device-removed` on the account's stream) is never reached directly
+ *   again: its direct connection ends at once and its calls go to the gateway, which refuses them (`removed`).
  * - **Numbering.** A direct stream numbers its updates from `DIRECT_SEQ_BASE` up, far above any number a gateway gives
  *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's: it
  *   reads the conversation again, once, rather than skip or repeat an update.
@@ -86,7 +88,7 @@ export const DIRECT_STABLE_MS = 30_000
 /** Which way a device's runtime is reached now, and why not directly where it isn't. */
 export type DirectRouteState =
   | { via: "direct"; kind: DirectRouteKind; since: number }
-  | { via: "gateway"; why: "asking" | "none" | "unreachable"; retryAt?: number; failures: number }
+  | { via: "gateway"; why: "asking" | "none" | "unreachable" | "removed"; retryAt?: number; failures: number }
 
 export type DirectRoutingOptions = {
   /** Asks the device, through the gateway, how else it's reached; undefined or a throw when it says nothing. */
@@ -107,6 +109,11 @@ export type DirectRoutingOptions = {
 export type DirectRoutedSession = ClientSessionOverSockets & {
   /** How a device's runtime is reached now. */
   routeOf(runtimeId: string): DirectRouteState | undefined
+  /**
+   * The device was removed from the account: its direct connection ends now, its live streams follow again through the
+   * gateway, and it's never reached directly again, though its tokens may still be good for minutes.
+   */
+  removed(runtimeId: string): void
 }
 
 /** One subscription as the routed session handed it out, and which session carries it now. */
@@ -312,6 +319,18 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     routeOf(runtimeId) {
       return devices.get(runtimeId)?.state
+    },
+    removed(runtimeId) {
+      // Held closed, so a later call or stream for it never asks it for routes again.
+      const device = devices.get(runtimeId) ?? { runtimeId, state: { via: "gateway", why: "removed", failures: 0 }, session: undefined, pending: false, timer: undefined, failures: 0, routed: new Set<Routed>(), closed: true }
+      devices.set(runtimeId, device)
+      device.closed = true
+      clearTimeout(device.timer)
+      const session = device.session
+      device.session = undefined
+      session?.close()
+      set(device, { via: "gateway", why: "removed", failures: device.failures })
+      moveStreams(device)
     },
   }
 }
