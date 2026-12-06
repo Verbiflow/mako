@@ -42,10 +42,8 @@ const START_BYTES = 1_167_000
  * which the panel draws as it opens; an issue's preview loads where it's used (`issueFactsCode`).
  * Raised 3 KB more on 2026-12-05 for the composer's suggested next prompt (`prompt-suggestion.ts`, the Tab key beside it),
  * which the first paint draws in a Thread whose last turn has one.
- * Raised 2 KB more the same day for Run on a transcript's shell blocks: which blocks get it (`shell-blocks.ts`) and its
- * closed fences (`remarkClosedFences`) draw with the transcript; what it does on the click loads then (`terminal-run.ts`).
  */
-const PAINT_BYTES = 2_841_000
+const PAINT_BYTES = 2_839_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

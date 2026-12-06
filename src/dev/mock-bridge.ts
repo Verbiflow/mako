@@ -530,10 +530,7 @@ export function installMockBridge() {
   })
   let meta = { ...META }
   if (sinceWorktree) meta.cwd = sinceWorktree.path
-  // `&terminal=busy`: the workspace's one shell is running a program, as a dev server or a build would.
-  let terminalSessions = initialTerminalSessions().map((session) =>
-    "location" in window && new URLSearchParams(window.location.search).get("terminal") === "busy" ? { ...session, foreground: "npm" } : session
-  )
+  let terminalSessions = initialTerminalSessions()
   const capabilities = createCapabilities()
   let sinceConflict = false
   const sinceBehind = () => ({ from: "origin/main", commits: since === "behind" && !sinceConflict && !sinceLanded ? 4 : 0 })
@@ -4022,8 +4019,7 @@ export function installMockBridge() {
           ? { ...session, sequence, updatedAt: Date.now() }
           : session
       )
-      // Echoed as a terminal does: each Enter on a line of its own, a paste's brackets not drawn.
-      emitTerminal({ type: "output", sessionId, sequence, data: data.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "").replaceAll("\r", "\r\n") })
+      emitTerminal({ type: "output", sessionId, sequence, data })
     },
     terminalAcknowledge: async () => {},
     terminalResize: async () => {},
@@ -4775,31 +4771,6 @@ function mockReply(
     }
   const planning = tuning?.options?.plan === true ||
     session.modes.some((mode) => mode.id === session.currentMode && mode.access === "plan")
-  if (!planning && /how do i run the checks/i.test(request.text)) return { updates: [user, { kind: "text", text: [
-    "Install once, then run the checks from the project folder:",
-    "",
-    "```bash",
-    "npm ci",
-    "npm run lint",
-    "```",
-    "",
-    "The rail's suite on its own, as it ran here:",
-    "",
-    "```console",
-    "$ npm run test:rail",
-    "",
-    "> mako@0.1.0 test:rail",
-    "> tsx scripts/test-rail.ts",
-    "",
-    "rail: 42 passed",
-    "```",
-    "",
-    "The selector it changed:",
-    "",
-    "```ts",
-    "const sessions = useSession((state) => state.sessions)",
-    "```",
-  ].join("\n") }] }
   if (!planning && /re-?renders? on every token/i.test(request.text)) return { updates: [user, { kind: "text", text: [
     "The rail selected the entire store object, so every streamed token re-rendered it:",
     "",

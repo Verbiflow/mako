@@ -112,13 +112,6 @@ const filenameDiscussion = "Their model list (`CursorProvider.ts`) renames the c
 paths.length = 0
 collectLinks(parseProse(filenameDiscussion))
 assert.deepEqual(paths, ["app.ts:42", "guide.md#setup", "src/app.ts", "app.ts#L12-L14"], "Only authored links, paths and native code citations carry file intent")
-// A fence whose closing line was written says so, in the worker's tree as in React Markdown's; one an answer left open
-// (it stopped partway) doesn't, since its last line may be cut short. Run on a shell block waits on it.
-const fences = "```sh\nls\n```\n\n- item\n\n  ~~~~bash\n  pwd\n  ~~~~\n\n> ```sh\n> whoami\n> ```\n\n````sh\nnpm test\n```\n"
-const fenceMarkup = (text: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [skipMarkdownParse], rehypePlugins: [[reuseParsedProse, parseProse(text)]] }, text))
-assert.equal(fenceMarkup(fences), renderToStaticMarkup(createElement(Markdown, { remarkPlugins: prosePlugins() }, fences)))
-assert.equal(fenceMarkup(fences).match(/data-fence="closed"/g)?.length, 3, "closed fences in a list and a quote too; a shorter fence closes nothing")
-assert.doesNotMatch(fenceMarkup("Run this:\n\n```bash\nrm -rf build"), /data-fence/, "a fence left open")
 console.log(
   "Worker Markdown pipeline preserves heading IDs/source lines, lists, setext, GFM, references, code, citations, escaping, Unicode, incomplete syntax and immutable reuse"
 )
