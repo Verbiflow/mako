@@ -18,6 +18,7 @@ import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runt
 import { DeviceIdSchema, MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore } from "@mako/host/threads/store"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/index"
+import { captureCarry } from "@mako/host/workspaces/move-carry"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 
 /**
@@ -36,7 +37,8 @@ let clock = 1_000
 const REPOSITORY = "https://github.com/octocat/Hello-World"
 
 /** `bornThere`: the Thread began in the cloud, so the cloud kept no device's handoff of it and says nothing of a move. */
-function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean } = {}) {
+/** `project`: the Thread works in a project folder of two repositories, the second of which the carry brings. */
+function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean; project?: boolean } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const seed = join(folder, "seed")
@@ -47,7 +49,25 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean 
   sh(seed, "commit", "--quiet", "-m", "base")
   sh(seed, "push", "--quiet", "origin", "main")
   // The machine's clone, at device A's folder: a commit of the agent's it never pushed, and a file it left.
-  const aFolder = "/Users/ada/.mako/worktrees/hello-1234abcd/fix-greeting"
+  const aFolder = options.project ? "/Users/ada/.mako/worktrees/shop-1234abcd/api" : "/Users/ada/.mako/worktrees/hello-1234abcd/fix-greeting"
+  // The project's second repository, its own remote, and the machine's clone of it with a commit of the agent's.
+  const webRemote = join(folder, "web.git")
+  const webMachine = join(folder, "machine-web")
+  const WEB = "https://github.com/octocat/web"
+  if (options.project) {
+    const webSeed = join(folder, "web-seed")
+    sh(root, "init", "--bare", "--quiet", webRemote)
+    sh(root, "clone", "--quiet", webRemote, webSeed)
+    writeFileSync(join(webSeed, "index.html"), "<p>hi</p>\n")
+    sh(webSeed, "add", ".")
+    sh(webSeed, "commit", "--quiet", "-m", "base")
+    sh(webSeed, "push", "--quiet", "origin", "main")
+    sh(root, "clone", "--quiet", webRemote, webMachine)
+    // A project's repositories are on the Thread's one branch.
+    sh(webMachine, "checkout", "--quiet", "-b", "mako/fix-greeting")
+    writeFileSync(join(webMachine, "index.html"), "<p>hi, from the cloud</p>\n")
+    sh(webMachine, "commit", "--quiet", "-am", "web in the cloud")
+  }
   const machine = join(folder, "machine")
   sh(root, "clone", "--quiet", remote, machine)
   sh(machine, "checkout", "--quiet", "-b", "mako/fix-greeting")
@@ -97,7 +117,18 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean 
   const depart = async (): Promise<ReturnDeparture> => {
     const { checkpoint, file } = await captureMoveCheckpoint(git, machine, mkdtempSync(join(folder, "pack-")))
     checkpoints.set(checkpoint.sha256, file)
-    return { checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:n-1.jsonl": 5 } }] }
+    const sessions = [{ harness: "codex", nativeId: "n-1", holdings: { "codex:n-1.jsonl": 5 } }]
+    if (!options.project) return { checkpoint, sessions }
+    // The project's other repository rides in the carry, by its own checkpoint, at the machine's path for it.
+    const web = await captureMoveCheckpoint(git, webMachine, mkdtempSync(join(folder, "pack-web-")))
+    checkpoints.set(web.checkpoint.sha256, web.file)
+    const carry = await captureCarry(git, {
+      folder: aFolder,
+      repositories: [{ path: aFolder, checkpoint }, { path: "/Users/ada/.mako/worktrees/shop-1234abcd/web", url: WEB, checkpoint: web.checkpoint }],
+      outside: [], left: [], gone: [],
+    }, mkdtempSync(join(folder, "carry-")))
+    checkpoints.set(carry.ref.sha256, carry.file)
+    return { checkpoint, sessions, carry: carry.ref }
   }
   const callThread = async (_threadId: string, channel: string, args: readonly unknown[]): Promise<EncodedValue> => {
     calls.push({ channel, args })
@@ -169,6 +200,17 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean 
       arrivalFolder: (repoRoot, name) => worktrees.arrivalFolder(repoRoot, name),
       attachWorktree: (input) => b.attachWorktree(input),
       arrived: async (ids) => void arrived.push([...ids]),
+      // The whole project, cloned into one folder, each repository at its path inside.
+      projectCheckout: async (projectName, members) => {
+        const at = join(folder, "b-home", "code", projectName)
+        for (const member of members) {
+          if (existsSync(join(at, member.path))) continue
+          mkdirSync(at, { recursive: true })
+          sh(root, "clone", "--quiet", member.remote === WEB ? webRemote : remote, join(at, member.path))
+          clones.push(join(at, member.path))
+        }
+        return { folder: at }
+      },
     },
   })
   return { a, b, returns, row, rows, records, calls, captured, arrived, steps, clones, conversation, placed, cloudThread, runtime, deviceA, deviceB, aFolder, handoff, setRestored: (next: ReceivedRecords["restored"]) => (restored = next) }
@@ -247,7 +289,23 @@ try {
     assert.equal(s.records.size, 0, "the cloud wasn't asked")
   }
 
-  console.log("PASS: a cloud Thread is taken by a device that didn't move it there, its own device absent: cloned, released toward it, laid in a worktree of its own and claimed past the cloud's generation under the same IDs; the device it came from then follows it as that device's, once; a take that fails after the release gives it back and leaves nothing; one begun in the cloud comes from the list alone; and one whose repository nothing names is refused before the cloud is asked")
+  // A project of two repositories: the carry names the second, so B makes the project here, cloned whole, each
+  // repository's worktree at its place in a folder mirroring the machine's, and keeps them as one.
+  {
+    const s = setup("project", { project: true })
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    const kept = s.b.worktrees().find((worktree) => worktree.thread === s.placed.thread)
+    assert.ok(kept, "the project folder is the Thread's")
+    assert.equal(readFileSync(join(kept.path, "api", "a.txt"), "utf8"), "one, changed in the cloud\n")
+    assert.equal(readFileSync(join(kept.path, "api", "b.txt"), "utf8"), "left by the agent\n")
+    assert.equal(readFileSync(join(kept.path, "web", "index.html"), "utf8"), "<p>hi, from the cloud</p>\n", "the second repository came too")
+    assert.deepEqual(s.captured.map((each) => each[2]), [join(kept.path, "api")], "its journal goes on in the first repository's worktree")
+    assert.equal(s.b.execution(s.placed.session)?.state, "here")
+    assert.equal(s.clones.filter((path) => path.includes(join("code", "Hello-World"))).length, 1, "the one worktree planned before the carry was read goes")
+    assert.ok(!existsSync(join(root, "project", "b-home", "mako-worktrees", "Hello-World")) || execFileSync("git", ["-C", join(root, "project", "b-home", "code", "Hello-World"), "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length === 1, "and its worktree with it")
+  }
+
+  console.log("PASS: a cloud Thread is taken by a device that didn't move it there, its own device absent: cloned, released toward it, laid in a worktree of its own and claimed past the cloud's generation under the same IDs; the device it came from then follows it as that device's, once; a take that fails after the release gives it back and leaves nothing; one begun in the cloud comes from the list alone; one of a project of several repositories comes as one project folder; and one whose repository nothing names is refused before the cloud is asked")
 } finally {
   await git.close()
   rmSync(root, { recursive: true, force: true })
