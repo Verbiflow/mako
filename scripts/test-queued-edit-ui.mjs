@@ -174,12 +174,13 @@ async function check() {
   }
   /** The desk's two themes: dark is the class-less default, light its `.light` class. */
   const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
-  const point = (selector, text = "") =>
-    evaluate(`(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((each) => each.closest('.group\\\\/queued, [data-queued-edit], [data-composer]') && (each.closest('.group\\\\/queued')?.textContent ?? each.textContent).includes(${JSON.stringify(text)})); if (!node) throw new Error('Missing ' + ${JSON.stringify(`${selector} ${text}`)}); const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
-  const click = async (selector, text = "") => {
-    const at = await point(selector, text)
-    for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...at })
-  }
+  /**
+   * A press on what `selector` names, in the queue row or line holding `text`: as the element's own click, never at
+   * coordinates read a moment before, since a row's ↑ comes and goes with the turn and moves the pencil beside it. The
+   * field is focused, its caret left where it was.
+   */
+  const click = (selector, text = "") =>
+    evaluate(`(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((each) => (each.closest('.group\\\\/queued')?.textContent ?? each.textContent).includes(${JSON.stringify(text)})); if (!node) throw new Error('Missing ' + ${JSON.stringify(`${selector} ${text}`)}); if (node instanceof HTMLTextAreaElement) node.focus(); else node.click(); return true })()`)
   const key = async (name, code, keyCode, modifiers = 0) => {
     for (const type of ["keyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: keyCode, modifiers, ...(type === "keyDown" && name === "Enter" && { text: "\r" }) })
   }
@@ -200,22 +201,16 @@ async function check() {
       queued(EDITED, "Fix the retry boundary", { attachments: [{ name: "trace.png", mimeType: "image/png", size: 68, path: "/fixture/trace.png" }] }),
       queued(LAST, "Then update the changelog"),
     ])}, true), true`)
-  const fixture = join(root, "notes.txt")
-  await writeFile(fixture, "Fixture notes")
-  const attach = async () => {
-    const { root: document } = await page.debugger.sendCommand("DOM.getDocument")
-    const { nodeId } = await page.debugger.sendCommand("DOM.querySelector", { nodeId: document.nodeId, selector: '[data-composer] input[type="file"]' })
-    await page.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: [fixture] })
-    await until(`Boolean(document.querySelector('[data-composer] [aria-label="Remove notes.txt"]'))`, "the draft's file chip")
-  }
-  /** A draft with words, an @ mention, a file chip, and the caret in the middle of it. */
+  /**
+   * A draft with words, an @ mention and a file chip (already staged, so nothing races the steps after it), and the
+   * caret in the middle of it.
+   */
   const writeDraft = async () => {
-    await click(".composer-input")
-    await type("Ask about @src/router/guard.ts and ")
-    await attach()
-    await click(".composer-input")
-    await type("the flaky test")
-    await evaluate("(() => { const input = document.querySelector('.composer-input'); input.focus(); input.setSelectionRange(10, 10); input.dispatchEvent(new Event('select', { bubbles: true })); return true })()")
+    const chip = { id: "notes", index: 1, reference: "[notes.txt]", name: "notes.txt", mimeType: "text/plain", kind: "text", size: 13, stagedPath: "/retained/notes.txt" }
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', { detail: { text: 'Ask about @src/router/guard.ts and [notes.txt] the flaky test', attachments: [${JSON.stringify(chip)}] } })); true`)
+    await until(`Boolean(document.querySelector('.composer-box [aria-label="Remove notes.txt"]')) && document.querySelector('.composer-input').value.includes('flaky')`, "the draft's file chip")
+    await frames()
+    await evaluate("(() => { const input = document.querySelector('.composer-input'); input.focus(); input.setSelectionRange(10, 10); return true })()")
     await frames()
     return draft()
   }
