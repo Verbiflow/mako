@@ -17,6 +17,7 @@
     "./setup": "./dist/setup.js",
     "./records-http": "./dist/records-http.js",
     "./moves": "./dist/moves.js",
+    "./thread-taking": "./dist/thread-taking.js",
     "./saves": "./dist/saves.js",
     "./account-events": "./dist/account-events.js",
     "./access-choices": "./dist/access-choices.js",

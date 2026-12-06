@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
+import type { ThreadReturnOptions } from "@mako/host/contracts/cloud-threads"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { ThreadMoveTool } from "@mako/host/conversations/thread-move-tool"
 
@@ -50,7 +51,8 @@ const request = async () => {
   return ask
 }
 let clientReturns = 0
-const pressBack = (id: string) => { assert.equal(id, "cloud-thread"); clientReturns++ }
+const pressed: unknown[] = []
+const pressBack = (id: string, options?: ThreadReturnOptions) => { assert.equal(id, "cloud-thread"); clientReturns++; pressed.push(options) }
 const choose = async (ask: AgentAsk, answer: "allow" | "keep") => {
   const choice = agentAskCard("cloud-thread", ask, "Fixture", pressBack).choices.find(choice => choice.answer === answer)
   assert.ok(choice)
@@ -127,4 +129,13 @@ const disconnected = await request()
 assert.equal(await choose(disconnected, "allow"), false, "a missing bridge cannot acknowledge or press return")
 assert.deepEqual(gate.open("cloud-thread"), [disconnected])
 assert.equal(clientReturns, beforeLost)
+// To another device: the allow presses the return with the device the agent named, which the person's host relays there.
+Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configurable: true })
+const toDevice = await tool.move({ kind: "agent", session: "own" }, { to: "device", device: "build-box", clientKey: "to-device" })
+assert.ok("ask" in toDevice)
+const deviceAsk = gate.open("cloud-thread").find(each => each.id === toDevice.ask)
+assert.ok(deviceAsk)
+assert.equal(agentAskCard("cloud-thread", deviceAsk, "Fixture", pressBack).choices.find(choice => choice.answer === "allow")?.label, "Move to build-box")
+assert.equal(await choose(deviceAsk, "allow"), true)
+assert.deepEqual(pressed.at(-1), { to: { name: "build-box" } }, "pressed toward the device named")
 console.log("back ask: actual request/gate/client return, refusal, missing return client/bridge, failed/missing handler retry, stale/refused/absent/duplicate/concurrent choices and lost-ack recovery passed; no move executed")

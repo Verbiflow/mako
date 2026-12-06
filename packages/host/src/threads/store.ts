@@ -4039,6 +4039,28 @@ export class ThreadStore {
     }, MovedSchema))
   }
 
+  /**
+   * The account says Sessions this store knows as elsewhere on `from` run on `to` now, at `generation`: a cloud Thread
+   * another of the person's devices took from the cloud, which never went through this store (docs/device-network.md).
+   * Recorded only for a Session still elsewhere on `from` at an older generation, so nothing this store did itself since
+   * is undone, and the word heard again changes nothing. Answers how many it recorded.
+   */
+  movedOn(input: { from: ExecutionOwner; to: ExecutionOwner; sessions: ReadonlyArray<{ id: SessionId; generation: number }>; actor: Actor }): number {
+    if (sameOwner(input.to, this.self)) throw new Error("A Thread that comes here comes by its own move")
+    return this.write(() => {
+      let moved = 0
+      for (const session of input.sessions) {
+        if (!this.sql("SELECT id FROM sessions WHERE id = ?").get(session.id)) continue
+        const execution = this.executionState(session.id)
+        if (execution.state !== "elsewhere" || !sameOwner(execution.owner, input.from) || execution.generation >= session.generation) continue
+        this.setExecution(session.id, input.to, session.generation, null, input.actor)
+        moved += 1
+      }
+      if (moved) this.forgetPlacements()
+      return moved
+    })
+  }
+
   private registerOne(facts: JournalFacts, actor: Actor): string {
     const known = this.sql("SELECT session_id FROM journals WHERE conversation_id = ?").get(facts.conversationId)
     if (known) {
