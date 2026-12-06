@@ -1,0 +1,922 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+
+/**
+ * What the desk itself costs, as numbers: `npm run audit:desk`. The whole desk (`src/main.tsx`) on the mock bridge
+ * (`scripts/desk-performance.tsx`), built for production unless `--dev`, in a hidden Electron window, the Chromium the
+ * app ships, with a scratch profile. Each phase loads a page of its own.
+ *
+ * - start: from the navigation to the first contentful paint, to the frame that first holds a transcript's turn, and to
+ *   the end of the last long task in the five seconds after (the desk is interactive from there); the long tasks, the
+ *   script and task time, and React's commits up to the first turn. `perf:mock-ready` is where the mock's own modules
+ *   had loaded, which the app never loads: `fromMock` numbers count from there.
+ * - switch: a click on another Thread's row to the frame that paints its turns, and React's commits and rendered
+ *   components for it.
+ * - typing: a key to the first task after the frame that paints it (rAF, then a message), per key, in the composer with
+ *   a 4,000-character draft, and again after `@` with the mention list open; the components each key renders.
+ * - palette: ⌘K to the frame that paints the palette open, first and again.
+ * - stream: 240 batches of a long answer, one a frame, through the window's batch path (`applyLiveBatch`) into the
+ *   open Thread: React commits and rendered components per batch, frame gaps, long tasks, script ms per batch.
+ * - scroll: a wheel through a 300-turn transcript for four seconds: frame gaps and long tasks.
+ * - surfaces: the terminal dock (⌘J), and the Changes surface, opened and painted.
+ * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
+ *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
+ *   the timers are named by the module that set them.
+ * - gpu (not run unless named): a settled desk's cost to Chromium's GPU process and its renderer, in a window shown on
+ *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized.
+ * - memory: every rail Thread opened in turn, five rounds, with a streamed answer each round: the JS heap after a
+ *   collection, DOM nodes, listeners, live object URLs and detached nodes after each round.
+ *
+ * Numbers only, the median of `--runs` page loads where a phase is timed; `--json <file>` writes them all. The
+ * instrumentation (a React DevTools hook that counts commits and walks the fibers that rendered, wrapped timers and
+ * observers) is installed before the page's first script and costs a little time of its own, more while the fiber
+ * walk is on: render counts are read in their own passes, never in a timed one.
+ *
+ * `--check` runs only the phases `BUDGETS` names, once each, on a development build, and fails when a count is over its
+ * budget.
+ *
+ *   node scripts/audit-desk-performance.mjs [--phases start,switch,…] [--runs 5] [--dev] [--cpu 4] [--json <file>] [--check]
+ */
+/**
+ * What `--check` (`npm run test:desk-performance`, a Mac suite in CI) holds the desk to: counts, never times, so a
+ * slower runner can't fail it. Each limit sits above what the desk does now, with room for a little drift, and far
+ * below what it did before the fixes it holds (`docs/public-audits/2026-12-06/desk-performance-2026-12.md`).
+ */
+const BUDGETS = {
+  // 0.3 commits and 2.5 components a batch: a streamed batch draws the answer's last block, not the transcript.
+  stream: { commitsPerBatch: 1, componentsPerBatch: 8 },
+  // 53 components a key; the composer's pickers, chips and notices drew again for every key, 134.
+  typing: { draftComponentsPerKey: 75 },
+  // About 2,560 components a switch; every rail row drew again for every switch, 3,730.
+  switch: { componentsPerSwitch: 3_000 },
+  // A minimized window wakes for nothing of the desk's in ten seconds (it took 23: the row check and its frame each
+  // second); the mock's own replies set a timer or two. Shown with Fins working, the stepped shimmer and the live
+  // marks restyle about 400 times in ten seconds; it was 1,230.
+  idleLong: { hiddenWakes: 3, shownStyleCount: 800 },
+}
+
+if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
+  // Another app's window over the audit's, for `gpu`: an opaque one a little larger, shown without focus.
+  const { app, BrowserWindow } = await import("electron")
+  app.dock?.hide()
+  await app.whenReady()
+  const [x, y, width, height] = process.env.MAKO_DESK_AUDIT_COVER.split(",").map(Number)
+  const cover = new BrowserWindow({ x: x - 40, y: y - 40, width: width + 80, height: height + 80, show: false, backgroundColor: "#808080" })
+  cover.showInactive()
+  cover.moveTop()
+} else if (process.versions.electron) {
+  void audit().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const { values } = parseArgs({
+    options: {
+      phases: { type: "string", default: "start,switch,typing,palette,stream,scroll,surfaces,idle,memory" },
+      runs: { type: "string", default: "5" },
+      dev: { type: "boolean", default: false },
+      cpu: { type: "string", default: "1" },
+      json: { type: "string" },
+      url: { type: "string" },
+      check: { type: "boolean", default: false },
+    },
+  })
+  // The check reads counts, which a development build gives as a production one does, without a build first.
+  if (values.check) Object.assign(values, { phases: Object.keys(BUDGETS).join(","), runs: "1", dev: !values.url })
+  const { testScratch } = await import("./lib/test-scratch.mjs")
+  const root = testScratch("mako-desk-audit-")
+  const phases = values.phases.split(",")
+  const bundle = phases.includes("bundle") ? await bundleAudit() : undefined
+  if (bundle) console.log(`bundle ${JSON.stringify(bundle, null, 1)}`)
+  const windowPhases = phases.filter((phase) => phase !== "bundle")
+  if (!windowPhases.length) {
+    if (values.json) await writeFile(resolve(values.json), `${JSON.stringify({ bundle }, null, 2)}\n`)
+    process.exit(0)
+  }
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-desk-audit", main: fileURLToPath(import.meta.url) }))
+  let base = values.url
+  let close = async () => undefined
+  if (!base && values.dev) {
+    const { createServer } = await import("vite")
+    const server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } }, logLevel: "warn" })
+    await server.listen()
+    base = server.resolvedUrls.local[0]
+    close = () => server.close()
+  } else if (!base) {
+    const { build, preview } = await import("vite")
+    const config = {
+      cacheDir: join(root, "cache"),
+      build: { outDir: join(root, "dist"), rolldownOptions: { input: resolve("scripts/desk-performance.html") } },
+      preview: { host: "127.0.0.1", port: 0 },
+      logLevel: "warn",
+    }
+    await build(config)
+    const server = await preview(config)
+    base = server.resolvedUrls.local[0]
+    close = () => new Promise((done) => server.httpServer.close(done))
+  }
+  const page = "scripts/desk-performance.html?mock"
+  const settings = { root, url: new URL(page, base).href, phases: windowPhases, runs: Number(values.runs), dev: values.dev, cpu: Number(values.cpu), json: values.json ? resolve(values.json) : null, check: values.check }
+  const env = { ...process.env, MAKO_DESK_AUDIT: JSON.stringify(settings) }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(resolve("node_modules/.bin/electron"), ["--js-flags=--expose-gc", root], { stdio: "inherit", env })
+    process.exitCode = await new Promise((done, fail) => {
+      child.once("error", fail)
+      child.once("exit", (code) => done(code ?? 1))
+    })
+  } finally {
+    await close()
+  }
+}
+
+/**
+ * What loads before the first paint (the start set and what `main.tsx` awaits, as `check-desk-start-set.mjs` reads
+ * them) by module and by package, from a production build of `index.html`: where its bytes are, and which heavy
+ * libraries (highlighters, Markdown, diagrams, the terminal, PDF, Office) are in it.
+ */
+async function bundleAudit() {
+  const { build } = await import("vite")
+  let awaitedIds = []
+  const awaitedImports = {
+    name: "mako-desk-awaited-imports",
+    generateBundle() {
+      const main = [...this.getModuleIds()].find((id) => /[\\/]src[\\/]main\.tsx$/.test(id))
+      awaitedIds = main ? (this.getModuleInfo(main)?.dynamicallyImportedIds ?? []).filter((id) => /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/.test(id)) : []
+    },
+  }
+  const result = await build({ logLevel: "error", plugins: [awaitedImports], build: { write: false, reportCompressedSize: false } })
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap((each) => each.output)
+  const chunks = new Map(outputs.filter((item) => item.type === "chunk").map((chunk) => [chunk.fileName, chunk]))
+  const entries = [...chunks.values()].filter((chunk) => chunk.isEntry && chunk.facadeModuleId?.endsWith("index.html"))
+  const awaited = awaitedIds.map((id) => [...chunks.values()].find((chunk) => chunk.moduleIds.includes(id))).filter(Boolean)
+  const reach = (roots) => {
+    const seen = new Set(roots.map((chunk) => chunk.fileName))
+    const queue = [...seen]
+    while (queue.length)
+      for (const next of chunks.get(queue.shift())?.imports ?? []) {
+        if (seen.has(next)) continue
+        seen.add(next)
+        queue.push(next)
+      }
+    return seen
+  }
+  const start = reach(entries)
+  const paint = reach([...entries, ...awaited])
+  const packageOf = (id) => {
+    const at = id.lastIndexOf("node_modules/")
+    if (at < 0) return id.includes("/packages/") ? `packages/${id.split("/packages/")[1].split("/")[0]}` : id.includes("/src/") ? `src/${id.split("/src/")[1].split("/")[0]}` : "other"
+    const rest = id.slice(at + 13).split("/")
+    return rest[0].startsWith("@") ? `${rest[0]}/${rest[1]}` : rest[0]
+  }
+  const modules = []
+  for (const file of paint)
+    for (const [id, info] of Object.entries(chunks.get(file)?.modules ?? {})) modules.push({ id: id.replace(/^.*?(node_modules|src|packages)\//, "$1/"), bytes: info.renderedLength, start: start.has(file), pkg: packageOf(id) })
+  const byPackage = {}
+  for (const each of modules) byPackage[each.pkg] = (byPackage[each.pkg] ?? 0) + each.bytes
+  const HEAVY = /shiki|highlight|markdown|remark|rehype|micromark|mdast|hast|mermaid|xterm|pdfjs|file-viewer|katex|cytoscape|d3|zod|radix|cmdk|lucide|react-icons|sonner|tanstack/
+  const allBytes = [...chunks.values()].reduce((total, chunk) => total + Buffer.byteLength(chunk.code), 0)
+  return {
+    chunks: chunks.size,
+    allKB: Math.round(allBytes / 1024),
+    startChunks: start.size,
+    startKB: Math.round([...start].reduce((total, file) => total + Buffer.byteLength(chunks.get(file).code), 0) / 1024),
+    paintChunks: paint.size,
+    paintKB: Math.round([...paint].reduce((total, file) => total + Buffer.byteLength(chunks.get(file).code), 0) / 1024),
+    paintByPackageKB: Object.fromEntries(Object.entries(byPackage).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([name, bytes]) => [name, Math.round(bytes / 1024)])),
+    heavyInPaintKB: Object.fromEntries(Object.entries(byPackage).filter(([name]) => HEAVY.test(name)).sort((a, b) => b[1] - a[1]).map(([name, bytes]) => [name, Math.round(bytes / 1024)])),
+    largestModulesKB: modules.sort((a, b) => b.bytes - a.bytes).slice(0, 40).map((each) => `${each.id} ${Math.round(each.bytes / 1024)}${each.start ? " (start)" : ""}`),
+  }
+}
+
+/**
+ * Installed before the page's first script. A React DevTools hook (React reports every commit to one when it's there,
+ * in its production build too) counts commits, and while `__perf.walk` is on, walks each commit's fibers the way
+ * DevTools does (into a child list only when it isn't the one the last commit held) and counts the components that
+ * rendered by name. Timers, frames, idle callbacks and observers are wrapped to count what fires, and with
+ * `__perf.stacks` on, by the first frame of the stack that set them. Object URLs are counted live.
+ * `__perf.hidden(true)` says the document is hidden, as a minimized window's is.
+ */
+const INSTRUMENT = `(() => {
+  const P = window.__perf = { commits: 0, walk: false, stacks: false, rendered: new Map(), fired: new Map(), sources: new Map(), urls: new Set(), urlsMade: 0, firstTurn: 0, longTasks: [] }
+  const COMPONENT = new Set([0, 1, 11, 15])
+  const nameOf = (fiber) => {
+    const type = fiber.type
+    if (!type) return '?'
+    return type.displayName || type.name || type.render?.displayName || type.render?.name || type.type?.displayName || type.type?.name || 'anonymous'
+  }
+  const walk = (top) => {
+    const stack = [top]
+    while (stack.length) {
+      const fiber = stack.pop()
+      if (COMPONENT.has(fiber.tag) && (!fiber.alternate || (fiber.flags & 1))) { const name = nameOf(fiber); P.rendered.set(name, (P.rendered.get(name) || 0) + 1) }
+      if (!fiber.alternate || fiber.child !== fiber.alternate.child) for (let child = fiber.child; child; child = child.sibling) stack.push(child)
+    }
+  }
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true, renderers: new Map(), isDisabled: false,
+    inject() { return 1 }, checkDCE() {}, onScheduleFiberRoot() {}, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {},
+    onCommitFiberRoot(_id, root) { P.commits += 1; if (P.walk) walk(root.current) },
+  }
+  const source = () => {
+    const lines = (new Error().stack || '').split('\\n').slice(3)
+    const line = lines.find((each) => !each.includes('__perf') && !/node_modules|\\/deps\\//.test(each)) || lines[0] || ''
+    return line.trim().replace(/^at /, '').replace(/\\?[^:)]*/, '').replace(/^.*\\/(src|scripts)\\//, '$1/')
+  }
+  const count = (kind, from) => {
+    P.fired.set(kind, (P.fired.get(kind) || 0) + 1)
+    if (from) { const key = kind + ' ' + from; P.sources.set(key, (P.sources.get(key) || 0) + 1) }
+  }
+  const wrapTimer = (name) => {
+    const original = window[name]
+    window[name] = function (callback, ...rest) {
+      if (typeof callback !== 'function') return original.call(this, callback, ...rest)
+      const from = P.stacks ? source() : ''
+      return original.call(this, function (...args) { count(name, from); return callback.apply(this, args) }, ...rest)
+    }
+  }
+  for (const name of ['setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback']) wrapTimer(name)
+  P.raf = (callback) => window.__perfRaf(callback)
+  for (const name of ['ResizeObserver', 'IntersectionObserver', 'MutationObserver']) {
+    const Original = window[name]
+    window[name] = class extends Original {
+      constructor(callback, options) {
+        const from = P.stacks ? source() : ''
+        super((...args) => { count(name, from); return callback(...args) }, options)
+      }
+    }
+  }
+  const make = URL.createObjectURL, revoke = URL.revokeObjectURL
+  URL.createObjectURL = (object) => { const url = make(object); P.urls.add(url); P.urlsMade += 1; return url }
+  URL.revokeObjectURL = (url) => { P.urls.delete(url); return revoke(url) }
+  let hidden = false
+  const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+  const hiddenFlag = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden')
+  Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get() { return hidden ? 'hidden' : visibility.get.call(this) } })
+  Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get() { return hidden || hiddenFlag.get.call(this) } })
+  P.hidden = (value) => { hidden = value; document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event(value ? 'blur' : 'focus')) }
+  P.reset = () => { P.commits = 0; P.rendered.clear(); P.fired.clear(); P.sources.clear() }
+  P.snapshot = () => ({ commits: P.commits, rendered: Object.fromEntries([...P.rendered].sort((a, b) => b[1] - a[1])), fired: Object.fromEntries(P.fired), sources: Object.fromEntries([...P.sources].sort((a, b) => b[1] - a[1]).slice(0, 40)), urls: P.urls.size, urlsMade: P.urlsMade })
+  new PerformanceObserver((list) => { for (const entry of list.getEntries()) P.longTasks.push({ at: entry.startTime, ms: entry.duration }) }).observe({ type: 'longtask', buffered: true })
+  // The first frame that holds a transcript's turn, read on the page's own frames (the unwrapped one, uncounted).
+  const frame = (at) => {
+    if (document.querySelector('[data-exchange]')) { P.firstTurn = at; return }
+    if (at < 30000) requestAnimationFrameOriginal(frame)
+  }
+  const requestAnimationFrameOriginal = Object.getPrototypeOf(window).requestAnimationFrame?.bind(window) || window.requestAnimationFrame
+  requestAnimationFrameOriginal(frame)
+})()`
+
+const median = (values) => {
+  const sorted = values.filter(Number.isFinite).sort((left, right) => left - right)
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
+}
+const quantile = (values, q) => {
+  const sorted = [...values].sort((left, right) => left - right)
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] : null
+}
+const round = (value) => (Number.isFinite(value) ? Math.round(value * 10) / 10 : value)
+const sum = (values) => values.reduce((total, value) => total + value, 0)
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+/** The medians of each numeric key across runs. */
+const medians = (runs) => Object.fromEntries(Object.keys(runs[0]).filter((key) => Number.isFinite(runs[0][key])).map((key) => [key, round(median(runs.map((run) => run[key])))]))
+/** The top `n` of a name → count table, divided by `per`. */
+const top = (table, n = 12, per = 1) => Object.fromEntries(Object.entries(table).sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, value]) => [name, round(value / per)]))
+
+let settings
+let BrowserWindowClass
+
+async function audit() {
+  const { app, BrowserWindow } = await import("electron")
+  BrowserWindowClass = BrowserWindow
+  settings = JSON.parse(process.env.MAKO_DESK_AUDIT)
+  app.setPath("userData", join(settings.root, "profile"))
+  app.dock?.hide()
+  app.commandLine.appendSwitch("force-prefers-no-reduced-motion")
+  app.on("window-all-closed", () => undefined)
+  await app.whenReady()
+  if (process.env.MAKO_DESK_AUDIT_LOG) console.log("ready")
+  const results = { url: settings.url, react: settings.dev ? "development" : "production", cpu: settings.cpu }
+  for (const phase of settings.phases) {
+    const run = PHASES[phase]
+    assert.ok(run, `No phase ${phase}: ${Object.keys(PHASES).join(", ")}`)
+    const started = Date.now()
+    results[phase] = await run()
+    console.log(`${phase} (${Math.round((Date.now() - started) / 1000)} s) ${JSON.stringify(results[phase])}`)
+  }
+  if (settings.json) await writeFile(settings.json, `${JSON.stringify(results, null, 2)}\n`)
+  if (settings.check) {
+    const over = Object.entries(BUDGETS).flatMap(([phase, limits]) =>
+      Object.entries(limits)
+        .filter(([key, limit]) => !(results[phase][key] <= limit))
+        .map(([key, limit]) => `${phase} ${key}: ${results[phase][key]}, over its ${limit}`)
+    )
+    for (const each of over) console.error(each)
+    if (!over.length) console.log("Within every budget.")
+    app.exit(over.length ? 1 : 0)
+    return
+  }
+  app.exit(0)
+}
+
+/**
+ * A fresh window on the mock desk at `query`, instrumented, loaded; `ready` waits for a transcript's turn. Never shown,
+ * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
+ * throttled when hidden, and the caller shows it.
+ */
+async function open(query = "", { ready = true, shown = false } = {}) {
+  const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
+  const page = window.webContents
+  // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
+  await page.loadURL("about:blank")
+  page.debugger.attach("1.3")
+  const send = (method, params) => page.debugger.sendCommand(method, params)
+  await send("Page.enable")
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: INSTRUMENT })
+  await send("Performance.enable", { timeDomain: "threadTicks" })
+  if (settings.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: settings.cpu })
+  const evaluate = (code) => page.executeJavaScript(code)
+  const until = async (code, what, ms = 60_000) => {
+    const deadline = Date.now() + ms
+    while (!(await evaluate(code))) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`)
+      await wait(25)
+    }
+  }
+  const metrics = async () => Object.fromEntries((await send("Performance.getMetrics")).metrics.map((each) => [each.name, each.value]))
+  if (process.env.MAKO_DESK_AUDIT_LOG) {
+    console.log(`open ${query || "(desk)"}`)
+    page.on("console-message", (details) => {
+      if (details.level === "error") console.log(`[page] ${details.message}`)
+    })
+  }
+  await page.loadURL(`${settings.url}${query}`).catch((error) => {
+    if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
+  })
+  if (ready) {
+    await until("Boolean(document.querySelector('[data-exchange]'))", "a transcript's turn")
+    await evaluate("document.fonts.ready.then(() => true)")
+  }
+  const close = () => window.destroy()
+  /** With `MAKO_DESK_AUDIT_PROFILE=<folder>`, a CPU profile of `run` there as `<name>.cpuprofile`. */
+  const profiled = async (name, run) => {
+    const folder = process.env.MAKO_DESK_AUDIT_PROFILE
+    if (!folder) return run()
+    await send("Profiler.enable")
+    await send("Profiler.setSamplingInterval", { interval: 100 })
+    await send("Profiler.start")
+    try {
+      return await run()
+    } finally {
+      const { profile } = await send("Profiler.stop")
+      await writeFile(join(folder, `${name}.cpuprofile`), JSON.stringify(profile))
+    }
+  }
+  return { window, page, send, evaluate, until, metrics, close, profiled }
+}
+
+const ROWS = ".thread-jump-scope [data-flip-key]"
+
+/** The mock desk's Apex open at the end of `turns` earlier turns (300: a long, windowed transcript), its Fins working. */
+async function openLong(turns = 300, { shown = false } = {}) {
+  const desk = await open(`&app=apex&turns=${turns}`, { ready: false, shown })
+  await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
+  await wait(800)
+  await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish')).click(), true`)
+  await desk.until("Boolean(document.querySelector('[data-live-conversation$=ead] [data-exchange]'))", "the Apex's turns")
+  await wait(1_500)
+  return desk
+}
+
+const PHASES = {
+  async start() {
+    const runs = []
+    let commitsToTurn = []
+    for (let run = 0; run < settings.runs; run += 1) {
+      const desk = await open("", { ready: false })
+      await desk.until("window.__perf.firstTurn > 0", "the first turn", 60_000)
+      const commits = await desk.evaluate("window.__perf.commits")
+      commitsToTurn.push(commits)
+      await wait(5_000)
+      const read = await desk.evaluate(`(() => {
+        const paint = performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? -1
+        const mock = performance.getEntriesByName('perf:mock-ready')[0]?.startTime ?? 0
+        const turn = window.__perf.firstTurn
+        const tasks = window.__perf.longTasks
+        const before = tasks.filter((task) => task.at < turn)
+        const last = tasks.length ? Math.max(...tasks.map((task) => task.at + task.ms)) : paint
+        const scripts = performance.getEntriesByType('resource').filter((entry) => entry.initiatorType === 'script' || entry.name.endsWith('.js'))
+        return { paint, mock, turn, interactive: Math.max(turn, last), longTasksToTurn: before.length, longTaskMsToTurn: before.reduce((total, task) => total + task.ms, 0), longestToTurn: Math.max(0, ...before.map((task) => task.ms)), longTasks5s: tasks.length, longTaskMs5s: tasks.reduce((total, task) => total + task.ms, 0), scriptsLoaded: scripts.length, scriptKB: scripts.reduce((total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0), 0) / 1024, nodes: document.getElementsByTagName('*').length }
+      })()`)
+      const metric = await desk.metrics()
+      desk.close()
+      runs.push({
+        fcpMs: read.paint,
+        firstTurnMs: read.turn,
+        interactiveMs: read.interactive,
+        fcpFromMockMs: read.paint - read.mock,
+        firstTurnFromMockMs: read.turn - read.mock,
+        mockReadyMs: read.mock,
+        longTasksToTurn: read.longTasksToTurn,
+        longTaskMsToTurn: read.longTaskMsToTurn,
+        longestTaskToTurnMs: read.longestToTurn,
+        longTasks5s: read.longTasks5s,
+        longTaskMs5s: read.longTaskMs5s,
+        scriptMs5s: metric.ScriptDuration * 1000,
+        taskMs5s: metric.TaskDuration * 1000,
+        layoutMs5s: metric.LayoutDuration * 1000,
+        styleMs5s: metric.RecalcStyleDuration * 1000,
+        heapMB5s: metric.JSHeapUsedSize / 1048576,
+        scriptsLoaded: read.scriptsLoaded,
+        scriptKB: read.scriptKB,
+        domNodes: read.nodes,
+      })
+    }
+    return { ...medians(runs), commitsToFirstTurn: median(commitsToTurn), runs }
+  },
+
+  async switch() {
+    const desk = await open()
+    const names = await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].map((row) => row.innerText.split('\\n')[0]).filter(Boolean)`)
+    assert.ok(names.length >= 3, `the rail lists Threads: ${JSON.stringify(names)}`)
+    const targets = names.slice(0, 6)
+    const timed = []
+    /** The click on a row to the first task after the frame that shows another Thread's turns than before. */
+    const SWITCH = (name) => `new Promise((done) => {
+      const row = [...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.split('\\n')[0] === ${JSON.stringify(name)})
+      if (!row) return done(null)
+      const shown = () => { for (const turn of document.querySelectorAll('[data-exchange]')) { const box = turn.getBoundingClientRect(); if (box.height > 0 && box.bottom > 0 && box.top < innerHeight && turn.checkVisibility()) return turn } return null }
+      const before = shown()
+      const commits = window.__perf.commits
+      const start = performance.now()
+      row.click()
+      const look = () => {
+        const now = shown()
+        if (now && now !== before) {
+          const channel = new MessageChannel(); channel.port1.onmessage = () => done({ ms: performance.now() - start, commits: window.__perf.commits - commits }); channel.port2.postMessage(0)
+          return
+        }
+        if (performance.now() - start > 5000) return done({ ms: -1, commits: window.__perf.commits - commits })
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    })`
+    // Twice round: the first visit of each is cold, the second warm.
+    for (const round of ["cold", "warm"])
+      await desk.profiled(`switch-${round}`, async () => {
+        for (const name of targets) {
+          const result = await desk.evaluate(SWITCH(name))
+          if (result && result.ms >= 0) timed.push({ round, ...result })
+          await wait(400)
+        }
+      })
+    // Which components a warm switch renders.
+    await desk.evaluate("window.__perf.reset(), window.__perf.walk = true")
+    for (const name of targets) {
+      await desk.evaluate(SWITCH(name))
+      await wait(400)
+    }
+    const rendered = await desk.evaluate("(window.__perf.walk = false, window.__perf.snapshot())")
+    desk.close()
+    const cold = timed.filter((each) => each.round === "cold")
+    const warm = timed.filter((each) => each.round === "warm")
+    return {
+      threads: targets.length,
+      missed: targets.length * 2 - timed.length,
+      coldMsP50: round(median(cold.map((each) => each.ms))),
+      coldMsMax: round(Math.max(...cold.map((each) => each.ms))),
+      warmMsP50: round(median(warm.map((each) => each.ms))),
+      warmMsMax: round(Math.max(...warm.map((each) => each.ms))),
+      commitsPerSwitch: round(median(timed.map((each) => each.commits))),
+      componentsPerSwitch: round(sum(Object.values(rendered.rendered)) / targets.length),
+      topRendered: top(rendered.rendered, 15, targets.length),
+    }
+  },
+
+  async typing() {
+    const desk = await open()
+    const field = ".composer-input"
+    await desk.until(`Boolean(document.querySelector('${field}'))`, "the composer")
+    await desk.evaluate(`document.querySelector('${field}').focus(), true`)
+    const draft = "A long draft that goes on for a while, as a careful request does when it explains what to change and why. ".repeat(38)
+    await desk.send("Input.insertText", { text: draft })
+    await wait(800)
+    const KEYS = `window.__keys = []; document.addEventListener('keydown', (event) => { const at = performance.now(); requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => window.__keys.push(performance.now() - at); channel.port2.postMessage(0) }) }, { capture: true }); true`
+    await desk.evaluate(KEYS)
+    const typeKeys = async (text, gap = 60) => {
+      for (const key of text) {
+        const code = key === " " ? "Space" : /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : key === "@" ? "Digit2" : ""
+        const params = { key, code, text: key, unmodifiedText: key, windowsVirtualKeyCode: key === "@" ? 50 : key.toUpperCase().charCodeAt(0), modifiers: key === "@" ? 8 : 0 }
+        await desk.send("Input.dispatchKeyEvent", { type: "keyDown", ...params })
+        await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
+        await wait(gap)
+      }
+    }
+    const read = async (label) => {
+      const keys = await desk.evaluate("window.__keys.splice(0)")
+      return { [`${label}KeyMsP50`]: round(quantile(keys, 0.5)), [`${label}KeyMsP95`]: round(quantile(keys, 0.95)), [`${label}KeyMsMax`]: round(Math.max(...keys)) }
+    }
+    const words = " and then the next part of it"
+    await desk.profiled("typing", () => typeKeys(words))
+    const plain = await read("draft")
+    await desk.evaluate("window.__perf.reset(), window.__perf.walk = true")
+    await typeKeys(words)
+    const plainRendered = await desk.evaluate("(window.__perf.walk = false, window.__perf.snapshot())")
+    await desk.evaluate("window.__keys.splice(0)")
+    // A mention: `@` opens the list, and the letters after it filter it.
+    await typeKeys(" @")
+    await wait(600)
+    const listed = await desk.evaluate("Boolean(document.querySelector('[role=listbox], [data-mention-list], [cmdk-list]'))")
+    await desk.evaluate("window.__keys.splice(0)")
+    await desk.evaluate("window.__perf.reset(), window.__perf.walk = true")
+    await typeKeys("compo")
+    const mentionRendered = await desk.evaluate("(window.__perf.walk = false, window.__perf.snapshot())")
+    await desk.evaluate("window.__keys.splice(0)")
+    for (let i = 0; i < 5; i += 1) await desk.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 })
+    await typeKeys(" @")
+    await wait(600)
+    await desk.evaluate("window.__keys.splice(0)")
+    await typeKeys("compo")
+    const mention = await read("mention")
+    desk.close()
+    return {
+      draftChars: draft.length,
+      ...plain,
+      draftCommitsPerKey: round(plainRendered.commits / words.length),
+      draftComponentsPerKey: round(sum(Object.values(plainRendered.rendered)) / words.length),
+      draftTopRendered: top(plainRendered.rendered, 12, words.length),
+      mentionListOpen: listed,
+      ...mention,
+      mentionCommitsPerKey: round(mentionRendered.commits / 5),
+      mentionComponentsPerKey: round(sum(Object.values(mentionRendered.rendered)) / 5),
+      mentionTopRendered: top(mentionRendered.rendered, 12, 5),
+    }
+  },
+
+  async palette() {
+    const runs = []
+    for (let run = 0; run < settings.runs; run += 1) {
+      const desk = await open()
+      await wait(1_500)
+      const OPEN = `new Promise((done) => {
+        const start = performance.now()
+        const look = () => {
+          if (document.querySelector('[data-command-palette] input')) { const channel = new MessageChannel(); channel.port1.onmessage = () => done(performance.now() - start); channel.port2.postMessage(0); return }
+          if (performance.now() - start > 10000) return done(-1)
+          requestAnimationFrame(look)
+        }
+        window.__paletteLook = look
+        document.addEventListener('keydown', function first() { document.removeEventListener('keydown', first, true); requestAnimationFrame(look) }, true)
+      })`
+      const times = []
+      for (let each = 0; each < 2; each += 1) {
+        times.push(await desk.profiled(`palette-${run}-${each}`, async () => {
+          const opened = desk.evaluate(OPEN)
+          await wait(50)
+          const params = { key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 4 }
+          await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
+          await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
+          return opened
+        }))
+        await wait(400)
+        await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+        await desk.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+        await desk.until("!document.querySelector('[data-command-palette] input')", "the palette closed")
+        await wait(400)
+      }
+      desk.close()
+      runs.push({ firstOpenMs: times[0], againOpenMs: times[1] })
+    }
+    return medians(runs)
+  },
+
+  async stream() {
+    const results = []
+    for (const walk of [false, true]) {
+      // The mock desk's live conversation: its Apex, at the end of 300 turns.
+      const desk = await openLong()
+      if (walk) await desk.evaluate("window.__perf.walk = true")
+      const before = await desk.metrics()
+      const stream = await (walk ? (run) => run() : (run) => desk.profiled("stream", run))(() => desk.evaluate(`(async () => {
+        const { acpStore, applyLiveBatch } = await window.__deskPerf()
+        const state = acpStore.get()
+        const conversation = state.conversations[state.activeKey] ?? Object.values(state.conversations).find((each) => each.kind === 'live')
+        if (!conversation || conversation.kind !== 'live') return { error: 'no live conversation on screen: ' + state.activeKey }
+        const id = conversation.session.id
+        const revision = () => acpStore.get().conversations[id].revision ?? 0
+        const session = conversation.session
+        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'running' } })
+        await new Promise((done) => setTimeout(done, 300))
+        window.__perf.reset()
+        const tasks = []
+        const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration) })
+        observer.observe({ type: 'longtask' })
+        const paragraph = (n) => 'Paragraph ' + n + ' of a long answer says what was found and why it matters, in plain words that run on for a few lines so the transcript wraps them as it would a real reply. '.repeat(3) + '\\n\\n'
+        const code = '\`\`\`ts\\n' + Array.from({ length: 24 }, (_, line) => 'export const value' + line + ' = compute(' + line + ', { cached: true, retries: 3 })').join('\\n') + '\\n\`\`\`\\n\\n'
+        const table = '| File | Lines | What changed |\\n| --- | --- | --- |\\n' + Array.from({ length: 12 }, (_, row) => '| src/file-' + row + '.ts | ' + (row * 17 + 4) + ' | The reader keeps its place while the rows above it settle |').join('\\n') + '\\n\\n'
+        const long = [1, 2, 3, 4, 5].map(paragraph).join('') + code + [6, 7].map(paragraph).join('') + table + [8, 9, 10].map(paragraph).join('')
+        const batches = 240
+        const size = Math.ceil(long.length / batches)
+        const gaps = [], applies = []
+        let previous = 0
+        for (let batch = 0; batch < batches; batch += 1) {
+          const at = await new Promise((done) => requestAnimationFrame(done))
+          if (previous) gaps.push(at - previous)
+          previous = at
+          const begun = performance.now()
+          applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: long.slice(batch * size, (batch + 1) * size) }] })
+          applies.push(performance.now() - begun)
+        }
+        await new Promise((done) => setTimeout(done, 200))
+        const snapshot = window.__perf.snapshot()
+        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'ready' } })
+        observer.disconnect()
+        return { gaps, tasks, batches, snapshot, applies }
+      })()`))
+      assert.ok(!stream.error, stream.error)
+      const after = await desk.metrics()
+      desk.close()
+      results.push({ walk, stream, task: ((after.TaskDuration - before.TaskDuration) * 1000) / stream.batches, script: ((after.ScriptDuration - before.ScriptDuration) * 1000) / stream.batches, style: ((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) / stream.batches, layout: ((after.LayoutDuration - before.LayoutDuration) * 1000) / stream.batches })
+    }
+    const [timed, walked] = results
+    return {
+      batches: timed.stream.batches,
+      commitsPerBatch: round(timed.stream.snapshot.commits / timed.stream.batches),
+      componentsPerBatch: round(sum(Object.values(walked.stream.snapshot.rendered)) / walked.stream.batches),
+      topRenderedPerBatch: top(walked.stream.snapshot.rendered, 15, walked.stream.batches),
+      applyMsP50: round(quantile(timed.stream.applies, 0.5)),
+      applyMsP95: round(quantile(timed.stream.applies, 0.95)),
+      frameMsP50: round(quantile(timed.stream.gaps, 0.5)),
+      frameMsP95: round(quantile(timed.stream.gaps, 0.95)),
+      frameMsMax: round(Math.max(...timed.stream.gaps)),
+      framesOver33: timed.stream.gaps.filter((gap) => gap > 33.4).length,
+      longTasks: timed.stream.tasks.length,
+      longTaskMs: round(sum(timed.stream.tasks)),
+      taskMsPerBatch: round(timed.task),
+      scriptMsPerBatch: round(timed.script),
+      styleMsPerBatch: round(timed.style),
+      layoutMsPerBatch: round(timed.layout),
+      timersPerBatch: top(timed.stream.snapshot.fired, 8, timed.stream.batches),
+    }
+  },
+
+  async scroll() {
+    const runs = []
+    for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+      const desk = await openLong()
+      const box = await desk.evaluate("(() => { const r = document.querySelector('[data-live-conversation$=ead] [data-transcript-viewport]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()")
+      await desk.evaluate("window.__gaps = []; window.__tasks = []; new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__tasks.push(e.duration) }).observe({ type: 'longtask' }); (() => { let last = 0; const tick = (at) => { if (last) window.__gaps.push(at - last); last = at; if (!window.__stop) requestAnimationFrame(tick) }; requestAnimationFrame(tick) })(); true")
+      const before = await desk.metrics()
+      const started = Date.now()
+      while (Date.now() - started < 4_000) {
+        await desk.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -120 })
+        await wait(16)
+      }
+      await wait(300)
+      const after = await desk.metrics()
+      const read = await desk.evaluate("(window.__stop = true, { gaps: window.__gaps, tasks: window.__tasks, nodes: document.getElementsByTagName('*').length })")
+      desk.close()
+      runs.push({ frameMsP50: quantile(read.gaps, 0.5), frameMsP95: quantile(read.gaps, 0.95), frameMsMax: Math.max(...read.gaps), framesOver33: read.gaps.filter((gap) => gap > 33.4).length, longTasks: read.tasks.length, longTaskMs: sum(read.tasks), scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000, layoutMs: (after.LayoutDuration - before.LayoutDuration) * 1000, styleMs: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000, domNodes: read.nodes })
+    }
+    return medians(runs)
+  },
+
+  async surfaces() {
+    const runs = []
+    for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+      const desk = await open()
+      await wait(1_500)
+      const timeTo = async (selector, act) => {
+        const watching = desk.evaluate(`new Promise((done) => {
+          const start = performance.now()
+          const look = () => {
+            if (document.querySelector(${JSON.stringify(selector)})) { const channel = new MessageChannel(); channel.port1.onmessage = () => done(performance.now() - start); channel.port2.postMessage(0); return }
+            if (performance.now() - start > 10000) return done(-1)
+            requestAnimationFrame(look)
+          }
+          requestAnimationFrame(look)
+        })`)
+        await act()
+        return watching
+      }
+      const terminal = await timeTo(".xterm-rows, .xterm-screen", async () => {
+        const params = { key: "j", code: "KeyJ", windowsVirtualKeyCode: 74, modifiers: 4 }
+        await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
+        await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
+      })
+      await wait(800)
+      const changes = await timeTo("[data-changes-header]", () => desk.evaluate("window.__deskPerf().then(({ stage }) => (stage.open('changes'), true))"))
+      desk.close()
+      runs.push({ terminalMs: terminal, changesMs: changes })
+    }
+    return medians(runs)
+  },
+
+  async highlight() {
+    const runs = []
+    for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+      const desk = await open()
+      // The workers' own heaps, through their targets.
+      const workers = new Map()
+      desk.page.debugger.on("message", (_event, method, params) => {
+        if (method === "Target.attachedToTarget" && params.targetInfo.type === "worker") workers.set(params.sessionId, params.targetInfo.url)
+      })
+      await desk.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
+      const read = await desk.evaluate(`(async () => {
+        const { codeHighlights } = await window.__deskPerf()
+        const time = async (source, language) => { const start = performance.now(); const lines = await codeHighlights.want(source, language); return { ms: performance.now() - start, ok: Boolean(lines) } }
+        const nonce = Math.random().toString(36).slice(2)
+        const first = await time('const first' + nonce + ' = await load({ id: 1 })\\nexport default first' + nonce, 'typescript')
+        const again = await time('const again' + nonce + ' = 2', 'typescript')
+        const python = await time('def run_' + nonce + '():\\n    return [x * 2 for x in range(10)]', 'python')
+        const rust = await time('fn main_' + nonce + '() { println!("{}", 1); }', 'rust')
+        return { firstMs: first.ms, sameLanguageMs: again.ms, pythonMs: python.ms, rustMs: rust.ms, ok: first.ok && python.ok && rust.ok }
+      })().catch((error) => ({ error: String(error?.stack ?? error) }))`)
+      assert.ok(!read.error, read.error)
+      await wait(500)
+      let workerHeapMB = 0
+      for (const [sessionId, url] of workers) {
+        if (!/highlight/.test(url)) continue
+        try {
+          await desk.page.debugger.sendCommand("HeapProfiler.collectGarbage", {}, sessionId)
+          workerHeapMB += (await desk.page.debugger.sendCommand("Runtime.getHeapUsage", {}, sessionId)).usedSize / 1048576
+        } catch {}
+      }
+      desk.close()
+      assert.ok(read.ok, "every language highlighted")
+      runs.push({ ...read, workerHeapMB, workers: workers.size })
+    }
+    return medians(runs)
+  },
+
+  async idle() {
+    return idleOf(await open())
+  },
+
+  /**
+   * What a settled desk costs Chromium's GPU process and its own renderer, in a window shown on screen as the app shows
+   * one (without focus, and throttled when hidden as the app's are): CPU (% of a core) and idle wake-ups a second from
+   * Electron's process metrics, the page's visibility, and its running animations. A quiet desk, then the working
+   * Apex: shown, with every animation paused (what the animations cost), unattended for two minutes, covered by
+   * another app's window, hidden, minimized, and pointed at again. The window is on screen for about three minutes.
+   */
+  async gpu() {
+    const { app } = await import("electron")
+    const readings = {}
+    const sample = async (desk, label, ms = 10_000) => {
+      await wait(2_000)
+      const renderer = desk.page.getOSProcessId()
+      const pick = (metrics) => ({ gpu: metrics.find((each) => each.type === "GPU")?.cpu, renderer: metrics.find((each) => each.pid === renderer)?.cpu })
+      const before = pick(app.getAppMetrics())
+      await wait(ms)
+      const after = pick(app.getAppMetrics())
+      // Percent of one core over the window, from each process's CPU seconds.
+      const core = (key) => (after[key] && before[key] ? round(((after[key].cumulativeCPUUsage - before[key].cumulativeCPUUsage) * 100_000) / ms) : null)
+      const page = await desk.evaluate("({ visibility: document.visibilityState, focused: document.hasFocus(), animations: document.getAnimations().filter((each) => each.playState === 'running').length })")
+      readings[label] = { gpuCore: core("gpu"), gpuWakesPerS: after.gpu?.idleWakeupsPerSecond ?? null, rendererCore: core("renderer"), rendererWakesPerS: after.renderer?.idleWakeupsPerSecond ?? null, ...page }
+    }
+    const quiet = await open("", { shown: true })
+    quiet.window.showInactive()
+    await sample(quiet, "quietShown")
+    quiet.close()
+    const desk = await openLong(20, { shown: true })
+    const opened = Date.now()
+    desk.window.showInactive()
+    await sample(desk, "workingShown")
+    await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'audit-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
+    await sample(desk, "workingShownPaused")
+    await desk.evaluate("document.getElementById('audit-paused').remove(), true")
+    // Two minutes with neither focus nor input: the desk's marks rest (`visible-animation.ts`).
+    await wait(Math.max(0, 125_000 - (Date.now() - opened)))
+    await sample(desk, "workingUnattended")
+    // Covered by another app's window: Chromium in Electron still calls the page visible.
+    const { spawn } = await import("node:child_process")
+    const bounds = desk.window.getBounds()
+    const env = { ...process.env, MAKO_DESK_AUDIT_COVER: [bounds.x, bounds.y, bounds.width, bounds.height].join(",") }
+    const other = spawn(process.execPath, [settings.root], { env, stdio: "ignore" })
+    await sample(desk, "workingCovered")
+    other.kill()
+    desk.window.hide()
+    await sample(desk, "workingHidden")
+    desk.window.showInactive()
+    desk.window.minimize()
+    await sample(desk, "workingMinimized")
+    desk.window.restore()
+    desk.window.showInactive()
+    // The pointer over it again.
+    desk.page.sendInputEvent({ type: "mouseMove", x: 700, y: 400 })
+    await sample(desk, "workingPointedAt")
+    desk.close()
+    return readings
+  },
+
+  /** Idle with a 300-turn transcript open, which windows its rows (`conversation-timeline.tsx`). */
+  async idleLong() {
+    return idleOf(await openLong())
+  },
+}
+
+/** Ten seconds of `desk` settled and shown, then ten hidden. */
+async function idleOf(desk) {
+  await wait(4_000)
+  const window = async (label, hidden) => {
+    if (hidden !== undefined) await desk.evaluate(`window.__perf.hidden(${hidden}), true`)
+    await wait(1_000)
+    await desk.evaluate(`window.__perf.stacks = ${settings.dev}, window.__perf.reset(), true`)
+    const before = await desk.metrics()
+    await wait(10_000)
+    const after = await desk.metrics()
+    const read = await desk.evaluate("(() => { const s = window.__perf.snapshot(); s.animations = document.getAnimations().filter((a) => a.playState === 'running').map((a) => (a.animationName || a.constructor.name) + ' ' + (a.effect?.target?.className?.toString?.().slice(0, 60) ?? '')); return s })()")
+    const reading = {
+      [`${label}TaskMsPerS`]: round(((after.TaskDuration - before.TaskDuration) * 1000) / 10),
+      [`${label}ScriptMsPerS`]: round(((after.ScriptDuration - before.ScriptDuration) * 1000) / 10),
+      [`${label}StyleCount`]: after.RecalcStyleCount - before.RecalcStyleCount,
+      [`${label}LayoutCount`]: after.LayoutCount - before.LayoutCount,
+      [`${label}Commits`]: read.commits,
+      // Every timer, frame and observer callback that ran, and every commit: what woke the page at all.
+      [`${label}Wakes`]: read.commits + sum(Object.values(read.fired)),
+      [`${label}Fired`]: read.fired,
+      [`${label}Animations`]: read.animations,
+    }
+    if (settings.dev) reading[`${label}Sources`] = read.sources
+    return reading
+  }
+  const shown = await window("shown")
+  const hidden = await window("hidden", true)
+  desk.close()
+  return { ...shown, ...hidden }
+}
+
+Object.assign(PHASES, {
+  async memory() {
+    // Its Apex is live, so each round's answer streams into a conversation the rounds open and close.
+    const desk = await openLong(20)
+    await wait(2_000)
+    await desk.send("HeapProfiler.enable")
+    const names = await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].map((row) => row.innerText.split('\\n')[0]).filter(Boolean)`)
+    const reading = async (round) => {
+      await desk.send("HeapProfiler.collectGarbage")
+      await wait(200)
+      await desk.send("HeapProfiler.collectGarbage")
+      const heap = await desk.send("Runtime.getHeapUsage")
+      const counters = await desk.send("Memory.getDOMCounters").catch(() => ({}))
+      // Asked once, at the end: the nodes it hands DevTools stay held by it, and asked each round it kept every round's
+      // just-closed transcript, which read as a leak of 169 nodes and 23 listeners a round.
+      let detached = null
+      if (round === ROUNDS) try {
+        detached = (await desk.send("DOM.getDetachedDomNodes")).detachedNodes.reduce((total, each) => total + 1 + (each.retainedNodeIds?.length ?? 0), 0)
+      } catch {}
+      const live = await desk.evaluate("({ urls: window.__perf.urls.size, made: window.__perf.urlsMade, nodes: document.getElementsByTagName('*').length })")
+      return { round, heapMB: round2(heap.usedSize / 1048576), nodes: live.nodes, allNodes: counters.nodes ?? null, listeners: counters.jsEventListeners ?? null, documents: counters.documents ?? null, detached, objectURLs: live.urls, objectURLsMade: live.made }
+    }
+    const round2 = (value) => Math.round(value * 100) / 100
+    const ROUNDS = 5
+    const rounds = [await reading(0)]
+    for (let each = 1; each <= ROUNDS; each += 1) {
+      for (const name of names) {
+        await desk.evaluate(`(() => { const row = [...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.split('\\n')[0] === ${JSON.stringify(name)}); row?.click(); return true })()`)
+        await wait(250)
+      }
+      // A streamed answer into whatever is open, as a session of work would add.
+      const streamed = await desk.evaluate(`(async () => {
+        const { acpStore, applyLiveBatch } = await window.__deskPerf()
+        const state = acpStore.get()
+        // The mock's live conversation, open or not: the rail's last row may be a Thread read from disk.
+        const conversation = Object.values(state.conversations).find((each) => each.kind === 'live')
+        if (!conversation) return false
+        const id = conversation.session.id
+        const revision = () => acpStore.get().conversations[id].revision ?? 0
+        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...conversation.session, status: 'running' } })
+        for (let batch = 0; batch < 60; batch += 1) {
+          await new Promise((done) => requestAnimationFrame(done))
+          applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: ' round ${each} words streamed in a batch' + (batch % 10 === 9 ? '\\n\\n' : '') }] })
+        }
+        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...conversation.session, status: 'ready' } })
+        return true
+      })()`)
+      assert.ok(streamed, "the mock desk has a live conversation to stream into")
+      await wait(500)
+      rounds.push(await reading(each))
+    }
+    // What the detached nodes are, by their root's tag and class, for finding who keeps them.
+    const detachedRoots = {}
+    try {
+      for (const { treeNode } of (await desk.send("DOM.getDetachedDomNodes")).detachedNodes) {
+        const attributes = treeNode.attributes ?? []
+        const at = attributes.indexOf("class")
+        const marks = attributes.filter((_, index) => index % 2 === 0 && attributes[index].startsWith("data-")).join(",")
+        const name = `${treeNode.nodeName.toLowerCase()}${at >= 0 ? `.${attributes[at + 1].split(" ").slice(0, 3).join(".")}` : ""}${marks ? ` [${marks}]` : ""}`
+        detachedRoots[name] = (detachedRoots[name] ?? 0) + 1
+      }
+    } catch {}
+    desk.close()
+    const first = rounds[1]
+    const last = rounds.at(-1)
+    return { threads: names.length, rounds, heapGrowthMBPerRound: round2((last.heapMB - first.heapMB) / (rounds.length - 2)), nodeGrowthPerRound: round2((last.nodes - first.nodes) / (rounds.length - 2)), listenerGrowthPerRound: last.listeners === null ? null : round2((last.listeners - first.listeners) / (rounds.length - 2)), detachedRoots: top(detachedRoots, 15) }
+  },
+})
