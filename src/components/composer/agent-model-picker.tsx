@@ -1,5 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -66,7 +66,7 @@ import { useThreads } from "@/state/thread-store"
 import { descriptorFor } from "@/state/descriptors"
 import { useRunPlace } from "@/state/run-place"
 import { CodePiece } from "@/components/ui/code-piece"
-import { cloudStartCode } from "@/desk/pieces"
+import { cloudStartCode, meterBarCode } from "@/desk/pieces"
 import { formatTokens } from "@/lib/format"
 import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
@@ -1040,7 +1040,7 @@ function AccountRow({ harness }: { harness: string }) {
                     : signIn ? <span className="shrink-0 text-label text-foreground/80">Sign in again</span> : null}
                   <CheckIcon aria-label={using ? "In use" : undefined} className={cn("size-3.5 shrink-0", using ? "opacity-100" : "opacity-0")} />
                 </span>
-                {quota ? <UsageBar quota={quota} /> : null}
+                {quota ? <UsageBar quota={quota} now={now} /> : null}
                 {signIn ? null : (
                   <span data-account-left className={cn("truncate text-label tabular-nums", healthLoud(health) ? "text-caution" : "text-faint")}>
                     {health.kind === "connected" ? quota ? roomWords(quota, now) : "Connected" : healthWords(health, (at) => limitTime(at, now))}
@@ -1097,23 +1097,33 @@ function accountWithPlan(account: ProviderAccount, usage: AccountUsage | undefin
   return plan && !label.endsWith(` · ${plan}`) ? `${label} · ${plan}` : label
 }
 
-/** "58% left · resets 4:21 AM PST": a row's room, and when its window gives it back. */
-function roomWords(quota: ModelQuota, now: number): string {
+/**
+ * "58% left · resets in 2h 13m": a row's room, and when its window gives it back, as its meter says it. The reset is
+ * read with the row's bar (`meterBarCode`); until then, the room alone.
+ */
+function roomWords(quota: ModelQuota, now: number): ReactNode {
   const words = quotaWords(quota, now).text
-  return quota.kind === "left" && quota.window.resetsAt !== null && quota.window.resetsAt > now ? `${words} · resets ${limitTime(quota.window.resetsAt, now)}` : words
+  if (quota.kind !== "left" || quota.window.resetsAt === null) return words
+  return (
+    <CodePiece code={meterBarCode} what="The account's plan meter" fallback={words}>
+      {(meter) => <>{words} · <meter.WindowResets window={quota.window} now={now} /></>}
+    </CodePiece>
+  )
 }
 
 function planWord(plan: string): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1)
 }
 
-/** How full the window that stops the account first is: a hairline bar, its fill in the warning hue near the end. */
-function UsageBar({ quota }: { quota: ModelQuota }) {
-  const used = quota.kind === "out" ? 100 : 100 - quota.percent
+/**
+ * The window that stops the account first, as every meter draws it (`MeterBar`): what's left, and the pace's gap. Its
+ * code is read on idle after the first paint (`meterBarCode`); until then, its empty track holds the row's height.
+ */
+function UsageBar({ quota, now }: { quota: ModelQuota; now: number }) {
   return (
-    <span aria-hidden className="relative block h-0.5 w-full overflow-hidden bg-foreground/10">
-      <span className={cn("absolute inset-y-0 left-0", quotaLow(quota) ? "bg-caution/80" : "bg-foreground/45")} style={{ width: `${used}%` }} />
-    </span>
+    <CodePiece code={meterBarCode} what="The account's plan meter" fallback={<span aria-hidden className="block h-1.5 w-full bg-foreground/8" />}>
+      {(meter) => <meter.WindowBar window={quota.window} now={now} />}
+    </CodePiece>
   )
 }
 

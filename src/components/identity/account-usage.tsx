@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from "react"
 import { openAccountRow } from "@/state/account-row"
 import { everyWhileShown } from "@/lib/window-shown"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
-import { Action, Chip, Meter } from "@/components/ui/kit"
-import { PaceTick } from "@/components/ui/pace-tick"
+import { Action, Chip } from "@/components/ui/kit"
+import { UsageMeter } from "@/components/usage/usage-meter"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -18,17 +18,9 @@ import {
 import type { AccountUsage, UsageWindow } from "@/lib/types"
 import { accountIdentity, authName, isSignedOut, providerName } from "@/lib/account-identity"
 import { bindingWindow, windowsAt } from "@mako/host/contracts/account-usage"
-import {
-  balanceText,
-  planText,
-  readingAgeText,
-  resetCreditsText,
-  resetText,
-  usageTone,
-  usageWindowName,
-  usageWindowShortName,
-} from "@/lib/usage-window"
-import { PACE_WORDS, paceText, usagePace } from "@/lib/usage-pace"
+import { balanceText, planText, readingAgeText, resetCreditsText, usageWindowShortName } from "@/lib/usage-window"
+import { meterReading } from "@/lib/usage-meter"
+import { TONE_TEXT } from "@/lib/usage-meter-words"
 import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
@@ -38,7 +30,7 @@ import { useThreads } from "@/state/threads"
  * spends them. The identity menu and Settings render the same rows at two
  * densities, so a limit reads the same wherever it is checked.
  *
- * Every window is one line in fixed columns — name, bar, used, reset — so
+ * Every window is one meter (`UsageMeter`) in fixed columns — name, bar, left, reset — so
  * bars line up across accounts and a harness with one window does not draw a
  * wider bar than one with three.
  */
@@ -65,7 +57,7 @@ export function AccountLimits({ density }: { density: Density }) {
     ) : (
       <div className="flex flex-col gap-2 px-2 py-2" aria-hidden>
         <Skeleton className="h-3.5 w-24" />
-        <Skeleton className="h-1 w-full rounded-full" />
+        <Skeleton className="h-1.5 w-full" />
       </div>
     )
   if (density === "menu")
@@ -446,17 +438,23 @@ function MenuChoice({ account, label }: { account: ProviderAccount; label: strin
         {account.removing ? (
           "Removing"
         ) : window ? (
-          <>
-            {usageWindowShortName(window)}{" "}
-            <span className={TONE_TEXT[usageTone(window.usedPercent)]}>
-              {percentUsed(window.usedPercent)}
-            </span>
-          </>
+          <MenuChoiceLeft window={window} now={now} />
         ) : usage ? (
           shortStatus(usage)
         ) : null}
       </span>
     </div>
+  )
+}
+
+/** Another login's tightest window in a few words: "Weekly 56% left", "Weekly out". */
+function MenuChoiceLeft({ window, now }: { window: UsageWindow; now: number }) {
+  const reading = meterReading(window, now)
+  return (
+    <>
+      {usageWindowShortName(window)}{" "}
+      <span className={TONE_TEXT[reading.tone]}>{reading.out ? "out" : `${reading.left}% left`}</span>
+    </>
   )
 }
 
@@ -512,16 +510,6 @@ function SwitchMark({ account, busy }: { account: ProviderAccount; busy: boolean
   )
 }
 
-const TONE_TEXT = {
-  neutral: "text-foreground/80",
-  caution: "text-caution",
-  negative: "text-negative",
-} as const
-
-function percentUsed(percent: number): string {
-  return `${Math.round(Math.min(100, Math.max(0, percent)))}% used`
-}
-
 export function UsageLines({
   usage,
   label,
@@ -538,7 +526,7 @@ export function UsageLines({
     return (
       <span className={cn("flex h-5 items-center gap-3", className)} aria-label="Loading usage">
         <Skeleton className={cn("h-3", density === "page" ? "w-32" : "w-13")} />
-        <Skeleton className="h-1 flex-1 rounded-full" />
+        <Skeleton className="h-1.5 flex-1" />
       </span>
     )
   if (usage.status !== "ok")
@@ -559,72 +547,13 @@ export function UsageLines({
   return (
     <span className={cn("flex flex-col", className)}>
       {usage.windows.map((window) => (
-        <WindowLine
+        <UsageMeter
           key={`${window.windowMinutes}:${window.scope ?? ""}`}
           window={window}
           now={now}
           density={density}
         />
       ))}
-    </span>
-  )
-}
-
-function WindowLine({
-  window,
-  now,
-  density,
-}: {
-  window: UsageWindow
-  now: number
-  density: Density
-}) {
-  const name = usageWindowName(window)
-  // Past its reset the window is empty, whatever it read; a new reading follows.
-  const reset = window.resetsAt !== null && window.resetsAt <= now
-  const percent = reset ? 0 : window.usedPercent
-  const used = percentUsed(percent)
-  const resets = reset ? "just reset" : resetText(window.resetsAt, now)
-  const tone = usageTone(percent)
-  const pace = usagePace(window, now)
-  const said = [used, pace && paceText(pace), resets].filter(Boolean).join(", ")
-  return (
-    <span
-      role="meter"
-      aria-label={name}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(Math.min(100, Math.max(0, percent)))}
-      aria-valuetext={said}
-      title={`${name}: ${said}`}
-      data-pace={pace?.off}
-      className="flex h-6 items-center gap-3 text-label"
-    >
-      <span
-        className={cn(
-          "shrink-0 truncate text-muted-foreground",
-          density === "page" ? "w-32" : "w-13"
-        )}
-      >
-        {density === "page" ? name : usageWindowShortName(window)}
-      </span>
-      <span className="flex min-w-8 flex-1 items-center gap-2">
-        <Meter value={percent / 100} tone={tone} className="h-1 min-w-8 flex-1 bg-fill-selected">
-          {pace ? <PaceTick at={pace.elapsed} /> : null}
-        </Meter>
-        {/* Said in words only where a row has room, in a column of its own so every row's bar is one length; a menu's
-            row has the tick, and the words in its tip. */}
-        {density === "page" ? <span className="w-24 shrink-0 truncate text-faint" {...(pace?.off && { "data-pace-words": true })}>{pace?.off ? PACE_WORDS[pace.off] : null}</span> : null}
-      </span>
-      <span className={cn("tabular w-16 shrink-0 text-right", TONE_TEXT[tone])}>{used}</span>
-      <span
-        className={cn(
-          "tabular shrink-0 truncate text-right text-faint",
-          density === "page" ? "w-30" : "w-28"
-        )}
-      >
-        {resets}
-      </span>
     </span>
   )
 }
