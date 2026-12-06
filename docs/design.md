@@ -31,6 +31,9 @@ than its own. `src/index.css` holds the tokens and nothing else does. `npm run l
 | `--negative` / `--positive` | Failed, removed / done, added | anything else |
 | Text | `--foreground`, `--muted-foreground`, `--faint` | |
 
+The inks for drawing on a picture before it's sent (`--ink-*`) are the picture's, not the window's: the same in both
+themes, since the file keeps them, and never chrome.
+
 No literal colour in a component or a rule; no orange, no gold, no "ember" (the accent until November 2026). A
 harness's or provider's mark draws in one ink inside the app's own chrome (`tinted={false}`); its brand tint is
 for a picker that chooses it.

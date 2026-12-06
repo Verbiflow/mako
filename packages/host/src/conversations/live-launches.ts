@@ -4,6 +4,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
+import { folderHeld } from "../contracts/folder-hold.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import type { Actor } from "../contracts/thread-identity.js"
@@ -20,7 +21,7 @@ import { captureNativeHistory } from "./native-history.js"
 
 type LaunchAccess = Pick<LiveAccess,
   "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markParent" | "markApex" |
-  "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents">
+  "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents" | "remakeWorktree">
 
 /** New conversations, from their journal's first write to their provider's first native session. */
 export class LiveLaunches {
@@ -99,6 +100,9 @@ export class LiveLaunches {
     const driver = startableDriver(dependencies, provider)
     if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
+    // A Thread's worktree that's gone is made again where it was before anything decides where this starts: a new tab
+    // goes on in it, on its branch, rather than in the project's checkout (`folder`).
+    await dependencies.restoreWorktree?.(options.conversationId, asked)
     const cwd = this.folder(provider, asked, options)
     // The tier a reopened session last ran under travels into the launch: a
     // launch-enforced tier (OpenCode's Ask, every Grok tier) is read from the
@@ -273,6 +277,8 @@ export class LiveLaunches {
     const releaseForeground = dependencies.foreground?.hold(`start ${provider} ${id.slice(0, 8)}`)
     const openingOperation = Promise.resolve()
       .then(async () => {
+        // A Thread's worktree gone since the last start (a relaunch's, a first start's) is made again first.
+        await this.access.remakeWorktree(resident, cwd)
         const conversationTools = await dependencies.tools?.(id, conversation)
         const threadEnvironment = await dependencies.threadEnvironment?.(conversation, options.title, cwd)
         noteStartedWith(resident, id, cwd, options.title, threadEnvironment)
@@ -355,7 +361,7 @@ export class LiveLaunches {
         if (closed) resident.connections.clear()
         const requests = this.access.failedStart(resident, { error }, options.resume !== undefined)
         // A message that goes again by itself leaves the session to reopen then, not failed.
-        const waits = retriesBegun(resident.snapshot.requests, requests)
+        const waits = retriesBegun(resident.snapshot.requests, requests) || folderHeld(resident.snapshot.requests, requests)
         resident.snapshot = {
           ...resident.snapshot,
           permissions: [],

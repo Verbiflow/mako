@@ -11,6 +11,7 @@ import { useContinueNotice } from "@/components/composer/continue-notice"
 import { useThreadMoveNotice } from "@/components/composer/thread-move-notice"
 import { useMachineNotice } from "@/components/composer/machine-notice"
 import { useSignInRecoveryNotice } from "@/components/composer/sign-in-recovery"
+import { useFolderHoldNotice } from "@/components/composer/folder-notice-slot"
 import { useMovedReviewNotice } from "@/components/composer/moved-review-notice"
 import { useWorkspaceMoveNotice } from "@/components/composer/workspace-move-card"
 import { useSetupAskNotice } from "@/components/composer/setup-ask-notice"
@@ -40,6 +41,7 @@ export function installComposerNotices(): Array<() => void> {
     registerNotice("cloud-continue", useContinueNotice, -1),
     registerNotice("provider-connection", useProviderConnectionNotice, -7),
     registerNotice("sign-in-recovery", useSignInRecoveryNotice, -6),
+    registerNotice("folder-hold", useFolderHoldNotice, -6),
     registerNotice("message-failure", useFailureNotice, -5),
     registerNotice("account-limit", useAccountLimitNotice, -4),
     registerNotice("limit-continue", useLimitContinueNotice, -4),

@@ -93,8 +93,6 @@ export interface AppshotPressEvidence {
   shortcut: AppshotShortcut
 }
 
-export const DEFAULT_APPSHOT_SHORTCUT: AppshotShortcut = { kind: "modifiers", modifier: "shift" }
-
 /** A rectangle in screen points from the top-left of the main display. */
 export interface ScreenRect {
   x: number

@@ -92,7 +92,7 @@ import type { RecordRef } from "@mako/sessions/entries"
 import type { NativeRequest, NativeRequestInput } from "./native-requests.js"
 import type { ForkInput, TransferInput } from "./conversation-control.js"
 import type { HarnessDescriptor, ContextBreakdown, HarnessProfile, LivePermissionResponse, PromptAttachment } from "./providers-acp.js"
-import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume } from "./live-conversations.js"
+import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
 import type { ConversationSettings } from "./turn-continuation.js"
 import type { KeepAwakeSettings, KeepAwakeState } from "./keep-awake.js"
 import type { LiveHistoryRead, LiveHistoryChunk } from "./live-history.js"
@@ -138,7 +138,7 @@ import type { TerminalCreateOptions, TerminalEvent, TerminalSession, TerminalSna
 import type { CrashReport } from "./crash-report.js"
 import type { TranscriptDepth, TranscriptDocument, TranscriptSource } from "./transcript-document.js"
 import type { ProviderResidencySnapshot } from "./provider-residency.js"
-import type { AgentsAnswered } from "./agent-tools.js"
+import type { AgentsAnswered, ThreadSpend } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Remembered, RuleLayer } from "./apexes.js"
@@ -564,6 +564,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<SignInReadiness | null>("mako:live-sign-in-readiness", id),
     liveSignInResume: (id: string, anyway: boolean) =>
       invokeTrustedHost<SignInResume>("mako:live-sign-in-resume", id, anyway),
+    /** Remake worktree, for messages waiting on a Thread's worktree that's gone; then they go. */
+    liveFolderRemake: (id: string) => invokeTrustedHost<FolderRecovery>("mako:live-folder-remake", id),
+    /** Choose folder: where a conversation's missing folder (or its worktree's project) is now; then what waited goes. */
+    liveFolderChoose: (id: string, folder: string) => invokeTrustedHost<FolderRecovery>("mako:live-folder-choose", id, folder),
     liveEarlier: (id: string) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-earlier", id),
     liveBind: (id: string, path: string) =>
@@ -1328,6 +1332,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The host's Fins and each tree's budgets; null without the Thread store. */
     agentsDiagnostics: () =>
       invokeTrustedHost<AgentsDiagnostics | null>("mako:agents-diagnostics"),
+    /** What a conversation's Thread and every Fin under it spent, as memory holds it; null for a Thread with no Fins. */
+    agentsThreadSpend: (conversation: string) =>
+      invokeTrustedHost<ThreadSpend | null>("mako:agents-thread-spend", conversation),
     /** Moves a message an Apex passed on to one of its Fins to another of them, as the person's own. */
     agentsRedirect: (conversation: string, input: AgentsRedirectInput) =>
       invokeTrustedHost<AgentsRedirected | AgentRefused>("mako:agents-redirect", conversation, input),

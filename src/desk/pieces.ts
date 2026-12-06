@@ -1,4 +1,4 @@
-import { chunk } from "@/lib/code-chunk"
+import { chunk, idleChunks } from "@/lib/code-chunk"
 
 /**
  * Pieces of the desk its first paint never draws, each code of its own: read where it's used, the first time it's
@@ -28,6 +28,17 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
 /** What a new Thread's cloud start starts from and leaves here, beside its Local/Cloud choice (`run-place-choice.tsx`). */
 export const cloudStartCode = chunk(() => import("@/components/composer/cloud-start-line"))
 
+/** Search over the conversation: its field, toggles and results (`search-view.tsx`). */
+export const searchCode = chunk(() => import("@/components/search/search-pane"))
+/** The context meter's popover: the context's fill, the conversation's spend and the harness's total (`context-meter.tsx`). */
+export const usageDetailsCode = chunk(() => import("@/components/composer/usage-details"))
+/** The element chooser the + menu and the palette open (`element-pick-button.tsx`). */
+export const elementPickCode = chunk(() => import("@/components/composer/element-pick-chooser"))
+/** The branch or pull request a new Thread's own branch starts from, searched in the Workspace menu (`workspace-choice.tsx`). */
+export const branchSearchCode = chunk(() => import("@/components/composer/branch-search"))
+
+/** The line above the composer while a Thread's messages wait for its folder, read once one does (`folder-notice-slot.ts`). */
+export const folderNoticeCode = chunk(() => import("@/components/composer/folder-notice"))
 /** An agent's asks over the composer, their cards and words, read once a Thread on screen has one (`agent-asks-slot.tsx`). */
 export const agentAsksCode = chunk(() => import("@/components/composer/agent-ask-card"))
 /** A committed recipe's card over the composer, its commands and Approve (`recipe-approval-slot.tsx`). */
@@ -46,8 +57,11 @@ export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-
  */
 export const backgroundWorkCode = chunk(() => import("@/components/transcript/background-work"))
 
-/** Reads every piece; each one already here or on its way is handed back, not read again. */
+/**
+ * Reads every piece, and those declared beside what draws them (`readOnIdle`); each one already here or on its way is
+ * handed back, not read again.
+ */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, elementPickCode, branchSearchCode, ...idleChunks()]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

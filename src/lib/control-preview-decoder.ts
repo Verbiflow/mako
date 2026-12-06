@@ -1,10 +1,9 @@
 import type { ControlPreview } from "@/lib/types"
+import { controlPreviewBoxes, type Size } from "./control-preview-demand"
+
+export { controlPreviewDemand, demandControlPreview, onControlPreviewDemand, type Size } from "./control-preview-demand"
 
 type Frame = NonNullable<ControlPreview["frame"]>
-export interface Size {
-  width: number
-  height: number
-}
 interface Pixels extends Size {
   source: CanvasImageSource
 }
@@ -15,8 +14,6 @@ interface Decoding {
 }
 const decoders = new WeakMap<Frame, Map<number, Decoding>>()
 const sizes = new WeakMap<Frame, Size | null>()
-/** Device-pixel boxes of every live viewer; one decode serves the largest. */
-const demands = new Set<Size>()
 let jpegSupport: Promise<boolean> | undefined
 
 function jpegSize(bytes: Uint8Array): Size | null {
@@ -73,7 +70,7 @@ export function controlPreviewEighths(source: Size, target: Size): number {
 function demanded(size: Size | null): number {
   if (!size) return 8
   let eighths = 1
-  for (const box of demands) {
+  for (const box of controlPreviewBoxes) {
     if (box.width < 0 || box.height < 0) return 8
     if (box.width && box.height) eighths = Math.max(eighths, controlPreviewEighths(size, fitControlPreview(size, box)))
   }
@@ -115,45 +112,6 @@ function begin(frame: Frame, eighths: number, size: Size | null): Decoding {
     return { source: image, width: image.naturalWidth, height: image.naturalHeight }
   })()
   return { ready, users: 0, close() { closed = true; dispose() } }
-}
-
-const demandListeners = new Set<() => void>()
-
-/** A viewer's current device-pixel box; unmeasured until its first `set`. */
-export function demandControlPreview() {
-  const box: Size = { width: -1, height: -1 }
-  demands.add(box)
-  return {
-    set(width: number, height: number) {
-      if (box.width === width && box.height === height) return
-      box.width = width
-      box.height = height
-      for (const listener of demandListeners) listener()
-    },
-    release() { demands.delete(box) },
-  }
-}
-
-let lastDemand: Size | undefined
-
-/** A box covering every live viewer, for the host to size frames to; none
- * while a viewer is unmeasured, so it gets full pixels. Before any viewer
- * has laid out (a preview reopening), the last measured box stands in; a
- * larger viewer reads again once it is measured. */
-export function controlPreviewDemand(): Size | undefined {
-  let width = 0, height = 0
-  for (const box of demands) {
-    if (box.width < 0 || box.height < 0) return undefined
-    width = Math.max(width, box.width)
-    height = Math.max(height, box.height)
-  }
-  if (width && height) lastDemand = { width, height }
-  return lastDemand
-}
-
-export function onControlPreviewDemand(listener: () => void) {
-  demandListeners.add(listener)
-  return () => { demandListeners.delete(listener) }
 }
 
 /** Inspector and overlay share an immutable frame's decode, sized for the

@@ -166,7 +166,7 @@ test("when a conversation moved is its journal's last write at a new revision: a
     // The host stops within the moments a burst of reports waits to write the stamps: they're written as it stops, or
     // the next start reads the journal its own jobs just opened as worked in then.
     // SAFETY: `stop` reads only what it stops; the stand-ins have nothing to stop.
-    await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, closing: { stop: async () => {} } } as never)
+    await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, folderHolds: { stop() {} }, closing: { stop: async () => {} } } as never)
     for (const name of ["c-1.sqlite", "c-1.sqlite-wal"]) utimesSync(join(root, name), new Date(NOW + 3_600_000), new Date(NOW + 3_600_000))
     assert.equal(lastMoved(host(), "c-1", 2), NOW, "a stamp kept moments before the host stopped is there at its next start")
   } finally {

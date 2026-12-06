@@ -3,6 +3,7 @@ import { openAccountRow } from "@/state/account-row"
 import { everyWhileShown } from "@/lib/window-shown"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Action, Chip, Meter } from "@/components/ui/kit"
+import { PaceTick } from "@/components/ui/pace-tick"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -27,6 +28,7 @@ import {
   usageWindowName,
   usageWindowShortName,
 } from "@/lib/usage-window"
+import { PACE_WORDS, paceText, usagePace } from "@/lib/usage-pace"
 import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
@@ -584,6 +586,8 @@ function WindowLine({
   const used = percentUsed(percent)
   const resets = reset ? "just reset" : resetText(window.resetsAt, now)
   const tone = usageTone(percent)
+  const pace = usagePace(window, now)
+  const said = [used, pace && paceText(pace), resets].filter(Boolean).join(", ")
   return (
     <span
       role="meter"
@@ -591,8 +595,9 @@ function WindowLine({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(Math.min(100, Math.max(0, percent)))}
-      aria-valuetext={resets ? `${used}, ${resets}` : used}
-      title={resets ? `${name}: ${used}, ${resets}` : `${name}: ${used}`}
+      aria-valuetext={said}
+      title={`${name}: ${said}`}
+      data-pace={pace?.off}
       className="flex h-6 items-center gap-3 text-label"
     >
       <span
@@ -603,7 +608,14 @@ function WindowLine({
       >
         {density === "page" ? name : usageWindowShortName(window)}
       </span>
-      <Meter value={percent / 100} tone={tone} className="h-1 min-w-8 flex-1 bg-fill-selected" />
+      <span className="flex min-w-8 flex-1 items-center gap-2">
+        <Meter value={percent / 100} tone={tone} className="h-1 min-w-8 flex-1 bg-fill-selected">
+          {pace ? <PaceTick at={pace.elapsed} /> : null}
+        </Meter>
+        {/* Said in words only where a row has room, in a column of its own so every row's bar is one length; a menu's
+            row has the tick, and the words in its tip. */}
+        {density === "page" ? <span className="w-24 shrink-0 truncate text-faint" {...(pace?.off && { "data-pace-words": true })}>{pace?.off ? PACE_WORDS[pace.off] : null}</span> : null}
+      </span>
       <span className={cn("tabular w-16 shrink-0 text-right", TONE_TEXT[tone])}>{used}</span>
       <span
         className={cn(

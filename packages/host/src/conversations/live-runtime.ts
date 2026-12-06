@@ -84,6 +84,11 @@ export type StoppedFor = (typeof STOPPED_FOR)[ProviderStop]
 export interface Resident {
   /** The work that read this conversation in from disk (`HostWork.current`), for the memory readout. */
   loadedBy?: string
+  /**
+   * Why its gone worktree couldn't be made again before its last start (`restoreWorktree`), for the hold its messages
+   * then wait under (`FolderHold`): `project` when it's the project it's made from that's gone.
+   */
+  folderRemake?: { path: string; why: string; project?: string }
   closing?: boolean
   closeOperation?: Promise<void>
   checkpointing?: boolean
@@ -423,14 +428,22 @@ export interface Dependencies {
   signInAllowed?(id: string): boolean
   /** Who has a saved binding's native session and whether its record moved; see `ResumeVerdict`. */
   resumeVerdict?(binding: ProviderBinding): Promise<ResumeVerdict>
+  /** Whether `cwd` isn't a folder on this computer now: a connected provider there sleeps before a prompt (`leaveRemovedFolder`). */
+  folderMissing?(cwd: string): boolean
   /** The same folder in the project a since-removed worktree holding `cwd` was made from; undefined while `cwd` is there. */
   projectFolderOfRemoved?(cwd: string): string | undefined
   /**
-   * Makes again the worktree Mako retired from under a finished Fin, when `cwd` is in one, before conversation `id`
-   * starts there (`ThreadWorktreeService.restoreRetired`). Undefined, with nothing awaited, for any other folder: every
-   * start asks. Settles whether or not it could: a start in a folder still gone goes on as one always has.
+   * Makes again the Thread worktree `cwd` is in when it's gone, before conversation `id` starts there
+   * (`ThreadWorktreeService.remakeGone`): one retired from under a finished Fin, or one removed outside Mako. Undefined,
+   * with nothing awaited, for a folder that's there: every start asks. Settles whether or not it could: a start in a
+   * folder still gone goes on, and its messages wait for the folder with what this said (`FolderHold`).
    */
-  restoreWorktree?(id: string, cwd: string): Promise<void> | undefined
+  restoreWorktree?(id: string, cwd: string): Promise<import("../contracts/thread-worktrees.js").WorktreeRestored | undefined> | undefined
+  /**
+   * The same for a worktree whose project moved, once the person chose where it is now (`ThreadWorktreeService.remakeFrom`):
+   * the worktree's record moves to `chosen` and the worktree is made again from there.
+   */
+  remakeWorktreeFrom?(id: string, cwd: string, chosen: string): Promise<import("../contracts/thread-worktrees.js").WorktreeRestored | undefined>
   /** The conversation changed in a way that may let a waiting move go ahead (`LiveConversations.relocation`); called on the write path. */
   settled?(conversationId: string): void
   /** A turn began: the conversation went to running. */
@@ -678,6 +691,10 @@ export interface LiveAccess {
   returnFromRemovedWorktree(resident: Resident): void
   /** Before that: the worktree Mako retired from under a finished Fin is made again where it was; undefined when there's none to make. */
   restoreRetiredWorktree(resident: Resident): Promise<void> | undefined
+  /** The same for a start under way, in the folder it starts in (`LiveLaunches.launch`). */
+  remakeWorktree(resident: Resident, cwd: string): Promise<void> | undefined
+  /** Follows a conversation's folder holds (`LiveFolderHolds.sync`): called on the write path whenever its requests change. */
+  folderHolds(resident: Resident): void
   failedStart(resident: Resident, boundary: FailureBoundary, resuming: boolean): LiveRequest[]
   signInHold(resident: Resident): SignInHold
   retireFromAccount(resident: Resident): Promise<void>

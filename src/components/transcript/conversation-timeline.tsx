@@ -1,6 +1,6 @@
 import { Slot } from "@/extend/slot"
 import { quietly } from "@/lib/quiet-retry"
-import { elementScroll, measureElement, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
+import { elementScroll, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { useRowRef } from "@/lib/virtual-row-ref"
 import { registerCommands } from "@/extend/commands"
 import {
@@ -149,6 +149,27 @@ const windowWidth = () => globalThis.innerWidth ?? 0
 const ESTIMATED_ROW = 360
 /** The column's `gap-7` between turns, kept by the virtualizer between windowed rows. */
 const ROW_GAP = 28
+/**
+ * Sizes this close are one: a turn laid out in the flowing column and the same turn placed as a row differ by a 128th
+ * of a pixel, and each such change moved the scroller by it and drew the column again inside the commit that placed it.
+ */
+const SAME_SIZE = 1 / 16
+/**
+ * A row's height to the fraction of a pixel the browser laid it out at, where react-virtual's own `measureElement`
+ * rounds it. The windowed column stands each row at the sum of the sizes above it, so rounded sizes put every row a
+ * fraction off where the flowing column had it, and a crossing into a window moved what the reader was reading: on a
+ * 1× display, rows whose fraction rounded the other way painted a whole pixel lower.
+ */
+function rowSize(element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>): number {
+  const cached = instance.itemSizeCache.get(instance.options.getItemKey(instance.indexFromElement(element)))
+  // Asked with nothing observed (a row mounting), a row already measured keeps that size, as react-virtual's does.
+  if (!entry && cached !== undefined) return cached
+  return sameSize(entry?.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height, cached)
+}
+/** `size`, or `was` when the two are within `SAME_SIZE`. */
+function sameSize(size: number, was: number | undefined): number {
+  return was !== undefined && Math.abs(size - was) < SAME_SIZE ? was : size
+}
 /** A row can grow with nothing in the document changing (an image's size, a font): how long that can go unseen. */
 const ROW_CHECK_MS = 1_000
 /** How often, at most, a transcript's measured rows are kept while it's read, and how soon after they're written. */
@@ -1087,7 +1108,7 @@ export function ConversationTimeline({
     directDomUpdates: true,
     measureElement: (element, entry, instance) => {
       if (entry) rowCheck.heard(element)
-      return measureElement(element, entry, instance)
+      return rowSize(element, entry, instance)
     },
     onChange: (instance) => {
       const total = instance.getTotalSize()
@@ -1118,13 +1139,28 @@ export function ConversationTimeline({
       if (index === undefined) continue
       const box = turn.getBoundingClientRect()
       // One `content-visibility` skips has its placeholder's height, not its own, and only what's inside it says so.
-      if (turn.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })) rows.itemSizeCache.set(rowKey(index), Math.round(box.height))
+      if (turn.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })) rows.itemSizeCache.set(rowKey(index), box.height)
       if (!anchor && box.bottom > view.top) anchor = { index, top: box.top }
     }
     if (!anchor) return
     let start = rows.options.scrollMargin
-    for (let index = 0; index < anchor.index; index += 1)
-      start += (rows.itemSizeCache.get(rowKey(index)) ?? estimateTurn(index)) + ROW_GAP
+    /** The first row above the anchor that stands at an estimate. */
+    let estimated: number | undefined
+    for (let index = 0; index < anchor.index; index += 1) {
+      const size = rows.itemSizeCache.get(rowKey(index))
+      if (size === undefined) estimated ??= index
+      start += (size ?? estimateTurn(index)) + ROW_GAP
+    }
+    // The scroller stands on whole device pixels, and the turns at the fractions they're laid out at: an offset between
+    // two pixels is rounded, which moved every row in view by that much, and on a 1× display the text a whole pixel.
+    // The offset is put on a pixel by the estimate of a row far above, which nothing has measured and none is reading.
+    const pixel = 1 / (globalThis.devicePixelRatio || 1)
+    const between = (((start + view.top - anchor.top) % pixel) + pixel) % pixel
+    if (estimated !== undefined && between) {
+      const by = between > pixel / 2 ? pixel - between : -between
+      pxPerChar.current.made.set(rowKey(estimated), estimateTurn(estimated) + by)
+      start += by
+    }
     crossingRect.current.width = node.clientWidth
     crossingRect.current.height = node.clientHeight
     crossingOffset.current = Math.max(0, start + view.top - anchor.top)
@@ -1296,7 +1332,10 @@ export function ConversationTimeline({
       const placed = [...(node.querySelector("[data-virtual-transcript]")?.children ?? [])]
       const held = placed.find((row) => row.getBoundingClientRect().bottom > top)
       const before = held?.getBoundingClientRect().top
-      for (const row of placed) rows.resizeItem(Number(row.getAttribute("data-index")), Math.round(row.getBoundingClientRect().height))
+      for (const row of placed) {
+        const index = Number(row.getAttribute("data-index"))
+        rows.resizeItem(index, sameSize(row.getBoundingClientRect().height, rows.itemSizeCache.get(rows.options.getItemKey(index))))
+      }
       const moved = held && before !== undefined ? held.getBoundingClientRect().top - before : 0
       if (moved) {
         node.scrollTop += moved

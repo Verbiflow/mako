@@ -59,6 +59,8 @@ export const STEPS = [
   // What the desk loads before it draws and before its first paint: no Office viewer, each within its byte budget
   // (builds the renderer in memory).
   [15, "node scripts/check-desk-start-set.mjs"],
+  // Drawing on a picture before it's sent: which marks are kept, undo and redo, and the picture flattened at its own size.
+  [1, "npm run -s test:image-marks"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
   // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.

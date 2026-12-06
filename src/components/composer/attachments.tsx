@@ -12,7 +12,9 @@ import { FileIcon } from "@/components/ui/file-icon"
 import { resolveMarkdownMedia } from "@/lib/markdown-media"
 import { Prose } from "@/components/transcript/markdown"
 import { ArtifactPreview } from "@/components/viewer/artifact-preview"
-import { AppWindowMacIcon, ExpandIcon, XIcon } from "lucide-react"
+import { AppWindowMacIcon, ExpandIcon, PencilIcon, XIcon } from "lucide-react"
+import { ImageMarkupSlot } from "./image-markup-slot"
+import { Action } from "@/components/ui/kit"
 import { WindowCapturePreview } from "./window-capture"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
@@ -44,11 +46,14 @@ import {
 export function AttachmentStrip({
   items,
   onRemove,
+  onReplace,
 }: {
   items: Attachment[]
   onRemove(id: string): void
+  /** A picture drawn on before sending takes its attachment's place (`image-markup.tsx`). */
+  onReplace?(item: Attachment, file: File): void
 }) {
-  return items.length === 0 ? null : <Strip items={items} onRemove={onRemove} />
+  return items.length === 0 ? null : <Strip items={items} onRemove={onRemove} onReplace={onReplace} />
 }
 
 /**
@@ -60,9 +65,11 @@ export function AttachmentStrip({
 const Strip = memo(function Strip({
   items,
   onRemove,
+  onReplace,
 }: {
   items: Attachment[]
   onRemove(id: string): void
+  onReplace?(item: Attachment, file: File): void
 }) {
   const strip = useRef<HTMLDivElement>(null)
   useCompactRow(strip, 0)
@@ -80,7 +87,7 @@ const Strip = memo(function Strip({
           <FilePreviewTile key={item.id} item={item} onRemove={onRemove} />
         ) : /^(image|video|audio)\//.test(item.mimeType) ||
           item.mimeType === "application/pdf" ? (
-          <Thumbnail key={item.id} item={item} onRemove={onRemove} />
+          <Thumbnail key={item.id} item={item} onRemove={onRemove} onReplace={onReplace} />
         ) : (
           <FileTile key={item.id} item={item} onRemove={onRemove} />
         )
@@ -469,9 +476,11 @@ function ConflictList({ snapshot }: { snapshot: GitConflictSnapshot }) {
 const Thumbnail = memo(function Thumbnail({
   item,
   onRemove,
+  onReplace,
 }: {
   item: Attachment
   onRemove(id: string): void
+  onReplace?(item: Attachment, file: File): void
 }) {
   const loaded = useAttachmentPreview(item)
   const preview = loaded?.kind === "ready" ? loaded.url : undefined
@@ -480,6 +489,10 @@ const Thumbnail = memo(function Thumbnail({
   const image = item.mimeType.startsWith("image/")
   const video = item.mimeType.startsWith("video/")
   const [open, setOpen] = useState(false)
+  // Drawing on the picture, from its preview; a staged one's file is read on the window's own origin.
+  const [drawing, setDrawing] = useState(false)
+  const tileRef = useRef<HTMLDivElement>(null)
+  const drawable = image && preview && onReplace && !item.pending ? preview : undefined
   const detail =
     item.error ??
     (loaded?.kind === "unavailable"
@@ -489,6 +502,7 @@ const Thumbnail = memo(function Thumbnail({
         : formatBytes(item.size))
   return (
     <div
+      ref={tileRef}
       title={`${item.name} · ${detail}`}
       className={cn("group relative shrink-0", item.pending && "opacity-60")}
     >
@@ -548,8 +562,15 @@ const Thumbnail = memo(function Thumbnail({
                 : "Loading preview…"}
             </p>
           ) : null}
+          {drawable ? (
+            <Action tone="tonal" className="m-2 self-end" onClick={() => { setOpen(false); setDrawing(true) }}>
+              <PencilIcon />
+              Draw
+            </Action>
+          ) : null}
         </PopoverContent>
       </Popover>
+      {drawing && drawable ? <ImageMarkupSlot source={drawable} name={item.name} focusAfter={() => tileRef.current?.closest("[data-composer]")?.querySelector("textarea")} onCancel={() => setDrawing(false)} onDone={(file) => { setDrawing(false); onReplace?.(item, file) }} /> : null}
       <RemoveButton label={item.name} onRemove={() => onRemove(item.id)} />
     </div>
   )

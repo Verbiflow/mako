@@ -1,11 +1,12 @@
 /* eslint-disable react-refresh/only-export-components -- This isolated acceptance entry is never imported by the application. */
 // The usage surfaces as the production components draw them, from fixture
 // stores: the composer meter's popover for each kind of harness reading, the
-// line that offers another account at a plan limit, and Settings › Usage with
+// line that offers another account at a plan limit, an Apex's spend with its Fins', and Settings › Usage with
 // reported cost, Mako's estimate, Devin's credits, its own helper runs and the changes agents made. `?theme=dark` draws
 // the dark theme, anything else the light one. No host, account or harness is touched.
 import { createRoot } from "react-dom/client"
-import { ContextMeter, UsageDetails } from "@/components/composer/context-meter"
+import { ContextMeter } from "@/components/composer/context-meter"
+import { UsageDetails } from "@/components/composer/usage-details"
 import { ConversationScopeContext } from "@/state/conversation-scope"
 import { useAccountLimitNotice } from "@/components/composer/account-notice"
 import { ProducedNotice } from "@/components/composer/composer-notices"
@@ -22,6 +23,8 @@ import { changeCounts } from "@/state/thread-changes"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import { fixtureUsageSummary } from "./usage-fixture"
+import { apexThreadSpend } from "./mock-apex-thread"
+import type { ThreadSpend } from "@mako/host/contracts/agent-tools"
 import "../index.css"
 
 // The app is dark unless `light` is on the root.
@@ -48,12 +51,12 @@ const tokens = (input: number, cacheRead: number, cacheWrite: number, output: nu
 const turn = (spend: TurnSpend, index: number): LiveRequest => ({ id: `turn-${index}`, text: "", attachments: [], status: "completed", spend })
 
 /** The popover's body for one harness's reading, in a card the popover's width. */
-function Popover({ title, usage, harness, requests, sideQuestions, changes, fixture = harness }: { title: string; usage: LiveSessionUsage; harness: string; requests: LiveRequest[]; sideQuestions?: number; changes?: ChangeCounts; fixture?: string }) {
+function Popover({ title, usage, harness, requests, sideQuestions, changes, withFins, fixture = harness }: { title: string; usage: LiveSessionUsage; harness: string; requests: LiveRequest[]; sideQuestions?: number; changes?: ChangeCounts; withFins?: ThreadSpend; fixture?: string }) {
   return (
     <figure className="flex w-80 flex-col gap-2" data-fixture={fixture}>
       <figcaption className="text-label text-faint">{title}</figcaption>
       <div className="bg-popover ring-1 ring-hairline shadow-md">
-        <UsageDetails usage={usage} harness={harness} conversationId={`fixture-${harness}`} requests={requests} sideQuestions={sideQuestions} changes={changes} />
+        <UsageDetails usage={usage} harness={harness} conversationId={`fixture-${harness}`} requests={requests} sideQuestions={sideQuestions} changes={changes} withFins={withFins} />
       </div>
     </figure>
   )
@@ -158,6 +161,8 @@ function Fixture() {
         <section className="flex flex-wrap items-start gap-6" data-fixture-meters>
           <Popover title="Claude Code: the fill, what each turn spent and its own count" harness="claude" requests={claudeTurns} sideQuestions={1} changes={threadChanges}
             usage={{ used: 124_000, size: 200_000, native: { tokens: tokens(4_100, 3_900_000, 120_000, 61_000), cost: 5.82 } }} />
+          <Popover title="An Apex: its own spend, then its Fins', by Fin and by model" harness="claude" fixture="apex" requests={claudeTurns} withFins={apexThreadSpend()}
+            usage={{ used: 98_000, size: 200_000 }} />
           <Popover title="Devin right after a compaction it didn't measure" harness="devin" requests={devinTurns}
             usage={{ compactedFrom: 15_856, size: 262_000 }} />
           <Popover title="Devin on a seat billed in credits: credits, never dollars" harness="devin" fixture="devin-credits" requests={devinCreditTurns}

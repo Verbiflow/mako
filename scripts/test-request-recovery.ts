@@ -29,7 +29,8 @@ for (const kind of PROVIDER_FAILURE_KINDS) {
   const recovery = requestRecovery(failed(kind, "not-accepted"), context)
   const repeatable = describeProviderFailure(kind).retriable
   const offers = [recovery.primary, ...recovery.more].map((action) => action?.kind)
-  assert.equal(offers.includes("resend"), repeatable, `${kind}: Send again only when an unchanged attempt may succeed`)
+  // A missing folder's apart: the same attempt fails, but sent again it waits for the folder instead (`FolderHold`).
+  assert.equal(offers.includes("resend"), repeatable || kind === "missing-folder", `${kind}: Send again only when an unchanged attempt may succeed`)
   assert.ok(offers.includes("copy") && offers.includes("restore"), `${kind}: the words are always one click away`)
   assert.equal(new Set(offers).size, offers.length, `${kind}: nothing is offered twice`)
   assert.ok(recovery.title.length > 0 && recovery.title.length <= 42, `${kind}: a headline, not a paragraph`)
@@ -51,7 +52,8 @@ assert.equal(requestRecovery(failed("session-lost"), context).primary?.kind, "hi
 assert.equal(requestRecovery(failed("context-exhausted"), { ...context, canCompact: true }).primary?.kind, "compact")
 assert.equal(requestRecovery(failed("context-exhausted"), context).primary?.kind, "fresh", "a harness Mako can't compact gets the new thread")
 assert.equal(requestRecovery(failed("context-exhausted"), { ...context, canCompact: true, compacted: true }).primary?.kind, "resend", "after its compaction the message may fit")
-assert.equal(requestRecovery(failed("missing-folder"), context).primary?.kind, "copy")
+assert.deepEqual(requestRecovery(failed("missing-folder"), context).primary, { kind: "resend", label: "Send again" }, "sent again, a message waits for its folder under the line that brings it back")
+assert.match(requestRecovery(failed("missing-folder"), context).guidance ?? "", /never got it/)
 assert.ok(!requestRecovery(failed("missing-folder"), context).more.some((action) => action.kind === "fresh"), "a new thread opens in the same missing folder")
 assert.deepEqual(requestRecovery(failed("launch-stalled"), context).more.find((action) => action.kind === "settings"), { kind: "settings", section: "mcp" })
 assert.equal(requestRecovery(failed("rate-limited"), context).tone, "caution", "capacity is a wait")

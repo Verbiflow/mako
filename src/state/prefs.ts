@@ -3,7 +3,7 @@ import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { createHook, createStore } from "@/state/store"
 import { threadFolderKey } from "@/lib/thread-folders"
-import { DEFAULT_APPSHOT_SHORTCUT, type AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
+import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
 import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
@@ -188,6 +188,13 @@ const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSch
 
 const KEY = "mako.prefs.v1"
 const LEGACY_KEY = "pi.prefs.v1"
+
+/**
+ * The Appshot shortcut until the person picks one: both Shift keys. Here with the desk's other preferences, not in
+ * `contracts/appshot-shortcut.ts`, whose clash rules carry macOS's own shortcuts (`macos-shortcuts.ts`): the desk's
+ * start reads its preferences and none of those.
+ */
+export const DEFAULT_APPSHOT_SHORTCUT: AppshotShortcut = { kind: "modifiers", modifier: "shift" }
 
 const defaults: Prefs = {
   soundEnabled: false,

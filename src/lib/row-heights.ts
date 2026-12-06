@@ -38,11 +38,15 @@ export const PRIOR_PX_PER_CHAR = 0.3
 const LEARNED_FROM_CHARS = 4_000
 
 /**
- * A row's height from what it holds. Never a whole number: the virtualizer doesn't keep a measurement equal to its
- * estimate, and such a row would move with the estimate the next time it was made.
+ * What an estimate adds past its whole pixels: a size no layout gives. Rows are measured to the fraction the browser
+ * lays them out at, in 64ths of a pixel, and the virtualizer doesn't keep a measurement equal to its estimate: such a
+ * row would move with the estimate the next time it was made.
  */
+const ESTIMATE_FRACTION = 0.5 + 1 / 256
+
+/** A row's height from what it holds, never a size a row can measure (`ESTIMATE_FRACTION`). */
 export function estimateRow(facts: RowFacts, pxPerChar: number): number {
-  return Math.round(BASE_PX + facts.chars * pxPerChar + facts.lines * LINE_PX + facts.tools * TOOL_PX) + 0.5
+  return Math.round(BASE_PX + facts.chars * pxPerChar + facts.lines * LINE_PX + facts.tools * TOOL_PX) + ESTIMATE_FRACTION
 }
 
 /** The pixels a character of prose took in `rows`, or `prior` while too little has been measured to say. */

@@ -771,7 +771,22 @@ gone (`worktreeRemadeText`); its sender reads it in the receipt. When it
 can't be made again (its project or its commit gone) the message is
 delivered all the same, saying exactly why, and the start goes on as for any
 removed worktree (`test-worktree-retention-fins.ts`, in
-`test:thread-worktrees`). A
+`test:thread-worktrees`). Any Thread's worktree removed outside Mako, by hand
+or by `git worktree prune`, is made again the same way before a start or a wake
+(`ThreadWorktreeService.remakeGone`, read from its start's receipt), on its
+branch, or from its remote's when the branch was deleted here, with a quiet
+line in the transcript saying where and that installed packages and build
+output went with the folder. A start that still finds its folder gone sends
+nothing: its messages wait for the folder (`FolderHold`, rule 18 of
+`docs/delivery-queue.md`) under one line above the composer, on the desk and
+in the web app alike (`useFolderHoldNotice`, the phone's `FolderWaitCard`),
+offering the one thing that brings it back: nothing for a disk that isn't
+mounted, which the host follows and sends by itself once it is; Remake
+worktree for a worktree Mako couldn't make; Choose folder for a folder or a
+worktree's project that moved (`remakeFrom`, which checks the folder holds the
+Thread's branch or commit), its path asked for where there's no folder
+chooser (`test-missing-folder.ts`; `test:folder-hold-ui` draws each line on the
+mock desk, light and dark). A
 stop also pauses what was queued for the Fin (`halt`), and a stop of one
 stopped already ends whatever still runs there. A paused message first in
 line holds the ones behind it (the person editing it keeps its place), and
@@ -1498,7 +1513,14 @@ memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good
 reading (`HarnessAccounts.heldStanding`, which reads the selection's file and no
-usage). A figure is at API prices (`STATUS_SPEND_BASIS`). Its tool description
+usage). A figure is at API prices (`STATUS_SPEND_BASIS`). The person reads
+the same sums in the composer meter's popover, on the desk and the laptop
+browser alike: a Thread with Fins gets "With its Fins" under its own spend,
+its own and each Fin's with the Fins under it, the total and the total by
+model, ≈ where Mako estimated, and "N Fins not counted yet" for those memory
+holds no spend of (`Agents.threadSpend`, `threadSpendOf`,
+`mako:agents-thread-spend`, asked of the host running the Thread while the
+popover is open). Its tool description
 and the server's instructions say when to call it: before planning more Fins
 and when asked how it's going, never to poll. `test:agents-status` holds the
 parts and an Apex on the scripted model with a Fin in every state reading it
@@ -3054,6 +3076,17 @@ first); with no level that way the key is the menu's, so ArrowLeft still closes
 a harness's list. `scripts/test-model-readings.ts` and `test:model-picker-ui`
 hold both.
 
+Every bar of a plan window (Settings › Usage, the identity menu's account
+rows, the composer meter's popover) carries a tick where its fill would stand
+had it gone at an even pace: how much of the window's time has passed, from
+its length and its reset (`usagePace`, `PaceTick`). A window more than ten
+points off that line says so in words, "ahead of pace" or "behind pace",
+where its row has room (Settings and the popover; the menu's rows say it in
+their tip), and the one line the phone and "Across your account" give a plan
+says it of its fullest window (`accountLimitWords`). A window with no length
+or reset, past its reset, or already out has no tick.
+`test-account-limits-ui.tsx` (in `test:accounts`) holds it.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with
@@ -3151,7 +3184,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   surface-panel rows carry `.contain-turn`. Timelines above 40 turns or 120
   messages and calls (a few prompts can hold thousands of calls), and
   navigators above 100 prompts, additionally window measured rows; a timeline
-  stays windowed while it's shown. A window keeps two turns mounted each side
+  stays windowed while it's shown. Its rows are measured to the fraction of a
+  pixel they're laid out at, and the crossing puts the scroller on a whole
+  device pixel through an unread row's estimate, so a reader's text crosses
+  into a window without moving: rounded, it painted a pixel lower on a 1×
+  screen (`test-transcript-rows-ui.mjs`). A window keeps two turns mounted each side
   of the pane, and each of those is skipped, at the height it was laid out at,
   until it's read (`data-sized`). A row measured before stands at that size
   again, for the window's life and across a reload (`RowHeights`, twelve
@@ -3264,8 +3301,12 @@ Four rules hold this together, and each has a specific failure it prevents:
   `test-render-caches.ts` holds each to once.
 
 The rail bounds mounted rows through folder pagination and an explicit search
-result cap; it never renders the full catalog. Components that genuinely use
-`useVirtualizer` stay isolated because the React Compiler cannot memoize them.
+result cap; it never renders the full catalog. A virtualized list takes its rows
+from `useVirtualRows` (`src/lib/virtual-rows.ts`), which hands the component the
+rows in view and the list's height as values. react-virtual's `useVirtualizer`
+has the component read them off one mutable object, which the React Compiler
+cannot memoize, so lint reports every component calling it. Only the
+transcript's timeline still calls it, for `directDomUpdates`.
 
 Native JSONL files can contain multi-gigabyte tool output. Readers must cap one
 record before retaining it, skip into a tail from the next newline, and collect
@@ -4959,7 +5000,11 @@ costs no rate limit) and never GraphQL: whether one merges is GitHub's
 holds back, when its head or `updated_at` moves and every ten minutes after
 (`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
 sections and the polling budget; `test:pulls-ui` the page's and panel's order,
-counts, words and keys.
+counts, words and keys. The page and the panel's list are code of their own
+(`pulls-code.ts`), read as either first draws or on idle after the desk's first
+paint, their surface and the list's skeleton standing in until then; the
+panel's tab reading, its controls and its watch of the board load with the
+desk.
 
 Issues link to Threads (`contracts/thread-issues.ts`, the store's
 `thread_issues`). A person's message whose `#` chip names an issue links its
@@ -5359,6 +5404,24 @@ content's hash, so the staged file and the kept one share one, and
 attaching a picture asks for it ahead). The original loads in the lightbox.
 `tsx --tsconfig tsconfig.app.json scripts/test-attachment-pipeline.ts`
 holds all of it and prints what sending a 10 MB picture costs.
+
+A picture in a draft can be drawn on before it's sent: Draw in its tile's
+preview on the desk, a tap on its tile in the web app. The editor
+(`components/composer/image-markup.tsx`, its code read only when it opens
+through `image-markup-slot.tsx`, never with the window) has a pen, arrows,
+rectangles and words in five inks (`--ink-*`, the picture's and not the
+theme's), undo and redo. The marks are kept in the picture's own pixels
+(`src/lib/image-marks.ts`), and one painter draws the view and the file, so
+Done hands back a PNG at the original's size with what was drawn in it. On
+the desk it takes the attachment's place through `add(files, replacing)`:
+the same record, anchor and number, staged as any file is; a staging that
+lands after a replacement leaves the replacement alone. In the web app the
+new picture is read as any picked file (`readPicked`). Keys: Esc cancels,
+⌘Z and ⇧⌘Z undo and redo, ⌘↩ is Done, P/A/R/T a tool, 1-5 an ink; under a
+finger the picture takes the screen, Cancel and Done above it and its tools
+below at 44 px. `npm run test:image-marks` holds the model, and
+`test:image-markup-ui` draws, undoes, cancels and sends on the mock desk and
+the phone, light and dark.
 
 The textarea holds each chip's label (`@`, which its mark covers, then its
 words: `draftView` in `src/lib/draft-view.ts`), never its token or anchor,
@@ -5939,7 +6002,8 @@ web host's `close()`.
 
 `npm run dev:fixtures` plus `?mock` is an explicit fixture mode for deterministic
 edge cases, not the default UI verification path. Changes to host handler
-arguments require `npm run generate:host-inputs`; `npm run test:web` checks drift
+arguments require `npm run generate:host-inputs`, which reads every workspace
+package from source, so it needs no build first; `npm run test:web` checks drift
 and rejects invalid requests before dispatch. The web gateway stays loopback-only
 and same-origin; the host endpoint is a private local socket.
 
@@ -6883,7 +6947,9 @@ the oldest excess or any one idle for ten minutes, or for its harness's own
 window where its driver declares one (`idleWindow`): Cursor's is two minutes,
 since its idle child holds about 190 MB after a conversation and a new one
 opens the agent again in about 0.3 s, which typing hides
-(`npm run bench:cursor-idle`). The number is `warmLimit`
+(`npm run bench:cursor-idle`). A process its account stops working in is let
+go at the time its driver names (`renewBy`), its window or not, and one whose
+turn ends past it at once (`test:warm-wakes`). The number is `warmLimit`
 (`warm-limit.ts`): an eighth of the memory left after the person's reserve and
 the Fins at work, and never more than 3 GB, divided by what a provider holds
 there (a Fin's light memory from `FinCostModel`, 0.8 GB before it has measured
@@ -7707,7 +7773,23 @@ quiet line; a process that can't go on (a sign-in token gone stale in it, a
 prompt it ran without its model, `agentGone`'s "Agent connection was lost")
 is ended, and its exit reads as a dropped connection that continues the turn
 once from the saved session. A sign-out the agent's own log confirms fails as
-`auth` instead, whose card offers Sign in. Stall recovery reads the same
+`auth` instead, whose card offers Sign in, and so does the same 401 in the
+first turn of the process Mako started for it (`AcpTurnWatchInput.restarted`):
+the cause goes with the native session to its next launch, whose first turn
+gets no second restart. What the agent said as its reply of the failure (agy's
+"⚠ agent executor error") waits for that decision (`Live.heldFailures`): a turn
+Mako carries on never shows "Turn failed", only the quiet line or the
+continuation. An agent that signs in as the account it's launched on
+(`accountSignIn`: agy) and answers `auth_required` as its session opens has
+that account signed out, so the start fails as `auth`, whose card offers Sign
+in, never asking which of the agent's own methods to use; where its log says
+it only couldn't reach Google to check (a refresh that timed out, t3code
+#41406) the start fails as `network`, and goes again by itself. A launch whose
+account stops working in a process that runs on (`AcpLaunch.lifetime`: agy on
+Agent Platform stops reaching its model an hour in, t3code #48319) tells the
+driver when to let it go (`renewBy`), from 45 minutes, and hibernation does so
+between turns, the next message waking a new process; a turn still running at
+55 minutes is carried on in a new process as a restart's is. Stall recovery reads the same
 store first: a reply that had finished ends the turn completed, a failure
 kept there ends it as that failure; and `AcpStallWatch` doesn't count time
 the Mac slept as silence. A steer sent while the agent waits on an approval
@@ -7716,7 +7798,7 @@ agent that runs its slash commands wherever a prompt names them
 (`commandsAnywhere`: agy ran a quoted `/goal` and looped on it) is sent each
 one past the prompt's first word with a word joiner after its slash, inert,
 and its store reads it back as written.
-`test-antigravity-failures.ts` and `test-acp-stall.ts` cover them.
+`test-antigravity-failures.ts`, `test-acp-stall.ts` and `test-acp-turn-recovery.ts` cover them.
 
 Every `ChatMessage` projected from a native store carries a `MessageAnchor`
 (`packages/host/src/contracts/message-anchor.ts`): the entry's index plus the

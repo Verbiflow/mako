@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { CheckIcon } from "lucide-react"
 import {
-  DEFAULT_APPSHOT_SHORTCUT,
   MODIFIER_GLYPHS,
   MODIFIER_NAMES,
   chordClash,
@@ -33,7 +32,7 @@ import {
   tryAppshotChord,
   useAppshotShortcut,
 } from "@/state/appshot-shortcut"
-import { setPref, usePrefs } from "@/state/prefs"
+import { DEFAULT_APPSHOT_SHORTCUT, setPref, usePrefs } from "@/state/prefs"
 
 type Choice = AppshotModifier | "keys"
 

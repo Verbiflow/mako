@@ -261,10 +261,12 @@ export class LiveDispatch {
   }
 
   /**
-   * A connected provider whose folder was a worktree removed under it, by
-   * Git or a terminal rather than by Mako: nothing can run there, so it
-   * sleeps with the prompt that hasn't reached it, and waking carries both
-   * on in the project folder (`returnFromRemovedWorktree`). A failure
+   * A connected provider whose folder was removed under it, by Git or a
+   * terminal rather than by Mako, or went with its disk: nothing can run
+   * there, so it sleeps with the prompt that hasn't reached it, and waking
+   * carries both on: in the Thread's worktree made again where it was, in the
+   * project folder a worktree was made from (`returnFromRemovedWorktree`), or,
+   * with neither, the prompt waits for the folder (`FolderHold`). A failure
    * against the missing folder is what this recovers from, so it no longer
    * holds the conversation. Tried once per prompt: when the provider won't
    * sleep, the send goes ahead and says what's wrong.
@@ -273,12 +275,12 @@ export class LiveDispatch {
     if (this.leaving.has(resident)) return false
     const from = resident.snapshot.session.cwd
     const to = this.access.homeFromRemovedWorktree(resident)
-    if (!to) return false
+    if (!to && !this.access.dependencies.folderMissing?.(from)) return false
     if (resident.snapshot.session.status === "failed")
       resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, status: "ready", error: undefined } }
     if (!this.access.canHibernate(resident, false, true)) return false
     this.leaving.add(resident)
-    hostLog("residency", "a provider's folder was removed under it", { conversation: resident.snapshot.session.id, from, to })
+    hostLog("residency", "a provider's folder was removed under it", { conversation: resident.snapshot.session.id, from, to: to ?? "none" })
     void this.access.hibernate(resident, "folder-removed").then(async () => {
       if (resident.snapshot.session.connection === "hibernated" && !resident.closing) {
         this.leaving.delete(resident)

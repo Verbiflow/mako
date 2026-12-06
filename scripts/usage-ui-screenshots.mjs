@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url"
 import { capturedPage } from "./lib/test-window.mjs"
 
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
-// light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits), the
+// light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits) and an
+// Apex's with its Fins' spend, the
 // line offering another account at a plan limit, Settings › Usage, and the
 // changes agents made (a Diagnostics readout). Checks
 // what each must say and writes the screenshots into <out>.
@@ -84,10 +85,26 @@ async function shoot() {
     assert.match(credited, /Billed by Devin4\.50 credits/)
     assert.match(credited, /Last turn.*1\.50 credits/)
     assert.doesNotMatch(credited, /Cost, as Devin priced it/)
+    // An Apex's popover: its own spend, then its Fins' in total, by Fin (one with Fins under it) and by model.
+    await until("Boolean(document.querySelector(\"[data-fixture='apex'] [data-thread-spend]\"))", "the Apex's Fins' spend, read as code of its own")
+    const apex = await text("[data-fixture='apex'] [data-thread-spend]")
+    assert.match(apex, /With its FinsAt API prices/)
+    assert.match(apex, /This Thread\$4\.86/)
+    assert.match(apex, /composer-chips · and 2 Fins under it\$\d/)
+    assert.match(apex, /Total≈ \$\d/, "a total with Mako's estimates in it is marked")
+    assert.match(apex, /By modelclaude-opus-5-5/)
+    assert.match(apex, /1 Fin not counted yet/)
+    assert.equal(await evaluate("document.querySelectorAll(\"[data-fixture='claude'] [data-thread-spend]\").length"), 0, "a Thread with no Fins shows its own spend alone")
+    await capture(`meter-apex-fins-${theme}.png`, "[data-fixture='apex']")
     await until("Boolean(document.querySelector(\"[data-fixture='cursor'] [data-context-categories]\"))", "Cursor's popover itemized its reading")
     const cursor = await text("[data-fixture='cursor']")
     assert.match(cursor, /85.4K of 300K tokens in the window now/)
     assert.match(cursor, /Summarized conversation/)
+    // Each plan window's bar ticks where an even pace would stand; one clearly off it says which way.
+    assert.equal(await evaluate("document.querySelectorAll(\"[data-fixture='codex'] [data-account-window] [data-pace-tick]\").length"), 2, "both of Codex's windows tick")
+    assert.match(await text("[data-fixture='codex'] [data-account-window='Weekly']"), /ahead of pace$/)
+    assert.match(await text("[data-fixture='codex'] [data-account-window='5-hour']"), /behind pace$/)
+    assert.match(await text("[data-fixture-settings]"), /ahead of pace/, "Settings › Usage's account rows say it too")
     assert.match(await text("[data-fixture-limit]"), /work@example\.com is at 96% of its weekly limit · personal@example\.com is at 12%/)
     const settings = await text("[data-fixture-settings]")
     assert.match(await text("[data-usage-total]"), /^≈ \$[\d,]+$/, "the month's cost in whole dollars, marked as partly estimated")

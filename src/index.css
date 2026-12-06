@@ -430,6 +430,15 @@
   --terminal-bright-magenta: #d7b7e4;
   --added: var(--positive);
   --removed: var(--negative);
+  /*
+   * Inks for drawing on a picture before it's sent (`image-markup.tsx`). They're the picture's, not the window's: the
+   * same in both themes, since the file sent keeps them, and loud enough to read on a screenshot of anything.
+   */
+  --ink-red: oklch(0.63 0.23 28);
+  --ink-yellow: oklch(0.9 0.18 98);
+  --ink-blue: oklch(0.6 0.19 255);
+  --ink-white: oklch(1 0 0);
+  --ink-black: oklch(0.16 0 0);
 
   /*
    * Syntax: one hue for each kind of word, at one lightness so none shouts,

@@ -3,6 +3,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { resumable, type ProviderBinding } from "../contracts/conversation-control.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
+import { folderHeld } from "../contracts/folder-hold.js"
 import { goalWorking } from "../contracts/live-goals.js"
 import { heldWork } from "../contracts/background-work.js"
 import { disconnectNativeAgents, isActiveNativeAgent, isBusyProviderWork } from "../contracts/native-agents.js"
@@ -180,6 +181,12 @@ export class LiveHibernation {
     return dependencies.driver(binding?.provider ?? "")?.idleWindow?.ms ?? PROVIDER_IDLE_MS
   }
 
+  /** When the active binding's process is to be let go between turns, where its driver says (`ProviderLiveDriver.renewBy`). */
+  private renewBy(resident: Resident): number | undefined {
+    const binding = activeBinding(resident)
+    return binding ? this.access.dependencies.driver(binding.provider)?.renewBy?.(binding.id) : undefined
+  }
+
   clearHibernationTimer(resident: Resident, clearSince = true): void {
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     resident.idleTimer = undefined
@@ -252,10 +259,14 @@ export class LiveHibernation {
     }
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     const idleMs = this.idleMs(resident)
+    const idleLeft = Math.max(0, idleMs - (now - resident.idleSince))
+    // A process its account stops working in is let go between turns from its time (`renewBy`), its window or not.
+    const renewBy = this.renewBy(resident)
+    const renews = renewBy !== undefined && renewBy - now < idleLeft
     resident.idleTimer = setTimeout(() => {
       resident.idleTimer = undefined
-      void this.hibernate(resident, "idle-timeout")
-    }, Math.max(0, idleMs - (now - resident.idleSince)))
+      void this.hibernate(resident, renews ? "process-renewal" : "idle-timeout")
+    }, renews ? Math.max(0, renewBy - now) : idleLeft)
     resident.idleTimer.unref?.()
     dependencies.cameToRest?.()
     if (enforceWarmLimit) this.enforceWarmLimit()
@@ -789,7 +800,7 @@ export class LiveHibernation {
       const requests = this.access.failedStart(resident, { error }, true)
       // A message that goes again by itself leaves the session asleep, not failed: the next attempt wakes it. So does a
       // wake ahead of a message not yet queued: that message's own wake meets the same failure, and holds it to retry.
-      const waits = retriesBegun(resident.snapshot.requests, requests) ||
+      const waits = retriesBegun(resident.snapshot.requests, requests) || folderHeld(resident.snapshot.requests, requests) ||
         (ahead && !resident.snapshot.requests.some((request) => request.status === "queued"))
       resident.snapshot = {
         ...resident.snapshot,

@@ -2,7 +2,7 @@ import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../co
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
-import type { PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
+import type { FolderRecovery, PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
 import { existsSync, statSync } from "node:fs"
@@ -96,6 +96,7 @@ import { syncMemory } from "./live-ledger.js"
 import { LiveMoves } from "./live-moves.js"
 import { LiveQuestions } from "./live-questions.js"
 import { LiveRecords, wakeAt, type ColdRefusal } from "./live-records.js"
+import { LiveFolderHolds } from "./live-folder-holds.js"
 import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
 import { LiveRestarts } from "./live-restarts.js"
@@ -217,6 +218,8 @@ export class LiveConversations {
   private readonly hibernation: LiveHibernation
   private readonly accounts: LiveAccounts
   private readonly relocations: LiveRelocations
+  /** Messages waiting for their conversation's folder, and the folders followed for them. */
+  private readonly folderHolds: LiveFolderHolds
   private readonly forks: LiveForks
   private readonly autoContinue: LiveAutoContinue
   private readonly goals: LiveGoals
@@ -380,6 +383,8 @@ export class LiveConversations {
       homeFromRemovedWorktree: (resident) => this.relocations.homeFromRemovedWorktree(resident),
       returnFromRemovedWorktree: (resident) => this.relocations.returnFromRemovedWorktree(resident),
       restoreRetiredWorktree: (resident) => this.relocations.restoreRetiredWorktree(resident),
+      remakeWorktree: (resident, cwd) => this.relocations.remake(resident, cwd),
+      folderHolds: (resident) => this.folderHolds.sync(resident),
       failedStart: (resident, boundary, resuming) => this.accounts.failedStart(resident, boundary, resuming),
       signInHold: (resident) => this.accounts.signInHold(resident),
       retireFromAccount: (resident) => this.accounts.retireFromAccount(resident),
@@ -445,6 +450,7 @@ export class LiveConversations {
     this.hibernation = new LiveHibernation(access)
     this.accounts = new LiveAccounts(access)
     this.relocations = new LiveRelocations(access)
+    this.folderHolds = new LiveFolderHolds(access, { release: (resident) => this.release(resident), relocate: (id, cwd) => this.relocations.relocate(id, cwd) })
     this.forks = new LiveForks(access)
     this.autoContinue = new LiveAutoContinue(access)
     this.goals = new LiveGoals(access, {
@@ -460,6 +466,7 @@ export class LiveConversations {
     this.stopSignInEvents = dependencies.signInEvents?.(receipt => this.recoverSignedIn(receipt))
     queueMicrotask(() => {
       this.recoverSignedIn()
+      this.folderHolds.followListed(this.records.listing())
       void this.readIn(this.records.listing().filter(summary => summary.hasCompactionRecovery).map(summary => summary.session.id), "read in conversations recovering a compaction")
         .catch(error => hostWarn("live", "compaction recovery journals could not be read", { error: errorMessage({ error }) }))
     })
@@ -1444,6 +1451,16 @@ export class LiveConversations {
     }
     hostLog("live", "the person chose when a limit's wait goes", { conversation: id, requests: changed.size, ...(until.kind === "at" ? { at: new Date(until.at).toISOString() } : { at: "reset" }) })
     return matched
+  }
+
+  /** Remake worktree, for messages waiting on a Thread worktree that's gone (`LiveFolderHolds.remake`). */
+  folderRemake(id: string): Promise<FolderRecovery> {
+    return this.folderHolds.remake(id)
+  }
+
+  /** Choose folder, for messages waiting on a folder that moved: `folder` is where it is now (`LiveFolderHolds.choose`). */
+  folderChoose(id: string, folder: string): Promise<FolderRecovery> {
+    return this.folderHolds.choose(id, folder)
   }
 
   wakeDue(now = Date.now()): string[] {
@@ -2784,6 +2801,7 @@ export class LiveConversations {
   stop(): Promise<void> {
     this.accounts.stop()
     this.stopSignInEvents?.()
+    this.folderHolds.stop()
     this.stopSignInEvents = undefined
     clearTimeout(this.settleTimer)
     this.wakesStopped = true
@@ -2930,6 +2948,7 @@ export class LiveConversations {
     }
     resident.journal.commit(snapshot, previous, previous.blocks === resident.snapshot.blocks ? delivery.grown : undefined)
     if (snapshot.requests !== previous.requests || snapshot.control !== previous.control) this.armWakes(sooner(wakeAt(snapshot.requests), transferDue(snapshot.control)))
+    if (snapshot.requests !== previous.requests) this.folderHolds.sync(resident)
     resident.flushedAt = performance.now()
     resident.storageFault = false
     if (recoveringStorage) queueMicrotask(() => { this.recoverSignedIn(); this.compactions.resume(resident) })

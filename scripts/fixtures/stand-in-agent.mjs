@@ -7,13 +7,15 @@
 // The model reads the flows' own prompts: it remembers a marker and recalls
 // it, runs `sleep N` as a terminal tool that Stop cancels, folds a message
 // sent into a running turn into its reply, counts the flows' image when the
-// bytes arrive intact, in Plan proposes a plan it builds once approved,
+// bytes arrive intact, opens the files linked to a prompt and reads back the
+// code each holds, in Plan proposes a plan it builds once approved,
 // works a goal from Mako's loop over two turns, and answers Mako's review
 // prompt from the checkout's own diff.
 import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { Readable, Writable } from "node:stream"
 import { AgentSideConnection, RequestError, ndJsonStream } from "@agentclientprotocol/sdk"
 import { imageFixture } from "../provider-e2e-fixtures.mjs"
@@ -78,6 +80,14 @@ new AgentSideConnection((client) => {
   async function answer(current, prompt, text) {
     const image = prompt.find((block) => block.type === "image")
     if (image) return say(current, image.data === IMAGE ? "red 4, blue 2" : "The image did not arrive intact.")
+    // A file comes as a link to where Mako staged it (its declared `attachments.files`), opened as a model's read tool
+    // would; the files flow asks for the code each one holds, in the order they're attached.
+    const links = prompt.filter((block) => block.type === "resource_link")
+    if (links.length) return say(current, links.map(({ name, uri }) => {
+      const path = uri.startsWith("file:") ? fileURLToPath(uri) : undefined
+      if (!path || !existsSync(path)) return `${name} did not arrive.`
+      return /\b[A-Z]+-[0-9A-F]{4}\b/.exec(readFileSync(path, "latin1"))?.[0] ?? `${name} holds no code.`
+    }).join("\n"))
     const sleep = /sleep (\d+)/.exec(text)
     if (sleep) {
       const done = await terminal(current, Number(sleep[1]))

@@ -1379,6 +1379,7 @@ const inputs = {
     ]),
   "mako:agents-switch-account": () =>
     z.tuple([z.string(), z.string(), z.string()]),
+  "mako:agents-thread-spend": () => z.tuple([z.string()]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -2847,6 +2848,8 @@ const inputs = {
         })
         .optional(),
     ]),
+  "mako:live-folder-choose": () => z.tuple([z.string(), z.string()]),
+  "mako:live-folder-remake": () => z.tuple([z.string()]),
   "mako:live-fork": () =>
     z.tuple([
       z.string(),
@@ -5026,6 +5029,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
   ["mako:agents-switch-account", "conversations"],
+  ["mako:agents-thread-spend", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],
@@ -5295,6 +5299,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-files-find", "conversations"],
   ["mako:live-files-folders", "conversations"],
   ["mako:live-files-grep", "conversations"],
+  ["mako:live-folder-choose", "conversations"],
+  ["mako:live-folder-remake", "conversations"],
   ["mako:live-fork", "conversations"],
   ["mako:live-goal", "conversations"],
   ["mako:live-hold-until", "conversations"],
