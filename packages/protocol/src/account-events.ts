@@ -4,7 +4,7 @@ import { AutomationsChangedEventSchema } from "./automations-cloud.js"
 import { PreferencesSchema } from "./preferences.js"
 import type { StreamId } from "./events.js"
 import { ThreadIdSchema } from "./ids.js"
-import { ArchivedThreadSchema, LISTED_PER_FRAME, ListedSessionSchema } from "./thread-listing.js"
+import { ArchivedThreadSchema, LISTED_PER_FRAME, ListedSessionSchema, QuietWhySchema } from "./thread-listing.js"
 import { WAITING_PER_SESSION, WaitingMessageSchema } from "./waiting.js"
 
 /**
@@ -47,7 +47,7 @@ export const AccountEventSchema = z.lazy(() => z.discriminatedUnion("type", [
    * from again: what the list shows of its rows changes, the rows themselves don't. `continues`: its Mako takes a
    * Thread continued in the cloud back (`QuietDevice.continues`, link version 16 on).
    */
-  z.object({ type: z.literal("device-quiet"), deviceId: z.uuid(), since: z.iso.datetime().nullable(), continues: z.literal(true).optional() }),
+  z.object({ type: z.literal("device-quiet"), deviceId: z.uuid(), since: z.iso.datetime().nullable(), continues: z.literal(true).optional(), why: QuietWhySchema }),
   /** A Session's messages waiting for its owner (`waiting.ts`), all of them as they stand now; none once each was taken or taken back. */
   z.object({ type: z.literal("messages-waiting"), session: z.uuid(), messages: z.array(WaitingMessageSchema).max(WAITING_PER_SESSION) }),
   /**

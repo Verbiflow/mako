@@ -112,7 +112,7 @@ export function projectOf(folder: string | undefined): string | undefined {
 }
 
 /** One listed row as the browser holds it: who answers it, where it runs, and how a window lists it. */
-export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting">): WebSession {
+export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting"> & Partial<Pick<AccountListState, "quietWhy">>): WebSession {
   const where = whereOf(row, list.devices)
   const quietSince = row.runsOn.kind === "device" ? list.quiet.get(row.runsOn.deviceId) : undefined
   const deviceKind = row.runsOn.kind === "device" ? list.devices.get(row.runsOn.deviceId)?.kind : undefined
@@ -125,6 +125,8 @@ export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows
     facts: listedFacts(row, quietSince !== undefined),
   }
   if (quietSince) session.quietSince = quietSince
+  const quietWhy = quietSince && row.runsOn.kind === "device" ? list.quietWhy?.get(row.runsOn.deviceId) : undefined
+  if (quietWhy) session.summary.quietWhy = quietWhy
   if (row.placedOn || runPlace(row.runsOn.kind === "cloud", deviceKind) === "machine") session.machine = true
   return session
 }
@@ -237,7 +239,7 @@ export function placedUnder(folded: Pick<FoldedThreads, "placed">, apex: string)
  * The account's Threads, one per Thread ID, the ones that need the person first, then the ones at work, then the rest
  * newest first. Archived cloud Threads are folded apart, as the account keeps them.
  */
-export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting" | "archived">): FoldedThreads {
+export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting" | "archived"> & Partial<Pick<AccountListState, "quietWhy">>): FoldedThreads {
   const byThread = new Map<string, WebSession[]>()
   for (const row of list.rows) {
     const sessions = byThread.get(row.thread)

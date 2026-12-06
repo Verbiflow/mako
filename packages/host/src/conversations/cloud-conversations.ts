@@ -2076,6 +2076,8 @@ export class CloudConversations {
       }
       const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow), this.#placedName(row))
       if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet, this.#runsInCloud)
+      const quietWhy = quietSince !== undefined && row.runsOn.kind === "device" ? this.#list.quietWhy(row.runsOn.deviceId) : undefined
+      if (quietWhy) summary.quietWhy = quietWhy
       // What its change says, by the rule the account's notices use: only of a row heard here before (the first
       // listing is where things stand, which a window marks without announcing), never of an archive's rows (listed
       // at rest, not finished) nor of a quiet device's (nothing there runs).

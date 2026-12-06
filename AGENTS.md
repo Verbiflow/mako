@@ -3712,9 +3712,29 @@ the Mac (or the cloud machine) → its harness, each reached, not reached, or
 not checked, from what each call last met (`reach.ts`: the gateway's own
 outcome and correlation ID, kept by the place it went to), the list's word on
 a quiet Mac (last seen, clamped to now) and the open Session's failed start.
-One headline names the first hop that failed; Try again reads the list afresh
-and asks the Mac, and Copy diagnostics quotes IDs, versions and times, no
-secrets. A read the network failed is asked once more; a change never is
+One headline names the first hop that failed. Try again reads the list afresh
+and asks the Mac. Copy diagnostics quotes IDs, versions and times, never
+secrets.
+
+Where the hop that failed is the device, the card names its stage
+(`DiagnosisStage`) and gives the one thing that brings it back (`fix`).
+That's something done on the device itself, since the phone can't do it, and
+the card leaves by itself once the device answers. The stage comes from what
+the device said as it went: its runtime's `going-quiet` reason, which the
+account carries as `QuietDevice.why` on `device-quiet`. The stages are:
+
+- `sleep`: asleep. Wake it.
+- `quit`: Mako is closed. Open Mako there.
+- `sign-out`: signed out. Sign in there.
+- No reason: it dropped. It's asleep or offline; wake it or check its
+  network, with the causes it may be.
+- A Mako older than `DEVICE_MAKO_NEEDED`: it needs Mako's update. Update it
+  there.
+- A link that fails while the account doesn't call the device quiet: its
+  network. Mako reconnects by itself.
+
+The desk's notice over the composer and its panels say the same words
+(`quietTitle`, `quietFix`). A read the network failed is asked once more; a change never is
 (`Gateway.rest`). An account whose Mac was never heard from gets Connect your
 Mac (`connect-mac.tsx`), which ticks itself from `device-joined` and the Mac's
 first rows or answer; a Mac the account calls quiet connected before, and gets

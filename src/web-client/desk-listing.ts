@@ -58,7 +58,7 @@ export function listingChanges(summaries: readonly LiveSummary[], before: Listed
  * The account's Sessions as a window lists them: one summary per listed row, archived cloud Threads apart, and the
  * Threads being archived from here (`archivingStore`) left out while that may still be undone.
  */
-export function listedSummaries(list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting">, archiving: ReadonlySet<string> = new Set()): LiveSummary[] {
+export function listedSummaries(list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting"> & Partial<Pick<AccountListState, "quietWhy">>, archiving: ReadonlySet<string> = new Set()): LiveSummary[] {
   return list.rows.flatMap((row) => (archiving.has(row.thread) ? [] : [sessionOf(row, list).summary]))
 }
 
