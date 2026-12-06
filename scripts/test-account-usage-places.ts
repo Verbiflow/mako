@@ -6,7 +6,8 @@ import { mock } from "node:test"
 import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { usageSummary } from "@mako/host/usage/summary"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
-import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, LOOKED_EVERY_MS, LOOKED_SETTLE_MS, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
 
 /**
  * Account-wide usage: a place's summary says its hours, its digest is what the account keeps, and every viewer cuts
@@ -92,6 +93,45 @@ try {
     mock.timers.tick(DIGEST_EVERY_MS)
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(sent.length, asked, "a cloud without the route isn't asked again within the hour")
+    upload.close()
+  } finally {
+    mock.timers.reset()
+  }
+
+  // Another device shows the account's usage: its word reaches the host through the gateway, and what the host reads
+  // then reaches the account within seconds, not at the next spend's ten minutes.
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
+  try {
+    const demand: boolean[] = []
+    const viewers = new UsageViewers({ set: (on: boolean) => demand.push(on) })
+    let looks = 0
+    viewers.onRemoteLook(() => looks++)
+    viewers.set("web:desk", true)
+    assert.equal(viewers.remote(), false, "this Mac's own window reads its host, not the account")
+    assert.equal(looks, 0)
+    viewers.set("gateway:client:phone", true)
+    assert.equal(viewers.remote(), true, "the phone's look, through the gateway")
+    assert.equal(looks, 1, "heard as it's said")
+    mock.timers.tick(150_000)
+    assert.equal(viewers.remote(), false, "and let go once its word lapses")
+    assert.equal(demand.at(-1), false)
+
+    const sent: UsageDigest[] = []
+    const upload = new UsageDigestUpload({ read: async () => summary, limits: () => limits, name: async () => "Studio Mac", send: async (digest) => { sent.push(digest); return "sent" } })
+    upload.spent()
+    upload.soon()
+    mock.timers.tick(LOOKED_SETTLE_MS - 1)
+    assert.equal(sent.length, 0, "a round of readings settles first")
+    mock.timers.tick(1)
+    await upload.sendNow()
+    assert.equal(sent.length, 1, "seconds after a look, not the spend's minute")
+    upload.soon()
+    mock.timers.tick(LOOKED_SETTLE_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent.length, 1, "at most each half minute while it looks")
+    mock.timers.tick(LOOKED_EVERY_MS)
+    await upload.sendNow()
+    assert.equal(sent.length, 2)
     upload.close()
   } finally {
     mock.timers.reset()
