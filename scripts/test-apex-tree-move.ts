@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { treeCut } from "@mako/protocol/moves"
 import { ThreadParentSchema, type ThreadParent } from "@mako/host/contracts/agents"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 const root = mkdtempSync(join(tmpdir(), "mako-apex-tree-move-"))
@@ -56,7 +56,24 @@ async function main(): Promise<void> {
     const orphan = { ...studio, child: ThreadIdSchema.parse(randomUUID()), parent: ThreadIdSchema.parse(randomUUID()), op: `start:${randomUUID()}:orphan` }
     assert.equal(world.agents.adoptTree({ fins: [orphan, { ...studio, child: randomUUID(), closedAt: 1 }, { ...local, child: randomUUID() }, { not: "an edge" }] }), 0)
     assert.equal(world.store.edges().of(orphan.child), undefined, "kept once its Apex's Thread comes")
-    console.log("apex tree move: Fins elsewhere go with their Apex and are kept where it arrives; Fins here keep it")
+
+    // An Apex that comes to the device its Fin runs on: the Fin's edge here named its Apex's device (`remote`), and from
+    // now the tree is whole here, so it's this device's own Fin, as one started here, and the carried record isn't kept
+    // over it. Before, the old edge stood: the Fin's reports went to the device the Apex had left, and the account's
+    // delivery of them here was refused as no Fin this device placed.
+    const finHere = await world.apex("claude")
+    const finThread = world.store.journalPlacement(finHere.conversation)!.thread
+    const away = { apex: ThreadIdSchema.parse(randomUUID()), session: SessionIdSchema.parse(randomUUID()), device: randomUUID() }
+    const op = `start:${away.session}:joined`
+    world.store.keepEdge({ ...local, child: finThread, parent: away.apex, parentSession: away.session, name: "joined", op, createdAt: Date.now(), remote: { device: away.device, access: "auto", account: true } })
+    assert.ok(world.store.edges().of(finThread)?.remote, "its Apex is on another device")
+    const carried: ThreadParent = { ...local, child: finThread, parent: away.apex, parentSession: away.session, name: "joined", op, createdAt: Date.now(), placed: { target: { kind: "device", device: randomUUID(), name: "this one" }, recorded: true, working: true } }
+    assert.equal(world.agents.adoptTree({ fins: [carried] }), 1)
+    const joined = world.store.edges().of(finThread)
+    assert.equal(joined?.remote, undefined, "its Apex is here now")
+    assert.equal(joined?.placed, undefined, "and it runs here: nothing placed it elsewhere")
+    assert.equal(joined?.parent, away.apex)
+    console.log("apex tree move: Fins elsewhere go with their Apex and are kept where it arrives; Fins here keep it; a Fin where its Apex arrives is that device's own again")
   } finally {
     await world.close()
     rmSync(root, { recursive: true, force: true })

@@ -1,4 +1,5 @@
-import type { Actor, ClientSessionOverSockets } from "@mako/protocol"
+import { z } from "zod"
+import type { Actor, ClientSessionOverSockets, Json } from "@mako/protocol"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { sendWithRepeats, type GatewayCallLog } from "../contracts/gateway-host-calls.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
@@ -12,6 +13,17 @@ import type { CarriedAuth } from "@mako/protocol/device-trust"
 export type DeviceCallSigner = (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => Promise<CarriedAuth | undefined>
 
 const CALL_LOG: GatewayCallLog = { warn: (message, fields) => hostWarn("agent-places", message, fields), info: (message, fields) => hostLog("agent-places", message, fields) }
+
+const DEVICE_CALL_ARGS = z.json().array()
+
+/**
+ * A host call's arguments to another device, read before they go as the gateway carries them (`hostCallInput`, JSON):
+ * a property left undefined is dropped, as JSON drops it, and what JSON can't hold (a BigInt, a cycle) throws here
+ * rather than on the way. A move's hand-over names its Thread's record, whose unset fields are undefined.
+ */
+export function deviceCallArgs(args: readonly unknown[]): Json[] {
+  return DEVICE_CALL_ARGS.parse(args.map((arg) => (arg === undefined ? arg : JSON.parse(JSON.stringify(arg)))))
+}
 
 /** The kinds of device that run Threads: a browser or a command line is a client, never a place. */
 const RUNS_THREADS: ReadonlySet<string> = new Set(["desktop", "runtime"])

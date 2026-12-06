@@ -201,6 +201,26 @@ try {
   let reading = false
   assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: () => { reading = true; return new Promise(() => {}) } }, { folder, harnesses: ["opencode"] }), { folder, carry: true, promptActor: true, account: true }, "not waited for: the device sends ahead while it's read")
   assert.ok(reading, "started, all the same")
+  // The arrival writes a session's records into its harness's store only once that harness's first launch, read ahead
+  // here, made the store: OpenCode's, on a Linux machine that had never run it, refused the write beside it.
+  {
+    let launched!: () => void
+    const launching = new Map<string, Promise<void>>()
+    await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: () => new Promise<void>((done) => { launched = done }), launching }, { folder, harnesses: ["opencode"] })
+    assert.ok(launching.has(folder), "the read is kept for the arrival")
+    const { deps, order } = arriving({}, {})
+    deps.launching = launching
+    const move = randomUUID()
+    arrivedMove(move)
+    const arrival = arriveMove(deps, input(move))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.ok(!order.includes("receive"), "nothing is written while the harness's first launch is under way")
+    order.push("launched")
+    launched()
+    await arrival
+    assert.deepEqual(order.slice(0, 2), ["launched", "receive"])
+    assert.equal(launching.size, 0, "and taken once")
+  }
   await assert.rejects(readyForMove({ workspaceSettled: async () => ({ problem: "the repository isn't reachable from the cloud" }), warm: async () => {} }, { folder }), { message: "The cloud machine couldn't make this Thread's folder: the repository isn't reachable from the cloud" })
   await assert.rejects(readyForMove({ workspaceSettled: async () => ({ path: "/Users/someone/else" }), warm: async () => {} }, { folder }), /not the move's/)
   console.log("PASS: a machine is ready for a move once its folder is cloned; an arriving Thread's sessions are written, then opened one at a time before the machine answers, filed first under the device's Thread and Sessions; one that can't start fails the arrival by name, with the sign-in setting when the cloud has none for it")

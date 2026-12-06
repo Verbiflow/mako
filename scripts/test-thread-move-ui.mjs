@@ -70,10 +70,13 @@ async function checkMoveState() {
   const ts = await import("typescript")
   // The tree's rule and words are the protocol's own, as the window loads them.
   const protocolMoves = await import("@mako/protocol/moves")
+  const placeHarnesses = await import("@mako/host/contracts/place-harnesses")
   const code = await readFile(new URL("../src/state/cloud-moves.ts", import.meta.url), "utf8")
   const storeCode = await readFile(new URL("../src/state/store.ts", import.meta.url), "utf8")
-  const world = (handler, conversations = {}, returnHandler = () => new Promise(() => {})) => {
+  const world = (handler, conversations = {}, returnHandler = () => new Promise(() => {}), deviceCatalog = () => undefined) => {
     const calls = [], returns = [], effects = []
+    // A device's harnesses, as `mako:device-harnesses` reads them; an install there lists it installed once it's done.
+    const devices = { byDevice: {}, installing: {} }
     const context = createContext({ crypto: webcrypto, console })
     const load = (source, dependencies) => {
       const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -95,6 +98,23 @@ async function checkMoveState() {
       "@/state/providers": { providers: {} },
       "@mako/protocol/computer-words": { localWords: (text) => text },
       "@mako/protocol/moves": protocolMoves,
+      // The device's fix, as `device-harness-fix.ts` weighs it (read with the start-elsewhere code), over this world's device reads and installs.
+      "@/components/composer/start-elsewhere-code": {
+        deviceMoveFix: async (device, name, harnesses) => {
+          const read = deviceCatalog(device)
+          if (!read) return undefined
+          devices.byDevice[device] = read
+          const label = (harness) => ({ codex: "Codex", opencode: "OpenCode" })[harness] ?? harness
+          const block = harnesses.map((harness) => placeHarnesses.placeHarnessBlock(read, harness, [], label, name)).find((each) => each?.kind === "install")
+          return block?.kind === "install" ? { harness: block.harness, action: placeHarnesses.placeHarnessWords(block, label, name).action } : undefined
+        },
+        installForMove: async (device, name, harness) => {
+          effects.push(["install", device, name, harness])
+          const read = devices.byDevice[device]
+          devices.byDevice[device] = { ...read, harnesses: read.harnesses.map((each) => each.harness === harness ? { ...each, installed: true, ready: true, installing: false } : each) }
+          return true
+        },
+      },
       "@/lib/bridge": { hasBridge: () => true, getMako: () => bridge },
       "@/state/acp-state": { acpStore: { get: () => ({ conversations }) }, updateAcpConversation: (id, apply) => {
         if (conversations[id]) conversations[id] = apply(conversations[id])
@@ -116,7 +136,7 @@ async function checkMoveState() {
   const check = async (name, run) => {
     let held
     try {
-      await run((handler, conversations, returnHandler) => (held = world(handler, conversations, returnHandler)))
+      await run((handler, conversations, returnHandler, deviceCatalog) => (held = world(handler, conversations, returnHandler, deviceCatalog)))
       results.push({ name, passed: true, calls: held.calls, returns: held.returns, effects: held.effects, conversations: held.conversations, state: held.state() })
     } catch (error) {
       results.push({ name, passed: false, error: String(error), calls: held?.calls, returns: held?.returns, effects: held?.effects, conversations: held?.conversations, state: held?.state() })
@@ -363,6 +383,34 @@ async function checkMoveState() {
     assert.equal(treeKept({ apex: { title: "Ship the importer" } }, known), undefined, "its host says its Apex was archived: it moves as any Thread")
     const away = "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here."
     assert.equal(treeKept({}, { kind: "kept", tree: { kind: "fin", away: true }, refusal: away }), away, "a Fin of an Apex on another device, which only its host knows")
+  })
+  await check("a move to a device that lacks the Thread's harness offers installing it there, which then moves it", async (make) => {
+    const studio = { device: "00000000-0000-4000-8000-0000000000d1", name: "Studio" }
+    const reason = "It can't move to Studio: Codex isn't installed there. Install it on Studio, then move the Thread again."
+    let asked = 0
+    const catalog = { harnesses: [{ harness: "opencode", installed: true, ready: true }, { harness: "codex", installed: false, installable: true, ready: false }] }
+    const w = make(() => ++asked === 1 ? { kind: "kept-here", reason } : { kind: "moved", cloudThread: "" }, { c: { key: "c", kind: "live", threadId: "thread", sessionId: "main", session: { harness: "codex" } } }, undefined, (device) => device === studio.device ? catalog : undefined)
+    await w.api.moveToCloud("c", false, studio)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const failed = w.state().failedMoves.c
+    assert.equal(failed?.reason, reason)
+    assert.deepEqual({ ...failed?.fix }, { harness: "codex", action: "Install on Studio" }, "its one fix, from the device's own word, in place of a Retry it would refuse the same way")
+    const fixing = w.api.fixFailedMove("c", failed.move)
+    assert.equal(w.state().failedMoves.c?.fix?.installing, true, "its action waits while the install runs")
+    await fixing
+    assert.deepEqual(w.effects.filter(([kind]) => kind === "install"), [["install", studio.device, "Studio", "codex"]])
+    assert.equal(w.calls.length, 2, "installed there, the move is asked again")
+    assert.equal(w.calls[1][3]?.device, studio.device, "to the same device")
+    assert.equal(w.state().failedMoves.c, undefined)
+    // A device that has the harness, or can't be asked, leaves the refusal with its Retry.
+    const ready = make(() => ({ kind: "kept-here", reason: "Moves happen between turns: Codex is running a turn." }), { c: { key: "c", kind: "live", session: { harness: "codex" } } }, undefined, () => ({ harnesses: [{ harness: "codex", installed: true, ready: true }] }))
+    await ready.api.moveToCloud("c", false, studio)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(ready.state().failedMoves.c?.fix, undefined)
+    const unreachable = make(() => ({ kind: "kept-here", reason }), { c: { key: "c", kind: "live", session: { harness: "codex" } } })
+    await unreachable.api.moveToCloud("c", false, studio)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(unreachable.state().failedMoves.c?.fix, undefined)
   })
   await check("a move its tree refuses leaves no notice with a Retry, only its reason said once", async (make) => {
     const reason = "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped."
@@ -998,6 +1046,35 @@ async function checkWindow() {
   await until(`!document.querySelector('[data-thread-move-failed]')`, "refusal dismissed")
   assert.equal(await evaluate(`window.moveCalls.length`), 1, "dismiss never starts or cancels a cloud operation")
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-run-place="local"]'))`), true)
+
+  // 4b'. A move to another device that lacks the Thread's harness: the refusal offers installing it there, from that
+  // device's own word, in place of a Retry it would refuse the same way; installed, the move is asked again.
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => {
+    const key = acpStore.get().activeKey
+    const harness = acpStore.get().conversations[key].session.harness
+    const studio = '00000000-0000-4000-8000-0000000000d1'
+    let installed = false
+    window.deviceMove = { key, studio, installs: [] }
+    window.moveCalls = []
+    window.mako.threadMove = async (conversationId, move, options, to) => {
+      window.moveCalls.push({ conversationId, move, options, to })
+      return window.moveCalls.length === 1
+        ? { kind: 'kept-here', reason: "It can't move to Studio: " + ({ claude: 'Claude Code', codex: 'Codex' }[harness] ?? harness) + " isn't installed there. Install it on Studio, then move the Thread again." }
+        : { kind: 'kept-here', reason: 'Fixture: the second ask reached the host.' }
+    }
+    window.mako.deviceHarnesses = async () => ({ harnesses: [{ harness, installed, installable: true, ready: installed }] })
+    window.mako.deviceHarnessInstall = async (device, which) => { window.deviceMove.installs.push([device, which]); installed = true; return { kind: 'installing' } }
+    return import('/src/state/cloud-moves.ts').then(({ moveToCloud }) => { void moveToCloud(key, false, { device: studio, name: 'Studio' }); return true })
+  })`)
+  await until(`document.querySelector('[data-thread-move-fix="install"]') !== null`, "the device's fix on the refusal")
+  assert.match(await evaluate(`document.querySelector('[data-thread-move-failed]').innerText`), /It can't move to Studio[\s\S]*Install on Studio/)
+  assert.doesNotMatch(await evaluate(`document.querySelector('[data-thread-move-failed]').innerText`), /Retry move/)
+  await both("move-device-harness-fix", ['[data-thread-move-failed]', '[data-composer]'])
+  await clickText('[data-thread-move-failed]', 'Install on Studio')
+  await until(`window.moveCalls.length === 2`, "the move asked again once it's installed")
+  assert.deepEqual(JSON.parse(await evaluate(`JSON.stringify([window.deviceMove.installs.map(([device]) => device === window.deviceMove.studio), window.moveCalls[1].to?.device === window.deviceMove.studio])`)), [[true], true])
 
   // 4c. A lost reply cannot establish that the Thread stayed local. Check status rejoins the same operation.
   await startThread("")

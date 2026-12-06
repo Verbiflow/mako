@@ -304,6 +304,8 @@ export interface ConversationChildren {
   apexMade?(thread: string, apex: import("../contracts/apexes.js").ApexStart): void
   /** The keys of this conversation's starts refused for overlap lately (`Agents.startRetries`): their retries ask nobody. */
   startRetries?(conversation: string): readonly string[]
+  /** Whether a move of its Apex takes this Fin's record with it (`Agents.carried`): then it holds no release. */
+  carried?(child: string): boolean
   /** The conversation's Fins as roster entries, the same array until one of them changes. */
   roster(conversation: string): readonly import("../contracts/native-agents.js").NativeAgent[]
   /** The conversation's armed wait as its waiting line reads (`turnWaitLine`), the same object until it changes. */

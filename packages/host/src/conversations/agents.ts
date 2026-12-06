@@ -1722,6 +1722,16 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * Whether a move of the Apex that leads `child` takes its record with it (`carriedTree`): an open Fin that reports
+   * through the account, once the account carries trees. Such a Fin goes with its Apex whether or not it's at work; its
+   * reports reach the Apex wherever it runs.
+   */
+  carried(child: string): boolean {
+    const edge = this.store()?.edges().of(child)
+    return edge !== undefined && !edge.closedAt && reportsThroughAccount(edge) && this.deps.tree?.carries?.() === true
+  }
+
+  /**
    * A moving Apex's Fins' records, carried in (`MoveTree`): each read again as an edge, and kept once its Apex's Thread
    * is in this store, which it may not be yet as its checkout arrives; until then they wait here and are kept as the
    * Thread comes, at the latest as a notice of one of them is taken. How many were kept now.
@@ -1742,7 +1752,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!store.thread(ThreadIdSchema.parse(edge.parent))) continue
       this.treeArriving.delete(child)
       try {
-        store.keepEdge(edge)
+        // A Fin that runs here, its Apex come to it: the tree is whole on this device, and its Fin reports as one
+        // started here. What it reported that no device took yet goes to the Apex here now.
+        const reunited = store.edges().of(child)?.remote ? store.keepReunited(child, edge.op, edge.parent) : undefined
+        if (reunited) {
+          hostLog("agents", "a moved Apex's Fin here is its own again", { child, parent: edge.parent })
+          for (const { report, wake } of store.undeliveredReports())
+            if (report.child === child && report.status !== "progress") this.noticeOf(reunited, report, wake, "off-the-call")
+        } else store.keepEdge(edge)
         kept += 1
       } catch (error) {
         hostWarn("agents", "a carried Fin's record wasn't kept", { child, parent: edge.parent, error: errorMessage({ error }) })
@@ -5474,6 +5491,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (from) {
       // A start this device knows nothing of may yet answer. A child it knows under another start never will.
       if (!edge && !store.edges().of(input.child)) return unknown
+      // A Fin here that posted while its Apex was on its way here (`keepReunited`): the report is this device's own,
+      // and goes to the Apex here if nothing took it yet.
+      if (edge && !edge.placed && !edge.remote && edge.child === input.child && edge.parent === input.parent.thread) {
+        const id = ReportSchema.safeParse(input.report).data?.id
+        const own = id === undefined ? undefined : store.undeliveredReports().find(({ report }) => report.child === edge.child && report.id === id)
+        if (own && own.report.status !== "progress") this.noticeOf(edge, own.report, own.wake, "off-the-call")
+        if (own || store.reportsOf(edge.child).some((report) => report.id === id)) return { heard: true, deduped: true }
+      }
       const wrong = edge ? deliveredAmiss(edge, input, from) : "another start made that Fin"
       if (wrong) {
         hostWarn("agents", "notice refused", { notice: input.id, child: input.child, seq: from.seq, place: from.place.kind, why: wrong })
