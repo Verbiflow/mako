@@ -2,6 +2,7 @@ import { Slot } from "@/extend/slot"
 import { quietly } from "@/lib/quiet-retry"
 import { elementScroll, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { useRowRef } from "@/lib/virtual-row-ref"
+import { everyWhileShown } from "@/lib/window-shown"
 import { registerCommands } from "@/extend/commands"
 import {
   TranscriptSourceContext,
@@ -2076,12 +2077,13 @@ export function ConversationTimeline({
       soon("all")
     }
     node.addEventListener("scroll", scrolled, { passive: true })
-    const steady = setInterval(() => soon("all"), ROW_CHECK_MS)
+    // Only while the window shows: a hidden one paints no frame for the check, and its timer woke it each second.
+    const steady = everyWhileShown(ROW_CHECK_MS, () => soon("all"))
     soon("all")
     return () => {
       changes.disconnect()
       node.removeEventListener("scroll", scrolled)
-      clearInterval(steady)
+      steady()
       cancelAnimationFrame(frame)
     }
   }, [windowed, identity, isEmpty])

@@ -1,6 +1,6 @@
 /**
  * Only what a person can see moves, and whatever they can see of work in
- * progress moves for as long as the work runs. A running turn's live row, a
+ * progress moves for as long as the work runs and they might be looking. A running turn's live row, a
  * compaction under way and every loading label sweep their words (`Shimmer`),
  * and every spinner turns (`Spinner`), in every pane that shows them;
  * scrolled out of view, in a hidden window or for a reader who asked for
@@ -21,6 +21,10 @@
  * set to the timeline's origin, so every such mark on screen is at the same
  * point of its loop however late it mounted, re-sorted or came back into
  * view.
+ *
+ * A sweep (the crest of light through a `.shimmer-text` label) moves on a
+ * clock of its own (`shimmer-sweep.ts`), started and stopped on the same
+ * gate.
  */
 
 type Animated = HTMLElement | SVGElement
@@ -35,7 +39,13 @@ const observed = new Map<Element, Observed>()
 let observer: IntersectionObserver | null = null
 let reducedMotion: MediaQueryList | null = null
 
+/** The sweep's clock (`shimmer-sweep.ts`), loaded with the first label that sweeps: the first paint doesn't need it. */
+let sweepClock: Promise<typeof import("./shimmer-sweep")> | undefined
+
 function apply(entry: Observed, running: boolean) {
+  // In the order they're asked: every call waits on the one load.
+  if (entry.element.classList.contains("shimmer-text"))
+    void (sweepClock ??= import("./shimmer-sweep")).then((clock) => clock.sweepWhile(entry.element, running))
   entry.element.style.setProperty("--visible-animation-state", running ? "running" : "paused")
   entry.element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto")
   // Reading the animations flushes the style just set, so each is already playing when its start moves.
@@ -43,17 +53,56 @@ function apply(entry: Observed, running: boolean) {
     for (const animation of entry.element.getAnimations({ subtree: true })) animation.startTime = 0
 }
 
+/**
+ * How long work keeps moving in a window that has neither focus nor the person's pointer or keys: then it rests on a
+ * still frame, until either comes back. macOS's window covered by others still reads `visible` to Chromium in
+ * Electron, so a desk left behind an editor with a Fin working drew every frame all day: 12–14% of a core in the GPU
+ * process and as much again in its renderer (`npm run audit:desk -- --phases gpu`).
+ */
+let unattendedMs = 120_000
+let attended = true
+let unattendedTimer: ReturnType<typeof setTimeout> | undefined
+
+/** The person may be looking: move again, and in a window without focus, wait again for them to stop. */
+function attention() {
+  clearTimeout(unattendedTimer)
+  unattendedTimer = document.hasFocus()
+    ? undefined
+    : setTimeout(() => {
+        attended = document.hasFocus()
+        updateAll()
+      }, unattendedMs)
+  if (attended) return
+  attended = true
+  updateAll()
+}
+
+/** How long an unattended window keeps moving, counted from now: a check's stand-in for two minutes of nobody. */
+export function setUnattendedAfter(ms: number): void {
+  unattendedMs = ms
+  attention()
+}
+
+/** Focus, or a pointer or key in the window: the person may be looking. */
+const ATTENTION_EVENTS = ["focus", "blur", "pointermove", "keydown", "wheel"] as const
+
 function update(entry: Observed) {
-  apply(entry, entry.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches)
+  apply(entry, entry.intersecting && attended && document.visibilityState === "visible" && !reducedMotion?.matches)
 }
 
 function updateAll() {
   for (const entry of observed.values()) update(entry)
 }
 
+/** Shown again counts as attention: whoever brought the window back is looking at it. */
+function shownAgain() {
+  if (document.visibilityState === "visible") attention()
+  updateAll()
+}
+
 /**
  * Starts pausing `element`'s animations whenever it is off screen, its
- * window hidden, or motion reduced. Usable as a React ref callback: the
+ * window hidden or unattended, or motion reduced. Usable as a React ref callback: the
  * returned function stops observing and leaves the element paused.
  */
 export function observeVisibleAnimation(element: Animated | null, phaseLocked = false): (() => void) | undefined {
@@ -63,7 +112,11 @@ export function observeVisibleAnimation(element: Animated | null, phaseLocked = 
   if (observer === null) {
     reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     reducedMotion.addEventListener("change", updateAll)
-    document.addEventListener("visibilitychange", updateAll)
+    document.addEventListener("visibilitychange", shownAgain)
+    // Heard for as long as the page lives (adding the same listener again adds nothing): a label that mounts later
+    // finds the window's attention already known.
+    for (const event of ATTENTION_EVENTS) window.addEventListener(event, attention, true)
+    attention()
     observer = new IntersectionObserver((records, source) => {
       if (source !== observer) return
       for (const record of records) {
@@ -86,7 +139,7 @@ export function observeVisibleAnimation(element: Animated | null, phaseLocked = 
     observer = null
     reducedMotion?.removeEventListener("change", updateAll)
     reducedMotion = null
-    document.removeEventListener("visibilitychange", updateAll)
+    document.removeEventListener("visibilitychange", shownAgain)
   }
 }
 

@@ -10,8 +10,10 @@ import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mj
 // production components on the isolated live workflow fixture: the sweep
 // over each call running at once and over agents started together, a
 // spinner, and the rail's worker-painted orb. Each is read as the browser
-// runs it (its animation's name, play state and clock, or the orb's pixels)
-// while it is on screen, after its window is hidden and shown again, after
+// runs it (its animation's name, play state and clock, a sweep's crest as
+// its own clock moves it, or the orb's pixels)
+// while it is on screen, after its window is hidden and shown again, left
+// unattended and pointed at again, after
 // it is scrolled out of view and back, and under reduced motion, where it
 // stands still. A running call carries no orb and nothing draws a heartbeat.
 // Pass a dev web desk's URL to use its Vite server; with none it serves its own.
@@ -150,6 +152,43 @@ async function check() {
       assert.equal(mark.moved, 0, `${what} "${mark.text}" stands still while it rests`)
     }
   }
+  /**
+   * The sweeps `selector` finds (`.shimmer-text`), each as its clock moves it (`visible-animation.ts`): its gate, and how many
+   * places its crest (`--shimmer-at`) took over 1.3 s, more than one cycle's rest. Waits for the gate to say `state` on
+   * every one first.
+   */
+  const readSweeps = async (selector, state) => {
+    await until(`(() => {
+      const elements = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      return elements.length > 0 && elements.every((element) => getComputedStyle(element).getPropertyValue('--visible-animation-state').trim() === ${JSON.stringify(state)})
+    })()`, `${selector} ready to be ${state}`)
+    return evaluate(`(async () => {
+      const elements = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      const seen = elements.map(() => new Set())
+      for (const end = performance.now() + 1300; performance.now() < end; ) {
+        elements.forEach((element, index) => seen[index].add(element.style.getPropertyValue('--shimmer-at')))
+        await new Promise((done) => requestAnimationFrame(done))
+      }
+      const marks = elements.map((element, index) => ({ text: element.textContent.trim().slice(0, 60), gate: getComputedStyle(element).getPropertyValue('--visible-animation-state').trim(), places: seen[index].size, animation: getComputedStyle(element).animationName, clip: getComputedStyle(element).backgroundClip.split(',')[0].trim() }))
+      ;(window.animationSamples ??= []).push({ selector: ${JSON.stringify(selector)}, expected: ${JSON.stringify(state)}, marks })
+      return marks
+    })()`)
+  }
+  const sweeping = (marks, what) => {
+    assert.ok(marks.length > 0, `${what}: on screen`)
+    for (const mark of marks) {
+      assert.equal(mark.gate, "running", `${what} "${mark.text}" is on its gate`)
+      assert.equal(mark.animation, "none", `${what} "${mark.text}" is no CSS animation, which restyles every frame`)
+      assert.equal(mark.clip, "text", `${what} "${mark.text}" draws its sweep through its words`)
+      assert.ok(mark.places > 3, `${what} "${mark.text}" moved its crest (${mark.places} places in 1.3 s)`)
+    }
+  }
+  const stillSweeps = (marks, what) => {
+    for (const mark of marks) {
+      assert.equal(mark.gate, "paused", `${what} "${mark.text}" rests`)
+      assert.equal(mark.places, 1, `${what} "${mark.text}" holds its crest while it rests`)
+    }
+  }
   /** Distinct pictures of the element `selector` finds, over `count` frames 150 ms apart. */
   const pictures = async (selector, count = 6) => {
     const rect = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()`)
@@ -167,7 +206,7 @@ async function check() {
   await evaluate("document.querySelector('[data-fixture=turn-parallel]').click(), true")
   const rows = "[data-live-step] .shimmer-text"
   await until(`document.querySelectorAll(${JSON.stringify(rows)}).length >= 3`, "three running rows")
-  moving(await read(rows), "a running call", "shimmer-sweep")
+  sweeping(await readSweeps(rows, "running"), "a running call")
   assert.equal(await evaluate("document.querySelectorAll('[data-live-step] .activity-orb, [data-live-step] canvas').length"), 0, "a running call's only signal is its sweep: no orb")
   assert.equal(await evaluate("document.querySelectorAll('.lucide-activity, .activity-meter').length"), 0, "nothing draws a heartbeat")
 
@@ -182,34 +221,51 @@ async function check() {
 
   // Covered or minimized, they rest; shown again, every one moves again.
   await visibility("hidden")
-  resting(await read(rows, "paused"), "a running call, hidden")
+  stillSweeps(await readSweeps(rows, "paused"), "a running call, hidden")
   resting(await read(spinner, "paused"), "a spinner, hidden")
   resting(await read(fin, "paused"), "the working fin, hidden")
   await visibility("visible")
-  moving(await read(rows), "a running call, shown again", "shimmer-sweep")
+  sweeping(await readSweeps(rows, "running"), "a running call, shown again")
   moving(await read(spinner), "a spinner, shown again", "spinner-turn")
   moving(await read(fin), "the working fin, shown again", "live-mark-bob")
   assert.equal(await evaluate(inPhase), true, "shown again, the fin is back on the shared clock rather than where it rested")
 
+  // Unattended (no focus, and no pointer, key or wheel in the window, here for 300 ms rather than two minutes), they
+  // rest, since a window covered by others still reads visible; the pointer over it moves them again.
+  const attendedFor = (ms) => evaluate(`import("/src/lib/visible-animation.ts").then((gate) => (gate.setUnattendedAfter(${ms}), true))`)
+  await attendedFor(300)
+  await pause(600)
+  stillSweeps(await readSweeps(rows, "paused"), "a running call, unattended")
+  resting(await read(spinner, "paused"), "a spinner, unattended")
+  resting(await read(fin, "paused"), "the working fin, unattended")
+  // A hidden test window takes no real pointer; the event the gate listens for stands in for one. Read at once: 300 ms
+  // later this window is unattended again.
+  const woken = await evaluate(`(() => {
+    document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }))
+    return [...document.querySelectorAll(${JSON.stringify(`${rows}, ${spinner}`)})].map((element) => getComputedStyle(element).getPropertyValue("--visible-animation-state").trim())
+  })()`)
+  assert.ok(woken.length > 3 && woken.every((state) => state === "running"), `pointed at, every running call and the spinner move again: ${woken}`)
+  await attendedFor(120_000)
+  sweeping(await readSweeps(rows, "running"), "a running call, attended again")
+  moving(await read(spinner), "a spinner, attended again", "spinner-turn")
+
   // Scrolled out of view the rows rest; scrolled back they sweep again.
   const scroller = "document.querySelector('[data-live-step]').closest('.scroll-fade-scroller')"
   await evaluate(`(() => { const spacer = document.createElement("div"); spacer.id = "animations-spacer"; spacer.style.height = "4000px"; ${scroller}.firstElementChild.append(spacer); ${scroller}.scrollTop = ${scroller}.scrollHeight; return true })()`)
-  await until(`getComputedStyle(document.querySelector(${JSON.stringify(rows)})).animationPlayState === "paused"`, "the rows resting out of view")
-  resting(await read(rows, "paused"), "a running call, scrolled away")
+  stillSweeps(await readSweeps(rows, "paused"), "a running call, scrolled away")
   await evaluate(`(() => { document.getElementById("animations-spacer").remove(); document.querySelector('[data-live-step]').scrollIntoView({ block: "center" }); return true })()`)
-  await until(`getComputedStyle(document.querySelector(${JSON.stringify(rows)})).animationPlayState === "running"`, "the rows moving again in view")
-  moving(await read(rows), "a running call, scrolled back", "shimmer-sweep")
+  sweeping(await readSweeps(rows, "running"), "a running call, scrolled back")
 
   // Agents started together sweep as one row.
   await evaluate("document.querySelector('[data-fixture=turn-agents]').click(), true")
   await until("Boolean(document.querySelector('[data-agent-group] .shimmer-text'))", "the agent group")
-  moving(await read("[data-agent-group] .shimmer-text"), "agents running", "shimmer-sweep")
+  sweeping(await readSweeps("[data-agent-group] .shimmer-text", "running"), "agents running")
   assert.equal(await evaluate("document.querySelectorAll('[data-live-step] .activity-orb, [data-live-step] canvas').length"), 0, "agents running carry no orb")
 
   // Reduced motion: the words stand still in their own colours, the spinner and the fin stand still.
   await reduceMotion(true)
   await pause(200)
-  for (const mark of await read("[data-agent-group] .shimmer-text", null)) assert.equal(mark.name, "none", "reduced motion: the words stand still")
+  for (const mark of await readSweeps("[data-agent-group] .shimmer-text", "paused")) assert.ok(mark.places === 1 && mark.clip !== "text", "reduced motion: the words stand still, each part in its own colour")
   for (const mark of await read(spinner, null)) assert.ok(mark.running !== "running" || mark.moved === 0, "reduced motion: the spinner stands still")
   assert.equal(await pictures(fin), 1, "reduced motion: the fin stands still")
   await reduceMotion(false)

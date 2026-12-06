@@ -78,8 +78,11 @@ const START_BYTES = 1_162_000
  * fixes it shares with Wake's piece regroup again.
  * Raised 1 KB on 2026-12-06 for the composer's chips: an edit against a chip keeps a space between its token and
  * the words beside it (`editDraftView`), so the chip isn't lost, and the composer can't draw without it.
+ * Raised 200 bytes on 2026-12-06 for the animation gate's rest in an unattended window (`visible-animation.ts`): a
+ * covered desk with a Fin working drew every frame, 12–15% of a core in the GPU process, and the gate pauses the first
+ * paint's marks too. The shimmer's clock that came with it loads after the first label sweeps (`shimmer-sweep.ts`).
  */
-const PAINT_BYTES = 2_797_000
+const PAINT_BYTES = 2_797_200
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/
