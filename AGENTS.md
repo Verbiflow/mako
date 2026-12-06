@@ -6973,7 +6973,12 @@ notices to that Session's owner, a cloud machine included
 (`TreePlace.reports`), so it doesn't keep the Apex here. The move's carry
 takes their records (`Agents.carriedTree`, `tree.json`, `MoveTreeSchema`), and
 the machine it arrives at keeps them once the Apex's Thread is in its store
-(`Agents.adoptTree`), at the latest as one of their notices arrives. A Fin on
+(`Agents.adoptTree`), at the latest as one of their notices arrives. Such a Fin
+at work holds no release either (`Agents.carried`, read by `LiveMoves.busy`). An
+Apex that arrives on the device its Fin runs on makes that Fin the device's own
+(`ThreadStore.keepReunited` drops its edge's `remote`), so its reports wake the
+Apex there, and one the account delivers that it posted on the way is taken as
+its own. A Fin on
 this device still keeps its Apex here, and the refusal says how many would go
 (`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
 all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A move's plan refuses it before
@@ -7041,9 +7046,20 @@ and goes on after a restart (`DeviceArrivals.resume`); the owner follows the
 Thread as the device's (`CloudConversations.adoptAway`), and the device stops
 following it (`arrived`). A move is refused before the release, with its fix,
 when the device lacks the harness, can't resume it in another folder, isn't
-connected, or the Thread spans several repositories (not yet).
+connected, or the Thread spans several repositories (not yet); the desk's
+notice of a harness it lacks offers Install there in place of Retry, read from
+that device (`weighDeviceFix`, `fixFailedMove`, `test:moves-ui`). A host call's
+arguments to another device are read as the wire carries them before they go
+(`deviceCallArgs`): an undefined property is dropped, as JSON drops it, which
+the hand-over's Thread record needs. An arrival writes a session's records into
+its harness's store only once that harness's launch settings, read ahead as the
+machine got ready, are read (`MoveArrivalDeps.launching`): a harness's first
+launch makes its store, and OpenCode's refused a write beside it.
 `test-device-moves.ts` (in `test:moves`) moves one Thread both ways between two
-stores through the generated wire schemas.
+stores through the generated wire schemas. The live proof is
+`scripts/prove-device-moves.ts` (`prove-device-moves-linux.ts` for a container
+of the Linux device image), driven on a throwaway staging account by the
+cloud's own proof driver (`linux-device-proof.ts --proof moves`).
 An agent moves its Thread there with `thread_move` `to: device` and the device's
 name (`mako thread move device <name>`), found among the account's devices as a
 Fin's place is (`deviceNamed`): on full access at once, below it once the person

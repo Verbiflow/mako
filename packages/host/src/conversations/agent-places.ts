@@ -154,6 +154,11 @@ export interface NoticePost {
  */
 export interface TreeAccount extends NoticePost {
   open(): boolean
+  /**
+   * Whether a move of an Apex takes the records of its Fins that report through the account (`carriedTree`), which
+   * then go with it at work or not: the account's link agreed `APEX_TREE_MOVE_LINK_VERSION`.
+   */
+  carries?(): boolean
   /** An ask of the account's records, answered; `unserved` from an account that keeps none. */
   edge(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
 }
