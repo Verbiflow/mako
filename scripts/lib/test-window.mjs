@@ -22,46 +22,88 @@ export function atSize(window, width, height) {
 
 /**
  * Loads `url` in a UI test's window (a BrowserWindow, or a page's WebContents) as a page of its own: through
- * about:blank, the page it left collected there (`releaseLeftPage`), and once more if its renderer dies as it loads,
- * which it says. Every page a UI check loads goes through here (`check-test-page-loads.mjs`), and only a blank page,
- * which loads nothing, goes straight. A failure is the load's own, so a check that expects a cold dev server's
- * reload to abort its load still catches it.
+ * about:blank, the page it left collected there (`releaseLeftPage`). Every page a UI check loads goes through here
+ * (`check-test-page-loads.mjs`), and only a blank page, which loads nothing, goes straight. A failure is the load's own,
+ * so a check that expects a cold dev server's reload to abort its load still catches it.
  *
- * Chromium keeps a same-site page's renderer for the next page, and on the Mac runner that renderer died (SIGTRAP) as
- * a fixture page left one for another a moment after it loaded: shiver-card-ui's browser-to-phone step in 18 runs of 500
- * (#702), and its phone-to-quiet-scene step on main on 2026-11-16. The load then fails ERR_FAILED (-2), and whatever
- * the test asks of the page waits on a frame that's gone ("Render frame was disposed before WebFrameMain could be
- * accessed"). Through about:blank it died in none of 100, and a load whose renderer died anyway goes again on a
- * fresh one. A second death fails the test: that is no longer a one-off.
+ * Chromium keeps a same-site page's renderer for the next page, and on the Mac runner that renderer died (SIGTRAP, exit
+ * 5) as a fixture page left one for another a moment after it loaded: crew-card-ui's browser-to-phone step in 18 runs
+ * of 500 (#702), and its phone-to-quiet-scene step on main on 2026-11-16 (#907). Through about:blank it died in none of
+ * 280 runs on the runner, and every load goes through it since #1921.
+ *
+ * A renderer that dies as its page loads fails the check, with what it knew (`rendererDeath`). From #907 until
+ * 2026-12-06 such a load went again once instead. Across about 28,700 UI checks in 2,700 CI suites jobs (2026-11-17
+ * to 12-06: every job on main, a fifth of pull requests' runs) that happened once: shiver-card-ui's quiet scene on main
+ * on 2026-11-18, a crash (SIGSEGV, exit 11; neither out of memory nor killed), after which the check hung on its next step and failed
+ * all the same. A death is a crash of Chromium's or the app's, not the test's load, so it's reported and not hidden.
  *
  * `MAKO_TEST_KILL_LOADS` (the numbers of this window's loads, from 1, comma-separated) kills the renderer 20 ms into
- * each such load, to show the path: the probe that found it, as a switch.
+ * each such load, to show the failure it makes.
  */
 export async function navigate(target, url) {
   const contents = target.webContents ?? target
   const count = (loads.get(contents) ?? 0) + 1
   loads.set(contents, count)
+  watchConsole(contents)
   const kill = (process.env.MAKO_TEST_KILL_LOADS ?? "").split(",").map(Number).includes(count)
-  for (let attempt = 1; ; attempt += 1) {
-    let gone
-    const died = (_event, details) => { gone = details }
-    contents.on("render-process-gone", died)
-    try {
-      await contents.loadURL("about:blank")
-      await releaseLeftPage(contents)
-      const loading = contents.loadURL(url)
-      if (kill && attempt === 1) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
-      await loading
-      return
-    } catch (error) {
-      // The load fails before Chromium says its renderer went: give that word a moment to come.
-      if (error?.code === "ERR_FAILED") for (const end = Date.now() + 3_000; !gone && !contents.isCrashed() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
-      if (attempt > 1 || !(contents.isCrashed() || gone)) throw error
-      console.warn(`navigate: the renderer went away (${gone ? `${gone.reason}, exit ${gone.exitCode}` : "crashed"}) as ${url} loaded; loading it again`)
-    } finally {
-      contents.off("render-process-gone", died)
-    }
+  let gone
+  const died = (_event, details) => { gone = details }
+  contents.on("render-process-gone", died)
+  try {
+    await contents.loadURL("about:blank")
+    await releaseLeftPage(contents)
+    const loading = contents.loadURL(url)
+    if (kill) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
+    await loading
+  } catch (error) {
+    // The load fails before Chromium says its renderer went: give that word a moment to come.
+    if (error?.code === "ERR_FAILED") for (const end = Date.now() + 3_000; !gone && !contents.isCrashed() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
+    if (!gone && !contents.isCrashed()) throw error
+    throw new Error(`navigate: ${await rendererDeath(contents, gone, `as ${url} loaded (load ${count} of this window)`)}`, { cause: error })
+  } finally {
+    contents.off("render-process-gone", died)
   }
+}
+
+/**
+ * Why a page's renderer died (`gone`, Chromium's `render-process-gone` details, when they came), and `when` if said, in one
+ * message: Chromium's reason and exit code, the page's last console lines (`watchConsole`), and the machine's memory
+ * as it stands. A renderer Chromium ended for memory (`oom`), or one killed from outside (`killed`: Linux's OOM killer
+ * and macOS's memory pressure both send SIGKILL), is named as the test's own load on a small runner, which a check
+ * must not grow past. A crash (`crashed`) is Chromium's or the app's. `navigate` and `guardElectronCheck` say it.
+ */
+export async function rendererDeath(contents, gone, when) {
+  const lines = [`the page's renderer died${when ? ` ${when}` : ""}: ${gone ? `${gone.reason}, exit code ${gone.exitCode}` : "crashed"}`]
+  if (gone?.reason === "oom") lines.push("It ran out of memory: the check's own load is more than this machine has. See the memory below.")
+  else if (gone?.reason === "killed") lines.push("It was killed from outside, as the system does when it runs out of memory. See the memory below.")
+  else if (gone?.reason === "crashed") lines.push("It crashed: a bug in Chromium or the page, not the machine's memory. On macOS, exit code 5 is SIGTRAP (a failed internal check) and 11 is SIGSEGV.")
+  const memory = process.getSystemMemoryInfo?.()
+  if (memory) lines.push(`memory: ${mb(memory.free)} MB free of ${mb(memory.total)} MB${memory.swapTotal ? `, swap ${mb(memory.swapFree)} MB free of ${mb(memory.swapTotal)} MB` : ""}`)
+  try {
+    const { app } = await import("electron")
+    lines.push(`Electron's processes now: ${app.getAppMetrics().map((each) => `${each.type} ${mb(each.memory.workingSetSize)} MB`).join(", ")}`)
+  } catch {}
+  const said = consoles.get(contents) ?? []
+  lines.push(said.length ? `the page's last console lines:\n${said.map((line) => `  ${line}`).join("\n")}` : "the page said nothing to its console")
+  return lines.join("\n")
+}
+
+/** Kilobytes, as Electron reads memory, in whole megabytes. */
+const mb = (kilobytes) => Math.round(kilobytes / 1024)
+
+/** Each page's last console lines, kept from when it was first watched, for `rendererDeath`. */
+const consoles = new WeakMap()
+const CONSOLE_KEPT = 20
+
+/** Keeps `contents`' last `CONSOLE_KEPT` console lines from now on, once however often it's asked. */
+export function watchConsole(contents) {
+  if (consoles.has(contents)) return
+  const said = []
+  consoles.set(contents, said)
+  contents.on("console-message", (event) => {
+    said.push(`[${event.level}] ${String(event.message).replace(/\s*\n\s*/g, " ").slice(0, 300)}`)
+    if (said.length > CONSOLE_KEPT) said.shift()
+  })
 }
 
 /**
