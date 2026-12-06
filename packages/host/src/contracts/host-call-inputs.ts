@@ -3423,6 +3423,7 @@ const inputs = {
       }),
     ]),
   "mako:live-stop-agent": () => z.tuple([z.string(), z.string()]),
+  "mako:live-suggest": () => z.tuple([z.string()]),
   "mako:live-transfer": () =>
     z.tuple([
       z.string(),
@@ -5317,6 +5318,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-state", "conversations"],
   ["mako:live-steer-queued", "conversations"],
   ["mako:live-stop-agent", "conversations"],
+  ["mako:live-suggest", "conversations"],
   ["mako:live-transfer", "conversations"],
   ["mako:live-turn-changes", "conversations"],
   ["mako:live-turn-diff", "conversations"],

@@ -337,6 +337,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     goal: snapshot.goal,
     side: snapshot.side,
     turnWait: snapshot.turnWait,
+    suggestion: snapshot.suggestion,
     requests: snapshot.requests,
     harnessTurns: snapshot.harnessTurns,
     spentThrough: snapshot.spentThrough,
@@ -577,6 +578,10 @@ function batchTurnWait(batch: LiveBatch, current: { turnWait?: LiveSnapshot["tur
   return batch.turnWait === undefined ? current.turnWait : (batch.turnWait ?? undefined)
 }
 
+function batchSuggestion(batch: LiveBatch, current: { suggestion?: LiveSnapshot["suggestion"] }): LiveSnapshot["suggestion"] {
+  return batch.suggestion === undefined ? current.suggestion : (batch.suggestion ?? undefined)
+}
+
 function batchHistoryFailure(batch: LiveBatch, current: { historyFailure?: string }): string | undefined {
   return batch.historyFailure === undefined ? current.historyFailure : (batch.historyFailure ?? undefined)
 }
@@ -704,6 +709,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
       goal: batchGoal(batch, current),
       side: batchSide(batch, current),
       turnWait: batchTurnWait(batch, current),
+      suggestion: batchSuggestion(batch, current),
       historyFailure: batchHistoryFailure(batch, current),
       harnessTurns: batch.harnessTurns ?? current.harnessTurns,
       spentThrough: batch.spentThrough === undefined ? current.spentThrough : (batch.spentThrough ?? undefined),
@@ -805,6 +811,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     goal: batchGoal(batch, current),
     side: batchSide(batch, current),
     turnWait: batchTurnWait(batch, current),
+    suggestion: batchSuggestion(batch, current),
     historyFailure: batchHistoryFailure(batch, current),
     harnessTurns: batch.harnessTurns ?? current.harnessTurns,
     spentThrough: batch.spentThrough === undefined ? current.spentThrough : (batch.spentThrough ?? undefined),

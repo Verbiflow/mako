@@ -580,6 +580,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<LiveSnapshot | null>("mako:live-snapshot", id),
     liveContextBreakdown: (id: string) =>
       invokeTrustedHost<ContextBreakdown | null>("mako:live-context-breakdown", id),
+    liveSuggest: (id: string) =>
+      invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>
       invokeTrustedHost<LiveHistoryChunk>("mako:live-read", id, input),
     liveContinue: (id: string, bindingId: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) =>
@@ -1155,8 +1157,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<void>("mako:git-cancel-generation", requestId),
     utilityModelSettings: () =>
       invokeTrustedHost<UtilityModelSettings>("mako:utility-model-settings"),
-    /** What does a small task: `auto` or a model `utilityModelSettings` lists; for `THREAD_TITLES`, `on` or `off`. */
-    chooseUtilityModel: (task: UtilityTask | typeof THREAD_TITLES, choice: string) =>
+    /** What does a small task: `auto` or a model `utilityModelSettings` lists; for `THREAD_TITLES` or `PROMPT_SUGGESTIONS`, `on` or `off`. */
+    chooseUtilityModel: (task: UtilityTask | typeof THREAD_TITLES | typeof import("./prompt-suggestions.js").PROMPT_SUGGESTIONS, choice: string) =>
       invokeTrustedHost<void>("mako:utility-choice", task, choice),
     /** The order Mako tries harnesses in for setup and commit messages; empty goes back to Mako's. */
     saveHarnessOrder: (order: string[]) =>

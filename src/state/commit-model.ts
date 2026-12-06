@@ -3,6 +3,7 @@ import { utilityModels } from "./model-runtime"
 import { prefsStore, setPref } from "./prefs"
 import { UTILITY_AUTOMATIC, type UtilityModelSettings } from "@/lib/types"
 import { THREAD_TITLES, utilityModelName } from "@mako/host/contracts/utility-work"
+import { PROMPT_SUGGESTIONS } from "@mako/host/contracts/prompt-suggestions"
 
 /**
  * Which model drafts commits, and whether it can.
@@ -88,6 +89,16 @@ export async function chooseCommitModel(choice: string): Promise<void> {
 export async function nameThreads(on: boolean): Promise<void> {
   try {
     await utilityModels.choose(THREAD_TITLES, on ? "on" : "off")
+    snapshot.set({ settings: await utilityModels.settings(), error: null })
+  } catch (caught) {
+    snapshot.set({ error: caught instanceof Error ? caught.message : "The choice could not be saved. Try again." })
+  }
+}
+
+/** Turn next-prompt suggestions on or off, for every window and device (`PROMPT_SUGGESTIONS`); the snapshot follows. */
+export async function suggestPrompts(on: boolean): Promise<void> {
+  try {
+    await utilityModels.choose(PROMPT_SUGGESTIONS, on ? "on" : "off")
     snapshot.set({ settings: await utilityModels.settings(), error: null })
   } catch (caught) {
     snapshot.set({ error: caught instanceof Error ? caught.message : "The choice could not be saved. Try again." })

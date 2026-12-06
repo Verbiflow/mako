@@ -1,4 +1,5 @@
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import type { PrincipalId } from "@mako/host/contracts/thread-identity"
 import { TERMINAL_NOT_ON_MACHINE } from "@mako/host/contracts/terminal"
 import { personPromptedAt } from "@mako/host/contracts/worked-at"
 
@@ -23,7 +24,12 @@ export function cloudThreadScene(): boolean {
 }
 
 export function cloudThreadSnapshot(): LiveSnapshot {
-  const request = { id: "c10d0c10-8000-4000-8000-000000000001", createdAt: STARTED, text: "Retry failed charges with exponential backoff, and cover it with a test.", attachments: [], status: "completed" as const }
+  const request = {
+    id: "c10d0c10-8000-4000-8000-000000000001", createdAt: STARTED, text: "Retry failed charges with exponential backoff, and cover it with a test.", attachments: [], status: "completed" as const,
+    // The person sent it, as the host records each message it admits: what a suggested next prompt follows.
+    // SAFETY: a fixed UUID, the shape `PrincipalIdSchema` brands.
+    actor: { kind: "person" as const, principal: "c10d0c10-8000-4000-8000-0000000000aa" as PrincipalId },
+  }
   return {
     session: {
       id: CLOUD_THREAD_CONVERSATION,

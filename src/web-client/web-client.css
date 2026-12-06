@@ -650,6 +650,10 @@
   .web-composer-tools {
     @apply flex min-w-0 flex-1 items-center gap-1;
   }
+  /* The suggested next prompt's key in the bar: Tab on the desk, its words under a finger, a thumb's height there. */
+  .web-suggestion-key {
+    @apply h-9 shrink-0 px-2 pointer-coarse:h-11;
+  }
   /* Over a Thread's field when it has more than one Session: the one the words go to, as quiet as the placeholder. */
   .web-sends-to {
     @apply flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint;

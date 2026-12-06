@@ -169,6 +169,7 @@ export function createGrokAcpSource(): ProviderAcpSource {
     compaction: { kind: "supported", command: "/compact", completion: { kind: "notification", observe: () => () => undefined } },
     // Goal mode is on unless the person's config turns `goal.enabled` off (grok 1.0.46).
     // Grok refuses a new objective while a goal is unfinished, and resumes only a paused one.
+    promptSuggestions: { kind: "not-built", reason: "Grok 1.0.100 answers `x.ai/suggestPrompt` over ACP, the ghost text of its own prompt; Mako hasn't recorded its params and answer yet." },
     sideQuestions: {
       kind: "native",
       // grok 1.0.46 answers each one alone, from the conversation, and keeps it out of the conversation's history.

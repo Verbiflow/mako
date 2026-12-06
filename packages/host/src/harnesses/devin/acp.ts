@@ -92,6 +92,7 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
     compaction: devinCompaction,
     goals: { kind: "mako", reason: "Devin has no goal; its `/loop` repeats one prompt until a review of the diff passes." },
     sideQuestions: devinSideQuestions,
+    promptSuggestions: { kind: "unavailable", reason: "Its ACP (CLI 3000.16.11) sends no next prompt." },
     review: {
       kind: "mako",
       reason: "Devin has no command that only reviews: its `/loop` reviews the diff and fixes it. It has a read-only review subagent, which Mako's prompt hands the review to.",

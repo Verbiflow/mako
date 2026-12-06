@@ -559,6 +559,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
     compaction: { kind: "automatic", reason: "Cursor summarizes the conversation on its server when the context fills, and the summary shows in the thread. SDK 1.2.0 can ask for one (`Agent.summarize()`), which Mako doesn't send yet." },
     goals: { kind: "mako", reason: "SDK 1.2.0 has no goal to set or read; Cursor's own goal tools stay inside its agent." },
     review: { kind: "mako", reason: "Cursor's SDK has no review; Bugbot reviews pull requests on Cursor's servers." },
+    promptSuggestions: { kind: "unavailable", reason: "SDK 1.2.0 has no next-prompt suggestion." },
     sideQuestions: {
       kind: "fork",
       via: "SDK 1.2.0 has no side question, so Mako copies the agent's store to a new agent, resumes it with read-only tools and asks it there; closing the side conversation deletes the copy.",
