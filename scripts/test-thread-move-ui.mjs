@@ -898,13 +898,13 @@ async function checkWindow() {
   const recordMoves = async (first = "events") => evaluate(`(() => {
     const original = window.mako.threadMove
     window.moveCalls = []
-    window.mako.threadMove = async (conversationId, move, options) => {
-      window.moveCalls.push({ conversationId, move, options })
+    window.mako.threadMove = async (conversationId, move, options, to) => {
+      window.moveCalls.push({ conversationId, move, options, to })
       if (window.moveCalls.length === 1 && ${JSON.stringify(first)} === 'refusal')
         return { kind: 'kept-here', reason: "The cloud couldn't clone example/private-service: GitHub access is missing for this repository." }
       if (window.moveCalls.length === 1 && ${JSON.stringify(first)} === 'lost')
         throw new Error('Fixture connection lost before the move reply arrived.')
-      return original(conversationId, move, options)
+      return original(conversationId, move, options, to)
     }
     return true
   })()`)
@@ -1325,6 +1325,93 @@ async function checkWindow() {
   await until(`document.querySelector('[data-thread-away="stayed"]') !== null`, "what stayed in the project folder")
   assert.match(await text('[data-thread-away]'), /3 of its files stayed in your project folder[\s\S]*2 unpushed commits went to Mako Cloud/)
   await both("checkout-stayed", ['[data-thread-away]', '[data-run-place]'])
+
+  // 16. Every other device of the account is a place to move an open Thread, each weighed by this Mac before anything
+  // moves (`mako:thread-move-check`): build-box online and ready; gpu-rig and Studio quiet, nas behind on Mako, each
+  // saying so. One whose harness isn't signed in offers the nearest ready there; one without it, its install there.
+  const box = "b0a1d2c3-4e5f-4a6b-8c7d-0e1f2a3b4c5d"
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await evaluate(`(() => {
+    window.moveChecks = []
+    window.moveCheckAnswer = { kind: "ready" }
+    window.mako.threadMoveCheck = async (conversationId, to) => (window.moveChecks.push({ conversationId, to }), window.moveCheckAnswer)
+    return true
+  })()`)
+  const placeRow = (key) => `[data-thread-move-places] [data-place-option="${key}"]`
+  const weighed = (key, label) => until(`document.querySelector(${JSON.stringify(placeRow(key))}) !== null && !document.querySelector('[data-thread-move-places]').innerText.includes('Checking')`, label)
+  await click('[data-run-place="local"]')
+  await weighed(box, "build-box weighed")
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(placeRow(box))}).getAttribute('aria-disabled')`), null, "build-box can take it")
+  assert.match(await text(placeRow(box)), /build-box[\s\S]*every session go to build-box/)
+  const listed = await evaluate(`[...document.querySelectorAll('[data-thread-move-places] [data-place-option]')].map((node) => [node.innerText.split('\\n')[0], node.getAttribute('aria-disabled') === 'true'])`)
+  assert.deepEqual(listed.find(([name]) => name === "nas"), ["nas", true], "a device behind on Mako is listed and can't be chosen")
+  assert.deepEqual(listed.find(([name]) => name === "gpu-rig"), ["gpu-rig", true], "nor can a quiet one")
+  assert.equal(listed.some(([name]) => name === "Ada's MacBook Pro" || name === "This Mac"), false, "this Mac, where it runs, isn't a place to move it")
+  assert.deepEqual(await evaluate("window.moveChecks.map((check) => check.to)"), [{ device: box, name: "build-box" }], "only the devices that can take it are asked")
+  await both("move-places", ['[data-thread-move-places]', '[data-thread-move-offer]', '[data-run-place]'])
+  await escape()
+  await evaluate(`(window.moveCheckAnswer = { kind: "harness", reason: "Claude Code isn't signed in on build-box.", block: { kind: "switch", harness: "claude", line: "Claude Code isn't signed in on build-box", instead: "codex" } }, true)`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-place-action="${box}"]')?.innerText === 'Use Codex'`, "the nearest harness ready there")
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(placeRow(box))}).getAttribute('aria-disabled')`), "true")
+  assert.match(await text(placeRow(box)), /Claude Code isn't signed in on build-box\. Codex is ready there\./)
+  await both("move-places-switch", ['[data-thread-move-places]', '[data-run-place]'])
+  await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => (window.harnessBefore = prefsStore.get().composerHarness ?? null, true))`)
+  await click(`[data-place-action="${box}"]`)
+  assert.equal(await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.get().composerHarness)`), "codex", "its next message goes on on Codex")
+  await evaluate(`import('/src/state/thread-tuning.ts').then(({ setComposerHarness }) => (window.harnessBefore && setComposerHarness(window.harnessBefore), true))`)
+  await escape()
+  await evaluate(`(window.moveCheckAnswer = { kind: "harness", reason: "Codex isn't installed on build-box. Install it there, then move the Thread.", block: { kind: "install", harness: "codex", line: "Codex isn't installed on build-box" } }, true)`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-place-action="${box}"]')?.innerText === 'Install Codex'`, "the install there")
+  await both("move-places-install", ['[data-thread-move-places]', '[data-run-place]'])
+  await escape()
+  // Installed and not signed in, where its sign-in can run there: signed in there from here, its page on this Mac.
+  await evaluate(`(window.moveCheckAnswer = { kind: "harness", reason: "Codex isn't signed in on build-box.", block: { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" } }, true)`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-place-action="${box}"]')?.innerText === 'Sign in there'`, "the sign-in there")
+  await both("move-places-sign-in", ['[data-thread-move-places]', '[data-run-place]'])
+  await escape()
+  // Ready, chosen: the move names build-box, by its device and its name.
+  await evaluate(`(window.moveCheckAnswer = { kind: "ready" }, true)`)
+  await recordMoves("refusal")
+  await click('[data-run-place="local"]')
+  await weighed(box, "build-box weighed again")
+  await click(placeRow(box))
+  await until(`window.moveCalls.length === 1`, "the move asked")
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: box, name: "build-box" }, "to build-box, by its device and its name")
+  assert.equal(await evaluate("window.moveCalls[0].options ?? null"), null, "a quiet Thread isn't handed off")
+
+  // 17. A Thread build-box runs: its chip names build-box and offers every place it can go from there, this Mac among
+  // them, each weighed by build-box; the move is asked of build-box, which takes it straight there.
+  // One build-box runs, listed here from the account as Settings' devices test lists it.
+  await window.loadURL(`${base}?mock&cloud=signed-in&invited&events&app=rail`)
+  await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+  await evaluate(`(globalThis.makoMockHost.emit({ type: "live-listed", summaries: [{
+    session: { id: "7a1c3e5f-2b4d-4f6a-8c0e-1a3b5c7d9e01", harness: "codex", cwd: "/Users/you/api", title: "Rebuild the search index", status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+    revision: 0, createdAt: Date.now() - 20 * 60000, movedAt: Date.now() - 4 * 60000, elsewhere: "build-box", elsewhereKind: "runtime",
+  }] }), true)`)
+  await until(`[...document.querySelectorAll('[data-thread-row]')].some((each) => each.innerText.includes('Rebuild the search index'))`, "the Thread listed")
+  await evaluate(`([...document.querySelectorAll('[data-thread-row]')].find((each) => each.innerText.includes('Rebuild the search index')).click(), true)`)
+  await until(`document.querySelector('button[data-run-place="device"]')?.title === 'Runs on build-box'`, "the Thread open on build-box")
+  await evaluate(`(() => {
+    window.moveChecks = []
+    window.moveCheckAnswer = { kind: "ready" }
+    window.mako.threadMoveCheck = async (conversationId, to) => (window.moveChecks.push({ conversationId, to }), window.moveCheckAnswer)
+    return true
+  })()`)
+  await recordMoves("refusal")
+  await click('button[data-run-place="device"]')
+  await weighed("here", "this Mac weighed")
+  assert.match(await text(placeRow("here")), /This Mac[\s\S]*every session go to This Mac/)
+  assert.equal(await evaluate(`Boolean(document.querySelector(${JSON.stringify(placeRow(box))}))`), false, "build-box, where it runs, isn't listed")
+  assert.match(await text(placeRow("cloud")), /Cloud[\s\S]*from build-box straight to a cloud machine/)
+  assert.deepEqual(await evaluate("window.moveChecks.map((check) => check.to)"), [{ device: "d1", name: "Ada's MacBook Pro" }], "this Mac, named by its name on the account")
+  await both("device-thread-places", ['[data-place-picker]', '[data-run-place]'])
+  await click(placeRow("here"))
+  await until(`window.moveCalls.length === 1`, "the move asked")
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: "d1", name: "Ada's MacBook Pro" }, "asked of build-box, to this Mac")
 
   // 7. Settings: handing off as this Mac sleeps, and what quitting does while agents work.
   await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })), true`)

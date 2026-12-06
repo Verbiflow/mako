@@ -10,11 +10,11 @@ import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
-import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves } from "@/state/cloud-moves"
+import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves, type MoveTo } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
 import { CodePiece } from "@/components/ui/code-piece"
-import { cloudMachineCode } from "@/desk/pieces"
+import { cloudMachineCode, threadMovePlacesCode } from "@/desk/pieces"
 import { HarnessesBehind } from "./harnesses-behind"
 import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
@@ -52,7 +52,7 @@ export function RunPlaceChoice() {
   useEffect(() => {
     if (composing && signedIn && !listed) void cloudAccount.loadDevices()
   }, [composing, signedIn, listed])
-  if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} />
+  if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} cloud={invited} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
   if (!composing || !signedIn || !(invited || elsewhere)) return null
   return <NewThreadChoice folder={folder} cloud={invited} />
@@ -80,17 +80,45 @@ function NewThreadChoice({ folder, cloud }: { folder: string; cloud: boolean }) 
 
 /**
  * Where an open Thread runs when that's another of the account's devices: its name under its kind's glyph, a server
- * for a machine of the person's own and a laptop for a Mac. It says where and offers nothing: a Thread moves between
- * this Mac and the cloud, not yet between devices.
+ * for a machine of the person's own and a laptop for a Mac, and every place it can go from there: this Mac, the
+ * account's other devices and the cloud. The device that runs it moves it (`mako:thread-move`, asked of it through the
+ * account), straight to where it's sent, never through this Mac; each device's row is weighed by it first.
  */
-function DeviceRunPlace({ name, kind }: { name: string; kind: string | undefined }) {
+function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | undefined; cloud: boolean }) {
+  const key = useAcp((state) => activeLiveAcp(state)?.key)
+  const moveStep = useCloudMoves((state) => (key ? state.moving[key]?.step.kind : undefined))
+  const [open, setOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  if (!key) return null
+  const moving = moveStep !== undefined
+  const runsOn = `Runs on ${name}`
+  const go = (to?: MoveTo) => {
+    setOpen(false)
+    void moveToCloud(key, false, to)
+  }
   return (
-    <span data-run-place="device" title={`Runs on ${name}`} className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-ui text-faint">
-      <PlaceMark place={runPlace(false, kind)} />
-      <span data-collapse="1" className="truncate">
-        {name}
-      </span>
-    </span>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) setNow(Date.now())
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button type="button" data-run-place="device" disabled={moving} aria-label={moving ? "Moving" : `${runsOn}. Move it`} title={runsOn} className={triggerClass}>
+          {moving ? <Spinner className="size-3 shrink-0" /> : <PlaceMark place={runPlace(false, kind)} />}
+          <span data-collapse="1" className="truncate">
+            {moving ? "Moving…" : name}
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" sideOffset={8} className="w-80 p-1" data-place-picker>
+        <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
+        <CodePiece code={threadMovePlacesCode} what="Its places">
+          {({ ThreadMovePlaces }) => <ThreadMovePlaces conversation={key} open={open} now={now} owner={name} cloud={cloud ? `It goes from ${name} straight to a cloud machine, with its worktree and every session, between turns.` : undefined} onMove={go} />}
+        </CodePiece>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -123,10 +151,9 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const returning = useCloudMoves((state) => (live ? Boolean(state.returning[live.key]) : false))
   const check = useCloudMoves((state) => (live ? state.harnesses[live.key] : undefined))
   const [open, setOpen] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
   /** The carried-files question, asked before the move it was asked for: with this Mac's harnesses updated first, or without. */
   const [asking, setAsking] = useState<"move" | "update" | false>(false)
-  // The person's own machines that run cloud Threads now ("Run cloud Threads here", their link up): each a place to go.
-  const machines = useCloudAccount((state) => (state.devices?.list ?? []).filter((device) => device.id !== state.devices?.current && device.link?.up && device.link.threads === "on").map((device) => `${device.id}\n${device.name}`).join("\t"))
   const carried = useCarriedFiles((state) => (worktree ? state.byFolder[worktree] : undefined))
   const carriedBusy = useCarriedFiles((state) => (worktree ? state.busy[worktree] : undefined))
   // A cloud Thread's machine is read as its chip draws, its code with it, so the popover opens with its lines in place.
@@ -229,6 +256,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
       onOpenChange={(next) => {
         setOpen(next)
         setAsking(false)
+        if (next) setNow(Date.now())
         if (next && inWorktree && worktree) void readCarriedFiles(worktree)
         if (next && live.started) void checkHarnesses(live.key)
         if (next) void cloudAccount.loadDevices()
@@ -250,6 +278,22 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         ) : (
         <>
         <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
+        {/* The devices first: the popover opens upward, so the list they load into grows above the cloud's row, never
+            moving it under the pointer. */}
+        <CodePiece code={threadMovePlacesCode} what="Its places">
+          {({ ThreadMovePlaces }) => (
+            <ThreadMovePlaces
+              conversation={live.key}
+              open={open}
+              now={now}
+              blocked={blocked ?? (behind.length ? localWords("Update this Mac's harnesses first, as for the cloud.") : undefined)}
+              onMove={(to) => {
+                setOpen(false)
+                void moveToCloud(live.key, handOff, to)
+              }}
+            />
+          )}
+        </CodePiece>
         <OfferRow
           data={{ "data-thread-move-offer": true, "data-thread-handoff": handOff || undefined, "data-thread-move-kept": kept !== undefined || undefined }}
           icon={<CloudUploadIcon className="mt-0.5 size-3 shrink-0" />}
@@ -280,25 +324,6 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         {behind.length ? (
           <HarnessesBehind behind={behind} way="move" handOff={handOff} onUpdate={() => start(true)} onAnyway={() => start(false)} onCheckAgain={() => void checkHarnesses(live.key)} />
         ) : null}
-        {machines
-          ? machines.split("\t").map((entry) => {
-              const [device = "", name = ""] = entry.split("\n")
-              return (
-                <OfferRow
-                  key={device}
-                  data={{ "data-thread-move-device": true }}
-                  icon={<ServerIcon className="mt-0.5 size-3 shrink-0" />}
-                  title={`Move to ${name}`}
-                  detail={blocked ?? (behind.length ? localWords("Update this Mac's harnesses first, as for the cloud.") : localWords(`Its worktree and every session go to ${name}, in a folder of its own there, and pick up where they left off. Your Mac can close.`))}
-                  disabled={blocked !== undefined || behind.length > 0}
-                  onClick={() => {
-                    setOpen(false)
-                    void moveToCloud(live.key, handOff, { device, name })
-                  }}
-                />
-              )
-            })
-          : null}
         </>
         )}
       </PopoverContent>

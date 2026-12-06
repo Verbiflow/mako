@@ -266,10 +266,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
     harnesses.profiles.get(harness, force, cwd ?? (await workspace()))
   )
   // Asked by another of the person's devices before it starts a Thread here: what its harness and model chip offers.
-  methods.handle("mako:place-harnesses", async (): Promise<PlaceHarnesses> => {
-    const [updates, profiles, accounts] = await Promise.all([harnesses.updates.read(false), harnesses.profiles.snapshots(), harnesses.accounts.catalog()])
-    return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn: !cloudMachine })
-  })
+  methods.handle("mako:place-harnesses", (): Promise<PlaceHarnesses> => readPlaceHarnesses(harnesses, !cloudMachine))
   // Asked by another of the person's devices whose start or move here waits on a harness that isn't signed in here: its
   // own sign-in, run here, its page and code handed to that device's person (`contracts/place-sign-in.ts`).
   const placeSignIns = new PlaceSignIns({
@@ -282,6 +279,21 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   })
   methods.handle("mako:place-sign-in", (input: PlaceSignInInput): Promise<PlaceSignInStarted | null> => placeSignIns.act(PlaceSignInInputSchema.parse(input)))
   methods.handle("mako:place-sign-in-wait", (input: PlaceSignInWait): Promise<PlaceSignInWaited> => placeSignIns.wait(PlaceSignInWaitSchema.parse(input)))
+}
+
+/**
+ * This device's harnesses as another of the person's devices weighs them (`placeHarnesses`): what `mako:place-harnesses`
+ * answers, and what a Thread arriving here is held to before anything is released (`DeviceArrivals.ready`), so both say
+ * a harness is ready by one rule.
+ */
+export async function readPlaceHarnesses(harnesses: Harnesses, signsIn: boolean): Promise<PlaceHarnesses> {
+  const { host } = harnesses
+  const [updates, profiles, accounts] = await Promise.all([harnesses.updates.read(false), harnesses.profiles.snapshots(), harnesses.accounts.catalog()])
+  const resumesElsewhere = (harness: string) => {
+    const resume = host.liveDrivers.get(harness)?.resume
+    return resume?.kind === "native" && resume.elsewhere !== undefined
+  }
+  return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn, resumesElsewhere })
 }
 
 export { ProviderProcessOutlivedError } from "./provider-process.js"

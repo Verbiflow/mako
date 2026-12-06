@@ -71,6 +71,7 @@ import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
+import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
@@ -1384,6 +1385,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** Where no person's Mac brings Threads back (a cloud machine, the fixture desk); on a Mac, `CloudReturns` answers first. */
   const returnNowhere: (conversationId: string, move: string, options?: ThreadReturnOptions) => ThreadReturnOutcome = () => ({ kind: "stayed", reason: "This Mako doesn't bring Threads back from the cloud." })
   methods.handle("mako:thread-return", returnNowhere)
+  const checkNowhere: (conversationId: string, to: MoveTarget) => DeviceMoveCheck = () => ({ kind: "kept", reason: "This Mako moves Threads to the cloud, not to another device." })
+  methods.handle("mako:thread-move-check", checkNowhere)
   /**
    * This device's checkout of a project's remote, found or cloned (`PlacedCheckouts`), asked by another of the person's
    * devices before it starts a Thread here (`LiveStartOptions.device`): the folder the start then names. The same
@@ -1395,6 +1398,16 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const { remote } = PlaceCheckoutInputSchema.parse(input)
     if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
     return conversations.checkouts.find(remote)
+  })
+  /**
+   * Whether this device could work in a project's remote, asked by another of the person's devices before it moves a
+   * Thread here (`CloudMoves.check`): a checkout it has, or its Git reaching the remote. Clones nothing.
+   */
+  methods.handle("mako:place-reach", async (input: PlaceReachInput): Promise<PlaceReach> => {
+    if (machineCall()) throw new Error(NOT_THE_PERSON)
+    const { remote } = PlaceReachInputSchema.parse(input)
+    if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
+    return conversations.checkouts.reach(remote)
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)

@@ -4,6 +4,7 @@ import type { CloudStartPlan } from "./cloud-start.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
 import type { PlaceUpdate } from "./place-update.js"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "./place-sign-in.js"
+import type { DeviceMoveCheck } from "./device-move-check.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
@@ -663,6 +664,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     answerAgentAsk: (conversationId: string, id: string, allow: boolean) => invokeTrustedHost<AgentAskAnswer>("mako:agent-ask-answer", conversationId, id, allow),
     /** What the Thread of a conversation's harnesses here and in the cloud mean for moving it either way, before it moves. */
     threadHarnessCheck: (conversationId: string) => invokeTrustedHost<ThreadHarnessCheck>("mako:thread-harness-check", conversationId),
+    /** What moving a Thread to another of the person's devices would meet there, weighed before anything moves. */
+    threadMoveCheck: (conversationId: string, to: MoveTarget) => invokeTrustedHost<DeviceMoveCheck>("mako:thread-move-check", conversationId, to),
     /** This Mac's Threads whose agents are working, each with why it couldn't go to the cloud now, if it couldn't. */
     handOffCandidates: () => invokeTrustedHost<HandOffCandidate[]>("mako:handoff-candidates"),
     /** Hands every Thread at work to the cloud as one handoff named `handOff`; each move's steps arrive as `thread-move-step`. */

@@ -16,6 +16,8 @@ export interface PlaceHarnessReadings {
   accounts: AccountCatalog
   /** Another device may ask this one to run a harness's own sign-in (`mako:place-sign-in`): never on a cloud machine. */
   signsIn: boolean
+  /** Whether a harness resumes a session in a folder other than its own (`live.resume.elsewhere`). */
+  resumesElsewhere?(harness: string): boolean
 }
 
 /**
@@ -23,7 +25,7 @@ export interface PlaceHarnessReadings {
  * (`mako:place-harnesses`): installed or not, signed in, each one's models and accounts. An account's label is its
  * email, else its name; never the folder it lives in.
  */
-export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn }: PlaceHarnessReadings): PlaceHarnesses {
+export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn, resumesElsewhere }: PlaceHarnessReadings): PlaceHarnesses {
   return {
     harnesses: harnesses.map((harness): PlaceHarness => {
       const update = updates[harness]
@@ -40,6 +42,7 @@ export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn
         ready: installed && !refused,
         ...(why && { why }),
         signIn: signsIn && installed && accounts.providers.some((each) => each.provider === harness && each.nativeLogin === true),
+        ...(resumesElsewhere && { elsewhere: resumesElsewhere(harness) }),
         models: (profile?.models ?? []).filter((each) => !each.unavailable).map((each) => ({ id: each.id, label: each.label })),
         ...(model && { defaultModel: model }),
         accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: account.email ?? account.label ?? account.name, active: account.active })),

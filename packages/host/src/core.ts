@@ -49,7 +49,7 @@ import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { errorMessage } from "./base/error-message.js"
-import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
+import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -2356,6 +2356,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
       refusal: (id) => cloudMoves.refusal(id),
       treeKeeps: (id) => cloudMoves.treeKeeps(id),
+      check: (id, to) => cloudMoves.check(id, to),
       bringBack: (id, move) => cloudReturns.bringBack(id, move),
       bringTo: (id, move, to) => returnOn(to, id, move),
       continue: (id, op) => cloudContinues.press(id, op),
@@ -3603,11 +3604,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
       return worktrees.arrivalFolder(repoRoot, name)
     },
-    harness: (harness) => {
+    projectCheckout: (name, members) => {
+      const checkouts = late.conversations?.checkouts
+      if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
+      return checkouts.findProject(name, members)
+    },
+    // By the rule `mako:place-harnesses` says it to the device that weighs the move, so a harness it was told is ready
+    // here is taken, and one it was told isn't refuses before that device releases anything.
+    harness: async (harness) => {
       const driver = harnesses.host.liveDrivers.get(harness)
+      const placed = (await readPlaceHarnesses(harnesses, config.machineAgentFd === undefined)).harnesses.find((each) => each.harness === harness)
+      const installed = placed?.installed ?? driver?.available(homedir()) ?? false
       return {
         label: opened.harnessLabel(harness),
-        installed: driver?.available(homedir()) ?? false,
+        installed,
+        ready: placed?.ready ?? installed,
         resumesElsewhere: driver?.resume?.kind === "native" && driver.resume.elsewhere !== undefined,
       }
     },
@@ -3948,6 +3959,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-desktop`'s schema before routing it.
         const [conversationId, on] = args as [string, boolean | undefined]
         return { handled: true, value: encodeRuntimeValue((await cloudConversations.desktop(conversationId, on)) ?? null) }
+      }
+      // A Thread another device runs is moved by that device, wherever to: asked of it through the account.
+      if (channel === "mako:thread-move" || channel === "mako:thread-move-check") {
+        const owner = await cloudConversations?.route(channel, args)
+        if (owner?.handled) return owner
+      }
+      if (channel === "mako:thread-move-check" && cloudMoves) {
+        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move-check`'s schema before routing it.
+        const [conversationId, to] = args as [string, MoveTarget]
+        return { handled: true, value: encodeRuntimeValue(await cloudMoves.check(conversationId, to)) }
       }
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.

@@ -300,6 +300,10 @@ const reads = [
   "mako:device-harnesses",
   /** The devices this Mac set up over SSH, as its record says. */
   "mako:machine-setup-known",
+  /** Whether a device reaches a remote, by a look at it (`git ls-remote`); clones nothing. */
+  "mako:place-reach",
+  /** What a move to another device would meet, read from this host and that device; changes nothing. */
+  "mako:thread-move-check",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:place-sign-in-wait",

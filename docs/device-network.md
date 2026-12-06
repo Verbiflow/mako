@@ -142,9 +142,12 @@ picker, `thread_move`), and then nothing of it depends on the Mac.
 `AgentsCapabilities.moves`. `scripts/test-device-moves.ts` moves a Thread both ways between two stores and two clones
 through the generated wire schemas: uncommitted work and new commits arrive, each end's store names one owner, and a
 failed arrival, a missing harness, an older Mako and a device that isn't connected each leave the Thread where it was.
-Not yet: a Thread of several repositories, the carry's home files, and the weighing of a device's sign-ins before the
-release: a harness that won't start there fails the arrival, which hands the Thread back, but one that starts and
-isn't signed in shows only at its next turn there.
+PR 7: a project folder of several repositories moves too (`DEVICE_MOVES_VERSION` 2, `from.project`): the device finds
+or clones the whole project (`PlacedCheckouts.findProject`), mirrors the Thread's folder in it with each repository's
+worktree at its place inside, maps the carry's paths into it (`MoveArrivalDeps.here`) and keeps it as one checkout, as
+a start there would; a device that says 1 reads "takes a Thread of one repository only. Update Mako there". The
+device's ready refuses a harness installed and not signed in there, before anything is released.
+`test-device-moves.ts` moves a project of two repositories there and back. Not yet: the carry's home files.
 
 ## 3. Starting anywhere
 
@@ -195,7 +198,11 @@ harness not installed there with **Install on build-box** (`mako:device-harness-
 nearest in the person's order that's ready there, else **Run on this Mac** (`placeHarnessBlock`). A send that comes
 anyway is held on this Mac with the same action, so the device is never asked to start what it would refuse; this
 Mac's own install, sign-in and version lines stay quiet for a start elsewhere. On the web app and the phone, such a
-harness offers the nearest ready there (`withInstead`). Not yet: a move's harness weighed before release.
+harness offers the nearest ready there (`withInstead`). PR 7, for a move: `CloudMoves.check` (`mako:thread-move-check`,
+`DeviceMoveCheck`) weighs a move to a device before anything is made or released: the Thread's own word (its tree,
+its turn, its checkout), then the device's, asked at once: its `moves`, its harnesses (`mako:place-harnesses`, with
+`elsewhere`) and whether its Git reaches each remote (`mako:place-reach`, `git ls-remote`, nothing cloned). Each
+answer is `ready`, `kept`, `unreachable`, `update`, `harness` with its `PlaceHarnessBlock`, or `checkout`.
 
 **Built:** PR 6, the rows' actions. The account's `/v1/devices` link carries `why` while it's down (the cloud's change 577), so
 each quiet reason reads as itself on every client: "Asleep since", "Mako closed since", "Signed out since", "Off since"
@@ -254,7 +261,13 @@ A move's steps, its strip and its progress bar are the cloud move's, named by th
 with a check and an optional action, made to serve an open Thread's moves next); the phone and the laptop browser show
 it in New's `PlaceSheet`, Linux machines with their server glyph. PR 6: each quiet device reads as its reason
 ("Asleep since 2:14 PM", "Off since Tuesday"), and each row that can't take a Thread offers section 4's action, or
-says what to do on the device (`placeRowFix`, which an open Thread's picker builds its rows with too).
+says what to do on the device (`placeRowFix`, which an open Thread's picker builds its rows with too). PR 7, on the
+desk: an open Thread's chip lists every other device of the account that runs Threads (`ThreadMovePlaces`,
+`composer/thread-move-places.tsx`, over `placeList`, `placeRowFix` and `PlaceList`), each weighed as it opens
+(`mako:thread-move-check`) and saying what the move does, or why not with its fix beside it (Install Codex, Sign in
+there, Use Claude Code). A Thread another device runs has the same chip (`DeviceRunPlace`): this Mac, the other devices and the
+cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
+that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
 
 ## 6. Agents
 
@@ -271,7 +284,9 @@ Fin's place is (`deviceNamed`); an ask below full access names the device in its
 device named brings a cloud Thread back, and a cloud Thread named to another device goes straight there: the call relays
 to that device's `mako:thread-return`, which takes it (section 1). A cloud machine's own agent asks the person, as
 `back` does, with the device's name (`AgentAskWant` back's `to`); their allow sends it there from where they answer
-(`ThreadReturnOptions.to`, relayed by their host).
+(`ThreadReturnOptions.to`, relayed by their host). PR 7: `thread_move` to a device asks `CloudMoves.check` first, so
+what the device would refuse (a harness, its Mako, its remote) is said with its fix before the person is asked or a
+turn is handed off.
 
 ## Order of work
 
@@ -294,3 +309,6 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 6. Each quiet device read as its reason (the cloud's `why` on `/v1/devices`), and each picker row's action:
    Update, Start Mako or Sign in again for a machine this Mac set up, Update for a Mac over the account, a Wake slot,
    else what to do on the device (`placeRowFix`).
+7. A move to a device weighed before anything moves (`mako:thread-move-check`, `mako:place-reach`), a harness not
+   signed in there refused at ready, a project folder of several repositories moved between devices, `thread_move`
+   refusing with the check's fix, and an open Thread's place list on the desk.

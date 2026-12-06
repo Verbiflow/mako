@@ -1,4 +1,5 @@
 import type { CloudStartPlan } from "@mako/host/contracts/cloud-start"
+import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import type { PlaceHarnesses, PlaceInstall } from "@mako/host/contracts/place-harnesses"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
 
@@ -69,6 +70,7 @@ export function mockCloudStart() {
       return { kind: "waiting" }
     },
     cloudStartPlan: async (folder: string): Promise<CloudStartPlan> => (noRemote ? { kind: "away", why: "no-remote" } : plan(folder)),
+    threadMoveCheck: async (): Promise<DeviceMoveCheck> => ({ kind: "ready" }),
     folderRemote: async (folder: string): Promise<string | null> => (noRemote ? null : `git@github.com:acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}.git`),
   }
 }

@@ -28,10 +28,15 @@ export type MoveDestination = z.infer<typeof MoveDestinationSchema>
 /**
  * The version of moves between devices a host speaks, said in what it answers of itself (`moves` in
  * `mako:agents-capabilities`): 1 takes a Thread from another device of the account (`mako:move-ready` with its `from`,
- * `mako:move-hand-over`, `mako:move-answer`, `mako:move-refuse`), reading its bytes from that device's originals. A
- * device that says none takes no move until it's updated.
+ * `mako:move-hand-over`, `mako:move-answer`, `mako:move-refuse`), reading its bytes from that device's originals; 2
+ * takes one of a project folder of several repositories too (`from.project`), and refuses a harness that isn't signed
+ * in before anything is released. A device that says none takes no move until it's updated, and one that says 1 takes
+ * a Thread of one repository only.
  */
-export const DEVICE_MOVES_VERSION = 1
+export const DEVICE_MOVES_VERSION = 2
+
+/** The oldest version of device moves that takes a project folder of several repositories (`DEVICE_MOVES_VERSION`). */
+export const DEVICE_MOVES_PROJECTS = 2
 
 /**
  * A Thread's place in a tree of agents, as whoever weighs a move of it knows it: the Fins it leads, each as it stands

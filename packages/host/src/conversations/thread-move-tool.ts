@@ -9,6 +9,7 @@ import type { MoveTarget, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcom
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
+import type { DeviceMoveCheck } from "../contracts/device-move-check.js"
 import { AFTER_MOVE, THREAD_TOOLS, type ThreadMoveRefused, type ThreadToolDefinition, type ThreadsMoveInput, type ThreadsMoveResult } from "../contracts/thread-tools.js"
 import { namedUuid } from "./cloud-moves.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
@@ -26,6 +27,11 @@ export interface HostMoves {
   refusal(conversationId: string): Promise<string | undefined>
   /** Why the tree of agents the Thread is part of keeps it here (`CloudMoves.treeKeeps`); undefined when none does. */
   treeKeeps(conversationId: string): string | undefined
+  /**
+   * What a move to another of the person's devices would meet there (`CloudMoves.check`): its harnesses, its Mako and
+   * its reach of the remote, each with its fix, weighed before anyone is asked.
+   */
+  check?(conversationId: string, to: MoveTarget): Promise<DeviceMoveCheck>
   bringBack(conversationId: string, move: string): Promise<ThreadReturnOutcome>
   /**
    * A cloud Thread taken by another of the person's devices: that device's own return (`mako:thread-return`), relayed;
@@ -134,6 +140,10 @@ export class ThreadMoveTool {
     // asked to allow a move that can't happen or a turn's end is waited for.
     const kept = moves.treeKeeps(conversationId)
     if (kept) return refused("kept-here", kept)
+    // What the device would refuse is said now, with its fix, before the person is asked to allow it or a turn waits:
+    // a harness it lacks or hasn't signed in, a Mako to update, a remote it can't reach.
+    const check = to ? await moves.check?.(conversationId, to) : undefined
+    if (check && check.kind !== "ready") return refused("kept-here", check.reason)
     if (!own) return moved(await moves.move(conversationId, key, this.#deps.busy(conversationId) ? { why: "asked" } : undefined, to))
     const handsOff = this.#deps.ownWorktree(conversationId)
     if (handsOff) {

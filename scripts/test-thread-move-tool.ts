@@ -15,6 +15,7 @@ import type { AgentCaller } from "@mako/host/contracts/agents"
 import type { MoveTarget, ThreadHandOff } from "@mako/host/contracts/cloud-threads"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import { THREAD_MOVE_TOOL, type ThreadsMoveResult } from "@mako/host/contracts/thread-tools"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
@@ -52,7 +53,7 @@ function deviceNamed(name: string): { here: true } | { device: string; name: str
   return { why: `No device of this account is named ${name}. Its other devices: build-box.` }
 }
 
-function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]> } = {}) {
+function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]>; check?: DeviceMoveCheck } = {}) {
   const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string } | { kind: "take"; id: string; move: string; to: { device: string; name: string } }> = []
   // What `LiveAsks` keeps in each conversation's control: a new tool over the same map is a host after a restart.
   const kept = options.kept ?? new Map<string, AgentAsk[]>()
@@ -63,6 +64,7 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
     },
     refusal: async () => options.refusal,
     treeKeeps: (id) => options.tree?.[id],
+    check: async () => options.check ?? { kind: "ready" },
     bringBack: async (id, move) => {
       calls.push({ kind: "back", id, move })
       return { kind: "back" }
@@ -289,6 +291,20 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   assert.deepEqual(taken?.kind === "take" && [taken.id, taken.to], ["away", { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" }], "relayed to that device's own return")
   assert.equal(refusalOf(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "there", clientKey: "p4" })), "not-yours", "another device's Thread moves from there")
   assert.equal(calls.length, before + 2)
+}
+
+{
+  // What the device would refuse is said before anyone is asked or a turn waits: its harness, its Mako, its remote.
+  const why = "Codex isn't signed in on build-box. Its next message here can go on on Claude Code, which is ready on build-box; then it moves."
+  const { tool, calls, kept } = world({
+    asking: { session: "s-asking", place: "here", tier: "auto", worktree: true },
+    full: { session: "s-full", place: "here", tier: "full", worktree: true, busy: true },
+  }, { check: { kind: "harness", reason: why, block: { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" } } })
+  assert.deepEqual(await tool.move(agent("s-asking"), { to: "device", device: "build-box", clientKey: "k" }), { refused: "kept-here", why })
+  assert.equal(kept.get("asking"), undefined, "the person isn't asked to allow what can't happen")
+  assert.deepEqual(await tool.move(agent("s-full"), { to: "device", device: "build-box", clientKey: "k" }), { refused: "kept-here", why }, "nor is a turn handed off for it")
+  assert.equal(calls.length, 0)
+  assert.equal(refusalOf(await tool.move(agent("s-full"), { to: "cloud", clientKey: "k2" })), undefined, "the cloud isn't weighed by a device's check")
 }
 
 // Every door: the in-Thread server, `mako mcp` and `mako thread move`, against one host's socket.
