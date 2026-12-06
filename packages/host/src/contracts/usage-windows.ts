@@ -4,5 +4,5 @@
  */
 
 /** The windows Settings › Usage reads, shortest first; the ledger keeps the longest. */
-export const USAGE_WINDOWS = ["day", "week", "month"] as const
+export const USAGE_WINDOWS = ["day", "week", "month", "quarter"] as const
 export type UsageWindowId = (typeof USAGE_WINDOWS)[number]

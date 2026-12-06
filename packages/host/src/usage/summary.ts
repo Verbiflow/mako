@@ -8,9 +8,10 @@ import { objectValue, stringValue } from "../base/json-values.js"
 import { hostWarn } from "../base/host-log.js"
 import type { HostUsageSummary } from "./worker-contract.js"
 import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
+import { USAGE_DIGEST_HOURS } from "@mako/protocol/account-usage"
 import { HELPER_RUNS } from "./helper-runs.js"
-import { JOURNALS, UsageLedger } from "./ledger.js"
-import { priceEstimate } from "./pricing.js"
+import { JOURNALS, UsageLedger, type LedgerEvent } from "./ledger.js"
+import { CallPricer } from "./pricing.js"
 import { addBilled, BILLING_UNITS, type BilledUnits } from "../contracts/usage-ledger.js"
 import {
   DAYS,
@@ -115,9 +116,9 @@ async function summarize(
   for (const { source, path, reason } of unread.slice(0, 20)) hostWarn("usage", "Usage record unread", { source, path, reason })
   if (unread.length > 20) hostWarn("usage", "More usage records unread", { count: unread.length - 20 })
   const harnessOf = new Map(harnesses.map(({ provider, label }) => [label, provider]))
-  const hours = new HourDigest()
+  const hours = new HourDigest(now, spans.at(-1)?.starts ?? [])
   return {
-    windows: aggregate(spans, hours.through(ledger.events(since)), ledger.sessions(since), harnessOf),
+    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf, new CallPricer(), hours),
     truncated: unread.length > 0 || ledger.unreadFiles() > 0,
     ...hours.done(),
   }
@@ -133,11 +134,11 @@ interface WindowSpan {
 }
 
 const HOUR = 3_600_000
-const WINDOW_DAYS = { week: 7, month: DAYS } as const
+const WINDOW_DAYS = { week: 7, month: 30, quarter: DAYS } as const
 
 /**
  * Each window over this machine's clock, shortest first: the last 24 hours
- * from the top of each hour, and the last 7 and 30 days from local midnight,
+ * from the top of each hour, and the last 7, 30 and 90 days from local midnight,
  * so a day in the chart is the day the person lived. The longest window's
  * start is what the ledger keeps.
  */
@@ -378,10 +379,14 @@ interface WindowBuckets {
 /** Every window from one pass over the ledger's events: each event is priced once and added to each window it falls in. */
 function aggregate(
   spans: readonly WindowSpan[],
-  events: Iterable<UsageEvent>,
+  events: Iterable<LedgerEvent>,
   sessions: Iterable<{ source: string; at: number }>,
   /** Each harness's id by the label its events carry as their source. */
-  harnessOf: ReadonlyMap<string, string>
+  harnessOf: ReadonlyMap<string, string>,
+  /** Prices each call no harness priced. */
+  pricer: CallPricer,
+  /** The account's digest, summed from the same pass. */
+  digest?: HourDigest
 ): UsageWindow[] {
   const windows: WindowBuckets[] = spans.map((span) => ({
     span,
@@ -396,10 +401,11 @@ function aggregate(
   }))
   for (const event of events) {
     // An estimate made when the call was recorded keeps its table; otherwise today's.
-    const at = Date.parse(event.timestamp)
+    const at = event.at
     const tokens = tokenTotal(event)
-    const priced = event.reportedCost === undefined ? event.estimate ?? priceEstimate(event.model, event, at) : null
+    const priced = event.reportedCost === undefined ? event.estimate ?? pricer.estimate(event.model, event, at) : null
     const estimate = priced?.amount ?? null
+    digest?.add(event, at, tokens, estimate)
     const modelKey = `${event.source}\u0000${event.model}`
     for (const window of windows) {
       if (at < window.span.since) continue
@@ -479,7 +485,7 @@ function amount(): UsageAmount {
   return { cost: 0, estimatedCost: 0, tokens: 0 }
 }
 
-function addAmount(target: UsageAmount, event: UsageEvent, tokens: number, estimate: number | null): void {
+function addAmount(target: UsageAmount, event: LedgerEvent, tokens: number, estimate: number | null): void {
   if (event.reportedCost !== undefined) target.cost += event.reportedCost
   else if (estimate !== null) {
     target.cost += estimate
@@ -521,7 +527,7 @@ function empty(key: string): Bucket {
   }
 }
 
-function add(bucket: Bucket, event: UsageEvent, tokens: number, estimate: number | null): void {
+function add(bucket: Bucket, event: LedgerEvent, tokens: number, estimate: number | null): void {
   if (event.reportedCost !== undefined) {
     bucket.reportedCost += event.reportedCost
     bucket.cost += event.reportedCost
@@ -541,7 +547,7 @@ function add(bucket: Bucket, event: UsageEvent, tokens: number, estimate: number
   if (event.billed) bucket.billed = addBilled(bucket.billed, event.billed)
 }
 
-function addTo(buckets: Map<string, Bucket>, key: string, event: UsageEvent, tokens: number, estimate: number | null): void {
+function addTo(buckets: Map<string, Bucket>, key: string, event: LedgerEvent, tokens: number, estimate: number | null): void {
   const bucket = buckets.get(key) ?? empty(key)
   add(bucket, event, tokens, estimate)
   buckets.set(key, bucket)
@@ -573,39 +579,43 @@ function rank<T extends Bucket>(buckets: Map<string, T>): T[] {
 }
 
 /**
- * The events as they pass to `aggregate`, summed by the hour and source for the account's digest: priced as the
- * windows price them, a harness's own cost first, else the estimate the event keeps, else today's table.
+ * The events `aggregate` passes, summed by the hour and source for the account's digest, at the cost the windows count
+ * each at (priced once, there): a harness's own cost first, else the estimate the event keeps, else today's table.
+ * Past `USAGE_DIGEST_HOURS`, a source's day is one row at its local midnight's hour (`@mako/protocol/account-usage`).
  */
 class HourDigest {
-  *through(events: Iterable<UsageEvent>): Generator<UsageEvent> {
-    for (const event of events) {
-      const at = Date.parse(event.timestamp)
-      const hour = Math.floor(at / HOUR)
-      let index = this.#index.get(event.source)
-      if (index === undefined) {
-        index = this.#sources.push(event.source) - 1
-        this.#index.set(event.source, index)
-      }
-      const key = `${hour}:${index}`
-      const row = this.#rows.get(key) ?? [hour, index, 0, 0, 0, 0]
-      row[2] += tokenTotal(event)
-      if (event.reportedCost !== undefined) row[3] += event.reportedCost
-      else {
-        const estimate = (event.estimate ?? priceEstimate(event.model, event, at))?.amount
-        if (estimate !== undefined) {
-          row[3] += estimate
-          row[4] += estimate
-        }
-      }
-      row[5] += 1
-      this.#rows.set(key, row)
-      yield event
-    }
-  }
-
+  /** The first hour said by the hour; before it, by the day. */
+  readonly #byHour: number
+  /** The longest window's days, oldest first: where a day row begins. */
+  readonly #days: readonly number[]
   readonly #sources: string[] = []
   readonly #index = new Map<string, number>()
   readonly #rows = new Map<string, [number, number, number, number, number, number]>()
+
+  constructor(now: number, days: readonly number[]) {
+    this.#byHour = Math.floor(now / HOUR) - USAGE_DIGEST_HOURS
+    this.#days = days
+  }
+
+  add(event: LedgerEvent, at: number, tokens: number, estimate: number | null): void {
+    const exact = Math.floor(at / HOUR)
+    const hour = exact >= this.#byHour ? exact : Math.floor((this.#days[periodOf(this.#days, at)] ?? at) / HOUR)
+    let index = this.#index.get(event.source)
+    if (index === undefined) {
+      index = this.#sources.push(event.source) - 1
+      this.#index.set(event.source, index)
+    }
+    const key = `${hour}:${index}`
+    const row = this.#rows.get(key) ?? [hour, index, 0, 0, 0, 0]
+    row[2] += tokens
+    if (event.reportedCost !== undefined) row[3] += event.reportedCost
+    else if (estimate !== null) {
+      row[3] += estimate
+      row[4] += estimate
+    }
+    row[5] += 1
+    this.#rows.set(key, row)
+  }
 
   done(): Pick<HostUsageSummary, "hours" | "hourSources"> {
     return { hours: [...this.#rows.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), hourSources: this.#sources }

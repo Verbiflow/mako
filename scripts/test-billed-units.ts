@@ -132,7 +132,7 @@ const PAIR = join(FIXTURE_ROOT, "devin", "pairs", "billed-turns")
     db.close()
     const again = new UsageLedger(path)
     assert.deepEqual([...again.events(0)].find((event) => event.source === "Devin")?.billed, { amount: 1.5, unit: "credits" })
-    assert.equal([...again.events(0)].find((event) => event.key === "Old:1")?.billed, undefined)
+    assert.equal([...again.events(0)].find((event) => event.source === "Old")?.billed, undefined)
     again.close()
 
     // A ledger written before units has no bill table: its stores are read again, so calls already in it get theirs.

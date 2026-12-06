@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
-import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, USAGE_DIGEST_ROWS, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { usageSummary } from "@mako/host/usage/summary"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
-import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, LOOKED_EVERY_MS, LOOKED_SETTLE_MS, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, fitted, LOOKED_EVERY_MS, LOOKED_SETTLE_MS, UsageDigestUpload } from "@mako/host/usage/account-digest"
 import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
 
 /**
@@ -37,8 +37,17 @@ try {
   const limits = [{ harness: "claude", account: "you@example.com", plan: "max", readAt: NOW - 60_000, windows: [{ usedPercent: 42, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }]
   const mac = digestOf(summary, limits, "Studio Mac", NOW)
   assert.equal(mac.hours.length, 2)
-  const old = digestOf({ ...summary, hours: [[hour - 40 * 24, 0, 9, 0, 0, 1], ...summary.hours ?? []] }, [], "Studio Mac", NOW)
-  assert.equal(old.hours.length, 2, "hours past the longest window aren't sent")
+  const old = digestOf({ ...summary, hours: [[hour - 100 * 24, 0, 9, 0, 0, 1], [hour - 60 * 24, 0, 7, 0, 0, 1], ...summary.hours ?? []] }, [], "Studio Mac", NOW)
+  assert.equal(old.hours.length, 3, "rows past the longest window (USAGE_DIGEST_DAYS) aren't sent; a day row within it is")
+  // A busy place: seven sources every hour for 40 days is past the cap; its oldest days are summed by the day, nothing lost.
+  const busy = Array.from({ length: 40 * 24 * 7 }, (_, index): [number, number, number, number, number, number] => [hour - 40 * 24 + Math.floor(index / 7), index % 7, 10, 0.01, 0.005, 1])
+  const fit = fitted(busy, USAGE_DIGEST_ROWS)
+  assert.ok(fit.length <= USAGE_DIGEST_ROWS && fit.length > USAGE_DIGEST_ROWS - 7 * 24, "folded a day at a time, only as far as needed")
+  assert.equal(fit.reduce((sum, row) => sum + row[2], 0), busy.length * 10, "every token stays in")
+  assert.equal(fit.reduce((sum, row) => sum + row[5], 0), busy.length)
+  assert.deepEqual(fit.at(-1), busy.at(-1), "the newest hours stay hours")
+  assert.ok(fit[0]![0] <= busy[0]![0], "the oldest day is still said")
+  assert.deepEqual(fitted(busy.slice(-100), USAGE_DIGEST_ROWS), busy.slice(-100), "rows that fit are as they were")
 
   // A cloud machine's turn, told on its own credential, and a phone's read of both: the same rows as the desk's.
   const machine: UsageDigest = { name: "Cloud machine", at: NOW, sources: ["Claude Code"], hours: [[hour - 1, 0, 50_000, 0.75, 0.75, 4]], limits: [{ ...limits[0]!, readAt: NOW - 1_000, windows: [{ usedPercent: 47, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }] }

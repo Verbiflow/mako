@@ -13,8 +13,8 @@ import type { CostEstimate, UnitSpend } from "../contracts/usage-ledger.js"
  * keyed so a call read twice counts once.
  */
 
-/** The days a usage summary covers, today included. */
-export const DAYS = 30
+/** The days a usage summary covers, today included: its longest window, which is what the ledger keeps. */
+export const DAYS = 90
 
 /** A line longer than this is reported unread rather than held in memory. */
 export const MAX_LINE_BYTES = 64 * 1024 * 1024

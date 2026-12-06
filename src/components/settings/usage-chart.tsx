@@ -78,7 +78,7 @@ export function UsageChart({
               style={{ bottom: `${scale.max ? (tick / scale.max) * 100 : 0}%` }}
             />
           ))}
-          <div className={cn("absolute inset-0 flex items-stretch", periods.length > 24 ? "gap-[2px]" : "gap-1")}>
+          <div className={cn("absolute inset-0 flex items-stretch", periods.length > 60 ? "gap-px" : periods.length > 24 ? "gap-[2px]" : "gap-1")}>
             {columns.map(({ period, parts }, index) => (
               <div
                 key={period.start}
