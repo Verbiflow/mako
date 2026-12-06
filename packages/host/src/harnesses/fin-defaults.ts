@@ -8,6 +8,7 @@ import { FIN_CEILING, FinCeilingSchema, FinDefaultsSchema, FinLimitSchema, FinPo
 import type { MethodTable } from "../base/methods.js"
 import type { JsonObject } from "../contracts/json.js"
 import { ROLE_PREFERENCE, type PreferenceName, type PreferenceValue } from "../contracts/preferences.js"
+import type { PreferenceOffers } from "./preferences.js"
 
 /** The preferences that follow the person's account (`PreferenceStore`), as the Fin settings read and change them. */
 export interface FinPreferences {
@@ -19,7 +20,8 @@ export interface FinPreferences {
   change<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): void
   /** Another program's edit, made at `at`; kept if it's later than the one in effect. */
   edit<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null, at: number): boolean
-  offer<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | undefined, at: number): void
+  /** What this device kept before the account kept it, each offered once, in one write. */
+  offerEach(offers: PreferenceOffers, at: number): void
 }
 
 /** The Fin settings that follow the account, as this file keeps them, in the shape `mirror` compares. */
@@ -128,14 +130,16 @@ export class FinDefaultsStore {
   offerFromFile(): void {
     const preferences = this.#preferences
     if (!preferences) return
-    const at = 0
     const file = this.#fileSynced()
-    preferences.offer("fins.chosen", Object.keys(file.chosen).length ? file.chosen : undefined, at)
-    preferences.offer("fins.rules", file.rules.rules.length || file.rules.otherwise ? file.rules : undefined, at)
-    for (const role of ROLE_RULES) preferences.offer(ROLE_PREFERENCE[role], file[role], at)
-    preferences.offer("fins.ceiling", file.ceiling, at)
-    preferences.offer("limits.onRunOut", file.onRunOut, at)
-    preferences.offer("fins.moveOnLimit", file.moveOnLimit === false ? false : undefined, at)
+    const offers: PreferenceOffers = {
+      "fins.chosen": Object.keys(file.chosen).length ? file.chosen : undefined,
+      "fins.rules": file.rules.rules.length || file.rules.otherwise ? file.rules : undefined,
+      "fins.ceiling": file.ceiling,
+      "limits.onRunOut": file.onRunOut,
+      "fins.moveOnLimit": file.moveOnLimit === false ? false : undefined,
+    }
+    for (const role of ROLE_RULES) offers[ROLE_PREFERENCE[role]] = file[role]
+    preferences.offerEach(offers, 0)
   }
 
   /**
