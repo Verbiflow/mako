@@ -595,7 +595,7 @@ async function check() {
         await evaluate("document.querySelector('[data-context-meter]').click(); true")
         await until("Boolean(document.querySelector('[data-usage-details]'))", "accounts: the meter's popover")
         await until("Boolean(document.querySelector('[data-account-windows]'))", "accounts: the account's windows in the meter")
-        assert.ok((await rows("[data-account-window]")).length >= 2, "its 5-hour and weekly windows")
+        assert.ok((await rows("[data-account-windows] [data-usage-meter]")).length >= 2, "its 5-hour and weekly windows")
         await shotOf("accounts-meter", "[data-usage-details]")
         await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
       }

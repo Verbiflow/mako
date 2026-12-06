@@ -18,8 +18,12 @@ export interface UsagePace {
 export function usagePace(window: UsageWindow, now: number): UsagePace | undefined {
   if (window.resetsAt === null || window.windowMinutes <= 0 || window.resetsAt <= now || window.usedPercent >= 100) return undefined
   const length = window.windowMinutes * 60_000
-  const elapsed = Math.max(0, Math.min(1, 1 - (window.resetsAt - now) / length))
-  const gap = window.usedPercent - elapsed * 100
+  return paceOf(window.usedPercent, Math.max(0, Math.min(1, 1 - (window.resetsAt - now) / length)))
+}
+
+/** Use against time: `usedPercent` spent with `elapsed` (0 to 1) of the time gone. A pool weighs its windows' first. */
+export function paceOf(usedPercent: number, elapsed: number): UsagePace {
+  const gap = usedPercent - elapsed * 100
   const off = gap > PACE_MARGIN ? "ahead" : gap < -PACE_MARGIN ? "behind" : undefined
   return { elapsed, ...(off && { off }) }
 }

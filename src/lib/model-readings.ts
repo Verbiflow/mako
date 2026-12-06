@@ -3,6 +3,7 @@ import { LIST_PRICE_TABLE, listPrice, priceTier, type PriceTier } from "@mako/ho
 import { formatUsd } from "@mako/sessions/amounts"
 import type { AccountUsage, UsageWindow } from "@/lib/types"
 import { usageWindowName } from "@/lib/usage-window"
+import { meterReading, meterTone } from "@/lib/usage-meter"
 
 /*
  * What a row of the model picker says beside a model's name: how much of its plan's limit is left for it, and how dear
@@ -31,7 +32,7 @@ export function modelQuota(usage: AccountUsage | undefined, model: { id: string;
   const window = bindingWindow(applies)
   if (!window) return undefined
   if (window.usedPercent >= 100) return { kind: "out", until: window.resetsAt, window }
-  return { kind: "left", percent: Math.max(0, Math.round(100 - window.usedPercent)), window }
+  return { kind: "left", percent: meterReading(window, now).left, window }
 }
 
 /** The room the account has for any of its models: what's left of its fullest window that covers them all. */
@@ -40,7 +41,7 @@ export function accountQuota(usage: AccountUsage | undefined, now: number): Mode
   const window = bindingWindow(windowsAt(usage.windows, now).filter((each) => each.scope === undefined))
   if (!window) return undefined
   if (window.usedPercent >= 100) return { kind: "out", until: window.resetsAt, window }
-  return { kind: "left", percent: Math.max(0, Math.round(100 - window.usedPercent)), window }
+  return { kind: "left", percent: meterReading(window, now).left, window }
 }
 
 /** "3:10 PM PST", or "Wed 3:10 PM PST" past today: when a spent window gives its room back, as every surface says it. */
@@ -66,9 +67,9 @@ export function quotaWords(quota: ModelQuota, now: number): QuotaWords {
   return { text: `${quota.percent}% left`, title: `${quota.percent}% of the ${name.toLowerCase()} left` }
 }
 
-/** Whether a quota is low enough to say so in the warning hue: spent, or a tenth or less left. */
+/** Whether a quota is low enough to say so in the warning hue, as every meter does (`meterTone`): spent, or a tenth or less left. */
 export function quotaLow(quota: ModelQuota): boolean {
-  return quota.kind === "out" || quota.percent <= 10
+  return quota.kind === "out" || meterTone(quota.percent) === "caution"
 }
 
 /** A model's list price as the picker draws it: its tier of four, and the rates it comes from, with their table. */
