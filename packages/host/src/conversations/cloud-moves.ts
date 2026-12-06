@@ -350,6 +350,11 @@ export type CloudMovesOptions = {
    */
   tree?(thread: ThreadId): TreePlace
   /**
+   * Resolves once the account answered for the Fins the Thread just started elsewhere (`Agents.treeSettled`), or after
+   * a short wait, so a move weighs `tree` as it will stand rather than a moment after a start.
+   */
+  treeSettled?(thread: ThreadId): Promise<void>
+  /**
    * Whether a move to the cloud carries an Apex's tree (`APEX_TREE_MOVE_LINK_VERSION`): the cloud's machines read it
    * and the account delivers its Fins' notices there. Without it every open Fin keeps its Apex here.
    */
@@ -710,8 +715,8 @@ export class CloudMoves {
 
   /**
    * Why the tree the Thread of `conversationId` is part of keeps it here (`treeCut`), in the words a move of it is
-   * refused with; undefined when it's in none a move would cut. Read from memory, so whoever asks hears it at once: an
-   * agent's `thread_move` before it asks the person, a going-away before it pauses anything.
+   * refused with; undefined when it's in none a move would cut. Read from memory, so whoever asks hears it at once: a
+   * going-away before it pauses anything.
    */
   treeKeeps(conversationId: string): string | undefined {
     const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
@@ -719,8 +724,27 @@ export class CloudMoves {
     return cut ? treeCutWords(cut) : undefined
   }
 
+  /**
+   * As `treeKeeps`, once the records of Fins the Thread just started elsewhere are settled (`#settledCut`): what an
+   * agent's `thread_move` and a device's check say, before anything is asked of the person.
+   */
+  async treeKeepsSettled(conversationId: string): Promise<string | undefined> {
+    const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
+    const cut = thread && await this.#settledCut(thread)
+    return cut ? treeCutWords(cut) : undefined
+  }
+
   #cut(thread: ThreadId) {
     return treeCut(this.#options.tree?.(thread) ?? {}, this.#options.carriesTree?.() === true)
+  }
+
+  /**
+   * The tree's cut once the account answered for Fins the Thread just started elsewhere (`treeSettled`): such a Fin
+   * reports through the account a round trip after its start answered, so an Apex moved at once isn't held here for it.
+   */
+  async #settledCut(thread: ThreadId) {
+    await this.#options.treeSettled?.(thread)
+    return this.#cut(thread)
   }
 
   /**
@@ -731,7 +755,7 @@ export class CloudMoves {
   async harnessCheck(conversationId: string): Promise<ThreadHarnessCheck> {
     // Its tree's word first, as the plan would say it: the popover that asks this says it in place of its offer.
     const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
-    const cut = thread && this.#cut(thread)
+    const cut = thread && await this.#settledCut(thread)
     if (cut) return { kind: "kept", tree: cut, refusal: treeCutWords(cut) }
     let plan: Plan
     try {
@@ -752,7 +776,7 @@ export class CloudMoves {
    */
   async check(conversationId: string, to: MoveTarget): Promise<DeviceMoveCheck> {
     const name = to.name ?? "your other device"
-    const kept = this.treeKeeps(conversationId)
+    const kept = await this.treeKeepsSettled(conversationId)
     if (kept) return { kind: "kept", reason: kept }
     const devices = this.#options.devices
     if (!devices) return { kind: "kept", reason: "This Mako moves Threads to the cloud, not to another device." }
@@ -1077,8 +1101,9 @@ export class CloudMoves {
         : executionRefusal(execution) ?? "This Thread is moving already.")
     }
     // The tree stays whole (`treeCut`), handed off or not: a handoff pauses a turn, never a Fin that sits open, so it
-    // would make a machine, wait out its pause and stay all the same.
-    const cut = this.#cut(placed.thread)
+    // would make a machine, wait out its pause and stay all the same. A Mac going away weighs it as it stands, with no
+    // wait on the account.
+    const cut = handOff && handOff.why !== "asked" ? this.#cut(placed.thread) : await this.#settledCut(placed.thread)
     if (cut) throw new TreeKeepsError(cut)
     // Asked before anything is made: a busy Thread starts no machine. The release asks again, with no wait before it
     // commits. A handoff pauses what works instead, once everything ahead is done.

@@ -16,6 +16,7 @@ import {
   type TreeEdge, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer,
   TREE_FINS_OPEN,
 } from "@mako/protocol/tree-notices"
+import { treeCut } from "@mako/protocol/moves"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
@@ -68,6 +69,8 @@ interface Account {
   lose: Set<string>
   /** How many asks of the records the account does and loses the answer of, from the next. */
   loseAsks: number
+  /** How long the account takes to answer an ask of its records, as a round trip to the deployed one can. */
+  askMs: number
   /** The Fins whose posts the account answers with this refusal of their own, as it does a Fin at its share or its rate. */
   refuse: Map<string, "full" | "rate">
   /** Every call one device made of another's runtime, as it left. */
@@ -75,9 +78,9 @@ interface Account {
   close(): Promise<void>
 }
 
-function accountOf(how: { versions?: VersionRange; edges?: Account["edges"]; notices?: Account["notices"] } = {}): Account {
+function accountOf(how: { versions?: VersionRange; edges?: Account["edges"]; notices?: Account["notices"]; askMs?: number } = {}): Account {
   const gateway = createFakeGateway(how.versions ? { versions: how.versions } : {})
-  return { gateway, devices: [], edges: how.edges ?? "up", notices: how.notices ?? "up", posts: [], asks: [], lose: new Set(), loseAsks: 0, refuse: new Map(), calls: [], close: () => gateway.close() }
+  return { gateway, devices: [], edges: how.edges ?? "up", notices: how.notices ?? "up", posts: [], asks: [], lose: new Set(), loseAsks: 0, askMs: how.askMs ?? 0, refuse: new Map(), calls: [], close: () => gateway.close() }
 }
 
 /** One of the account's devices: a host served to the gateway as its runtime, reaching the others' runtimes and the account as itself. */
@@ -145,6 +148,7 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
       return { kind: "answered", answer, ...(!answer.admitted && answer.reason === "rate" && { retryAfterMs: 1_000 }) }
     },
     edge: async (ask) => {
+      if (account.askMs) await new Promise((resolve) => setTimeout(resolve, account.askMs))
       if (!reach || account.edges === "down") throw unreachable()
       if (account.edges === "none") return "unserved"
       const answer = await account.gateway.askTreeEdge(id, JSON.stringify(ask))
@@ -336,6 +340,44 @@ async function neverOnAtOnce(): Promise<void> {
     await mac.world.settle()
     assert.match(wakesOf(mac, apex.conversation).join("\n"), /Decide one\?/, "and its Apex was woken")
     console.log("never on at once: a Fin's device posted two reports with its Apex's device off and went off itself, and the Apex's device took both from the account in order, once each, under the Fin's start")
+  } finally { await world.close() }
+}
+
+/**
+ * An Apex moved the moment it started a Fin on another device, as #1929's live proof did 0.9 s after the start: the Fin
+ * is on record with the account only once the account answered, a round trip after the start answered, and until then
+ * its tree said its reports reach the Apex only here, so the move was refused. A move now waits for that answer
+ * (`Agents.treeSettled`) and weighs the tree as it stands then; a Fin the account can't record still keeps its Apex.
+ */
+async function movedAtOnce(): Promise<void> {
+  const world = await placed({ account: { askMs: 1_500 } })
+  const { account, mac, thread, child, start } = world
+  try {
+    const weighed = () => treeCut(mac.world.agents.treePlace(thread), true)
+    assert.equal(recorded(mac, child), false, "the start answered before the account did")
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    assert.equal(recorded(mac, child), false, "0.9 s on, the account still hasn't")
+    assert.deepEqual(weighed(), { kind: "open-fins", open: 1 }, "weighed now, the Fin keeps its Apex here")
+    const began = Date.now()
+    await mac.world.agents.treeSettled(thread)
+    assert.ok(recorded(mac, child), "the move waited for the account's answer")
+    assert.ok(Date.now() - began < 5_000, "a round trip, not the settle's whole wait")
+    assert.equal(weighed(), undefined, "and the Fin reports through the account, so its Apex may go")
+    assert.deepEqual(mac.world.agents.carriedTree(thread)?.fins.length, 1, "its carry takes the Fin's record")
+    assert.equal(account.asks.length, 1, "asked once: the move's wait joined the start's ask")
+
+    // The account can't be reached as the next Fin starts: its ask fails, and the next is due a minute later. A move's
+    // wait asks again at once; while the account stays out the Fin keeps its Apex, and once it's back the move goes.
+    account.askMs = 0
+    account.edges = "down"
+    const next = (await start("header", "k2")).child!
+    await mac.world.agents.treeSettled(thread)
+    assert.deepEqual(weighed(), { kind: "open-fins", open: 1, elsewhere: 1 }, "still off record: the tree rule holds")
+    account.edges = "up"
+    await mac.world.agents.treeSettled(thread)
+    assert.ok(recorded(mac, next), "asked again by the move, not a minute later")
+    assert.equal(weighed(), undefined)
+    console.log("moved at once: a move 0.9 s after its Apex started a Fin elsewhere waited for the account's record and went; a Fin the account couldn't record kept it until it could")
   } finally { await world.close() }
 }
 
@@ -1038,6 +1080,7 @@ async function placedByFacts(): Promise<void> {
 
 const cases: Array<[string, () => Promise<void>]> = [
   ["placed-by-facts", placedByFacts],
+  ["moved-at-once", movedAtOnce],
   ["never-on-at-once", neverOnAtOnce],
   ["restarts", restarts],
   ["ways", waysNeverCross],

@@ -25,8 +25,11 @@ export interface HostMoves {
   move(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): Promise<ThreadMoveOutcome>
   /** Why a handoff of the Thread couldn't go now, read without changing anything; undefined when it could. */
   refusal(conversationId: string): Promise<string | undefined>
-  /** Why the tree of agents the Thread is part of keeps it here (`CloudMoves.treeKeeps`); undefined when none does. */
-  treeKeeps(conversationId: string): string | undefined
+  /**
+   * Why the tree of agents the Thread is part of keeps it here, once the records of Fins it just started elsewhere
+   * settled (`CloudMoves.treeKeepsSettled`); undefined when none does.
+   */
+  treeKeeps(conversationId: string): Promise<string | undefined>
   /**
    * What a move to another of the person's devices would meet there (`CloudMoves.check`): its harnesses, its Mako and
    * its reach of the remote, each with its fix, weighed before anyone is asked.
@@ -138,7 +141,7 @@ export class ThreadMoveTool {
   async #toPlace(moves: HostMoves, conversationId: string, key: string, own: string | undefined, to?: MoveTarget): Promise<ThreadsMoveResult> {
     // A Fin, or an Apex with Fins that haven't ended, stays with its tree: said now, whoever asks, before the person is
     // asked to allow a move that can't happen or a turn's end is waited for.
-    const kept = moves.treeKeeps(conversationId)
+    const kept = await moves.treeKeeps(conversationId)
     if (kept) return refused("kept-here", kept)
     // What the device would refuse is said now, with its fix, before the person is asked to allow it or a turn waits:
     // a harness it lacks or hasn't signed in, a Mako to update, a remote it can't reach.
