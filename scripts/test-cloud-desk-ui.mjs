@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A Thread already in the cloud on the desk (`?mock&app=cloud-thread`), against the production components:
@@ -27,9 +27,10 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  // The job's shared dev server where CI started one, its pages compiled already (`ui-vite.mjs`); else its own.
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const root = testScratch("mako-desk-elsewhere-ui-")
-  const server = await createServer({
+  const server = await uiVite({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -60,8 +61,10 @@ async function checkWindow() {
   const shots = process.env.MAKO_UI_SHOTS
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  atSize(window, 1440, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
   const watchdog = setTimeout(() => {
@@ -76,7 +79,10 @@ async function checkWindow() {
   const until = async (code, label = code) => {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code))) {
-      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}`)
+      if (Date.now() > deadline) {
+        await writeFile(join(shots, "failure.png"), (await capturedPage(page)).toPNG())
+        throw new Error(`UI condition timed out: ${label}`)
+      }
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
@@ -123,6 +129,12 @@ async function checkWindow() {
     await until(`document.querySelector('[data-terminal-panel]') !== null || document.body.innerText.includes("Its shell isn't on its machine yet")`, "the Terminal dock")
   }
 
+  /** The right rail's Changes, whose pull request surface says what the cloud machine lacks. */
+  const openChanges = async () => {
+    await until(`Boolean(document.querySelector('[data-side-rail] [data-surface-id=changes]'))`, "the right rail's Changes")
+    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]').click(); true`)
+  }
+
   try {
     // 1. Its shell is its machine's: made for its conversation, shown in its panel.
     await open("")
@@ -160,13 +172,13 @@ async function checkWindow() {
     // 6. A machine whose account has no GitHub access for its repository: the pull request surface names both fixes the
     //    person makes from here, never `gh auth login` on a machine they don't sit at.
     await open("&github=cloud-off")
-    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]')?.click(); true`)
+    await openChanges()
     await until(`document.querySelector('[data-cloud-github-access]')?.innerText.includes('Give access') && document.querySelector('[data-cloud-github-access]').innerText.includes('Use your GitHub sign-in')`, "the cloud GitHub access row with both fixes")
     assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /gh auth login|Copy login command/, "no gh login on a machine")
     await both("github-access", ["[data-cloud-github-access]"])
     // 7. An account Mako knows no GitHub account of: Connect GitHub alone, its code, and Connected once GitHub says so.
     await open("&github=cloud-unknown")
-    await evaluate(`document.querySelector('[data-side-rail] [data-surface-id=changes]')?.click(); true`)
+    await openChanges()
     await until(`document.querySelector('[data-cloud-github-access]')?.dataset.cloudGithubAccess === 'no-github'`, "the row for an unknown GitHub account")
     assert.match(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /Mako doesn't know your GitHub account[\s\S]*Connect GitHub/)
     assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-github-access]').innerText`), /Give access|Use your GitHub sign-in/, "the one action that fixes it")

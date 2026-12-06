@@ -109,15 +109,10 @@ const SUITES = [
   // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
   // took away): each passed alone on a Mac, its seconds from there. Over a minute there, and so not here yet:
   // test:project-variables-ui, test:pulls-ui, test:stage-panes-ui, test:turn-fold-ui and test:turn-wait-ui.
-  // test:automations-ui and test:git-ui pass on this Mac but not on the runner: there the proposing Thread's ask never
-  // shows, and the Git check's script throws in the page. test:cloud-desk-ui passed two runs of three there: the
-  // cloud GitHub access row with both fixes didn't show in the third.
   // test:recovery-notice-ui and test:machine-notice-ui hung there, silent until a time limit stopped them (4 s and
-  // 41 s on this Mac). test:commit-authorship-ui failed there before its window was sized (`atSize`), and hasn't run
-  // there since. test:app-setup-ui passed two runner runs of three: mako's app page, out of reach, didn't open in the
-  // third. test:phone-composer-ui failed once on reduced motion, which `withMotion` fixed, then once more on the
-  // runner: the sheet didn't close on a flick. test:apex-handoff-ui passed four runner runs, then read the sender's
-  // held line empty just after it showed.
+  // 41 s on this Mac). test:phone-composer-ui failed once on reduced motion, which `withMotion` fixed, then once more
+  // on the runner: the sheet didn't close on a flick. test:apex-handoff-ui passed four runner runs, then read the
+  // sender's held line empty just after it showed.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
@@ -151,6 +146,17 @@ const SUITES = [
   [10, "test:needs-you-ui", MAC],
   [20, "test:stopped-turn-ui", MAC],
   [12, "test:fork-opening-ui", MAC],
+  // Passed on this Mac and not on the runner until each was fixed for it: the mock sent the proposing Thread's
+  // ask before a slow page had read the boot; the cloud desk and app setup windows were cut to the runner's screen,
+  // and pressed what hadn't drawn or held still yet; git-ui pressed a file's More while Review's stream, just
+  // scrolled, took no pointer; the web's authorship choice was pressed while it was still read, and the desktop's
+  // before Settings had scrolled its group into place. Each loads from the job's dev server. Seconds from eight runner
+  // runs each.
+  [120, "test:commit-authorship-ui", MAC],
+  [40, "test:automations-ui", MAC],
+  [40, "test:cloud-desk-ui", MAC],
+  [30, "test:app-setup-ui", MAC],
+  [25, "test:git-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
