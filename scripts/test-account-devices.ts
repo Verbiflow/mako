@@ -39,7 +39,7 @@ import { PlaceSignIns, type PlaceSignInDeps } from "@mako/host/harnesses/place-s
 import { followPlaceSignIn, PLACE_SIGN_IN_WAIT_MS, type PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
 import type { AccountCatalog, AccountLoginResult } from "@mako/host/contracts/accounts"
 import { answerOf } from "@mako/host/conversations/machine-tool"
-import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
+import { deviceNameOk, MACHINE_NODE, machineArch, machineNodeBuild, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
 import { placeFix, placeRowFix, updateThere, type PlaceUpdating } from "../src/lib/place-fixes"
 import type { DeviceWaker } from "../src/state/device-wake"
@@ -636,6 +636,24 @@ test("a machine set up over SSH: the destination as ssh takes it, each line quot
   assert.equal(sshProblem("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", "box").problem, "ssh-host-key")
   assert.deepEqual(sshProblem("ssh: Could not resolve hostname nobox: nodename nor servname provided", "nobox"), { problem: "unreachable", message: "This Mac can't find nobox.", fix: { kind: "retry" } })
   assert.equal(sshProblem("ssh: connect to host box port 22: Connection refused", "box").fix.kind, "retry")
+})
+
+test("a machine set up over SSH runs the image's Node, pointer-compressed on arm64 where its glibc runs that build", () => {
+  const dockerfile = readFileSync(join(import.meta.dirname, "../runtime/host/Dockerfile"), "utf8")
+  const arg = (name: string) => new RegExp(`^ARG ${name}=(\\S+)$`, "m").exec(dockerfile)?.[1]
+  assert.equal(arg("NODE_VERSION"), MACHINE_NODE.version)
+  assert.equal(arg("NODE_SHA256_X64"), MACHINE_NODE.x64.sha256)
+  assert.equal(arg("NODE_SHA256_ARM64"), MACHINE_NODE.arm64.sha256)
+  const unofficial = (name: string) => `https://unofficial-builds.nodejs.org/download/release/v${MACHINE_NODE.version}/node-v${MACHINE_NODE.version}-linux-${name}.tar.gz`
+  assert.equal(MACHINE_NODE.x64.url, unofficial("x64-pointer-compression"))
+  assert.equal(MACHINE_NODE.arm64PointerCompressed.url, unofficial("arm64-pointer-compression"))
+  assert.equal(MACHINE_NODE.arm64.url, `https://nodejs.org/dist/v${MACHINE_NODE.version}/node-v${MACHINE_NODE.version}-linux-arm64.tar.gz`)
+  // Node's arm64 pointer-compressed build asks for GLIBC_2.38: Ubuntu 24.04 and Debian 13 run it, Debian 12 (2.36) can't.
+  assert.equal(machineNodeBuild("x64", "2.28").name, "x64-pointer-compression")
+  assert.equal(machineNodeBuild("arm64", "2.36").name, "arm64")
+  assert.equal(machineNodeBuild("arm64", "2.38").name, "arm64-pointer-compression")
+  assert.equal(machineNodeBuild("arm64", "2.41").sha256, MACHINE_NODE.arm64PointerCompressed.sha256)
+  assert.equal(machineNodeBuild("arm64", "3.0").name, "arm64-pointer-compression")
 })
 
 test("a machine's setup goes from SSH to its approval to ready, and a key it refuses stops with the line that adds it", async () => {
