@@ -603,6 +603,32 @@ export interface StatusSpend {
 }
 export const STATUS_SPEND_BASIS = "At API prices; a subscription is billed by its plan, an API key by the token. `billed` is what a harness billed in its own unit (Devin's credits), outside `usd`."
 
+/** One part of a Thread's spend: in USD at API prices, its tokens, and what its harness billed in a unit of its own. */
+export interface SpendFigure {
+  usd: number
+  tokens: number
+  /** Some of `usd` is Mako's estimate from list prices, where the harness said no cost: shown with "≈". */
+  estimated?: true
+  /** Turns with tokens and no price: `usd` is a floor. */
+  unpriced?: number
+  billed?: BilledUnits
+}
+
+/**
+ * What a Thread and every Fin under it spent, for the composer meter's popover (`mako:agents-thread-spend`): the same
+ * figures `agents_status` sums for a Shiver, from what memory holds and never a journal read in for it.
+ */
+export interface ThreadSpend extends SpendFigure {
+  /** The Thread's own conversations. */
+  own: SpendFigure
+  /** Each of its Fins with the Fins under it (`under` of them counted), most spent first. */
+  fins: (SpendFigure & { name: string; under: number })[]
+  /** Everything, by model, most spent first; `estimated` where Mako priced some of it. */
+  models: (StatusModelSpend & { estimated?: true })[]
+  /** Fins this host doesn't hold the spend of: placed elsewhere, or out of memory with no total of their harness's. */
+  unread: number
+}
+
 /** How much a harness the Shiver runs on has left, as the last reading Mako holds of its account says. */
 export interface StatusHarness {
   harness: string
