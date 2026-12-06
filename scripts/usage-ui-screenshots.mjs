@@ -88,6 +88,11 @@ async function shoot() {
     const cursor = await text("[data-fixture='cursor']")
     assert.match(cursor, /85.4K of 300K tokens in the window now/)
     assert.match(cursor, /Summarized conversation/)
+    // Each plan window's bar ticks where an even pace would stand; one clearly off it says which way.
+    assert.equal(await evaluate("document.querySelectorAll(\"[data-fixture='codex'] [data-account-window] [data-pace-tick]\").length"), 2, "both of Codex's windows tick")
+    assert.match(await text("[data-fixture='codex'] [data-account-window='Weekly']"), /ahead of pace$/)
+    assert.match(await text("[data-fixture='codex'] [data-account-window='5-hour']"), /behind pace$/)
+    assert.match(await text("[data-fixture-settings]"), /ahead of pace/, "Settings › Usage's account rows say it too")
     assert.match(await text("[data-fixture-limit]"), /work@example\.com is at 96% of its weekly limit · personal@example\.com is at 12%/)
     const settings = await text("[data-fixture-settings]")
     assert.match(await text("[data-usage-total]"), /^≈ \$[\d,]+$/, "the month's cost in whole dollars, marked as partly estimated")

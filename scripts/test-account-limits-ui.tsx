@@ -5,6 +5,7 @@ import { IdentityRow } from "../src/components/identity/identity-row"
 import { accountGroups, accountsStore } from "../src/state/accounts"
 import { threadsStore } from "../src/state/threads"
 import { fixtureHarnesses } from "../src/dev/harness-fixtures"
+import { accountLimitWords } from "../src/lib/account-usage-words"
 import {
   balanceText,
   planText,
@@ -15,6 +16,7 @@ import {
   usageWindowName,
   usedText,
 } from "../src/lib/usage-window"
+import { paceText, usagePace } from "../src/lib/usage-pace"
 
 /**
  * Plan limits read the same in the identity menu, Settings → Agents and
@@ -60,6 +62,29 @@ assert.match(resetCreditsText({ available: 2, expiresAt: now + 22 * day }), /^2 
 assert.equal(readingAgeText(now - 4 * minute, now), null, "a fresh reading says nothing about its age")
 assert.equal(readingAgeText(now - 12 * minute, now), "Read 12m ago")
 assert.equal(readingAgeText(now - 3 * hour, now), "Read 3h ago")
+// Pace: a tick where an even spend of the window would stand, and words only when use is clearly off that line.
+assert.equal(usagePace({ usedPercent: 50, windowMinutes: 300, resetsAt: null }, now), undefined, "no reset to place it by")
+assert.equal(usagePace({ usedPercent: 50, windowMinutes: 0, resetsAt: now + hour }, now), undefined, "no length to place it by")
+assert.equal(usagePace({ usedPercent: 50, windowMinutes: 300, resetsAt: now - minute }, now), undefined, "past its reset a new reading follows")
+assert.equal(usagePace({ usedPercent: 100, windowMinutes: 300, resetsAt: now + hour }, now), undefined, "a window that's out says so itself")
+assert.deepEqual(usagePace({ usedPercent: 45, windowMinutes: 300, resetsAt: now + 3 * hour }, now), { elapsed: 0.4 }, "near the line: the tick alone")
+assert.deepEqual(usagePace({ usedPercent: 51, windowMinutes: 300, resetsAt: now + 3 * hour }, now), { elapsed: 0.4, off: "ahead" })
+assert.deepEqual(usagePace({ usedPercent: 29, windowMinutes: 300, resetsAt: now + 3 * hour }, now), { elapsed: 0.4, off: "behind" })
+assert.equal(usagePace({ usedPercent: 20, windowMinutes: 10_080, resetsAt: now + day }, now)?.off, "behind", "a week nearly gone with most of it left")
+assert.equal(usagePace({ usedPercent: 5, windowMinutes: 300, resetsAt: now + 6 * hour }, now)?.elapsed, 0, "a reset further off than its length: at the start")
+assert.equal(paceText({ elapsed: 0.4, off: "ahead" }), "40% of the window passed, ahead of pace")
+assert.equal(paceText({ elapsed: 0.4 }), "40% of the window passed")
+assert.match(
+  accountLimitWords({ harness: "claude", account: "me", readAt: now, windows: [{ usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day }] }, now),
+  /^Weekly limit · 81% used · ahead of pace · resets /,
+  "the phone's and Settings › Usage's line says the binding window's pace"
+)
+assert.match(
+  accountLimitWords({ harness: "claude", account: "me", readAt: now, windows: [{ usedPercent: 45, windowMinutes: 300, resetsAt: now + 3 * hour }] }, now),
+  /^5-hour limit · 45% used · resets /,
+  "on pace, nothing is added"
+)
+
 assert.equal(planText("pro"), "Pro")
 assert.equal(planText("X Premium+"), "X Premium+")
 
@@ -132,6 +157,9 @@ assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuenow="81"/)
 assert.match(menu, /text-caution">81% used</)
 assert.match(menu, /text-negative">92% used</)
 assert.match(menu, /resets in 47m|resets in 48m/)
+assert.equal((menu.match(/data-pace-tick/g) ?? []).length, 4, "every window with a length and a reset has its tick")
+assert.doesNotMatch(menu, /data-pace-words/, "a menu's row is too narrow for the words: its tip says them")
+assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuetext="81% used, 57% of the window passed, ahead of pace, resets/)
 assert.match(menu, /Usage returns after this account’s next Claude Code run/)
 assert.match(menu, /Couldn&#x27;t read usage/)
 assert.match(menu, /\$3,730 of \$5,000 promotional credit left/)
@@ -145,6 +173,8 @@ const page = renderToStaticMarkup(<AccountLimits density="page" />)
 assert.match(page, />2 resets available · first expires \S+ \d{1,2} · Read 40m ago</)
 assert.match(page, />Usage returns after this account’s next Claude Code run</)
 assert.match(page, />Weekly Opus limit</, "Settings names each window in full")
+assert.match(page, /data-pace-words="true">ahead of pace</, "Settings says when use runs ahead of the window's time")
+assert.match(page, /data-pace-words="true">behind pace</)
 assert.match(menu, />Opus</, "the menu names a scoped window by its scope")
 assert.match(menu, /Read 40m ago/, "a kept reading says how old it is")
 assert.equal((menu.match(/Use a reset credit/g) ?? []).length, 1, "a reset is offered only where a window is nearly out")

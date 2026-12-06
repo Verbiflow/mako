@@ -447,15 +447,20 @@ export function MendLine({ mend, className }: { mend: Mend; className?: string }
   )
 }
 
-/** Horizontal usage bar — context window, diff ratio, anything 0..1. */
+/**
+ * Horizontal usage bar — context window, diff ratio, anything 0..1. `children` draw over it, unclipped: a plan window's
+ * pace tick (`PaceTick`).
+ */
 export function Meter({
   value,
   tone = "neutral",
   className,
+  children,
 }: {
   value: number
   tone?: "neutral" | "caution" | "negative" | "positive"
   className?: string
+  children?: ReactNode
 }) {
   const color = {
     neutral: "bg-foreground/45",
@@ -464,11 +469,12 @@ export function Meter({
     positive: "bg-positive",
   }[tone]
   return (
-    <span className={cn("block h-[3px] w-full overflow-hidden rounded-full bg-raised", className)}>
+    <span className={cn("relative block h-[3px] w-full rounded-full bg-raised", !children && "overflow-hidden", className)}>
       <span
         className={cn("block h-full rounded-full transition-[width] duration-500", color)}
         style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }}
       />
+      {children}
     </span>
   )
 }

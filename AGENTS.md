@@ -3045,6 +3045,17 @@ first); with no level that way the key is the menu's, so ArrowLeft still closes
 a harness's list. `scripts/test-model-readings.ts` and `test:model-picker-ui`
 hold both.
 
+Every bar of a plan window (Settings › Usage, the identity menu's account
+rows, the composer meter's popover) carries a tick where its fill would stand
+had it gone at an even pace: how much of the window's time has passed, from
+its length and its reset (`usagePace`, `PaceTick`). A window more than ten
+points off that line says so in words, "ahead of pace" or "behind pace",
+where its row has room (Settings and the popover; the menu's rows say it in
+their tip), and the one line the phone and "Across your account" give a plan
+says it of its fullest window (`accountLimitWords`). A window with no length
+or reset, past its reset, or already out has no tick.
+`test-account-limits-ui.tsx` (in `test:accounts`) holds it.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with

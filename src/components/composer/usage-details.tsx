@@ -17,6 +17,8 @@ import { useThreadAccount } from "@/state/thread-account"
 import { usageKey, useAccounts } from "@/state/accounts"
 import { accountLabel, limitTime } from "@/lib/account-health"
 import { usageWindowName, usageWindowShortName } from "@/lib/usage-window"
+import { PACE_WORDS, paceText, usagePace } from "@/lib/usage-pace"
+import { PaceTick } from "@/components/ui/pace-tick"
 import { windowsAt } from "@mako/host/contracts/account-usage"
 import { compactedFrom, fractionOf, reports, toneOf, useDeclaredUsage, type Tone } from "./usage-readings"
 
@@ -147,17 +149,21 @@ function AccountWindows({ harness }: { harness: string }) {
       {windows.map((window) => {
         const used = Math.min(100, Math.round(window.usedPercent))
         const out = used >= 100
+        const pace = usagePace(window, now)
         return (
-          <div key={`${window.windowMinutes}:${window.scope ?? ""}`} className="flex flex-col gap-1" data-account-window={usageWindowShortName(window)}>
+          <div key={`${window.windowMinutes}:${window.scope ?? ""}`} className="flex flex-col gap-1" data-account-window={usageWindowShortName(window)} data-pace={pace?.off} title={pace ? paceText(pace) : undefined}>
             <div className="flex items-baseline justify-between gap-2 text-label">
               <span className="text-muted-foreground">{usageWindowName(window)}</span>
               <span className={cn("tabular-nums", out || used >= 90 ? "text-caution" : "text-faint")}>
                 {out ? window.resetsAt ? `out until ${limitTime(window.resetsAt, now)}` : "out" : `${100 - used}% left${window.resetsAt ? ` · resets ${limitTime(window.resetsAt, now)}` : ""}`}
               </span>
             </div>
-            <span aria-hidden className="relative block h-0.5 overflow-hidden bg-foreground/10">
+            <span aria-hidden className="relative block h-0.5 bg-foreground/10">
               <span className={cn("absolute inset-y-0 left-0", out || used >= 90 ? "bg-caution/80" : "bg-foreground/45")} style={{ width: `${used}%` }} />
+              {pace ? <PaceTick at={pace.elapsed} className="h-1.5" /> : null}
             </span>
+            {/* Under the bar: the line above has no room left beside a reset's time. */}
+            {pace?.off ? <span className="text-label text-faint first-letter:uppercase" data-pace-words>{PACE_WORDS[pace.off]}</span> : null}
           </div>
         )
       })}
