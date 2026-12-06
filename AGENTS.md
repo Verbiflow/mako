@@ -7004,9 +7004,16 @@ Apex there, and one the account delivers that it posted on the way is taken as
 its own. A Fin on
 this device still keeps its Apex here, and the refusal says how many would go
 (`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
-all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A move's plan refuses it before
+all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A Fin
+placed on another device is on record only once the account answered, a round
+trip after its start did, so a move first waits for the account's word on its
+Thread's open Fins that aren't on record yet, asking again at once for one whose
+ask failed (`Agents.treeSettled`, at most `RECORD_SETTLE_MS`): an Apex moved
+the moment it started a Fin goes with it rather than being refused as if its
+reports reached it only here. A Mac going away weighs the tree as it stands.
+`test-fins-device-notices.ts moved-at-once` holds it. A move's plan refuses it before
 anything is made, handed off or not, and `thread_move` before it asks anyone
-(`CloudMoves.treeKeeps`), in words that say how many Fins and what clears it;
+(`CloudMoves.treeKeepsSettled`), in words that say how many Fins and what clears it;
 Continue in the cloud refuses it by the account's rows (`continueRefusal`'s
 `open-fins` and `fin`). A window says the same sentence in place of its offer,
 before any press: the Local chip's popover from the roster it holds and its

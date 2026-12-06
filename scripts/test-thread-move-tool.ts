@@ -63,7 +63,7 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
       return to ? { kind: "moved", cloudThread: "", device: { id: to.device, ...to.name && { name: to.name } } } : { kind: "moved", cloudThread: "t-cloud" }
     },
     refusal: async () => options.refusal,
-    treeKeeps: (id) => options.tree?.[id],
+    treeKeeps: async (id) => options.tree?.[id],
     check: async () => options.check ?? { kind: "ready" },
     bringBack: async (id, move) => {
       calls.push({ kind: "back", id, move })

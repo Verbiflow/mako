@@ -2095,6 +2095,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     threads: () => threads.store ?? undefined,
     moves: live.moves,
     tree: (thread) => late.conversations?.agents?.treePlace(thread) ?? {},
+    // A move waits a moment for the account to record the Fins its Thread just started elsewhere.
+    treeSettled: async (thread) => late.conversations?.agents?.treeSettled(thread),
     // An Apex's Fins that report through the account go with it, once the cloud's machines take a tree (link 36).
     carriesTree: () => late.cloud?.carriesTree?.() === true,
     carriedTree: (thread) => late.conversations?.agents?.carriedTree(thread),
@@ -2360,7 +2362,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     moves: () => cloudMoves && cloudReturns && cloudContinues ? {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
       refusal: (id) => cloudMoves.refusal(id),
-      treeKeeps: (id) => cloudMoves.treeKeeps(id),
+      treeKeeps: (id) => cloudMoves.treeKeepsSettled(id),
       check: (id, to) => cloudMoves.check(id, to),
       bringBack: (id, move) => cloudReturns.bringBack(id, move),
       bringTo: (id, move, to) => returnOn(to, id, move),

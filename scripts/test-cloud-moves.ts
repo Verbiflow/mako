@@ -506,6 +506,26 @@ try {
     assert.ok(asked.length >= 1, "its carry took their records")
     const pinned = setup("tree-apex-pinned", { make: (base) => ({ ...base, tree: () => ({ fins: [...elsewhere, { state: { kind: "working" } }] }), carriesTree: () => true }) })
     assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped. Its 2 Fins elsewhere would go with it.", tree: "open-fins" })
+    // A Fin just started elsewhere is on record with the account only once the account answered: a move asked in
+    // between (0.9 s after the start, in #1929's live proof) waits for that answer (`treeSettled`) and weighs the tree
+    // as it stands then, whoever asks: the person's move, the popover's check, an agent's `thread_move`.
+    {
+      let answered = 0
+      const settle = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        answered += 1
+      }
+      const just = (name: string) => setup(name, { make: (base) => ({ ...base, tree: () => ({ fins: [{ state: { kind: "starting" }, ...answered && { reports: "account" as const } }] }), treeSettled: settle, carriesTree: () => true, carriedTree: () => ({ fins: [{ child: "a Fin's record" }] }) }) })
+      const moving = just("tree-apex-just-started-moves")
+      assert.equal((await moving.moves.move(moving.conversation, move())).kind, "moved", "the move went")
+      answered = 0
+      const now = just("tree-apex-just-started")
+      assert.match(now.moves.treeKeeps(now.conversation) ?? "", /reports reach it only on this Mac/, "read from memory before the account answered, the Fin keeps it")
+      assert.equal(await now.moves.treeKeepsSettled(now.conversation), undefined, "once it answered, it doesn't")
+      answered = 0
+      const checked = just("tree-apex-just-started-check")
+      assert.notEqual((await checked.moves.harnessCheck(checked.conversation)).kind, "kept", "and the popover offers it")
+    }
     const older = setup("tree-apex-older-cloud", { make: (base) => ({ ...base, tree: () => ({ fins: elsewhere }), carriesTree: () => false }) })
     assert.deepEqual(await older.moves.move(older.conversation, move()), { kind: "kept-here", reason: open, tree: "open-fins" }, "a cloud that can't take its tree keeps it here")
 

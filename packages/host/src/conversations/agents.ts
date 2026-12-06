@@ -308,6 +308,8 @@ function isPullNote(request: Pick<LiveRequest, "actor">): boolean {
 const ROOM_EVERY_MS = 10_000
 /** How soon an ask of the account's records that wasn't done is made again when its Fin is next heard of (`Agents.recordPlaced`). */
 const RECORD_RETRY_MS = 60_000
+/** How long a move waits at most for the account's word on the records of Fins its Thread just started (`Agents.treeSettled`). */
+const RECORD_SETTLE_MS = 10_000
 /**
  * How soon a Fin on record that's heard from its own device again has its record asked for again (`Agents.recordLost`):
  * a day. The account lets a record lapse only once its Apex's device was away for `TREE_EDGE_LEASE_MS` (30 days), so
@@ -1709,6 +1711,35 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // A Fin elsewhere that the account keeps a record of, or one in the cloud, reports wherever its Apex runs.
     return { fins: [...store.edges().children(thread).map((child) => ({ state: this.stateOf(child), ...(reportsThroughAccount(child) && { reports: "account" as const }) })), ...this.queuedOf(thread).map(() => ({ state: { kind: "queued" } }))] }
+  }
+
+  /**
+   * Waits, at most `RECORD_SETTLE_MS`, for the account's word on each open Fin `thread` leads elsewhere that isn't on
+   * record yet (`recordPlaced`), so a move weighs its tree (`treePlace`) as it will stand and not as it stood a moment
+   * after a start. A Fin placed on another device is on record only once the account answered, which takes a round
+   * trip after its start answered: an Apex moved in between was refused as if its Fin's reports reached it only here.
+   * An ask already under way is waited for; one that wasn't done is made again now, whenever the last was. A Fin the
+   * account refuses, or can't be asked about, stays off record, and keeps its Apex here as before.
+   */
+  async treeSettled(thread: string): Promise<void> {
+    const store = this.store()
+    if (!store || !this.deps.tree?.open()) return
+    const pending = store.edges().children(thread).flatMap((edge) => {
+      if (!edge.placed || edge.placed.recorded || edge.closedAt !== undefined) return []
+      this.recordPlaced(edge.child, "now")
+      const asked = this.recording.get(edge.op)
+      return asked ? [asked] : []
+    })
+    if (!pending.length) return
+    const began = performance.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">((done) => { timer = setTimeout(() => done("late"), RECORD_SETTLE_MS) })
+    try {
+      const settled = await Promise.race([Promise.all(pending).then(() => "settled" as const), late])
+      hostLog("agents", "a move waited for its Fins' records", { thread, fins: pending.length, settled, ms: Math.round(performance.now() - began) })
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /**

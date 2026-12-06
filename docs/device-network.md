@@ -159,7 +159,10 @@ Thread's record names its unset fields as undefined, which the destination's JSO
 refused, so every move ended unsettled. Arguments to another device are now read as the wire carries them
 (`deviceCallArgs`, which `test-device-moves.ts` uses too). An Apex whose Fins report through the account goes with
 them at work (`Agents.carried`; the release held it before, though the plan let it go), and one that moves to the
-device its Fin runs on makes that Fin the device's own again (`keepReunited`), so its reports wake it there. On a
+device its Fin runs on makes that Fin the device's own again (`keepReunited`), so its reports wake it there. One run's
+Apex moved 0.9 s after it started a Fin on the Linux device, before the account had answered the Fin's record, and
+was refused as if the Fin's reports reached it only on the Mac; a move now waits, at most `RECORD_SETTLE_MS`, for the
+account's word on the records of its Thread's Fins (`Agents.treeSettled`). On a
 Linux machine that had never run OpenCode, the first move there failed now and then: its records were written into
 OpenCode's store while OpenCode's first launch, read ahead as the device got ready, was still making it. The arrival
 now waits for that read first (`MoveArrivalDeps.launching`, at most a minute). The container is for Docker's own

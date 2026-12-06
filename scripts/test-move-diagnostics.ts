@@ -51,7 +51,7 @@ async function runTool(key: string, action: HostMoves["move"], handsOff = false)
         catch (error) { complete(); throw error }
       },
       refusal: async () => undefined,
-      treeKeeps: () => undefined,
+      treeKeeps: async () => undefined,
       bringBack: async () => { throw new Error("unexpected return") },
       continue: async () => { throw new Error("unexpected continue") },
     }),
