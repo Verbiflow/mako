@@ -3232,8 +3232,12 @@ Four rules hold this together, and each has a specific failure it prevents:
   `test-render-caches.ts` holds each to once.
 
 The rail bounds mounted rows through folder pagination and an explicit search
-result cap; it never renders the full catalog. Components that genuinely use
-`useVirtualizer` stay isolated because the React Compiler cannot memoize them.
+result cap; it never renders the full catalog. A virtualized list takes its rows
+from `useVirtualRows` (`src/lib/virtual-rows.ts`), which hands the component the
+rows in view and the list's height as values. react-virtual's `useVirtualizer`
+has the component read them off one mutable object, which the React Compiler
+cannot memoize, so lint reports every component calling it. Only the
+transcript's timeline still calls it, for `directDomUpdates`.
 
 Native JSONL files can contain multi-gigabyte tool output. Readers must cap one
 record before retaining it, skip into a tail from the next newline, and collect

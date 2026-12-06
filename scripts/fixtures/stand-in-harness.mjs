@@ -122,7 +122,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     accountContinuation: { kind: "unsupported", reason: "The stand-in has one account." },
     attachments: {
       images: { kind: "inline", via: "An ACP `image` block; its `initialize` advertises `promptCapabilities.image`, and it counts the flows' image." },
-      files: { kind: "link", via: "A `resource_link` to the staged file." },
+      files: { kind: "link", via: "A `resource_link` to the staged file, which it opens and reads the flows' codes from." },
     },
     access: { native: { full: "full", plan: "plan" }, default: "full" },
     nativeModes: [{ id: "full", name: "Full access" }, { id: "plan", name: "Plan" }],
