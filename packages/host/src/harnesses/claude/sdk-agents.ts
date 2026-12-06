@@ -133,7 +133,11 @@ export class ClaudeAgents {
                 ? { kind: "failed", error: summary || message.summary.slice(0, 8192) || "The task failed" }
                 : message.reason === "worker_restart"
                   ? { kind: "unknown", reason: "Claude restarted and found the task orphaned" }
-                  : { kind: "canceled" },
+                  // Since 2.1.337 a resumed process closes a task its transcript never saw end. Nobody stopped it, and
+                  // it may have finished before the process that ran it ended, so Mako can't say how it went.
+                  : message.reason === "unfinished_at_resume"
+                    ? { kind: "unknown", reason: "Claude resumed the session and found no record of how the task ended" }
+                    : { kind: "canceled" },
           usage: message.usage
             ? {
                 tokens: message.usage.total_tokens,

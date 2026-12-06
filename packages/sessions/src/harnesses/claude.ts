@@ -27,6 +27,9 @@ export const CLAUDE_HOOK_EVENTS = [
  * was made from (the last one wins). 2.1.334's are bookkeeping: `api-request-resumed`,
  * a paused model request taken up again, kept beside `api-request`, and
  * `denial-counts`, how often permission was refused (the last one wins).
+ * 2.1.337's `api-request-route` is bookkeeping too: which provider and kind of
+ * credential a model request went through (`customEndpoint` and `key` under
+ * Mako's scripted model), written beside each request.
  * `scripts/test-harness-records.ts` holds these
  * lists to the Claude Code the SDK bundles, naming what an upgrade adds.
  */
@@ -39,7 +42,7 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
   "mode", "permission-mode", "isolation-latch", "dev-mods", "memory-mode", "atis-latch",
   "worktree-state", "cost-state", "queue-operation", "observer-ref", "tools-used",
   "resume-head-vouch", "session-owner", "data-flow-records", "data-flow-incomplete", "derived-from",
-  "api-request-resumed", "denial-counts",
+  "api-request-resumed", "denial-counts", "api-request-route",
 ]
 
 /**
@@ -73,7 +76,10 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
  * `subagent_file_changes` lists the files subagents and Stop hooks changed
  * since the last one (names and line counts, no hunks), kept and sent at a
  * turn's end where Bash edit diffs are on (by default in bypass and auto);
- * Claude Code's own view draws nothing for it, and nor does history.
+ * Claude Code's own view draws nothing for it, and nor does history. 2.1.337's
+ * `ready_idle` tells a self-hosted runner, on its own activity copy of the
+ * stream, that Claude Code has loaded with nothing to run; the SDK's stream
+ * and the transcript never carry it.
  */
 export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "agents_killed", "api_error", "api_retry", "away_summary", "background_tasks_changed",
@@ -93,6 +99,7 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
   "vcs_state_changed", "worker_shutting_down", "session_writes_lost", "start_folder",
   "ui_notify", "ui_notify_cancel", "voice_call_talk", "late_allow_not_run",
   "shell_cwd", "ui_audio", "subagent_file_changes",
+  "ready_idle",
 ]
 
 /**
@@ -124,8 +131,12 @@ export const CLAUDE_SYSTEM_SUBTYPES: readonly string[] = [
  * (`repl_mcp_servers`), and which tools a request offered or hid
  * (`tool_offer_record`). 2.1.336's are context too: the auto mode's rules,
  * given again only when they change (`auto_mode_rules`), and a routine that
- * fired, by its time, name and trigger (`routine_fire`). History draws none
- * of them.
+ * fired, by its time, name and trigger (`routine_fire`). 2.1.337's are context
+ * too: the names of files a remote client attached (`attached_file_names`), the
+ * stand-in for prompts a refusal blocked, withdrawn from what's sent once
+ * another model answers (`blocked_prompts_withdrawn`), and whether WebFetch may
+ * open pages unasked (`web_fetch_scope_notice`, given in auto mode or when it
+ * may not). History draws none of them.
  */
 export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "account_memory_recall", "advisor_stripped", "advisor_tool", "agent_listing_delta", "agent_mention",
@@ -159,6 +170,7 @@ export const CLAUDE_ATTACHMENT_TYPES: readonly string[] = [
   "attachment_answer", "first_week", "plugin_rules", "progress_reminder_sent", "projects_instructions",
   "repl_mcp_servers", "tool_offer_record",
   "auto_mode_rules", "routine_fire",
+  "attached_file_names", "blocked_prompts_withdrawn", "web_fetch_scope_notice",
 ]
 
 const MCP_RESOURCES = "Defined only beside an MCP server that offers resources; the capture runs with none."
@@ -182,9 +194,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.336",
-    on: "2026-12-04",
-    against: "the model request of the SDK's Claude Code 2.1.336, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional, none changed in 2.1.335 or 2.1.336), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
+    version: "2.1.337",
+    on: "2026-12-06",
+    against: "the model request of the SDK's Claude Code 2.1.337, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional, none changed in 2.1.335 or 2.1.336, AskUserQuestion's and Bash's reworded in 2.1.337), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -236,9 +248,9 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.1.336",
-      on: "2026-12-04",
-      against: "SDK 0.3.336 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334 and Interrupt in 0.3.335, which Mako sets no hook for, and none in 0.3.336; 0.3.336's permission answer may be classified `config`, an answer no person gave, which Mako never sends, as it answers only what the person or an Apex chose; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
+      version: "2.1.337",
+      on: "2026-12-06",
+      against: "SDK 0.3.337 types (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334 and Interrupt in 0.3.335, which Mako sets no hook for, and none in 0.3.336 or 0.3.337; 0.3.336's permission answer may be classified `config`, an answer no person gave, which Mako never sends, as it answers only what the person or an Apex chose; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],
