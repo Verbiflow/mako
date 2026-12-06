@@ -8,7 +8,8 @@ import { capturedPage } from "./lib/test-window.mjs"
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
 // light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits) and an
 // Apex's with its Fins' spend, the
-// line offering another account at a plan limit, Settings › Usage (its 90 days too), and the
+// line offering another account at a plan limit, Settings › Usage (its cache savings, its share bars by type, a
+// model's dialog opened by keyboard, its 90 days, a phone's width and three other locales), and the
 // changes agents made (a Diagnostics readout). Checks
 // what each must say and writes the screenshots into <out>.
 //
@@ -104,7 +105,8 @@ async function shoot() {
     assert.equal(await evaluate("document.querySelectorAll(\"[data-fixture='codex'] [data-usage-meter] [data-pace-at]\").length"), 2, "both of Codex's windows have the pace's gap")
     assert.match(await text("[data-fixture='codex'] [data-usage-meter='Weekly']"), /ahead of pace/)
     assert.match(await text("[data-fixture='codex'] [data-usage-meter='5-hour']"), /behind pace/)
-    assert.match(await text("[data-fixture-settings]"), /ahead of pace/, "Settings › Usage's account rows say it too")
+    // Settings › Usage pools a harness's accounts into one bar per window (#1950), each account's segment with its gap.
+    assert.ok(await evaluate("document.querySelectorAll('[data-fixture-settings] [data-harness-pool] [data-pace-at]').length > 0"), "Settings › Usage's pooled bars have the pace's gap too")
     assert.match(await text("[data-fixture-limit]"), /work@example\.com is at 96% of its weekly limit · personal@example\.com is at 12%/)
     const settings = await text("[data-fixture-settings]")
     assert.match(await text("[data-usage-total]"), /^≈ \$[\d,]+$/, "the month's cost in whole dollars, marked as partly estimated")
@@ -128,6 +130,41 @@ async function shoot() {
     assert.match(await text("[data-usage-billed]"), /credits · \$[\d,.]+ at your price/)
     assert.match(await text("[data-fixture='devin-credits']"), /4\.50 credits · \$0\.18 at your price/)
     await capture(`settings-usage-billed-${theme}.png`, "[data-usage-billed]")
+    // What the cache saved, a headline beside the total; the window's cost and tokens by type as share bars.
+    assert.match(await text("[data-usage-savings-amount]"), /^≈ \$[\d,]+$/, "the cache's savings are Mako's estimate, marked")
+    assert.match(await text("[data-usage-savings]"), /saved by the cache\d+% of input read from it/)
+    const legend = (bar) => evaluate(`[...document.querySelectorAll("[data-usage-totals] [data-share-bar='${bar}'] [data-share-legend]")].map((item) => item.dataset.shareLegend)`)
+    assert.deepEqual(await legend("Cost by type"), ["input", "cacheRead", "cacheWrite", "output", "unsplit"], "a cost no list price splits is its own part")
+    assert.deepEqual(await legend("Tokens by type"), ["input", "cacheRead", "cacheWrite", "output"])
+    assert.match(await text("[data-usage-totals] [data-share-bar='Cost by type']"), /Input≈ \$[\d,]+[\d.]+%/)
+    assert.equal(await evaluate("document.querySelector(\"[data-usage-totals] [data-share-bar='Cost by type'] [aria-hidden]\") !== null"), true, "the bar is a picture of its legend")
+    const shares = await evaluate(`[...document.querySelectorAll("[data-usage-totals] [data-share-bar='Tokens by type'] [data-share-segment]")].reduce((sum, segment) => sum + segment.getBoundingClientRect().width, 0)`)
+    const barWidth = await evaluate(`document.querySelector("[data-usage-totals] [data-share-bar='Tokens by type'] [aria-hidden]").getBoundingClientRect().width`)
+    assert.ok(Math.abs(shares + 3 - barWidth) < 1.5, `the segments fill the bar (${shares} of ${barWidth})`)
+    await capture(`settings-usage-totals-${theme}.png`, "[data-usage-totals]")
+    // A model's own dialog, by keyboard: Tab to its row, Enter opens it, Escape closes it and gives the row its focus back.
+    await evaluate("document.querySelector('[data-usage-model-open]').focus()")
+    await page.sendInputEvent({ type: "keyDown", keyCode: "Return" })
+    await page.sendInputEvent({ type: "char", keyCode: "\r" })
+    await page.sendInputEvent({ type: "keyUp", keyCode: "Return" })
+    await until("Boolean(document.querySelector('[data-usage-model-dialog] [data-usage-chart=model]'))", "the model's dialog opened, its chart loaded")
+    const dialog = await text("[data-usage-model-dialog]")
+    assert.match(dialog, /^gpt-6\.1-sol/, "it names the model")
+    assert.match(dialog, /Codex · \d+% of the cost in the last 30 days/)
+    assert.match(dialog, /Cost≈ \$[\d,]+Tokens[\d.]+[KMB]Per 1M tokens≈ \$\d+\.\d{2}Cache hit\d+%/)
+    assert.match(dialog, /Cost by type/)
+    assert.equal(await evaluate("document.querySelectorAll('[data-usage-chart=model] [role=group] > div > div').length"), 30, "a bar for each of its days")
+    assert.equal(await evaluate("Boolean(document.activeElement?.closest('[data-usage-model-dialog]'))"), true, "focus moves into the dialog")
+    await capture(`usage-model-dialog-${theme}.png`, "[data-slot=dialog-content]")
+    await page.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
+    await until("!document.querySelector('[data-usage-model-dialog]')", "the dialog closed")
+    assert.equal(await evaluate("document.activeElement?.hasAttribute('data-usage-model-open')"), true, "focus is back on the row")
+    // A model no list price names opens with its tokens, its cost said unpriced.
+    await evaluate("[...document.querySelectorAll('[data-usage-model-open]')].find((button) => button.textContent.startsWith('swe-1.6')).click()")
+    await until("Boolean(document.querySelector('[data-usage-model-dialog] [data-usage-chart=model]'))", "the unpriced model's dialog")
+    assert.match(await text("[data-usage-model-dialog]"), /CostUnpriced/)
+    await page.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
+    await until("!document.querySelector('[data-usage-model-dialog]')", "the unpriced model's dialog closed")
     // Ninety days, by the day.
     await evaluate("[...document.querySelectorAll('[aria-label=Window] button')].find((button) => button.textContent === '90 days').click()")
     await until("Boolean(document.querySelector('[data-usage-chart=quarter]'))", "the last 90 days")
@@ -192,6 +229,30 @@ async function shoot() {
     await capture(`limit-offer-${theme}.png`, "[data-fixture-limit]")
     await capture(`settings-usage-${theme}.png`, "[data-fixture-settings]")
     await capture(`settings-changes-${theme}.png`, "[aria-labelledby='usage-changes']")
+    // At a phone's width: the same section, its share bars and legend wrapping, nothing cut.
+    await window.loadURL(`${process.env.MAKO_USAGE_URL}?theme=${theme}&form=phone`)
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 3400, deviceScaleFactor: 3, mobile: true })
+    await until("Boolean(document.querySelector('[data-fixture-phone] [data-usage-total]'))", "Settings › Usage at a phone's width")
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-fixture-phone] [data-share-legend]')].every((item) => item.getBoundingClientRect().right <= 390)"), true, "every legend fits the phone's width")
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= 390"), true, "nothing scrolls sideways")
+    await capture(`settings-usage-phone-${theme}.png`, "[data-fixture-phone] [data-usage-spend]")
   }
+  // The same figures in three other locales: their separators and compact units, still in tabular columns.
+  nativeTheme.themeSource = "light"
+  for (const locale of (process.env.MAKO_USAGE_LOCALES ?? "de-DE,fr-FR,ja-JP").split(",").filter(Boolean)) {
+    await page.debugger.sendCommand("Emulation.setLocaleOverride", { locale })
+    await window.loadURL(`${process.env.MAKO_USAGE_URL}?theme=light`)
+    await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 3400, deviceScaleFactor: 2, mobile: false })
+    await until("Boolean(document.querySelector('[data-fixture-settings] [data-usage-total]'))", `Settings › Usage in ${locale}`)
+    const total = await text("[data-usage-total]")
+    if (locale === "de-DE") assert.match(total, /^≈ [\d.]+\u00a0\$$/, "German puts the dollar after, groups by dots")
+    if (locale === "fr-FR") assert.match(total, /^≈ [\d\u202f]+\u00a0\$$/, "French groups by narrow spaces")
+    if (locale === "ja-JP") assert.match(total, /^≈ \$[\d,]+$/, "Japanese puts the dollar first")
+    // Right-aligned figures in a column end on one edge.
+    const edges = await evaluate("[...document.querySelectorAll('[data-usage-breakdown] tbody tr td:nth-child(4)')].map((cell) => Math.round(cell.getBoundingClientRect().right))")
+    assert.equal(new Set(edges).size, 1, `the tokens column ends on one edge in ${locale}`)
+    await capture(`settings-usage-${locale}.png`, "[data-usage-spend]")
+  }
+  await page.debugger.sendCommand("Emulation.setLocaleOverride", {})
   app.exit(0)
 }

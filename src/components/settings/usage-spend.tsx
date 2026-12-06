@@ -1,6 +1,6 @@
-import { RefreshCwIcon } from "lucide-react"
+import { ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
-import { useEffect, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { heldUsageWindow, type UsageAmount, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
 import { BILLING_UNITS, PRICE_TABLES, type BillingUnit } from "@mako/host/contracts/usage-ledger"
 import { Eyebrow, Field, IconAction, Segmented } from "@/components/ui/kit"
@@ -15,6 +15,8 @@ import { setPref, usePrefs } from "@/state/prefs"
 import { useThreads } from "@/state/threads"
 import { loadUsage } from "@/state/usage"
 import { UsageChart } from "./usage-chart"
+import { TypeSplit } from "./usage-share-bar"
+import type { UsageModelRow } from "./usage-model-dialog"
 import { periodLabel, share, shortPath, valueOf, type UsageMetric, type UsageSeries } from "./usage-figures"
 import { localWords } from "@mako/protocol/computer-words"
 import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
@@ -121,19 +123,22 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
   return (
     <div className="flex flex-col gap-3" data-usage-window={window.id}>
       <div className="flex flex-col gap-5 bg-shell/55 px-4 pt-4 pb-3">
-        <div className="flex flex-col gap-0.5">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="tabular-nums text-title font-semibold" data-usage-total>
-              {metric === "cost" ? cost(window.total) : `${formatTokens(meteredTokens(window.total))} tokens`}
-            </span>
-            <span className="text-ui text-faint">
-              {metric === "cost" ? "at API prices" : "processed"} {SINCE[window.id]}
+        <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="tabular-nums text-title font-semibold" data-usage-total>
+                {metric === "cost" ? cost(window.total) : `${formatTokens(meteredTokens(window.total))} tokens`}
+              </span>
+              <span className="text-ui text-faint">
+                {metric === "cost" ? "at API prices" : "processed"} {SINCE[window.id]}
+              </span>
+            </div>
+            <span className="text-label text-faint tabular-nums">
+              {plural(window.sessions, "session")} · {metric === "cost" ? `${formatTokens(meteredTokens(window.total))} tokens` : `${cost(window.total)} at API prices`}
+              {estimated && metric === "cost" ? " · partly Mako's estimate" : ""}
             </span>
           </div>
-          <span className="text-label text-faint tabular-nums">
-            {plural(window.sessions, "session")} · {metric === "cost" ? `${formatTokens(meteredTokens(window.total))} tokens` : `${cost(window.total)} at API prices`}
-            {estimated && metric === "cost" ? " · partly Mako's estimate" : ""}
-          </span>
+          <CacheSavings totals={window.total} />
         </div>
         <UsageChart window={window} metric={metric} series={series} focus={focus} />
         <ul className="-mx-1.5 flex flex-col pt-2" onMouseLeave={() => setFocus(null)} data-usage-sources>
@@ -183,25 +188,42 @@ function WindowSpend({ window, metric, truncated }: { window: UsageWindow; metri
   )
 }
 
-/** Where the window's tokens went, and how its cost was priced. */
+/**
+ * What reading the cache saved, a headline beside the total: each cache read at its model's input rate less what it
+ * cost, at API prices. Always Mako's estimate, so always "≈"; nothing from a host from before it.
+ */
+function CacheSavings({ totals }: { totals: UsageTotals }) {
+  const saved = totals.cacheSavings ?? 0
+  const input = totals.input + totals.cacheRead + totals.cacheWrite
+  if (!(saved > 0)) return null
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5" data-usage-savings title="What these cache reads would have cost more as uncached input, at the API list price of each model; Mako's estimate.">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="tabular-nums text-title font-semibold" data-usage-savings-amount>≈ {formatUsd(saved)}</span>
+        <span className="text-ui text-faint">saved by the cache</span>
+      </div>
+      <span className="text-label text-faint tabular-nums">{share(totals.cacheRead, input)} of input read from it, at API prices</span>
+    </div>
+  )
+}
+
+/** Where the window's cost and tokens went by type, and how its cost was priced. */
 function Totals({ window }: { window: UsageWindow }) {
   const { total } = window
-  const input = total.input + total.cacheRead + total.cacheWrite
+  const estimated = total.estimatedCost ?? 0
   return (
-    <div className="grid grid-cols-3 gap-px overflow-hidden bg-hairline ring-1 ring-hairline" data-usage-totals>
-      <Figure label="Total tokens" value={formatTokens(meteredTokens(total))} detail={plural(total.messages, "model call")} />
-      <Figure label="Cache read" value={formatTokens(total.cacheRead)} detail={input ? `${share(total.cacheRead, input)} of input` : undefined} />
-      <Figure label="Output" value={formatTokens(total.output)} />
-      <Figure label="Input" value={formatTokens(total.input)} />
-      <Figure label="Cache write" value={formatTokens(total.cacheWrite)} />
-      <Figure label="Without a known price" value={`${formatTokens(total.unpricedTokens ?? 0)} tokens`} />
-      <Figure label="As harnesses priced it" value={formatUsd(total.reportedCost ?? 0)} />
-      <Figure
-        label="Cost at API list prices"
-        value={(total.estimatedCost ?? 0) > 0 ? `≈ ${formatUsd(total.estimatedCost ?? 0)}` : formatUsd(0)}
-        title={(total.estimatedCost ?? 0) > 0 ? estimateSource(window.priceTables ?? []) : undefined}
-      />
-      <Figure label="Total" value={cost(total)} strong />
+    <div className="@container flex flex-col gap-5 bg-shell/55 px-4 pt-3.5 pb-4" data-usage-totals>
+      <TypeSplit totals={total} />
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 @xl:grid-cols-4" data-usage-priced>
+        <Figure label="As harnesses priced it" value={formatUsd(total.reportedCost ?? 0)} />
+        <Figure
+          label="Cost at API list prices"
+          value={estimated > 0 ? `≈ ${formatUsd(estimated)}` : formatUsd(0)}
+          title={estimated > 0 ? estimateSource(window.priceTables ?? []) : undefined}
+        />
+        <Figure label="Without a known price" value={`${formatTokens(total.unpricedTokens ?? 0)} tokens`} />
+        <Figure label="Model calls" value={formatCount(total.messages)} />
+      </dl>
     </div>
   )
 }
@@ -263,21 +285,26 @@ function Billed({ window }: { window: UsageWindow }) {
   )
 }
 
-function Figure({ label, value, detail, title, strong }: { label: string; value: string; detail?: string; title?: string; strong?: boolean }) {
+function Figure({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 bg-surface px-3 py-2.5" title={title}>
-      <span className="truncate text-label text-faint">{label}</span>
-      <span className={cn("truncate text-ui tabular-nums", strong && "font-medium")}>
-        {value}
-        {detail ? <span className="text-label text-faint"> · {detail}</span> : null}
-      </span>
+    <div className="flex min-w-0 flex-col gap-0.5" title={title}>
+      <dt className="truncate text-label text-faint">{label}</dt>
+      <dd className="truncate text-ui tabular-nums">{value}</dd>
     </div>
   )
 }
 
+const loadModelDialog = () => import("./usage-model-dialog")
+const UsageModelDialog = lazy(() => loadModelDialog().then((module) => ({ default: module.UsageModelDialog })))
+
 /** The window by model, by period (newest first) or by project, sorted by the measure in use. */
 function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetric }) {
   const [by, setBy] = useState<Breakdown>("model")
+  // The model opened, kept once closed so the dialog leaves showing what it showed.
+  const [opened, setOpened] = useState<{ key: string; open: boolean } | null>(null)
+  // The row that opened it: the dialog has no trigger of its own, so the keyboard goes back here when it closes.
+  const opener = useRef<HTMLElement | null>(null)
+  const chosen = opened ? window.models.find((model) => modelKey(model) === opened.key) : undefined
   const harnessOf = new Map(window.sources.map((source) => [source.source, source.harness]))
   const total = valueOf(amountOf(window.total), metric)
   const byMetric = <T extends UsageTotals>(rows: readonly T[]) => [...rows].sort((left, right) => valueOf(amountOf(right), metric) - valueOf(amountOf(left), metric))
@@ -317,7 +344,17 @@ function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetr
         <tbody>
           {by === "model"
             ? byMetric(window.models).map((model) => (
-                <BreakdownRow key={`${model.source}\u0000${model.model}`} totals={model} metric={metric} total={total} title={`${model.model} through ${model.source}`}>
+                <BreakdownRow
+                  key={modelKey(model)}
+                  totals={model}
+                  metric={metric}
+                  total={total}
+                  title={`${model.model} through ${model.source}`}
+                  open={{ label: `${model.model} through ${model.source}`, onOpen: (button) => {
+                      opener.current = button
+                      setOpened({ key: modelKey(model), open: true })
+                    } }}
+                >
                   {harnessOf.get(model.source) ? <HarnessIcon harness={harnessOf.get(model.source) ?? ""} className="size-3.5" /> : <span aria-hidden className="size-3.5 shrink-0" />}
                   <span className="min-w-0 truncate">{model.model}</span>
                   <span className="shrink-0 truncate text-label text-faint">{model.source}</span>
@@ -343,8 +380,28 @@ function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetr
                 ]}
         </tbody>
       </table>
+      {chosen ? (
+        <Suspense fallback={null}>
+          <UsageModelDialog
+            window={window}
+            model={chosen}
+            harness={harnessOf.get(chosen.source)}
+            metric={metric}
+            open={Boolean(opened?.open)}
+            onOpenChange={(open) => setOpened((previous) => (previous ? { ...previous, open } : null))}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              if (opener.current?.isConnected) opener.current.focus()
+            }}
+          />
+        </Suspense>
+      ) : null}
     </section>
   )
+}
+
+function modelKey(model: Pick<UsageModelRow, "model" | "source">): string {
+  return `${model.source}\u0000${model.model}`
 }
 
 function BreakdownRow({
@@ -354,6 +411,7 @@ function BreakdownRow({
   total,
   title,
   faint,
+  open,
   children,
 }: {
   totals?: UsageTotals
@@ -362,15 +420,33 @@ function BreakdownRow({
   total: number
   title?: string
   faint?: boolean
+  /** A row that opens a dialog of its own: the whole row is its button, reached by Tab, opened by Enter or Space. */
+  open?: { label: string; onOpen: (button: HTMLButtonElement) => void }
   children: ReactNode
 }) {
   const value = valueOf(amount, metric)
   const unpriced = totals && !totals.cost && (totals.unpricedTokens ?? 0) > 0
   const empty = !amount?.tokens && !amount?.cost
   return (
-    <tr className={cn("border-b border-hairline/60 transition-colors duration-100 hover:bg-fill-hover", (faint || empty) && "text-faint")} title={title}>
+    <tr className={cn("group/row border-b border-hairline/60 transition-colors duration-100 hover:bg-fill-hover", open && "relative cursor-pointer", (faint || empty) && "text-faint")} title={title}>
       <td className="py-1.5 pl-1.5">
-        <span className="flex min-w-0 items-center gap-2">{children}</span>
+        {open ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={open.label}
+            onClick={(event) => open.onOpen(event.currentTarget)}
+            onPointerEnter={() => void loadModelDialog()}
+            onFocus={() => void loadModelDialog()}
+            className="group/open flex w-full min-w-0 items-center gap-2 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-1 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+            data-usage-model-open
+          >
+            {children}
+            <ChevronRightIcon aria-hidden className="ml-auto size-3 shrink-0 text-faint opacity-0 transition-opacity duration-100 group-hover/row:opacity-100 group-focus-visible/open:opacity-100" />
+          </button>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2">{children}</span>
+        )}
       </td>
       <td className={cn("py-1.5 text-right tabular-nums", metric !== "cost" && "text-muted-foreground")}>
         {empty ? "—" : unpriced ? <span className="text-label text-faint">Unpriced</span> : `${(amount?.estimatedCost ?? 0) > 0 ? "≈ " : ""}${formatUsd(amount?.cost ?? 0)}`}

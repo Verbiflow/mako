@@ -39,6 +39,19 @@ export const UpdateStateSchema = z.object({
 }) satisfies z.ZodType<UpdateState>
 
 /**
+ * A cost by the type of token it paid for, in USD at API prices: Mako's own split (`priceParts`), each call's cost
+ * shared out by what its types cost at list prices, so a harness's own price keeps its total. A call whose model
+ * the table doesn't list has no split, so the four can sum to less than the cost they split.
+ */
+export const UsageTypeCostSchema = z.lazy(() => z.object({
+  input: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  output: z.number(),
+}))
+export type UsageTypeCost = z.infer<typeof UsageTypeCostSchema>
+
+/**
  * Tokens and cost for one slice of local history. A harness's reported cost
  * and Mako's estimate stay apart; `cost` adds them only to rank and chart, and
  * the window marks any total with an estimate in it as one ("≈").
@@ -61,8 +74,19 @@ export const UsageTotalsSchema = z.object({
   unpricedTokens: z.number().optional(),
   /** What harnesses billed in units of their own (Devin's credits, ACUs), by unit: never in `cost`, which is USD. */
   billed: z.object({ credits: z.number().optional(), ACUs: z.number().optional() }).optional(),
+  /**
+   * What reading the cache saved at API prices, always Mako's estimate: each cache read at its model's input rate,
+   * less its cache read rate. Absent from a host from before it, and for tokens of a model with no known price.
+   */
+  cacheSavings: z.number().optional(),
+  /** `cost` by type of token (`UsageTypeCostSchema`); absent from a host from before it. */
+  typeCost: UsageTypeCostSchema.optional(),
 })
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>
+
+/** One period of a model's own chart: [index in its window's `periods`, cost, estimated part, tokens]. */
+export const UsageModelPeriodSchema = z.lazy(() => z.tuple([z.number(), z.number(), z.number(), z.number()]))
+export type UsageModelPeriod = z.infer<typeof UsageModelPeriodSchema>
 
 /** What one period of a window's chart spent: its cost (an estimate wherever `estimatedCost` is above zero) and its tokens. */
 export const UsageAmountSchema = z.lazy(() => z.object({
@@ -102,8 +126,11 @@ export const UsageWindowSchema = z.lazy(() => z.object({
   periods: z.array(UsagePeriodSchema),
   /** `harness` names the harness a source counts, whose `usage.outsideMako` says whether its sessions outside Mako are in it. */
   sources: z.array(UsageTotalsSchema.extend({ source: z.string(), harness: z.string().optional(), sessions: z.number() })),
-  /** Each model under each source that called it, all of them, by cost. */
-  models: z.array(UsageTotalsSchema.extend({ model: z.string(), source: z.string() })),
+  /**
+   * Each model under each source that called it, all of them, by cost; `periods` its own spend in the periods it spent
+   * in, for a chart of it alone (absent from a host from before it).
+   */
+  models: z.array(UsageTotalsSchema.extend({ model: z.string(), source: z.string(), periods: z.array(UsageModelPeriodSchema).optional() })),
   /** The projects that spent most; `otherProjects` sums the rest, so the list and the total agree. */
   projects: z.array(UsageTotalsSchema.extend({ cwd: z.string() })),
   otherProjects: UsageTotalsSchema.extend({ count: z.number() }).optional(),

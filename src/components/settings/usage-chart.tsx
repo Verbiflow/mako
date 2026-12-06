@@ -16,12 +16,18 @@ export function UsageChart({
   metric,
   series,
   focus,
+  name = window.id,
+  subject = "by source",
 }: {
   /** What the chart reads of a window: the desk's own summary, or the account's digests on the phone (`placePeriods`). */
   window: Pick<UsageWindow, "id" | "resolution" | "periods">
   metric: UsageMetric
   series: readonly UsageSeries[]
   focus: string | null
+  /** What `data-usage-chart` names it: its window's id, unless it charts one part of it. */
+  name?: string
+  /** What it charts, for its accessible name: "by source", "of claude-opus-5-5". */
+  subject?: string
 }) {
   const [active, setActive] = useState<number | null>(null)
   const periods = window.periods
@@ -48,7 +54,7 @@ export function UsageChart({
   }
 
   return (
-    <div className="flex flex-col gap-1.5" data-usage-chart={window.id}>
+    <div className="flex flex-col gap-1.5" data-usage-chart={name}>
       <div className="flex gap-2">
         <div aria-hidden className={cn("relative w-12 shrink-0", PLOT_HEIGHT)}>
           {scale.ticks.map((tick) => (
@@ -64,7 +70,7 @@ export function UsageChart({
         <div
           role="group"
           tabIndex={0}
-          aria-label={`${window.resolution === "hour" ? "Hourly" : "Daily"} ${metric === "cost" ? "cost" : "tokens"} by source. Use the arrow keys to read each ${window.resolution}.`}
+          aria-label={`${window.resolution === "hour" ? "Hourly" : "Daily"} ${metric === "cost" ? "cost" : "tokens"} ${subject}. Use the arrow keys to read each ${window.resolution}.`}
           onKeyDown={step}
           onMouseLeave={() => setActive(null)}
           onBlur={() => setActive(null)}

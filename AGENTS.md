@@ -3142,6 +3142,15 @@ build cuts a recent event (`UsageLedger.keepDays`). The account's digest says
 the last `USAGE_DIGEST_HOURS` by the hour and up to `USAGE_DIGEST_DAYS` (92)
 as one row per source per day at its local midnight, in the same `hours`
 tuples, so an older viewer reads the rows as hours and nothing changes shape.
+Each window says what the cache saved (`cacheSavings`, its reads at the
+model's input rate less their own, at list prices, always "≈") and its cost
+by type (`typeCost`: each call's list-price parts scaled to the cost it
+counts as; a harness's price for a model no list names stays "Not split",
+never spread over the rest). Each model row keeps its own `periods`, so the
+dialog a Breakdown row opens (`usage-model-dialog.tsx`, loaded on hover or
+focus) charts that model alone. The share bars and the chart
+(`usage-share-bar.tsx`, `usage-chart.tsx`) size by their container, so a
+phone draws them as the desk does.
 
 The model picker says, beside each model, how much of its plan's limit is left
 for it and how dear it is, from readings Mako already holds: the active
