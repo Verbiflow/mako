@@ -112,7 +112,8 @@ const SUITES = [
   // cloud GitHub access row with both fixes didn't show in the third.
   // test:recovery-notice-ui and test:machine-notice-ui hung there, silent until a time limit stopped them (4 s and
   // 41 s on this Mac). test:commit-authorship-ui failed there before its window was sized (`atSize`), and hasn't run
-  // there since.
+  // there since. test:app-setup-ui passed two runner runs of three: mako's app page, out of reach, didn't open in the
+  // third.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
@@ -128,7 +129,6 @@ const SUITES = [
   [7, "test:quote-reply-ui", MAC],
   [25, "test:session-picker-ui", MAC],
   [16, "test:transcript-events-ui", MAC],
-  [18, "test:app-setup-ui", MAC],
   [5, "test:rail-focus-ui", MAC],
   [5, "test:line-comments-ui", MAC],
   [17, "test:continue-checkpoint-ui", MAC],
