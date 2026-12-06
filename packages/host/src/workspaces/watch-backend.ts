@@ -1,4 +1,4 @@
-import { hostStopping } from "../base/host-stopping.js"
+import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { hostCommand, hostFork } from "../base/host-command.js"
 import type { JobDemand } from "../base/host-jobs.js"
 import type { HostProbes, ProbeOptions, RunningCommand } from "../base/host-stopping.js"
@@ -698,14 +698,13 @@ export function childProcessReader(script = defaultChildScript(), askMs = TABLE_
     })
     if (!options.signal) return result
     const signal = options.signal
-    const abort = () => {
+    const cancel = () => {
       if (asked !== undefined && child) sendToChild(child, { t: "cancel", id: asked }).catch(() => {})
     }
-    signal.addEventListener("abort", abort, { once: true })
-    return Promise.race([result, new Promise<never>((_, reject) => {
-      if (signal.aborted) reject(signal.reason)
-      else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-    })]).finally(() => signal.removeEventListener("abort", abort))
+    // Both listeners come off once the probe ends: a signal can live as long as the host (`AgentRuns`' own), and a
+    // listener left on it held its probe's whole answer. The person's host, three days up, held 45 of `ps -E`'s 2.2 MB.
+    signal.addEventListener("abort", cancel, { once: true })
+    return untilStopped(result, signal).finally(() => signal.removeEventListener("abort", cancel))
   }
 
   // Start times asked for in one turn, read by one `ps` (`startedAt`).
