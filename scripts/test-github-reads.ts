@@ -193,3 +193,40 @@ await scoped.run("/one/other-alias", list)
 assert.equal(scopedQueries.length, beforeScope + 1)
 assert.equal(scopedQueries.at(-1), "one")
 console.log("GitHub ref invalidation: canonical aliases share eviction; other repositories and foreign waits retain their readings")
+
+// At rest, what can't have changed isn't asked again: a repository's identity for half an hour, a pull request's
+// checks once all ended for a quarter of an hour (a minute while any runs), a checkout `gh` refused before asking
+// GitHub for ten minutes, and nothing at all for a folder that's gone.
+{
+  let clock = 0, running = true, gone = false
+  const asked: string[] = []
+  const rest = new GitHubReads({ now: () => clock, common: async cwd => cwd, branch: async () => "fix", exists: async () => !gone, run: async (cwd, args) => {
+    asked.push(args[0] === "repo" ? `repo ${cwd}` : args.some(arg => arg.startsWith("number=")) ? "checks" : "list")
+    if (cwd === "/local") throw Object.assign(new Error("Command failed: gh"), { stderr: "none of the git remotes configured for this repository point to a known GitHub host" })
+    if (args[0] === "repo") return JSON.stringify({ nameWithOwner: "fixture/project", url: "https://github.com/fixture/project" })
+    if (!args.some(arg => arg.startsWith("number="))) return "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequests: { nodes: [pull()] } } } })
+    const check = running ? { __typename: "CheckRun", name: "build", status: "IN_PROGRESS" } : { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" }
+    return "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequest: { ...pull(), latestReviews: null, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [check] } } } }] } } } } })
+  } })
+  const checks = ["pr", "view", "7", "--json", "number,headRefOid,statusCheckRollup"]
+  const count = (what: string) => asked.filter(each => each === what).length
+  for (let minute = 0; minute < 30; minute++, clock += 60_000) {
+    if (minute === 3) running = false
+    await rest.run("/repo", checks)
+    await rest.run("/local", list).catch(() => {})
+  }
+  assert.equal(count("repo /repo"), 1, "a repository's identity stands half an hour")
+  assert.equal(count("repo /local"), 3, "a checkout refused here is asked again every ten minutes, not every minute")
+  assert.equal(count("checks"), 4 + 1, "checks are read each minute while one runs, then each quarter hour once all ended")
+  await rest.forgetRepository("/repo")
+  await rest.run("/repo", checks)
+  assert.equal(count("checks"), 6, "a push to the repository reads its checks again at once")
+  gone = true
+  const before = asked.length
+  await assert.rejects(rest.run("/repo", list), (error: Error) => error.name === "GitHubFolderGone")
+  await assert.rejects(rest.run("/repo", ["api", "repos/{owner}/{repo}/pulls"]), (error: Error) => error.name === "GitHubFolderGone")
+  assert.equal(asked.length, before, "a folder that's gone starts no gh")
+  await rest.run("/repo", ["api", "repos/fixture/project/issues/1"])
+  assert.equal(asked.length, before + 1, "a read naming its repository doesn't need the folder")
+  console.log("GitHub at rest: identity, ended checks and refusals held; gone folders ask nothing")
+}

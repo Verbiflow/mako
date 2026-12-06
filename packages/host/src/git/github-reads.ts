@@ -38,7 +38,37 @@ const RepositoryIdentity = z.object({ nameWithOwner: z.string().regex(/^[^/]+\/[
 type RepositoryIdentity = z.infer<typeof RepositoryIdentity>
 const REPO_FIELDS = "url,nameWithOwner,defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
 const FRESH_MS = 60_000
+/**
+ * Who a checkout's repository is on GitHub and how it merges. It changes when the person renames the repository or
+ * changes its settings on GitHub, never as work happens, and a summaries' pass asks it of every checkout: kept five
+ * minutes, 54 checkouts were a request every six seconds at rest.
+ */
+const REPOSITORY_FRESH_MS = 30 * 60_000
+/** A pull request's checks once every one of them ended: only a re-run or a late workflow changes them at that head. */
+const ENDED_CHECKS_FRESH_MS = 15 * 60_000
+/**
+ * A checkout `gh` refused before asking GitHub (no remote on a GitHub host). Only the person adding a remote changes
+ * that; asked again each minute, every such checkout started a `gh` a minute while a window was open.
+ */
+const REFUSED_HERE_MS = 10 * 60_000
+const REFUSED_HERE = /no git remotes found|none of the git remotes.*known GitHub host/i
 const CommandOutput = z.object({ stdout: z.string() })
+const CommandFailure = z.object({ stderr: z.string() })
+const EndedChecks = z.object({ data: z.object({ repository: z.object({ pullRequest: z.object({ commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({
+  nodes: z.array(z.looseObject({ status: z.string().nullish(), state: z.string().nullish() })),
+}) }).nullable() }) })) }) }) }) }) })
+
+/** A checks reading whose every check ended stands `ENDED_CHECKS_FRESH_MS`; one with none, or one still going, a minute. */
+function checksHeld(output: string): number | undefined {
+  let value: unknown
+  try { value = JSON.parse(output) } catch { return undefined }
+  const parsed = EndedChecks.safeParse(value)
+  const checks = parsed.success ? parsed.data.data.repository.pullRequest.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [] : []
+  const ended = (check: { status?: string | null; state?: string | null }) => check.status !== undefined && check.status !== null
+    ? check.status === "COMPLETED"
+    : ["SUCCESS", "FAILURE", "ERROR"].includes(check.state ?? "")
+  return checks.length > 0 && checks.every(ended) ? ENDED_CHECKS_FRESH_MS : undefined
+}
 const MAX_READS = 512
 
 type Runner = (cwd: string, args: string[], env: Readonly<Record<string, string>> | undefined, now: () => number) => Promise<string>
@@ -47,6 +77,8 @@ interface Deps {
   run: Runner
   common(cwd: string): Promise<string>
   branch(cwd: string): Promise<string>
+  /** Whether the folder is there: a read that names its repository by the folder's remote isn't sent for one that's gone. */
+  exists?(cwd: string): Promise<boolean>
   now(): number
   /** Fixed labels and counters only: never arguments, query text, output, authentication or repository names. */
   trace?(event: "request" | "cached" | "limited" | "unchanged", kind: string): void
@@ -69,6 +101,17 @@ export class GitHubRepositoryLookupError extends Error {
     super(GITHUB_REPOSITORY_LOOKUP_FAILED)
     this.name = "GitHubRepositoryLookupError"
     this.retryAt = retryAt
+  }
+}
+
+/**
+ * The folder a read would find its repository from is gone (a Thread's worktree whose checkout was deleted): nothing
+ * is asked of `gh`, which could only fail. A summaries' pass asked it every minute of each such checkout.
+ */
+export class GitHubFolderGone extends Error {
+  constructor() {
+    super("This folder is gone, so it has no GitHub repository to read")
+    this.name = "GitHubFolderGone"
   }
 }
 
@@ -118,11 +161,13 @@ export class GitHubReads {
     const explicit = args.indexOf("--repo")
     const common = await this.scope(cwd)
     const scope = explicit >= 0 ? args[explicit + 1]! : common
+    const byFolder = explicit < 0 && (args[0] === "pr" || (args[0] === "repo" && args[1] === "view" && (args[2] === undefined || args[2].startsWith("--"))) || (args[0] === "api" && args.some(arg => arg.includes("{owner}"))))
+    if (byFolder && this.deps.exists && !(await this.deps.exists(cwd))) throw new GitHubFolderGone()
     const prefix = `${auth}:${scope}:`
     const fields = args.indexOf("--json")
     if (args[0] === "pr" && ["view", "list"].includes(args[1]!) && fields >= 0 && !args.includes("--search")) {
       // One repository snapshot feeds all the usual lists and views. A PR outside the bounded list gets its own read.
-      const repository = RepositoryIdentity.parse(JSON.parse(await this.read(`${prefix}repo`, cwd, ["repo", "view", ...(explicit >= 0 ? [scope] : []), "--json", REPO_FIELDS], env, 5 * FRESH_MS)))
+      const repository = RepositoryIdentity.parse(JSON.parse(await this.read(`${prefix}repo`, cwd, ["repo", "view", ...(explicit >= 0 ? [scope] : []), "--json", REPO_FIELDS], env, REPOSITORY_FRESH_MS)))
       const repo = repository.nameWithOwner.toLowerCase()
       const hostname = new URL(repository.url).hostname
       if (!repo) throw new Error("GitHub did not name this repository")
@@ -151,7 +196,7 @@ export class GitHubReads {
             const head = z.object({ headRefOid: z.string() }).safeParse(JSON.parse(value))
             if (!expectedHead || head.success && head.data.headRefOid === expectedHead) return value
           }
-          return graphPull(await this.read(`${key}${checksOnly ? `:checks:${expectedHead ?? "remote"}` : ""}`, cwd, ["api", "graphql", "--hostname", hostname, "-f", `query=${checksOnly ? CHECK_QUERY : PULL_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`], env))
+          return graphPull(await this.read(`${key}${checksOnly ? `:checks:${expectedHead ?? "remote"}` : ""}`, cwd, ["api", "graphql", "--hostname", hostname, "-f", `query=${checksOnly ? CHECK_QUERY : PULL_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`], env, FRESH_MS, checksOnly ? checksHeld : undefined))
         }
         // Ambiguous fork/branch selection keeps gh's own upstream resolution, never a same-name guess.
         return this.read(`${auth}:${hostname}/${repo}:branch:${selected}`, cwd, args, env)
@@ -159,7 +204,7 @@ export class GitHubReads {
     }
     const graphRead = args[0] === "api" && args[1] === "graphql" && args.some(arg => /^query=\s*query[\s({]/.test(arg))
     const read = graphRead || (args[0] === "repo" && args[1] === "view") || (args[0] === "pr" && args[1] === "list") || (args[0] === "run" && ["view", "list"].includes(args[1]!)) || args[0] === "api" && !args.includes("--method") && !args.includes("-X") && !args.includes("-f") && !args.includes("-F")
-    if (args[0] === "repo" && args[1] === "view" && args[2] === "--json") return this.read(`${prefix}repo`, cwd, ["repo", "view", "--json", REPO_FIELDS], env, 5 * FRESH_MS).then(output => {
+    if (args[0] === "repo" && args[1] === "view" && args[2] === "--json") return this.read(`${prefix}repo`, cwd, ["repo", "view", "--json", REPO_FIELDS], env, REPOSITORY_FRESH_MS).then(output => {
       this.rememberRepository(common, auth, RepositoryIdentity.parse(JSON.parse(output)))
       return output
     })
@@ -212,7 +257,8 @@ export class GitHubReads {
     return found
   }
 
-  private read(key: string, cwd: string, args: string[], env?: Readonly<Record<string, string>>, freshMs = FRESH_MS): Promise<string> {
+  /** `held`: how long this answer stands instead of `freshMs`, decided by what it says; undefined keeps `freshMs`. */
+  private read(key: string, cwd: string, args: string[], env?: Readonly<Record<string, string>>, freshMs = FRESH_MS, held?: (output: string) => number | undefined): Promise<string> {
     const prior = this.entries.get(key)
     if (prior && prior.until > this.deps.now()) {
       this.deps.trace?.("cached", args[0]!)
@@ -251,11 +297,13 @@ export class GitHubReads {
         }
         output = entry.body!
       }
-      entry.until = this.deps.now() + freshMs
+      entry.until = this.deps.now() + (held?.(output) ?? freshMs)
       return output
     }).catch(cause => {
-      // Negative readings are shared for one minute too. Never serve old checks after a failed refresh.
-      entry.until = cause instanceof GitHubRepositoryLookupError ? cause.retryAt : this.deps.now() + FRESH_MS
+      // Negative readings are shared for one minute too, a refusal that never left this Mac longer. Never serve old
+      // checks after a failed refresh.
+      const stderr = CommandFailure.safeParse(cause)
+      entry.until = cause instanceof GitHubRepositoryLookupError ? cause.retryAt : this.deps.now() + (stderr.success && REFUSED_HERE.test(stderr.data.stderr) ? REFUSED_HERE_MS : FRESH_MS)
       if (cause instanceof GitHubRepositoryLookupError) entry.repositoryFailed = true
       throw cause
     })

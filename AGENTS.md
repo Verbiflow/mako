@@ -5270,6 +5270,23 @@ a Thread that isn't Done, each a conditional `repos/o/n/issues/N` GET from two
 minutes, doubling while it doesn't change to thirty, waiting out a rate limit,
 and only while a window watches. `test:issue-links` covers it.
 
+A worktree's row says its pull request and one word for its checks. While a
+window watches, the summaries' pass asks once a minute a repository
+(`pullsIn`), through the one reader every `gh` read of the host shares
+(`GitHubReads`: one at a time, one answer for every checkout of a repository,
+a rate limit stopping all of them). What can't have changed at rest isn't asked
+again: who a checkout's repository is on GitHub stands half an hour
+(`REPOSITORY_FRESH_MS`), the recent list five minutes, a pull request's checks
+a minute while one runs and a quarter of an hour once every one ended
+(`ENDED_CHECKS_FRESH_MS`), and a push or a write forgets them. A checkout `gh`
+refused before asking GitHub (no remote on a GitHub host) is asked again in
+ten minutes, and a folder that's gone (a Thread's worktree whose checkout was
+deleted) starts no `gh` at all (`GitHubFolderGone`). The host's log says
+`github request` for every `gh` it ran for GitHub: on 2026-12-06 the person's
+said 14 a minute, of which about 8 were checkouts that were gone, failing in
+a millisecond, and under one a minute at rest reached GitHub.
+`test-github-idle.ts` holds a minute at rest over such a world.
+
 ## Design rules
 
 `docs/design.md` is the one reference: tokens, shape, the fin, the components to use and the motion rules, in a page.

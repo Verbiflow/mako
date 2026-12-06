@@ -1,6 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
 import { hostFetch, hostStopping, type HostStopping } from "../base/host-stopping.js"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, githubRateLimit } from "./github-reads.js"
@@ -103,6 +103,7 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
       run: directGh,
       common: async cwd => commonDirOf(cwd),
       branch: async cwd => (await run("git", ["symbolic-ref", "--short", "HEAD"], { cwd, timeout: TIMEOUT })).stdout.trim(),
+      exists: cwd => stat(cwd).then(() => true, () => false),
       now: Date.now,
       trace: (event, kind) => { if (event !== "cached") hostLog("github", event, { kind }) },
     })
