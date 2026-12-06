@@ -283,17 +283,46 @@ async function checkWindow() {
   // 8. The account's other devices: this Mac first, then those that can take a Thread, then those that can't, each
   // saying why, then the cloud. A machine chosen starts the Thread there, in its checkout of the folder's remote, and
   // the chip names it.
-  await open("", false)
+  await open("&mac-asleep", false)
   await openPicker()
   await until(`document.querySelectorAll('[data-place-picker] [data-place-option]').length >= 6`, "every device that runs Threads")
   const places = await listed()
   assert.deepEqual(places.map(([key, , can]) => [key === "here" || key === "cloud" ? key : places.find((row) => row[0] === key)[1].split(" ")[0], can]), [["here", true], ["build-box", true], ["gpu-rig", false], ["nas", false], ["Studio", false], ["cloud", true]], "the online machine first, the rest after, never a terminal")
   const line = (name) => places.find(([, said]) => said.startsWith(`${name} `))?.[1]
   assert.equal(line("build-box"), "build-box Online")
-  assert.match(line("gpu-rig"), /^gpu-rig Asleep or off since /)
+  // Each says why it can't, and what brings it back: an action from here where there is one, else what to do on it.
+  assert.match(line("gpu-rig"), /^gpu-rig Off since .+ Wake gpu-rig or check its network; Mako reconnects by itself\.$/, "quiet without a word: off")
+  assert.match(line("Studio"), /^Studio Asleep since .+ Wake Studio: press a key or open its lid\. Mako reconnects by itself\.$/, "asleep, as its link said going")
   assert.equal(line("nas"), "nas Needs Mako's update")
+  const actions = () => evaluate(`Object.fromEntries([...document.querySelectorAll('[data-place-picker] [data-place-action]')].map((node) => [node.dataset.placeAction, node.innerText.trim()]))`)
+  const nasKey = places.find(([, said]) => said.startsWith("nas "))[0]
+  await until(`document.querySelector('[data-place-action="${nasKey}"]')?.innerText.trim() === 'Update nas'`, "Update nas: this Mac set it up over SSH")
+  assert.deepEqual(Object.values(await actions()), ["Update nas"], "the one action here; Wake waits for something that wakes")
   assert.equal(places[0][3], true, "this Mac, checked")
   await both("cloud-start-13-places", [...composer, "[data-place-picker]"])
+  // Update nas: set up again over SSH from this build, its steps on its row, then it's on this build's Mako and Online.
+  await click(`[data-place-action="${nasKey}"]`)
+  await until(`/^nas (Reaching|Sending|Installing|Starting)/.test(document.querySelector('[data-place-option="${nasKey}"]')?.innerText.replace(/\\s+/g, ' ') ?? '')`, "nas's setup on its row")
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-place-action="${nasKey}"]'))`), false, "no second press while it goes")
+  await both("cloud-start-13b-updating", [...composer, "[data-place-picker]"])
+  await until(`document.querySelector('[data-place-option="${nasKey}"]')?.innerText.replace(/\\s+/g, ' ').trim() === 'nas Online'`, "nas updated, online")
+  // The Wake slot filled: a sleeping device's row offers its action in place of the words.
+  await evaluate(`import('/src/state/device-wake.ts').then(({ provideDeviceWake }) => (provideDeviceWake((device) => ({ label: 'Wake ' + device.name, run: () => { window.__woke = device.name } })), true))`)
+  const studioKey = places.find(([, said]) => said.startsWith("Studio "))[0]
+  await until(`document.querySelector('[data-place-action="${studioKey}"]')?.innerText.trim() === 'Wake Studio'`, "Wake Studio, once something wakes")
+  await click(`[data-place-action="${studioKey}"]`)
+  assert.equal(await evaluate("window.__woke"), "Studio")
+  await evaluate(`import('/src/state/device-wake.ts').then(({ provideDeviceWake }) => (provideDeviceWake(undefined), true))`)
+  // A Mac that's on and behind on Mako: asked over the account, it installs once its turns end, then takes Threads.
+  await open("&stale-mac", false)
+  await openPicker()
+  await until(`[...document.querySelectorAll('[data-place-picker] [data-place-action]')].some((node) => node.innerText.trim() === 'Update Studio')`, "Update Studio")
+  const stale = (await listed()).find(([, said]) => said.startsWith("Studio "))
+  assert.deepEqual([stale[1], stale[2]], ["Studio Needs Mako's update", false])
+  await click(`[data-place-action="${stale[0]}"]`)
+  await until(`/^Studio Updating… it installs once Studio's turns end/.test(document.querySelector('[data-place-option="${stale[0]}"]')?.innerText.replace(/\\s+/g, ' ') ?? '')`, "Studio updating")
+  await both("cloud-start-13c-mac-updating", [...composer, "[data-place-picker]"])
+  await until(`document.querySelector('[data-place-option="${stale[0]}"]')?.innerText.replace(/\\s+/g, ' ').trim() === 'Studio Online'`, "Studio updated, online")
   const quiet = places.find(([, said]) => said.startsWith("gpu-rig "))[0]
   await click(`[data-place-option="${quiet}"]`)
   await frames()

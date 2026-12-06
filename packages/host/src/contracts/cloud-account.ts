@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { QuietWhySchema } from "@mako/protocol/thread-listing"
 
 /**
  * This Mac's Mako account: who it is signed in as, and its live connection to
@@ -22,9 +23,10 @@ export const CloudDeviceSchema = z.lazy(() => z.object({
    * Its runtime link as the account holds it now: up, or down since `at` (`quiet` once the account said so). Absent
    * from older clouds, and for a device whose link the account hasn't heard of; then `lastSeenAt` is all there is.
    * `threads`: on a machine of the person's that runs cloud Threads in its slots, whether they have that on, as said on
-   * the link it's on now (Settings › Devices' "Run cloud Threads here"); absent where it runs none.
+   * the link it's on now (Settings › Devices' "Run cloud Threads here"); absent where it runs none. `why`: on a link
+   * that's down, why its device said it went (`going-quiet`: asleep, Mako quit, signed out); none when it said nothing.
    */
-  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined) }).optional().catch(undefined),
+  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined), why: QuietWhySchema }).optional().catch(undefined),
 }))
 export type CloudDevice = z.infer<typeof CloudDeviceSchema>
 

@@ -1,7 +1,7 @@
 import { AccountEventSchema, accountStream } from "@mako/protocol/account-events"
 import type { Preferences } from "@mako/protocol/preferences"
 import { AccountSessions, isAccountListEvent } from "@mako/protocol/account-sessions"
-import { quietDevice, SessionListingsSchema, type ArchivedThread, type ListedSession, type QuietDevice, type QuietWhy, type SessionListings } from "@mako/protocol/thread-listing"
+import { quietDevice, QuietWhySchema, SessionListingsSchema, type ArchivedThread, type ListedSession, type QuietDevice, type QuietWhy, type SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import { followAgainInMs, type Subscription } from "@mako/protocol"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
@@ -25,8 +25,11 @@ export interface WebDevice {
   createdAt?: string
   enrolledBy?: "browser" | "device-code"
   enrolledFrom?: { city: string | null; region: string | null; country: string | null } | null
-  /** Its runtime link as the account holds it; `threads`: on a machine that runs cloud Threads, whether that's on. */
-  link?: { up: boolean; at: string; quiet: boolean; threads?: "on" | "off" }
+  /**
+   * Its runtime link as the account holds it; `threads`: on a machine that runs cloud Threads, whether that's on;
+   * `why`: down, why it said it went.
+   */
+  link?: { up: boolean; at: string; quiet: boolean; threads?: "on" | "off"; why?: QuietWhy }
 }
 
 const WebDeviceSchema = z.object({
@@ -39,7 +42,7 @@ const WebDeviceSchema = z.object({
   createdAt: z.string().optional(),
   enrolledBy: z.enum(["browser", "device-code"]).optional(),
   enrolledFrom: z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() }).nullable().optional(),
-  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined) }).optional().catch(undefined),
+  link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined), why: QuietWhySchema }).optional().catch(undefined),
 }) satisfies z.ZodType<WebDevice>
 /** The account's devices, as `GET /v1/devices` answers. */
 const DevicesSchema = z.object({ devices: z.array(WebDeviceSchema) })

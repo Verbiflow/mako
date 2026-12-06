@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { CLOUD_PLACE, choosable, HERE_PLACE, noRemoteLine, placeLine, placeList } from "@mako/host/contracts/run-places"
+import { CLOUD_PLACE, choosable, HERE_PLACE, noRemoteLine, placeList } from "@mako/host/contracts/run-places"
 import { localWords } from "@mako/protocol/computer-words"
 import { deviceEvidence, placeCounts } from "@/lib/device-places"
 import { useAcp } from "@/state/acp"
@@ -8,6 +8,7 @@ import { CLOUD_WHERE } from "@/state/cloud-moves"
 import { chooseRunPlace, folderRemote, runPlaceKey } from "@/state/place-choice"
 import { useRunPlace } from "@/state/run-place"
 import { shallowEqual } from "@/state/store"
+import { usePlaceFixes } from "./place-fixes"
 import { PlacePicker, type PlaceRow } from "./place-picker"
 
 /**
@@ -28,9 +29,10 @@ function usedElsewhere(conversations: Iterable<{ kind: string; elsewhere?: strin
  * The place picker for a new Thread in `folder` (`PlacePicker`): this Mac first, the account's other devices that run
  * Threads (online ones first, then the most recently used), then the cloud when the account has it, each read by the
  * rules every client reads (`placeList`). A device asleep, off or behind on Mako is listed and can't be chosen, its
- * line saying why; so is every device for a project with no remote it can clone. `away`: why no cloud machine can
- * clone the folder, said on the cloud's row, which then can't be chosen. `blocked`: the composer's harness doesn't run
- * in the cloud, said on its row and, once it's chosen, beside it with the switch that fixes it.
+ * line saying why and its row offering what brings it back (`usePlaceFixes`); so is every device for a project with
+ * no remote it can clone. `away`: why no cloud machine can clone the folder, said on the cloud's row, which then can't
+ * be chosen. `blocked`: the composer's harness doesn't run in the cloud, said on its row and, once it's chosen, beside
+ * it with the switch that fixes it.
  */
 export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: string; cloud: boolean; away?: string | undefined; blocked?: string | undefined }) {
   const chosen = useRunPlace(runPlaceKey)
@@ -38,6 +40,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
   const devices = useCloudAccount((state) => state.devices)
   const counts = useAcp((state) => placeCounts(Object.values(state.conversations)), shallowEqual)
   const usedLines = useAcp((state) => usedElsewhere(Object.values(state.conversations)))
+  const fixes = usePlaceFixes()
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   // The folder's remote, which another device clones: null where it has none, undefined until it's read.
@@ -55,14 +58,15 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
     const evidence = deviceEvidence(counts, list, current ?? "", account?.connection === "connected")
     const usedByName = new Map(usedLines ? usedLines.split("\n").map((line) => [line.slice(0, line.indexOf("\t")), Number(line.slice(line.indexOf("\t") + 1))] as const) : [])
     const used = new Map(list.map((device) => [device.id, usedByName.get(device.name) ?? 0]))
-    return placeList({ devices: list, current, hereName: localWords("This Mac"), quiet: evidence.quiet, heard: evidence.heard, used, cloud, now })
+    return placeList({ devices: list, current, hereName: localWords("This Mac"), quiet: evidence.quiet, why: evidence.why, heard: evidence.heard, used, cloud, now })
   }, [devices, account, counts, usedLines, cloud, now])
   const noRemote = remote?.folder === folder && remote.remote === null
   const rows = places.map((place): PlaceRow => {
     if (place.kind === "here") return { key: place.key, name: place.name, mark: place.mark }
     if (place.kind === "cloud") return { key: place.key, name: place.name, mark: place.mark, line: away ?? blocked ?? "On a machine of Mako's, in a clone of its GitHub repository", disabled: away !== undefined }
     const unclonable = !place.stop && noRemote ? noRemoteLine(place.name) : undefined
-    return { key: place.key, name: place.name, mark: place.mark, line: unclonable ?? placeLine(place, now), disabled: !choosable(place) || unclonable !== undefined }
+    if (unclonable) return { key: place.key, name: place.name, mark: place.mark, line: unclonable, disabled: true }
+    return { key: place.key, name: place.name, mark: place.mark, ...fixes(place, now), disabled: !choosable(place) }
   })
   const picked = places.find((place) => place.key === chosen)
   const pickedRow = rows.find((row) => row.key === chosen)

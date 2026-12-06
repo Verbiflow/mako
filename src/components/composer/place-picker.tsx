@@ -11,8 +11,10 @@ export interface PlaceRow {
   key: string
   name: string
   mark: RunPlace
-  /** Its state, or what choosing it does: "Online", "Asleep or off since 2:14 PM", "Needs Mako's update". */
+  /** Its state, or what choosing it does: "Online", "Asleep since 2:14 PM", "Needs Mako's update". */
   line?: string | undefined
+  /** What to do on the device where nothing here can (`placeRowFix`): "Open Mako on Studio." */
+  fix?: string | undefined
   /** Listed, and not choosable now: its line says why. */
   disabled?: boolean | undefined
   /** The one action that clears what stops it, where there is one, pressed in place of the row. */
@@ -94,6 +96,7 @@ export function PlaceList({ rows, chosen, onChoose }: { rows: readonly PlaceRow[
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className={cn("truncate text-ui", row.disabled ? "text-muted-foreground" : "text-foreground")}>{row.name}</span>
                 {row.line ? <span className="text-label text-faint [overflow-wrap:anywhere]">{row.line}</span> : null}
+                {row.fix ? <span data-place-fix={row.key} className="text-label text-muted-foreground [overflow-wrap:anywhere]">{row.fix}</span> : null}
               </span>
               <CheckIcon aria-hidden className={cn("mt-1 size-3.5 shrink-0 text-foreground", !checked && "invisible")} />
             </button>

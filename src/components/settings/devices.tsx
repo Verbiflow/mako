@@ -152,7 +152,7 @@ export function Devices(props: DevicesProps) {
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
       health={deviceHealth(device, { current: device.id === current, quietSince: quiet?.get(device.id), heard: props.heard?.has(device.id) ?? false, now })}
-      why={quiet?.has(device.id) ? props.quietWhy?.get(device.id) : undefined}
+      why={quiet?.has(device.id) ? props.quietWhy?.get(device.id) : device.link && !device.link.up ? device.link.why : undefined}
       now={now}
       runs={runs.get(device.id)}
       confirming={confirming === device.id}

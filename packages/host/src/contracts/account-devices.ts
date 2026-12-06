@@ -100,7 +100,7 @@ export function deviceHealth(device: Pick<DeviceRecord, "createdAt" | "lastSeenA
 }
 
 /** How a quiet device's line starts, by what it said as it went (`QuietDevice.why`); one that said nothing is quiet. */
-const QUIET_SINCE = { sleep: "Asleep", quit: "Mako closed", "sign-out": "Signed out" } satisfies Record<QuietWhy, string>
+export const QUIET_SINCE = { sleep: "Asleep", quit: "Mako closed", "sign-out": "Signed out" } satisfies Record<QuietWhy, string>
 
 /**
  * "Online now", "Quiet since 14:02" (the day too once it isn't today's), "Never connected". A quiet device that said

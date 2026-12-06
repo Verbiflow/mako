@@ -298,6 +298,8 @@ const reads = [
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",
   "mako:device-harnesses",
+  /** The devices this Mac set up over SSH, as its record says. */
+  "mako:machine-setup-known",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",
@@ -493,6 +495,11 @@ const replays = [
   "mako:machines-act",
   "mako:machine-setup-start",
   "mako:machine-setup-stop",
+  /** A machine set up again: a setup under way of the same machine is answered rather than another started. */
+  "mako:machine-setup-again",
+  /** Asked again, the update installs once as it did: the lifecycle's wait is one. */
+  "mako:place-update",
+  "mako:device-update",
   /** `DeviceSlots.take`: the agent's sha256; one kept is kept as it is. */
   "mako:machine-slot-take",
   /** `DeviceSlots.open`: the gateway's machine and generation; a repeat answers the slot opened for them. */

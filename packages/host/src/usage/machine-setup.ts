@@ -226,6 +226,21 @@ export class MachineSetups {
     return setup
   }
 
+  /** The devices this Mac set up over SSH (`machines.json`), which it can set up again: updated, started, joined again. */
+  async machines(): Promise<string[]> {
+    return Object.keys(await this.#known())
+  }
+
+  /**
+   * The machine `device` set up again from this Mac's build, as the place picker's Update, Start Mako and Sign in again
+   * do: its host updated to this build, its service started, and joined again if it left. Undefined for a device this
+   * Mac didn't set up.
+   */
+  async again(device: string, name?: string): Promise<MachineSetup | undefined> {
+    const ssh = (await this.#known())[device]
+    return ssh ? this.start({ ssh, ...name && { name } }) : undefined
+  }
+
   /** Stops a setup under way; what it installed stays, and a new one goes on from there. */
   stop(id: string): MachineSetup | undefined {
     this.#running.get(id)?.abort()

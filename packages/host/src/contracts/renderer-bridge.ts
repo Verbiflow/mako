@@ -2,6 +2,7 @@ import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
+import type { PlaceUpdate } from "./place-update.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
@@ -754,7 +755,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     deviceTrustAct: (act: DeviceTrustAct) => invokeTrustedHost<DeviceTrustActed>("mako:device-trust-act", act),
     /** `mako:machine-setups`, `-setup-start` and `-setup-stop`, one member so the desk's start set carries one line. */
     // SAFETY: `MachineSetupCall` pairs each call with its channel's argument and answer, and the host's schema checks both.
-    machineSetup: ((call = "setups", arg?: MachineSetupInput | string) => invokeTrustedHost(`mako:machine-${call}`, ...(arg === undefined ? [] : [arg]))) as MachineSetupCall,
+    machineSetup: ((call = "setups", ...args: Array<MachineSetupInput | string | undefined>) => invokeTrustedHost(`mako:machine-${call}`, ...args.filter((arg) => arg !== undefined))) as MachineSetupCall,
+    /* Mako's update on another of the person's devices, asked of its own updater over the account (`PlaceUpdate`). */
+    deviceUpdate: (device: string) => invokeTrustedHost<PlaceUpdate>("mako:device-update", device),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
     cloudBrowserSessionEnd: (id: string) => invokeTrustedHost<void>("mako:cloud-browser-session-end", id),

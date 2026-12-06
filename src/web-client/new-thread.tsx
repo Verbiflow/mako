@@ -5,7 +5,6 @@ import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { CheckIcon, ChevronDownIcon, FolderIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
 import { PlaceMark } from "@/components/ui/place-mark"
-import { placeLine } from "@mako/host/contracts/run-places"
 import { OceanScene } from "@/components/ui/ocean-scene"
 import { Welcome } from "@/components/transcript/transcript"
 import { modelByIdentity } from "@mako/sessions/settings"
@@ -29,6 +28,7 @@ import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
+import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { WEB_HARNESSES } from "./labels"
 import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type OfferedHarness, type Owner, type Started } from "./start"
@@ -425,11 +425,12 @@ function Choice({ chosen, disabled, onClick, children, detail, place }: { chosen
 
 /**
  * Where it runs: the account's devices that run Threads and the cloud, as every client lists them (`placeList`), each
- * with its state under its name. One that can't take a Thread now is listed, its line saying why, and can't be chosen.
- * The devices are read again as it opens, so a machine that came back since the page did is offered.
+ * with its state under its name. One that can't take a Thread now is listed, its line saying why, and can't be chosen;
+ * under it, what brings it back (`useWebPlaceFixes`): its action, else what to do on it. The devices are read again as it opens, so a machine that came back since the page did is offered.
  */
 function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; all: Place[]; chosen: string | undefined; now: number; onPick: (place: string) => void }) {
   const client = useWebClient()
+  const fixes = useWebPlaceFixes()
   useEffect(() => {
     if (open) void client.list.refreshDevices().catch(() => undefined)
   }, [open, client])
@@ -439,15 +440,23 @@ function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anc
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
         {all.length === 0 ? <p className="px-3 py-4 text-ui text-muted-foreground">No computer is signed in to this account yet, and the cloud isn't on for it.</p> : null}
         {all.map((place) => {
-          const line = place.kind === "cloud" ? "On a machine of Mako's, in a clone of a GitHub repository" : placeLine(place, now)
+          const { line, fix, action } = place.kind === "cloud" ? { line: "On a machine of Mako's, in a clone of a GitHub repository", fix: undefined, action: undefined } : fixes(place, now)
           return (
-            <Choice key={placeKey(place)} chosen={chosen === placeKey(place)} disabled={!startable(place)} onClick={() => onPick(placeKey(place))} place={placeKey(place)}>
-              <PlaceMark place={place.mark} className="size-[18px] shrink-0 self-start text-muted-foreground" />
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{place.name}</span>
-                {line ? <span className="text-label text-faint">{line}</span> : null}
-              </span>
-            </Choice>
+            <div key={placeKey(place)} className="flex flex-col">
+              <Choice chosen={chosen === placeKey(place)} disabled={!startable(place)} onClick={() => onPick(placeKey(place))} place={placeKey(place)}>
+                <PlaceMark place={place.mark} className="size-[18px] shrink-0 self-start text-muted-foreground" />
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{place.name}</span>
+                  {line ? <span className="text-label text-faint">{line}</span> : null}
+                  {fix ? <span data-place-fix={placeKey(place)} className="text-label text-muted-foreground">{fix}</span> : null}
+                </span>
+              </Choice>
+              {action ? (
+                <button type="button" data-place-action={placeKey(place)} onClick={action.run} className="pressable mb-1 ml-[42px] self-start px-2 py-1 text-label text-foreground hover:bg-fill-hover">
+                  {action.label}
+                </button>
+              ) : null}
+            </div>
           )
         })}
       </SheetScroll>

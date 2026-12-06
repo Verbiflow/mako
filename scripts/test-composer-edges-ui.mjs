@@ -326,9 +326,13 @@ async function check() {
       const rows = await evaluate("[...document.querySelectorAll('[data-place-option]')].map((row) => [row.innerText.replace(/\\s+/g, ' ').trim(), !row.disabled])")
       const said = (name) => rows.find(([text]) => text.startsWith(`${name} `))
       assert.deepEqual(said("build-box"), ["build-box Online", true], `a Linux machine that's on is a place, ${form}`)
-      assert.match(said("gpu-rig")[0], /^gpu-rig Asleep or off since /)
+      // Each that can't says why and what brings it back: off without a word, asleep as it said going, behind on Mako.
+      assert.match(said("gpu-rig")[0], /^gpu-rig Off since .+ Wake gpu-rig or check its network; Mako reconnects by itself\.$/)
       assert.equal(said("gpu-rig")[1], false, "a quiet machine isn't chosen")
-      assert.deepEqual(said("nas"), ["nas Needs Mako's update", false])
+      assert.match(said("Den")[0], /^Den Asleep since .+ Wake Den: press a key or open its lid\. Mako reconnects by itself\.$/)
+      assert.deepEqual(said("nas"), ["nas Needs Mako's update Update it from a Mac: Settings › Devices › Add a machine, over SSH to nas, sets it up again from that Mac's Mako. In a container, start it from the newer image.", false], "no browser sets a machine up: how a Mac does")
+      assert.deepEqual(said("Attic"), ["Attic Needs Mako's update", false], `a Mac behind on Mako, ${form} ${theme}`)
+      assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-place-action]')].map((node) => node.innerText.trim())"), ["Update Attic"], "a Mac on its link is asked to update itself")
       assert.ok(rows.findIndex(([text]) => text.startsWith("nas ")) > rows.findIndex(([text]) => text.startsWith("build-box ")), "those that can start first")
       // Photographed once the sheets have come in.
       await until("document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity)", `the sheets settled, ${form}`)
@@ -336,6 +340,15 @@ async function check() {
       await capture(`web-places-${form}-${theme}.png`)
     }
   }
+  // Update Attic, on the phone: asked over the account, the row says it installs once Attic's turns end, then Attic is on
+  // this build's Mako and can take the Thread.
+  const ATTIC = "5f0d0000-0000-4000-8000-00000000f0f0"
+  await evaluate(`document.querySelector('[data-place-action="${ATTIC}"]').click(); true`)
+  await until(`/^Attic Updating… it installs once Attic's turns end/.test(document.querySelector('[data-place-option="${ATTIC}"]')?.innerText.replace(/\\s+/g, ' ') ?? '')`, "Attic updating")
+  assert.deepEqual(await evaluate("window.__webDeviceCalls.filter((call) => call.channel === 'place-update').map((call) => call.runtime)"), [`d-${ATTIC}`])
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-place-action="${ATTIC}"]'))`), false, "no second press while it goes")
+  await capture("web-places-updating-phone-light.png")
+  await until(`document.querySelector('[data-place-option="${ATTIC}"]')?.innerText.replace(/\\s+/g, ' ').trim() === 'Attic Online' && !document.querySelector('[data-place-option="${ATTIC}"]').disabled`, "Attic updated, online", 40_000)
   await evaluate(`document.querySelector('[data-place-option="${BOX}"]').click(); true`)
   await until("document.querySelector('[aria-label=\"Where it runs\"]')?.innerText.trim() === 'build-box'", "build-box chosen on the phone")
   await load("/scripts/web-desk.html?webapp&places&theme=dark", 1440, 900)

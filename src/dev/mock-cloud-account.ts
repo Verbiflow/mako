@@ -1,4 +1,5 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
+import type { PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
@@ -32,8 +33,10 @@ export const MOCK_GITHUB_USER_ID = "583231"
  * one of them last used from another country; `browsers=none` has none.
  *
  * The account's devices are every state Settings › Account › Devices draws: this Mac; `build-box`, a Linux machine that's
- * online; `gpu-rig`, one quiet for three hours; `nas`, one whose Mako is too old for this build; Studio, a Mac seen
- * five hours ago; and a terminal that joined and never connected; `devices=one` has this Mac alone.
+ * online; `gpu-rig`, one quiet for three hours without a word (off); `nas`, one whose Mako is too old for this build,
+ * which this Mac set up over SSH (so its picker row offers Update nas, a setup again); Studio, a Mac seen five hours
+ * ago (with `mac-asleep`, its link saying it went to sleep), or with `stale-mac` one that's on and behind on Mako,
+ * which updates itself when asked (`deviceUpdate`); and a terminal that joined and never connected; `devices=one` has this Mac alone.
  * `globalThis.makoMockAccount` drives what the account would: `join()` has a machine join as its stream says it
  * (what Add a machine waits for), and lists it; `lapse()` moves the clock past a join code's life with no machine;
  * `failRemovals(true)` has the cloud refuse to remove a device.
@@ -109,7 +112,9 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
     machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3) }),
     machine({ id: MOCK_MACHINES.behind, name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", enrolledFrom: { city: "San Francisco", region: "California", country: "US" }, createdAt: minutesAgo(60 * 24 * 70), lastSeenAt: minutesAgo(4) }),
-    { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5) },
+    params.has("stale-mac")
+      ? { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.1.37", lastSeenAt: minutesAgo(2), link: { up: true, at: minutesAgo(30), quiet: false } }
+      : { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5), ...params.has("mac-asleep") && { link: { up: false, at: minutesAgo(60 * 5), quiet: true, why: "sleep" as const } } },
     { ...thisMac, id: "d3", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" }, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
   ]
   const browser = (session: Partial<CloudBrowserSession> & Pick<CloudBrowserSession, "id">): CloudBrowserSession => ({
@@ -201,6 +206,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     emit({ type: "cloud-account-event", seq: ++seq, at: new Date().toISOString(), mine: false, event: { type: "device-joined", device: { id: device.id, kind: "runtime", name, platform: device.platform, enrolledBy: "device-code", from: { city: "Frankfurt", region: "Hesse", country: "DE" } } } })
   }
   let removalsFail = false
+  const updateAsks = new Map<string, number>()
   const setups = new Map<string, MachineSetup>()
   let approving: (() => void) | undefined
   Reflect.set(globalThis, "makoMockAccount", {
@@ -304,7 +310,46 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     // Add a machine over SSH: a target with "denied" in it stops at the key; any other installs, shows a code, and
     // joins when the mock's `approve()` is called (or after a few seconds, unless `hold-approval`), as the person approving it would.
     // SAFETY: each call carries the argument its channel takes (`MachineSetupCall`), as the bridge's own member does.
-    machineSetup: ((call: string, arg?: MachineSetupInput | string) => (call === "setups" ? Promise.resolve([...setups.values()]) : call === "setup-start" ? startSetup(arg as MachineSetupInput) : stopSetup(arg as string))) as MachineSetupCall,
+    machineSetup: ((call: string, arg?: MachineSetupInput | string, name?: string) =>
+      call === "setups" ? Promise.resolve([...setups.values()])
+      : call === "setup-start" ? startSetup(arg as MachineSetupInput)
+      : call === "setup-known" ? Promise.resolve([MOCK_MACHINES.behind])
+      : call === "setup-again" ? setUpAgain(arg as string, name)
+      : stopSetup(arg as string)) as MachineSetupCall,
+    // A Mac asked to update itself: it looks, downloads, then installs once its turns end, and a moment after that it's
+    // listed on this build's Mako.
+    deviceUpdate: async (id: string): Promise<PlaceUpdate> => {
+      const asked = (updateAsks.get(id) ?? 0) + 1
+      updateAsks.set(id, asked)
+      if (asked === 1) {
+        setTimeout(() => {
+          others = others.map((device) => (device.id === id ? { ...device, appVersion: "0.4.0" } : device))
+        }, 1_500)
+        return { kind: "installing", version: "0.4.0" }
+      }
+      return { kind: "current", version: "0.4.0" }
+    },
+  }
+
+  /**
+   * A machine this Mac set up, set up again from this build, as it's already a device of the account: no code to
+   * approve; once it's ready, it's listed on this build's Mako.
+   */
+  async function setUpAgain(id: string, name?: string): Promise<MachineSetup | null> {
+    if (id !== MOCK_MACHINES.behind) return null
+    const setup: MachineSetup = { id: crypto.randomUUID(), ssh: "ada@nas.local", ...name && { name }, startedAt: Date.now(), state: { step: "reach" } }
+    setups.set(setup.id, setup)
+    const step = (state: MachineSetup["state"], after: number) =>
+      setTimeout(() => {
+        setup.state = state
+        if (state.step === "ready") others = others.map((device) => (device.id === id ? { ...device, appVersion: "0.4.0" } : device))
+        emit({ type: "machine-setup", setup: { ...setup } })
+      }, after)
+    step({ step: "send" }, 500)
+    step({ step: "install" }, 1_000)
+    step({ step: "start" }, 1_500)
+    step({ step: "ready", device: { id, name: name ?? "nas" }, already: true, service: "systemd", linger: true, agents: [] }, 2_000)
+    return setup
   }
 
   async function startSetup(input: MachineSetupInput) {

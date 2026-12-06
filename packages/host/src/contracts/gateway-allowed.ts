@@ -124,6 +124,9 @@ const ALLOWED: readonly string[] = [
   "mako:place-checkout",
   // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
   "mako:place-harnesses",
+  // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its
+  // Mako update and installs it once its turns end, as its own Install once agents finish does. Nothing else.
+  "mako:place-update",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

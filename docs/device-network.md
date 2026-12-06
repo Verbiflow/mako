@@ -180,7 +180,7 @@ Mac's harnesses from that Mac (`macCatalog`).
 | The harness can't resume in another folder | "Devin can't go on in another folder" | The same switch |
 | The repository isn't cloned there | nothing: the device clones it from the remote as the move begins | none needed |
 | The project has no remote the device can clone | "This project has no remote build-box can clone" | **Push it** once its remote is set, through the Git panel's publish |
-| The device runs an older Mako | "build-box needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`machine-setup-start`); a Mac or a machine joined by hand is sent `mako:install-update`, which installs once its turns end |
+| The device runs an older Mako | "Needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`mako:machine-setup-again`); a Mac is asked over the account (`mako:place-update`), which checks for its update and installs it once its turns end; a machine joined by hand, or reached from a browser, says what updates it there |
 
 Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
@@ -195,8 +195,19 @@ harness not installed there with **Install on build-box** (`mako:device-harness-
 nearest in the person's order that's ready there, else **Run on this Mac** (`placeHarnessBlock`). A send that comes
 anyway is held on this Mac with the same action, so the device is never asked to start what it would refuse; this
 Mac's own install, sign-in and version lines stay quiet for a start elsewhere. On the web app and the phone, such a
-harness offers the nearest ready there (`withInstead`). Not yet: the rows' actions for asleep, off and older Mako, and
-a move's harness weighed before release.
+harness offers the nearest ready there (`withInstead`). Not yet: a move's harness weighed before release.
+
+**Built:** PR 6, the rows' actions. The account's `/v1/devices` link carries `why` while it's down (the cloud's change 577), so
+each quiet reason reads as itself on every client: "Asleep since", "Mako closed since", "Signed out since", "Off since"
+for one that went without a word, in `quietTitle`'s, `quietFix`'s and `healthWords`' words. One pure helper builds a
+row's line and fix on the desk and the web app alike (`src/lib/place-fixes.ts`, `placeRowFix`), with each client's
+reach in a hook (`usePlaceFixes`, `useWebPlaceFixes`): a machine this Mac set up over SSH is set up again from here
+(Update nas, Start Mako on nas, Sign nas in again: `mako:machine-setup-again`, by its device in `machines.json`), its
+setup's steps on its row; a Mac behind on Mako is asked over the account (`mako:device-update` relaying the
+gateway-allowed `mako:place-update`, the same check and Install once agents finish as Settings › Updates), its row
+reading "Updating…" until the account lists it current (`askDeviceUpdate`); anything else says what to do on the
+device. Wake is a slot (`src/state/device-wake.ts`, `provideDeviceWake`): with nothing in it, an asleep or silent row
+says how it's woken there; once the Wake work fills it, those rows offer its action.
 
 ## 5. The place picker
 
@@ -223,9 +234,9 @@ A move's steps, its strip and its progress bar are the cloud move's, named by th
 **Built:** PR 2, for a new Thread. One list on every client (`contracts/run-places.ts`, `placeList`, `placeLine`,
 `choosable`): the desk's chip is `NewThreadPicker` over `PlacePicker`/`PlaceList` (`composer/place-picker.tsx`, rows
 with a check and an optional action, made to serve an open Thread's moves next); the phone and the laptop browser show
-it in New's `PlaceSheet`, Linux machines with their server glyph. Until the account tells asleep from off, a quiet
-device reads "Asleep or off since 2:14 PM". Not yet: the picker for an open Thread (its moves), and the rows' actions
-of section 4.
+it in New's `PlaceSheet`, Linux machines with their server glyph. PR 6: each quiet device reads as its reason
+("Asleep since 2:14 PM", "Off since Tuesday"), and each row that can't take a Thread offers section 4's action, or
+says what to do on the device (`placeRowFix`, which an open Thread's picker builds its rows with too).
 
 ## 6. Agents
 
@@ -262,3 +273,6 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
    the nearest harness ready there before the send.
 5. A cloud Thread taken by any of the account's devices, its own device absent, and followed there by the device it
    came from; `thread_move` relays it there (#1911, with the gateway's taking read).
+6. Each quiet device read as its reason (the cloud's `why` on `/v1/devices`), and each picker row's action:
+   Update, Start Mako or Sign in again for a machine this Mac set up, Update for a Mac over the account, a Wake slot,
+   else what to do on the device (`placeRowFix`).

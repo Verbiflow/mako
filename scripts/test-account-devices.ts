@@ -38,6 +38,15 @@ import { declareDeviceHarnessMethods, placeHarnesses } from "@mako/host/harnesse
 import { answerOf } from "@mako/host/conversations/machine-tool"
 import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
+import { placeFix, placeRowFix, updateThere, type PlaceUpdating } from "../src/lib/place-fixes"
+import type { DeviceWaker } from "../src/state/device-wake"
+import { askDeviceUpdate, deviceUpdatesStore } from "../src/state/device-updates"
+import { placeUpdate, type PlaceUpdateDeps } from "@mako/host/application/place-update"
+import type { PlaceUpdate } from "@mako/host/contracts/place-update"
+import type { UpdateState } from "@mako/host/contracts/automations-usage-updates"
+import type { LifecycleCommand, LifecycleState } from "@mako/host/contracts/app-lifecycle"
+import type { QuietWhy } from "@mako/protocol/thread-listing"
+import { localWords } from "@mako/protocol/computer-words"
 import { selectAcpPresence } from "../src/state/acp-presence"
 import { acpStore } from "../src/state/acp-state"
 import { listLive } from "../src/state/live-recovery"
@@ -128,6 +137,7 @@ test("the places a new Thread can start: this Mac, the others that can take one 
     { id: "box", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: up },
     { id: "loft", kind: "desktop", name: "Loft", platform: "macOS 26.0", appVersion: "0.4.0", link: up },
     { id: "rig", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: at(-134), quiet: true } },
+    { id: "den", kind: "desktop", name: "Den", platform: "macOS 26.0", appVersion: "0.4.0", link: { up: false, at: at(-20), quiet: true, why: "sleep" as const } },
     { id: "nas", kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", link: up },
     { id: "term", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null },
     { id: "phone", kind: "browser", name: "Safari", platform: "iOS" },
@@ -135,21 +145,22 @@ test("the places a new Thread can start: this Mac, the others that can take one 
   ]
   const used = new Map([["studio", T - 1_000], ["box", T - 50_000], ["loft", T - 10_000]])
   const list = placeList({ devices, current: "mac", hereName: "This Mac", used, cloud: true, now: T })
-  assert.deepEqual(list.map((place) => place.key), [HERE_PLACE, "loft", "box", "studio", "fresh", "rig", "nas", CLOUD_PLACE], "this Mac, those that can start by use, those that can't, the cloud; never a terminal or a browser")
+  assert.deepEqual(list.map((place) => place.key), [HERE_PLACE, "loft", "box", "studio", "den", "fresh", "rig", "nas", CLOUD_PLACE], "this Mac, those that can start by use, those that can't, the cloud; never a terminal or a browser")
   const of = (key: string) => list.find((place) => place.key === key)!
   assert.deepEqual([of(HERE_PLACE).name, of(HERE_PLACE).mark, choosable(of(HERE_PLACE)), placeLine(of(HERE_PLACE), T)], ["This Mac", "device", true, undefined])
   assert.deepEqual([of("box").mark, choosable(of("box")), placeLine(of("box"), T)], ["machine", true, "Online"], "a Linux machine is a place, under its server")
   assert.deepEqual([of("loft").mark, placeLine(of("loft"), T)], ["device", "Online"])
   assert.equal(choosable(of("studio")), false, "quiet by its record")
-  assert.match(placeLine(of("studio"), T)!, /^Asleep or off since \d{1,2}[:.]\d{2}/, "asleep and off aren't told apart until the account says which")
-  assert.match(placeLine(of("rig"), T)!, /^Asleep or off since \d{1,2}[:.]\d{2}/, "the account's word on its link")
+  assert.match(placeLine(of("studio"), T)!, /^Off since \d{1,2}[:.]\d{2}/, "quiet without a word is off")
+  assert.match(placeLine(of("rig"), T)!, /^Off since \d{1,2}[:.]\d{2}/, "the account's word on its link")
+  assert.match(placeLine(of("den"), T)!, /^Asleep since \d{1,2}[:.]\d{2}/, "its link says why it went")
   assert.deepEqual([choosable(of("nas")), placeLine(of("nas"), T)], [false, "Needs Mako's update"], "behind on Mako, though online")
   assert.deepEqual([choosable(of("fresh")), placeLine(of("fresh"), T)], [false, "Never connected"])
-  assert.match(placeLine({ kind: "device", key: "x", deviceId: "x", name: "x", family: "mac", mark: "device", usedAt: 0, stop: { kind: "quiet", since: T - 3 * 24 * 3_600_000 } }, T)!, /^Asleep or off since \D+ ?\d|^Asleep or off since \d+ \D+/, "another day's says the day")
+  assert.match(placeLine({ kind: "device", key: "x", deviceId: "x", name: "x", family: "mac", mark: "device", usedAt: 0, stop: { kind: "quiet", since: T - 3 * 24 * 3_600_000 } }, T)!, /^Off since \D+ ?\d|^Off since \d+ \D+/, "another day's says the day")
   assert.equal(placeLine(of(CLOUD_PLACE), T), undefined)
   // The account's word that a device is quiet wins over its link, and a list that hears it now says it's there.
   const said = placeList({ devices, current: "mac", quiet: new Map([["box", at(-5)]]), heard: new Set(["studio"]), cloud: false, now: T })
-  assert.deepEqual(said.map((place) => place.key), [HERE_PLACE, "loft", "studio", "box", "fresh", "rig", "nas"], "no cloud without it")
+  assert.deepEqual(said.map((place) => place.key), [HERE_PLACE, "loft", "studio", "box", "den", "fresh", "rig", "nas"], "no cloud without it")
   const quietBox = said.find((place) => place.key === "box")
   assert.equal(quietBox?.kind === "device" ? quietBox.stop?.kind : undefined, "quiet")
   // A browser lists no "here", and keeps what it chose while that can still start one.
@@ -160,6 +171,92 @@ test("the places a new Thread can start: this Mac, the others that can take one 
   assert.equal(defaultPlace(browser, "loft")!.key, "loft")
   assert.equal(defaultPlace(browser, "nas")!.key, "box", "remembered but behind: the first that can")
   assert.equal(noRemoteLine("build-box"), "This project has no remote build-box can clone")
+})
+
+test("each row that can't take a Thread offers what brings its device back: an action from here, else what to do on it", async () => {
+  const quiet = (why?: QuietWhy) => ({ up: false, at: at(-20), quiet: true, ...why && { why } })
+  const devices = [
+    { id: "den", kind: "desktop", name: "Den", platform: "macOS 26.0", appVersion: "0.4.0", link: quiet("sleep") },
+    { id: "loft", kind: "desktop", name: "Loft", platform: "macOS 26.0", appVersion: "0.4.0", link: quiet("quit") },
+    { id: "attic", kind: "desktop", name: "Attic", platform: "macOS 26.0", appVersion: "0.4.0", link: quiet("sign-out") },
+    { id: "rig", kind: "runtime", name: "gpu-rig", platform: "Linux x64", appVersion: "0.4.0", link: quiet() },
+    { id: "box", kind: "runtime", name: "build-box", platform: "Linux x64", appVersion: "0.4.0", link: quiet("quit") },
+    { id: "old", kind: "desktop", name: "Old Mac", platform: "macOS 26.0", appVersion: "0.1.37", link: { up: true, at: at(-20), quiet: false } },
+    { id: "nas", kind: "runtime", name: "nas", platform: "Linux arm64", appVersion: "0.1.37", link: { up: true, at: at(-20), quiet: false } },
+    { id: "vm", kind: "runtime", name: "vm", platform: "Linux x64", appVersion: "0.1.37", link: { up: true, at: at(-20), quiet: false } },
+    { id: "sleepy", kind: "desktop", name: "Sleepy", platform: "macOS 26.0", appVersion: "0.1.37", link: quiet("sleep") },
+  ]
+  const list = placeList({ devices, cloud: true, now: T })
+  const of = (key: string) => list.find((place) => place.key === key)!
+  const setUp = new Set(["box", "nas"])
+  const ran: string[] = []
+  let waker: DeviceWaker | undefined
+  let updating = new Map<string, PlaceUpdating>()
+  const row = (key: string) => {
+    const fix = placeRowFix(of(key), T, { reach: (device) => ({ setUp: setUp.has(device), asksUpdates: true }), updating: (device) => updating.get(device), waker, run: (place, kind) => ran.push(`${kind} ${place.name}`) })
+    return { line: fix.line, fix: fix.fix, action: fix.action?.label }
+  }
+  assert.match(row("den").line!, /^Asleep since /)
+  assert.deepEqual(row("den").fix, "Wake Den: press a key or open its lid. Mako reconnects by itself.", "nothing here wakes it: how, on it")
+  assert.deepEqual([row("loft").fix, row("loft").action], ["Open Mako on Loft.", undefined])
+  assert.match(row("loft").line!, /^Mako closed since /)
+  assert.deepEqual([row("attic").fix, row("attic").line?.startsWith("Signed out since ")], ["Sign in to Mako on Attic with this account.", true])
+  assert.deepEqual([row("rig").fix, row("rig").line?.startsWith("Off since ")], ["Wake gpu-rig or check its network; Mako reconnects by itself.", true])
+  assert.deepEqual([row("box").action, row("box").fix], ["Start Mako on build-box", undefined], "a machine this Mac set up: its service started over SSH")
+  assert.deepEqual([row("old").line, row("old").action], ["Needs Mako's update", "Update Old Mac"], "a Mac on its link updates itself")
+  assert.deepEqual([row("nas").action], ["Update nas"], "a machine this Mac set up is set up again from this build")
+  assert.deepEqual([row("vm").action, row("vm").fix], [undefined, updateThere({ name: "vm", family: "machine" })], "a machine joined by hand: what updates it")
+  assert.match(row("vm").fix!, /Settings › Devices › Add a machine, over SSH to vm/)
+  assert.deepEqual([row("sleepy").line, row("sleepy").fix], ["Needs Mako's update", "Wake Sleepy: press a key or open its lid. Mako reconnects by itself."], "behind and asleep: woken first, since nothing reaches it")
+  // The Wake slot filled: each sleeping or silent device's row offers its action, and pressing it runs it.
+  waker = (device) => (device.family === "mac" ? { label: `Wake ${device.name}`, run: () => ran.push(`wake ${device.name}`) } : undefined)
+  assert.deepEqual([row("den").action, row("den").fix], ["Wake Den", undefined])
+  assert.deepEqual([row("rig").action, row("rig").fix], [undefined, "Wake gpu-rig or check its network; Mako reconnects by itself."], "the waker says which it wakes")
+  placeRowFix(of("den"), T, { reach: () => ({ setUp: false, asksUpdates: true }), updating: () => undefined, waker, run: () => {} }).action?.run()
+  placeRowFix(of("nas"), T, { reach: (device) => ({ setUp: setUp.has(device), asksUpdates: true }), updating: () => undefined, waker, run: (place, kind) => ran.push(`${kind} ${place.name}`) }).action?.run()
+  assert.deepEqual(ran, ["wake Den", "setup nas"])
+  // While it goes, the row says how, with no second press; stopped, it says why, and Try again asks again.
+  updating = new Map<string, PlaceUpdating>([["old", { kind: "self", update: { kind: "installing", version: "0.4.1" } }], ["nas", { kind: "setup", line: "Installing Mako's host on nas", step: "working" }]])
+  assert.deepEqual(row("old"), { line: "Updating… it installs once Old Mac's turns end, then Mako restarts there", fix: undefined, action: undefined })
+  assert.deepEqual(row("nas"), { line: "Installing Mako's host on nas", fix: undefined, action: undefined })
+  updating = new Map<string, PlaceUpdating>([["old", { kind: "self", update: { kind: "unsupported", why: "Mako there doesn't update itself." } }], ["nas", { kind: "setup", line: "nas didn't accept this Mac's SSH key.", step: "failed", run: "ssh-copy-id ada@nas" }]])
+  assert.deepEqual(row("old"), { line: "Needs Mako's update", fix: "Update Mako on Old Mac: Settings › Updates there.", action: undefined })
+  assert.deepEqual(row("nas"), { line: "nas didn't accept this Mac's SSH key.", fix: localWords("Run ssh-copy-id ada@nas in this Mac's Terminal, then try again."), action: "Try again" })
+  assert.deepEqual(placeFix(list.find((place) => place.kind === "cloud")!, { setUp: false, asksUpdates: true }), undefined)
+})
+
+test("a device asked for its update looks, then installs it once its turns end; asked again it says how that stands", async () => {
+  let state: UpdateState = { status: "current", version: "0.4.0" }
+  let operation: LifecycleState["operation"] = { kind: "idle" }
+  const commands: LifecycleCommand[] = []
+  const deps: PlaceUpdateDeps = {
+    updates: { state: () => state, check: async () => state },
+    lifecycle: { snapshot: () => ({ work: [], revision: "r", operation }), command: async (command) => {
+      commands.push(command)
+      if (command.kind === "wait") operation = { kind: "waiting", action: command.action }
+      return { work: [], revision: "r", operation }
+    } },
+  }
+  assert.deepEqual(await placeUpdate(deps), { kind: "current", version: "0.4.0" })
+  state = { status: "downloading", version: "0.4.0", available: "0.4.1", progress: 40 }
+  assert.deepEqual(await placeUpdate(deps), { kind: "downloading", version: "0.4.1", progress: 40 })
+  state = { status: "ready", version: "0.4.0", available: "0.4.1" }
+  assert.deepEqual(await placeUpdate(deps), { kind: "installing", version: "0.4.1" })
+  assert.deepEqual(commands, [{ kind: "wait", action: "install" }], "it waits for the turns to end, as Install once agents finish does")
+  assert.deepEqual(await placeUpdate(deps), { kind: "installing", version: "0.4.1" }, "asked again, the same install")
+  assert.equal(commands.length, 1)
+  state = { status: "unsupported", version: "0.0.1" }
+  operation = { kind: "idle" }
+  assert.deepEqual(await placeUpdate(deps), { kind: "unsupported", why: "Mako there doesn't update itself." })
+  // Followed from the asking client until its Mako is current: asked again while it goes, cleared once it's current.
+  let asks = 0
+  let current = false
+  const answers: PlaceUpdate[] = [{ kind: "checking" }, { kind: "downloading", progress: 50 }, { kind: "installing" }]
+  await askDeviceUpdate("old", async () => answers[Math.min(asks++, answers.length - 1)]!, { refresh: () => (current = asks >= 3), current: () => current, wait: async () => {} })
+  assert.equal(asks, 3)
+  assert.equal(deviceUpdatesStore.get().updating.old, undefined, "current: nothing more to say")
+  await askDeviceUpdate("gone", async () => { throw new Error("Studio didn't answer.") }, { refresh: () => {}, current: () => false, wait: async () => {} })
+  assert.deepEqual(deviceUpdatesStore.get().updating.gone, { kind: "failed", why: "Studio didn't answer." })
 })
 
 test("only a remote another device can clone is asked of it: a URL or an scp-like address, never a path", () => {
@@ -585,6 +682,13 @@ esac
     // Ready, it's recorded by its device: Remove in Settings takes Mako off it, over the same SSH, and forgets it.
     const known = () => JSON.parse(readFileSync(join(folder, "cache", "machines.json"), "utf8"))
     assert.deepEqual(known(), { "d-box": "ada@box" })
+    // The place picker's Update, Start Mako and Sign in again: the machine set up again by its device, over the same SSH.
+    assert.deepEqual(await setups.machines(), ["d-box"], "the devices this Mac set up")
+    assert.equal(await setups.again("d-other"), undefined, "a device this Mac didn't set up isn't set up from here")
+    const again = await setups.again("d-box", "box")
+    assert.deepEqual([again?.ssh, again?.name], ["ada@box", "box"])
+    while (!["approve", "ready", "failed"].includes(setups.get(again!.id)?.state.step ?? "")) await new Promise((resolve) => setTimeout(resolve, 50))
+    setups.stop(again!.id)
     assert.equal(await setups.uninstall("d-other"), undefined, "a device this Mac didn't set up isn't touched")
     assert.deepEqual(await setups.uninstall("d-box"), { left: true })
     assert.deepEqual(known(), {}, "once it's off, the record goes")
