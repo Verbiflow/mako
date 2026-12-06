@@ -14,12 +14,6 @@ export const TERMINAL_MIN_COLS = 2
 export const TERMINAL_MIN_ROWS = 1
 export const TERMINAL_MAX_FRAME_BYTES = 16 * 1024 * 1024
 export const TERMINAL_OUTPUT_CHUNK_BYTES = 32 * 1024
-/**
- * Output that follows a frame this closely waits and goes in the next one, so a burst is a frame every 2 ms instead of
- * one per PTY read: `yes` reads as 9 bytes at a time, 60,000 reads for 600 KB, each one a frame through the daemon,
- * the host and the window. Output after a quiet spell (a keystroke's echo) goes at once.
- */
-export const TERMINAL_OUTPUT_WINDOW_MS = 2
 export const TERMINAL_FLOW_HIGH_BYTES = 256 * 1024
 export const TERMINAL_FLOW_LOW_BYTES = 32 * 1024
 

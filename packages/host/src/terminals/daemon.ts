@@ -25,8 +25,6 @@ import {
   TERMINAL_FLOW_HIGH_BYTES,
   TERMINAL_FLOW_LOW_BYTES,
   TERMINAL_MAX_SESSIONS,
-  TERMINAL_OUTPUT_CHUNK_BYTES,
-  TERMINAL_OUTPUT_WINDOW_MS,
   TERMINAL_PROTOCOL_VERSION,
   encodeTerminalFrame,
   parseTerminalRequest,
@@ -47,10 +45,6 @@ interface LiveSession {
   shells?: ReadonlySet<string>
   flowPaused: boolean
   pendingOutput: Array<{ sequence: number; data: string }>
-  /** What the PTY said since the last frame, not yet in history or numbered (`frameOutput`). */
-  unframed: string
-  frameTimer?: NodeJS.Timeout
-  lastFrameAt: number
   dataListener?: IDisposable
   exitListener?: IDisposable
 }
@@ -322,8 +316,6 @@ async function createSession(
     shells: new Set([programName(shell.file), programName(terminalShell().file), "login"]),
     flowPaused: false,
     pendingOutput: [],
-    unframed: "",
-    lastFrameAt: 0,
   }
   session.dataListener = pty.onData((data) => receiveOutput(session, data))
   session.exitListener = pty.onExit(({ exitCode }) => finishSession(session, exitCode))
@@ -362,33 +354,7 @@ function drainSessionOutput(session: LiveSession) {
   }
 }
 
-/**
- * The PTY's output, framed: after a quiet spell it goes at once, and what follows within `TERMINAL_OUTPUT_WINDOW_MS`
- * waits for that deadline (a later read never pushes it back) or for a full chunk.
- */
 function receiveOutput(session: LiveSession, data: string) {
-  session.unframed += data
-  if (session.unframed.length >= TERMINAL_OUTPUT_CHUNK_BYTES) {
-    frameOutput(session)
-    return
-  }
-  if (session.frameTimer) return
-  const wait = session.lastFrameAt + TERMINAL_OUTPUT_WINDOW_MS - performance.now()
-  if (wait <= 0) frameOutput(session)
-  else session.frameTimer = setTimeout(() => frameOutput(session), wait)
-}
-
-/**
- * Numbers what the PTY said since the last frame and sends it. A snapshot never holds unframed output, so a client
- * that attaches meanwhile gets it as the next frame; a save, the shell's exit and its removal frame it first.
- */
-function frameOutput(session: LiveSession) {
-  if (session.frameTimer) clearTimeout(session.frameTimer)
-  session.frameTimer = undefined
-  const data = session.unframed
-  if (!data) return
-  session.unframed = ""
-  session.lastFrameAt = performance.now()
   for (const chunk of splitTerminalOutput(data)) {
     session.history.append(session.historyFilter.push(chunk))
     session.summary.sequence += 1
@@ -403,9 +369,6 @@ function frameOutput(session: LiveSession) {
 }
 
 function terminateSession(session: LiveSession) {
-  if (session.frameTimer) clearTimeout(session.frameTimer)
-  session.frameTimer = undefined
-  session.unframed = ""
   session.dataListener?.dispose()
   session.exitListener?.dispose()
   const pty = session.pty
@@ -427,8 +390,6 @@ function terminateSession(session: LiveSession) {
 
 function finishSession(session: LiveSession, exitCode: number) {
   if (sessions.get(session.summary.id) !== session) return
-  // The shell's last words go before the status that says it exited.
-  frameOutput(session)
   session.pty = null
   session.flowPaused = false
   session.dataListener?.dispose()
@@ -591,7 +552,6 @@ function accept(socket: Socket) {
 
 /** Writes every session as it stands now, through a temporary file. */
 async function writeState(): Promise<void> {
-  for (const session of sessions.values()) frameOutput(session)
   const state: PersistedState = {
     version: TERMINAL_PROTOCOL_VERSION,
     savedAt: Date.now(),
@@ -635,8 +595,6 @@ async function restore() {
         pty: null,
         flowPaused: false,
         pendingOutput: [],
-        unframed: "",
-        lastFrameAt: 0,
       })
     }
   } catch {
