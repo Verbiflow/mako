@@ -137,6 +137,8 @@ function continuableInterruption(request: LiveRequest, session: LiveSessionState
   // A process that quit on a sign-out would quit again; it waits for the user.
   if (failure === "auth") return "signed-out"
   if (failure === "permission" || session.failureEvidence?.kind === "unknown") return undefined
+  // Linux ended it for memory: it would likely fill the memory again, so the person's Continue turn picks it up.
+  if (failure === "out-of-memory") return undefined
   if (session.failureEvidence?.kind === "provider-unavailable") return undefined
   if (session.connection === "disconnected") return "provider-exited"
   return failure === "network" ? "connection-lost" : undefined

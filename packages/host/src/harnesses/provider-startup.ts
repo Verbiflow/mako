@@ -2,6 +2,7 @@ import { HostFailureError, ProviderFailureError, providerTextEvidence } from "..
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { EventEmitter } from "node:events"
 import { stripVTControlCharacters } from "node:util"
+import { killedForMemory, MEMORY_KILL } from "./provider-process.js"
 
 /**
  * The deadline on a provider process's startup, measured the way a stall actually
@@ -123,6 +124,7 @@ export class ProviderStartupWatch {
 
   /** Only the process's stderr tail is provider text; the watch's diagnostic is a host fact. */
   private exitFailure(message: string): Error {
+    if (killedForMemory(this.process)) return new HostFailureError(MEMORY_KILL.evidence.kind, `${MEMORY_KILL.message}, ${message}`)
     const detail = stderrDetail(this.stderrTail())
     const evidence = providerTextEvidence(detail)
     return detail && evidence.kind !== "unknown" ? new ProviderFailureError(message, evidence) : new HostFailureError("launch-failed", message)

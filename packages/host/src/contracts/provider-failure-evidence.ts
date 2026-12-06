@@ -36,11 +36,12 @@ export function storedFailureEvidence(evidence: ProviderFailureEvidence) {
 
 /**
  * Failure kinds older builds don't know, each saved as the one they read, with the exact one beside it (as
- * `OLDER_READING` does for reasons): a lost session reads as a session Mako couldn't reopen, as it did before.
+ * `OLDER_READING` does for reasons): a lost session reads as a session Mako couldn't reopen, as it did before, and a
+ * process Linux ended for memory as a turn that didn't finish.
  */
-const NEWER_KINDS = ["model-refusal", "session-lost"] as const satisfies readonly ProviderFailureKind[]
+const NEWER_KINDS = ["model-refusal", "session-lost", "out-of-memory"] as const satisfies readonly ProviderFailureKind[]
 type NewerFailureKind = (typeof NEWER_KINDS)[number]
-const OLDER_FAILURE_READING = { "model-refusal": "unknown", "session-lost": "resume-failed" } as const satisfies Record<NewerFailureKind, ProviderFailureKind>
+const OLDER_FAILURE_READING = { "model-refusal": "unknown", "session-lost": "resume-failed", "out-of-memory": "unknown" } as const satisfies Record<NewerFailureKind, ProviderFailureKind>
 const newerKind = (failure: ProviderFailureKind | undefined): failure is NewerFailureKind => NEWER_KINDS.some((kind) => kind === failure)
 /** A request's or failed transfer's `failure` as its row keeps it (`savedFailure`, `readStoredFailure`). */
 export const StoredFailureFields = { failure: z.enum(PROVIDER_FAILURE_KINDS).optional(), exactFailure: z.string().optional() }
