@@ -181,6 +181,12 @@ export class LiveHibernation {
     return dependencies.driver(binding?.provider ?? "")?.idleWindow?.ms ?? PROVIDER_IDLE_MS
   }
 
+  /** When the active binding's process is to be let go between turns, where its driver says (`ProviderLiveDriver.renewBy`). */
+  private renewBy(resident: Resident): number | undefined {
+    const binding = activeBinding(resident)
+    return binding ? this.access.dependencies.driver(binding.provider)?.renewBy?.(binding.id) : undefined
+  }
+
   clearHibernationTimer(resident: Resident, clearSince = true): void {
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     resident.idleTimer = undefined
@@ -253,10 +259,14 @@ export class LiveHibernation {
     }
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     const idleMs = this.idleMs(resident)
+    const idleLeft = Math.max(0, idleMs - (now - resident.idleSince))
+    // A process its account stops working in is let go between turns from its time (`renewBy`), its window or not.
+    const renewBy = this.renewBy(resident)
+    const renews = renewBy !== undefined && renewBy - now < idleLeft
     resident.idleTimer = setTimeout(() => {
       resident.idleTimer = undefined
-      void this.hibernate(resident, "idle-timeout")
-    }, Math.max(0, idleMs - (now - resident.idleSince)))
+      void this.hibernate(resident, renews ? "process-renewal" : "idle-timeout")
+    }, renews ? Math.max(0, renewBy - now) : idleLeft)
     resident.idleTimer.unref?.()
     dependencies.cameToRest?.()
     if (enforceWarmLimit) this.enforceWarmLimit()

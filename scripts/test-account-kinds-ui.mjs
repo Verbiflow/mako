@@ -13,7 +13,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * production components over the mock desk: Gemini Enterprise at one click, its card offering Google's page; Agent
  * Platform as a form of only its own fields (a project, a location starting at global, an optional key), Sign in held
  * until the project is typed, its card checking credentials with no page, and the account it adds named by its project
- * and location. Screenshots, dark and light, go to `MAKO_UI_SHOTS` (else the printed scratch folder).
+ * and location, which signing in again checks the same way, with no page. Screenshots, dark and light, go to
+ * `MAKO_UI_SHOTS` (else the printed scratch folder).
  */
 
 if (process.versions.electron) {
@@ -137,7 +138,22 @@ async function checkWindow() {
   await capture("07-enterprise-sign-in-light.png")
   await theme("dark")
   await capture("08-enterprise-sign-in-dark.png")
-  console.log("PASS: Antigravity's Gemini Enterprise signs in at one click and Agent Platform asks only for its own fields, checks its credentials with no page and lists by project")
+  await click("Cancel")
+  await until(`!${button("Open sign-in page")}`, "the Enterprise card goes")
+
+  // Signing the Agent Platform account in again checks its credentials as adding it did: no page, none promised.
+  const added = `[...document.querySelectorAll('[role=dialog] span')].find((node) => node.textContent === "my-project · global")`
+  const point = await evaluate(`(() => { const node = ${added}; node.scrollIntoView({ block: "center" }); const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 } })()`)
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+  await click("Sign in again")
+  await until(`document.body.textContent.includes('Checking your Agent Platform credentials')`, "signing it in again checks its credentials")
+  assert.equal(await evaluate(`document.body.textContent.includes('Continue in your browser')`), false, "no browser to continue in")
+  assert.equal(await evaluate(`Boolean(${button("Open sign-in page")})`), false, "and no page to open")
+  assert.ok(await evaluate(`document.body.textContent.includes('signing my-project · global in with them again')`), "it names the account it signs in again")
+  await capture("09-agent-platform-again-dark.png")
+  await theme("light")
+  await capture("10-agent-platform-again-light.png")
+  console.log("PASS: Antigravity's Gemini Enterprise signs in at one click and Agent Platform asks only for its own fields, checks its credentials with no page and lists by project, and signing it in again checks them the same way")
   guard.done()
   app.exit(0)
 }
