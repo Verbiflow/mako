@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --disable-warning=CLAUDE_SDK_CAN_USE_TOOL_SHADOWED --heap-growing-percent=30
+#!/usr/bin/env -S node --disable-warning=CLAUDE_SDK_CAN_USE_TOOL_SHADOWED --heap-growing-percent=30 --max-semi-space-size=16
 import { forgetStartingRepository } from "@mako/git/environment"
 import { enableMainCompileCache } from "./base/compile-cache.js"
 

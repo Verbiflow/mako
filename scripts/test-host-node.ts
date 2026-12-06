@@ -13,7 +13,7 @@ import { desktopAskHint, linuxDesktop } from "@mako/control-runtime/desktop"
 import { fileResponse, localFile } from "@mako/host/workspaces/file-response"
 import { onMac, onWindows } from "@mako/host/base/platform"
 import { hostCommand } from "@mako/host/transport/service"
-import { HOST_HEAP_GROWTH, HOST_NODE_OPTIONS } from "@mako/host/base/process-warnings"
+import { HOST_HEAP_GROWTH, HOST_NODE_OPTIONS, HOST_YOUNG_GENERATION } from "@mako/host/base/process-warnings"
 import { AgentViewsApp, NO_DESKTOP_WINDOWS } from "@mako/host/control/agent-views"
 import { DesktopChannel } from "@mako/host/control/desktop-channel"
 
@@ -52,8 +52,11 @@ try {
   assert.equal(program, `#!/usr/bin/env -S node ${HOST_NODE_OPTIONS.join(" ")}`)
   assert.ok(HOST_NODE_OPTIONS.includes(HOST_HEAP_GROWTH), "the host collects as it goes")
   const limitWith = (options: readonly string[]) => Number(execFileSync(process.execPath, [...options, "-p", "require('node:v8').getHeapStatistics().heap_size_limit"], { encoding: "utf8" }).trim())
-  assert.equal(limitWith(HOST_NODE_OPTIONS), limitWith([]), "and its heap may still reach what it could: growing less can't run it out of memory")
-  assert.ok(HOST_NODE_OPTIONS.filter((option) => option !== HOST_HEAP_GROWTH).every((option) => /^--disable-warning=[A-Z0-9_]+$/.test(option)), "only warnings Mako has checked, each by its code")
+  assert.ok(HOST_NODE_OPTIONS.includes(HOST_YOUNG_GENERATION), "and keeps a young generation the size of what it allocates between scavenges")
+  // The limit counts the young generation too: only that may be smaller, never the old generation the host's data lives in.
+  const limit = limitWith(HOST_NODE_OPTIONS), unlimited = limitWith([])
+  assert.ok(limit <= unlimited && unlimited - limit <= 256 * 1024 * 1024, `and its old generation may still reach what it could: growing less can't run it out of memory (${limit} of ${unlimited})`)
+  assert.ok(HOST_NODE_OPTIONS.filter((option) => option !== HOST_HEAP_GROWTH && option !== HOST_YOUNG_GENERATION).every((option) => /^--disable-warning=[A-Z0-9_]+$/.test(option)), "only warnings Mako has checked, each by its code")
 
   // With no Electron to start, agents read that Mako's own windows need the desktop app.
   const channel = new DesktopChannel()
