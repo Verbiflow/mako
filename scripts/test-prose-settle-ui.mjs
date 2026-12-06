@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 /**
  * A long reply streaming into the transcript's prose, and settling, holds the page no longer than its newest words do.
@@ -94,7 +95,7 @@ async function check() {
   for (const motion of ["reduce", "no-preference"]) {
     await debug.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: motion }] })
     guard.at(`loading the page (${motion})`)
-    await window.loadURL(`${base}/scripts/prose-settle-browser.html`)
+    await navigate(window, `${base}/scripts/prose-settle-browser.html`)
     for (let waited = 0; page.getTitle() !== "ready"; waited += 100) {
       assert.ok(waited < 60_000, "the page never said it was ready")
       await new Promise((done) => setTimeout(done, 100))

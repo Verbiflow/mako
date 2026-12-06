@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, releaseLeftPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * What stands over the composer lines up with it: every notice, its open list and what's left of it behind, the same
@@ -74,13 +74,10 @@ async function check() {
   }
   const load = async (path, width, height, mobile = false) => {
     await window.loadURL("about:blank")
-    // The last page's garbage collected first: the web-desk loads in a row otherwise ran a Linux renderer out of
-    // descriptors, and New's code failed to load on the phone (`releaseLeftPage`).
-    await releaseLeftPage(page)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
     // A phone's and an iPad's input: a finger, no hover, as their browsers report it.
     await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
-    await window.loadURL(`${base}${path}`).catch((error) => {
+    await navigate(window, `${base}${path}`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
   }

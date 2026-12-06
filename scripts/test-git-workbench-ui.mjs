@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().catch(async (error) => {
@@ -124,7 +124,7 @@ async function check() {
   }
   const timer = setTimeout(() => app.exit(1), 150000)
   try {
-    await window.loadURL(
+    await navigate(window, 
       `${process.env.MAKO_GIT_CHECK_URL}scripts/git-workbench.html`
     )
     await until(
@@ -622,7 +622,7 @@ async function check() {
       "Git UI: 13,000 files with bounded DOM, last-file staging, frame responsiveness, one Push control, pending/success/failure with counts, pull/merge/conflicts, project isolation, history skeletons, commit feedback and reduced motion passed; fixture transport only, no remote pushes"
     )
     window.setContentSize(1200, 800)
-    await window.loadURL(`${process.env.MAKO_GIT_CHECK_URL}scripts/live-workflow.html`)
+    await navigate(window, `${process.env.MAKO_GIT_CHECK_URL}scripts/live-workflow.html`)
     await until("Boolean(document.querySelector('.composer-input'))")
     await evaluate("import('/src/dev/live-workflow-check.tsx').then(m => m.store.set({git: {cwd:'/fixture/mono',root:'/fixture/mono/mako-backend',branch:'main',head:'abc123',ahead:0,behind:0,operation:'merge',files:[{path:'shared.ts',status:'conflicted',staged:false,insertions:null,deletions:null,binary:false}]}}))")
     await evaluate("window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:'Please inspect @git'}}))")
@@ -661,7 +661,7 @@ async function check() {
     await captureElement("pull-request-attachment.png", "[data-composer]")
     console.log("Pull request context: the @ menu attaches the branch's pull request as a snapshot, with its state and failing checks")
     if (process.env.MAKO_GIT_REAL_URL && process.env.MAKO_GIT_REAL_CWD) {
-      await window.loadURL(process.env.MAKO_GIT_REAL_URL)
+      await navigate(window, process.env.MAKO_GIT_REAL_URL)
       await until("Boolean(document.querySelector('.composer-input'))")
       const started = Date.now()
       await evaluate(

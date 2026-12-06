@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { literal } from "./lib/page-code.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The web app's Settings › Account › Devices (`src/dev/web-devices-check.tsx`: `WebDevices`, the desktop's own `Devices`, on an
@@ -141,7 +141,7 @@ async function check() {
   const pressNamed = (scope, label) => evaluate(`([...document.querySelectorAll('${scope} button')].find((each) => each.innerText.trim() === ${literal(label)}).click(), true)`)
   const commands = () => evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].map((each) => each.textContent)`)
   const open = async (form, query = "") => {
-    await window.loadURL(`${new URL("scripts/web-devices.html", base).href}${query}`)
+    await navigate(window, `${new URL("scripts/web-devices.html", base).href}${query}`)
     await until(`Boolean(document.querySelector('${DEVICES}[data-form="${form}"]'))`, `Settings › Account › Devices, ${form}`)
   }
 
@@ -346,14 +346,14 @@ async function check() {
     // A phone's list and Thread on a machine of the person's own: a server where a Mac's laptop stands.
     await pointer(true)
     window.setContentSize(390, 844)
-    await window.loadURL(`${new URL("scripts/phone-apex.html", base).href}?machine`)
+    await navigate(window, `${new URL("scripts/phone-apex.html", base).href}?machine`)
     await until(`document.querySelectorAll('[data-thread]').length >= 4`, "the phone's list")
     assert.equal(await evaluate(`document.querySelectorAll('[data-thread] [data-place="machine"]').length >= 3`), true, "idle rows on the machine wear a server")
     assert.equal(await evaluate(`document.querySelectorAll('[data-thread] [data-place="device"]').length`), 0, "none a laptop")
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-thread]')].filter((row) => row.querySelector('[data-place="machine"]')).every((row) => row.getAttribute('aria-label').includes('build-box'))`), true, "and name it, the account having a Mac too (the row's one line keeps its name for its label, as the desk's rail keeps it for its tip)")
     await both("web-phone-list-machine")
     const thread = await evaluate(`import('/src/dev/mock-apex-thread.ts').then(({ APEX_THREAD }) => APEX_THREAD)`)
-    await window.loadURL(`${new URL("scripts/phone-apex.html", base).href}?machine&open=${thread}`)
+    await navigate(window, `${new URL("scripts/phone-apex.html", base).href}?machine&open=${thread}`)
     await until(`Boolean(document.querySelector('header [data-place]'))`, "the Thread's bar")
     assert.equal(await evaluate(`document.querySelector('header [data-place]').dataset.place`), "machine")
     assert.match(await evaluate(`document.querySelector('header [data-place]').parentElement.innerText`), /build-box/)
@@ -364,7 +364,7 @@ async function check() {
     // the Thread wear the server, and the strip says its name.
     await pointer(false)
     window.setContentSize(1280, 800)
-    await window.loadURL(`${new URL("scripts/web-desk.html", base).href}?thread=busy&machine`)
+    await navigate(window, `${new URL("scripts/web-desk.html", base).href}?thread=busy&machine`)
     await until(`Boolean(document.querySelector('[data-thread-screen] [data-place]'))`, "the Thread's strip")
     assert.equal(await evaluate(`document.querySelector('[data-thread-screen] [data-place]').dataset.place`), "machine", "the strip wears the server")
     assert.match(await evaluate(`document.querySelector('[data-thread-screen] [data-place]').parentElement.innerText`), /^build-box/)

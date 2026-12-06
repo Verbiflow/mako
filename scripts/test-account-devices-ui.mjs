@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { literal } from "./lib/page-code.mjs"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Settings › Account › Devices and Settings › Account against the production components
@@ -127,7 +127,7 @@ async function checkWindow() {
     }
   }
   const openSettings = async (query, section) => {
-    await window.loadURL(`${base}?mock${query}`)
+    await navigate(window, `${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: ${literal(section)} })), true`)
@@ -324,7 +324,7 @@ async function checkWindow() {
 
   // A rail row on a machine of the person's own wears a server: a Mac's a laptop, the cloud's a cloud.
   {
-    await window.loadURL(`${base}?mock&cloud=signed-in&invited&events&app=rail`)
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
     const now = Date.now()
@@ -394,7 +394,7 @@ async function checkWindow() {
   assert.match(await evaluate(`document.querySelector('[role="dialog"] main').innerText`), /This Mac was signed out[\s\S]*used from somewhere else[\s\S]*Sign in/)
   await both("signed-out-reused", ['[role="dialog"] main'])
   // 4. A device joins while this Mac is open: said at once, with Remove.
-  await window.loadURL(`${base}?mock&cloud=signed-in&invited&plugins=none`)
+  await navigate(window, `${base}?mock&cloud=signed-in&invited&plugins=none`)
   await until(`Boolean(document.querySelector('.composer-input'))`, "the joined device's desk")
   await until("import('/src/state/session.ts').then(({store}) => store.get().phase === 'ready')", "the subscribed desk")
   await evaluate("window.makoMockAccount.join(), true")
@@ -410,7 +410,7 @@ async function checkWindow() {
 
   // The product's account handler can hear an event before React's Toaster
   // subscribes. Sonner must retain it; this isn't the fixture's pre-desk timer.
-  await window.loadURL(`${new URL("scripts/account-toast-browser.html", base).href}?cloud=signed-in&invited`)
+  await navigate(window, `${new URL("scripts/account-toast-browser.html", base).href}?cloud=signed-in&invited`)
   await until("typeof window.mountAccountToast === 'function'", "the pre-mount toast fixture")
   await evaluate("window.makoMockAccount.join('before-mount'), true")
   assert.equal(await evaluate("Boolean(document.querySelector('[data-sonner-toaster]'))"), false, "the event precedes the Toaster")

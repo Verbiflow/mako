@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // What an agent asked below full access through Mako's tools, on the production components and the mock bridge's Apex
 // scene with an ask in its conversation (`&ask=move`): the desk's card above the composer and the phone's in the dock
@@ -87,7 +87,7 @@ async function check() {
   const answers = () => evaluate("window.apexScene.agentAsks()")
 
   // The desk: the card above the composer; Keep here reaches the host and takes it away.
-  await window.loadURL(`${base}?mock&app=apex&ask=move`)
+  await navigate(window, `${base}?mock&app=apex&ask=move`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer")
@@ -105,9 +105,9 @@ async function check() {
   const { nativeTheme } = await import("electron")
   for (const theme of ["light", "dark"]) {
     nativeTheme.themeSource = theme
-    await window.loadURL(`${base}?mock&app=apex&ask=move-device`)
+    await navigate(window, `${base}?mock&app=apex&ask=move-device`)
     await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-    await window.loadURL(`${base}?mock&app=apex&ask=move-device`)
+    await navigate(window, `${base}?mock&app=apex&ask=move-device`)
     await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
     await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
     await until("Boolean(document.querySelector('[data-agent-ask=move]'))", "the device move's card")
@@ -124,7 +124,7 @@ async function check() {
   console.log("PASS: an ask to move to another device names it, light and dark")
 
   // The desk's Inbox: the ask is listed once, counted, with the card's two answers, and an answer takes it away.
-  await window.loadURL(`${base}?mock&app=apex&ask=move`)
+  await navigate(window, `${base}?mock&app=apex&ask=move`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("Boolean(document.querySelector('[data-inbox]'))", "the Inbox")
@@ -147,7 +147,7 @@ async function check() {
   console.log("PASS: the desk's Inbox lists the ask once, and its answer reaches the host")
 
   // A Fin's ask goes to its Apex first, as its harness's approvals do: the person's Inbox doesn't list it on its own.
-  await window.loadURL(`${base}?mock&app=apex&ask=fin`)
+  await navigate(window, `${base}?mock&app=apex&ask=fin`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("Boolean(document.querySelector('[data-inbox]'))", "the Inbox")
@@ -166,7 +166,7 @@ async function check() {
   assert.deepEqual(inboxFin, ["Move to the cloud", "Keep here"], `the Inbox answers in the ask's words: ${JSON.stringify(inboxFin)}`)
   await evaluate("[...[...document.querySelectorAll('[data-inbox-kind=fin]')].find((node) => node.innerText.includes('Dictation fallback')).querySelectorAll('[data-inbox-answer]')][0].click(); true")
   await until("window.apexScene.responds().some((each) => each.allow === true)", "its answer reaching the Apex's host as an allow")
-  await window.loadURL(`${base}?mock&app=apex&ask=fin`)
+  await navigate(window, `${base}?mock&app=apex&ask=fin`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await evaluate("window.apexScene.setRunning(false); true")
@@ -178,7 +178,7 @@ async function check() {
   console.log("PASS: a Fin's ask reads in its own words on its Apex's Shiver card and in the Inbox")
 
   // An ask arriving with another Thread open is said at once, by the control-only batch that carries it.
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await until("Boolean(window.apexScene)", "the scene")
   await evaluate("window.apexScene.raiseAgentAsk(); true")
@@ -187,7 +187,7 @@ async function check() {
 
   // A laptop's browser: the desk's composer draws the card, and the answer reaches the host.
   window.setContentSize(1280, 800)
-  await window.loadURL(`${base}scripts/web-desk.html?app=apex&thread=apex&ask=move`)
+  await navigate(window, `${base}scripts/web-desk.html?app=apex&thread=apex&ask=move`)
   await until("Boolean(document.querySelector('[data-agent-ask=move]'))", "the laptop browser's card")
   await shoot("laptop", "[data-agent-ask=move]")
   await evaluate("[...document.querySelectorAll('[data-agent-ask=move] button')].find((node) => node.innerText.includes('Move to the cloud')).click(); true")
@@ -196,7 +196,7 @@ async function check() {
   console.log("PASS: the laptop browser's card, and its answer reaching the host")
 
   // The laptop browser's Shiver card answers a Fin's ask in its own words.
-  await window.loadURL(`${base}scripts/web-desk.html?app=apex&thread=apex&ask=fin`)
+  await navigate(window, `${base}scripts/web-desk.html?app=apex&thread=apex&ask=fin`)
   await until("[...document.querySelectorAll('[data-shiver] [data-fin-ask]')].some((node) => node.innerText.includes('Dictation fallback'))", "the laptop browser's Shiver card")
   const laptopFin = await evaluate("[...document.querySelectorAll('[data-shiver] [data-fin-ask]')].find((node) => node.innerText.includes('Dictation fallback')).innerText.replace(/\\s+/g, ' ')")
   assert.ok(laptopFin.includes("Move to the cloud") && !laptopFin.includes("Allow once"), `the laptop browser answers in the ask's words: ${laptopFin}`)
@@ -204,7 +204,7 @@ async function check() {
 
   // The phone: the dock's card in the same words; Move to the cloud reaches the host and takes it away.
   window.setContentSize(390, 844)
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=move&open=${APEX_THREAD}`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=move&open=${APEX_THREAD}`)
   await until("Boolean(document.querySelector('[data-ask=agent]'))", "the phone's card")
   const phone = await evaluate("document.querySelector('[data-ask=agent]').innerText.replace(/\\s+/g, ' ')")
   assert.ok(phone.includes("Wants to move this Thread to the cloud"), phone)
@@ -216,7 +216,7 @@ async function check() {
   console.log("PASS: the phone's card, and Move to the cloud reaching the host")
 
   // The phone's Inbox answers a Fin's ask in its own words too.
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=fin&screen=inbox`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=fin&screen=inbox`)
   await until("[...document.querySelectorAll('[data-ask=fin]')].some((node) => node.innerText.includes('Wants to move'))", "the Fin's ask in the phone's Inbox")
   const phoneFin = await evaluate("[...document.querySelectorAll('[data-ask=fin]')].find((node) => node.innerText.includes('Wants to move')).innerText.replace(/\\s+/g, ' ')")
   assert.ok(phoneFin.includes("Move to the cloud") && phoneFin.includes("Keep here") && !phoneFin.includes("Allow once"), `the phone answers in the ask's words: ${phoneFin}`)
@@ -225,7 +225,7 @@ async function check() {
 
   // From inside a cloud Thread, on the desk: allowed, it's Bring it back on this Mac, which the Inbox leaves to the card.
   window.setContentSize(1440, 900)
-  await window.loadURL(`${base}?mock&app=apex&ask=back`)
+  await navigate(window, `${base}?mock&app=apex&ask=back`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("document.querySelectorAll('[data-inbox-kind=agent-ask]').length === 1", "the ask to come back in the Inbox")
@@ -241,7 +241,7 @@ async function check() {
 
   // In a laptop's browser: allowed, it's the sheet that picks the Mac.
   window.setContentSize(1280, 800)
-  await window.loadURL(`${base}scripts/web-desk.html?app=apex&thread=apex&ask=back`)
+  await navigate(window, `${base}scripts/web-desk.html?app=apex&thread=apex&ask=back`)
   await until("Boolean(document.querySelector('[data-agent-ask=back]'))", "the laptop browser's card to come back")
   await evaluate("[...document.querySelectorAll('[data-agent-ask=back] button')].find((node) => node.innerText.includes('Bring it back')).click(); true")
   await until("Boolean(document.querySelector('[data-move-ask=device]'))", "the laptop browser's sheet that brings it back")
@@ -249,7 +249,7 @@ async function check() {
 
   // From inside a cloud Thread: allowed on the phone, it's the sheet that picks the Mac, as the menu's Bring it back opens.
   window.setContentSize(390, 844)
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=back&open=${APEX_THREAD}`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=back&open=${APEX_THREAD}`)
   await until("Boolean(document.querySelector('[data-ask=agent]'))", "the phone's card to come back")
   const back = await evaluate("document.querySelector('[data-ask=agent]').innerText.replace(/\\s+/g, ' ')")
   assert.ok(back.includes("Wants to bring this Thread back to your Mac") && back.includes("Bring it back"), back)
@@ -262,7 +262,7 @@ async function check() {
   window.setContentSize(1440, 900)
   const type = (selector, value) => evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, ${JSON.stringify(value)}); field.dispatchEvent(new Event("input", { bubbles: true })); return true })()`)
   const written = () => evaluate("window.mako.projectVariables('/Users/you/mako').then((view) => view.variables.filter((row) => row.scope === 'project').map((row) => row.name))")
-  await window.loadURL(`${base}?mock&app=apex&ask=variables`)
+  await navigate(window, `${base}?mock&app=apex&ask=variables`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("document.querySelectorAll('[data-agent-ask=variables] input[type=password]').length === 2", "the desk's variables card, a secure field each")
@@ -286,7 +286,7 @@ async function check() {
   console.log("PASS: the desk's variables card takes a value each, writes them, then allows")
 
   // The same ask in the Inbox: the fields under the selected row; Not now declines and writes nothing.
-  await window.loadURL(`${base}?mock&app=apex&ask=variables`)
+  await navigate(window, `${base}?mock&app=apex&ask=variables`)
   await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("document.querySelectorAll('[data-inbox-kind=agent-ask]').length === 1", "the ask in the Inbox")
@@ -300,7 +300,7 @@ async function check() {
   console.log("PASS: the Inbox takes the values in place, and Not now writes nothing")
 
   // A Fin's ask for values is the person's: its row in the Inbox has the field, and Provide answers through its Apex.
-  await window.loadURL(`${base}?mock&app=apex&ask=fin-variables`)
+  await navigate(window, `${base}?mock&app=apex&ask=fin-variables`)
   await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("[...document.querySelectorAll('[data-inbox-kind=fin]')].some((row) => row.innerText.includes('SPEECH_API_KEY'))", "the Fin's ask in the Inbox")
@@ -315,7 +315,7 @@ async function check() {
   console.log("PASS: a Fin's ask for values is answered from its Inbox row, the value written before its allow")
 
   // Two Fins waiting on one value are one row in the Inbox: typed once, written once, then each Fin's ask allowed.
-  await window.loadURL(`${base}?mock&app=apex&ask=fin-cause`)
+  await navigate(window, `${base}?mock&app=apex&ask=fin-cause`)
   await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("document.querySelectorAll('[data-inbox-kind=cause]').length === 1", "one row for the two Fins' value")
@@ -335,7 +335,7 @@ async function check() {
   // The phone: the same secure fields; Provide writes each to the account under the phone's own sign-in, then allows.
   window.setContentSize(390, 844)
   for (const theme of ["dark", "light"]) {
-    await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=variables&theme=${theme}&open=${APEX_THREAD}`)
+    await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=variables&theme=${theme}&open=${APEX_THREAD}`)
     await until("document.querySelectorAll('[data-ask=agent] input[type=password]').length === 2", "the phone's variables card, a secure field each")
     const phoneAsked = await evaluate("document.querySelector('[data-ask=agent]').innerText.replace(/\\s+/g, ' ')")
     assert.ok(phoneAsked.includes("checkout tests") && phoneAsked.includes("hears only") && !phoneAsked.includes("on your Mac"), phoneAsked)
@@ -352,7 +352,7 @@ async function check() {
   console.log("PASS: the phone's variables card writes each value to the account, then allows")
 
   // A Fin's ask on the phone's Inbox: the field in its row, its allow through its Apex once the value is written.
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=fin-variables&screen=inbox`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=fin-variables&screen=inbox`)
   await until("Boolean(document.querySelector('[data-ask=fin] [data-variable=SPEECH_API_KEY]'))", "the Fin's field on the phone")
   await type("[data-ask=fin] [data-variable=SPEECH_API_KEY]", "speech_mock_value_8")
   await shoot("variables-phone-fin", "[data-ask=fin]")
@@ -364,7 +364,7 @@ async function check() {
   window.setContentSize(1440, 900)
 
   // An MCP server's values ask on the same card: kept for that server alone, never the project's variables.
-  await window.loadURL(`${base}?mock&app=apex&ask=server-values`)
+  await navigate(window, `${base}?mock&app=apex&ask=server-values`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("document.querySelectorAll('[data-agent-ask=variables] input[type=password]').length === 1", "the server's values card, the same secure card")
@@ -380,7 +380,7 @@ async function check() {
   console.log("PASS: a server's values ask on the same secure card, and go to that server alone")
 
   // A server that signs in with OAuth: the same card, one button, which only the person presses; no field, no value.
-  await window.loadURL(`${base}?mock&app=apex&ask=server-sign-in`)
+  await navigate(window, `${base}?mock&app=apex&ask=server-sign-in`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-agent-ask=variables] [data-sign-in]'))", "the server's sign-in card")
@@ -394,7 +394,7 @@ async function check() {
   console.log("PASS: a server that signs in asks on the same card, with one button the person presses")
 
   // Two Fins waiting on one server's value are one Inbox row (`secrets:linear`): typed once, then each Fin's ask allowed.
-  await window.loadURL(`${base}?mock&app=apex&ask=server-cause`)
+  await navigate(window, `${base}?mock&app=apex&ask=server-cause`)
   await until("Boolean(document.querySelector('[data-rail-top-row=inbox]'))", "the rail")
   await evaluate("document.querySelector('[data-rail-top-row=inbox]').click(); true")
   await until("document.querySelectorAll('[data-inbox-kind=cause]').length === 1", "one row for the two Fins' server value")

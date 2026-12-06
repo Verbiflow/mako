@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Every piece the window reads as code of its own when it's needed says where it stands: while its code is on its way
@@ -111,7 +111,7 @@ async function check() {
   const load = async (path) => {
     guard.at(`loading ${path}`)
     // A page whose own first code is held never finishes loading: that fails the check, never hangs it.
-    const loading = window.loadURL(`${base}${path}`).catch((error) => {
+    const loading = navigate(window, `${base}${path}`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
     await Promise.race([loading, new Promise((_, fail) => setTimeout(() => fail(new Error(`${path} didn't finish loading`)), 30_000))])

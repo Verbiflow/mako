@@ -4,7 +4,7 @@ import { writeFile, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -38,7 +38,7 @@ async function checkWindow() {
   const capture=async name=>{await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
   const timer=setTimeout(()=>app.exit(1),60000)
   try {
-    await w.loadURL(process.env.MAKO_BROWSER_SETTINGS_URL+'scripts/browser-settings.html')
+    await navigate(w, process.env.MAKO_BROWSER_SETTINGS_URL+'scripts/browser-settings.html')
     await until("document.querySelectorAll('input[type=radio]').length===2")
     assert.equal(await evaluate("document.querySelector('input[value=aside]').checked"),true)
     assert.equal(await evaluate("document.querySelector('input[value=mako]')===null"),true)

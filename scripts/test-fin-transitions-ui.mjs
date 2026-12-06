@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * An opened Fin through everything that can happen to it, on the desk, in a laptop's browser and on a phone. From each
@@ -80,7 +80,7 @@ async function check() {
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`)
   }
   const load = async (path) => {
-    await window.loadURL(`${base}${path}`).catch((error) => {
+    await navigate(window, `${base}${path}`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
   }

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // Sessions their harness deleted, against the mock bridge's kept scene
 // (`?mock&app=kept`), light and dark: one only Mako's copy keeps
@@ -89,11 +89,11 @@ async function check() {
 
   try {
     for (const theme of ["dark", "light"]) {
-      await window.loadURL(`${process.env.MAKO_KEPT_CHECK_URL}?mock&app=kept`)
+      await navigate(window, `${process.env.MAKO_KEPT_CHECK_URL}?mock&app=kept`)
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
       await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer")
       await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-      await window.loadURL(`${process.env.MAKO_KEPT_CHECK_URL}?mock&app=kept`)
+      await navigate(window, `${process.env.MAKO_KEPT_CHECK_URL}?mock&app=kept`)
       await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer again")
       assert.equal(await evaluate("document.documentElement.classList.contains('light')"), theme === "light", `the window is ${theme}`)
       await until("Boolean(document.querySelector('[data-sonner-toast]'))", "the fixture's plugin toast", 8000).catch(() => {})

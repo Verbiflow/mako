@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * The newest turn stays in view while reports pour into a long Apex, on the desk, in a laptop's browser and on a phone,
@@ -70,7 +70,7 @@ async function check() {
   const load = async (path, width, height, mobile = false) => {
     await window.loadURL("about:blank")
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-    await window.loadURL(`${base}${path}`).catch((error) => {
+    await navigate(window, `${base}${path}`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
   }

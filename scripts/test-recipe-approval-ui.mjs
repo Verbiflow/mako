@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // A committed recipe nobody approved, on the mock desk (`?app=approval`): one card above the Thread's composer with
 // every command it runs, what it sets and copies, and Approve, its one answer; the strip offers no setup meanwhile.
@@ -76,7 +76,7 @@ async function shoot() {
   for (const theme of ["light", "dark"]) {
     nativeTheme.themeSource = theme
     guard.at(`the card, ${theme}`)
-    await page.loadURL(`${base}?mock&app=approval&theme=${theme}`)
+    await navigate(page, `${base}?mock&app=approval&theme=${theme}`)
     await until("document.querySelector('[data-recipe-approval]') !== null", "the approval card")
     await setTheme(theme)
     const card = await text("[data-recipe-approval]")
@@ -98,14 +98,14 @@ async function shoot() {
     await until("document.querySelector('[data-app-control]') !== null", "the app appears")
 
     guard.at(`changed, ${theme}`)
-    await page.loadURL(`${base}?mock&app=approval-changed&theme=${theme}`)
+    await navigate(page, `${base}?mock&app=approval-changed&theme=${theme}`)
     await until("document.querySelector('[data-recipe-approval]') !== null", "the changed recipe's card")
     await setTheme(theme)
     assert.match(await text("[data-recipe-approval]"), /This project's recipe changed since you approved it/)
     await capture(`recipe-approval-changed-${theme}.png`)
 
     guard.at(`an agent's draft, ${theme}`)
-    await page.loadURL(`${base}?mock&app=approval-draft&theme=${theme}`)
+    await navigate(page, `${base}?mock&app=approval-draft&theme=${theme}`)
     await until("document.querySelector('[data-recipe-approval]') !== null", "the draft's card")
     await setTheme(theme)
     const draft = await text("[data-recipe-approval]")
@@ -114,7 +114,7 @@ async function shoot() {
     await capture(`recipe-approval-draft-${theme}.png`)
 
     guard.at(`Settings › Projects, ${theme}`)
-    await page.loadURL(`${base}?mock&app=approval&theme=${theme}`)
+    await navigate(page, `${base}?mock&app=approval&theme=${theme}`)
     await until("document.querySelector('[data-recipe-approval]') !== null", "the card before Settings")
     await setTheme(theme)
     await evaluate("import('/src/state/project-settings.ts').then(({ openProjectSettings }) => (openProjectSettings('/Users/you/mako', 'app'), true))")

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Open project against the production components and the mock desk's home folder (`src/dev/mock-projects.ts`):
@@ -112,7 +112,7 @@ async function checkWindow() {
   const closed = `document.querySelector('[data-open-project]') === null`
   const composerFocused = `document.activeElement?.tagName === 'TEXTAREA'`
 
-  await window.loadURL(`${base}?mock&plugins=none`)
+  await navigate(window, `${base}?mock&plugins=none`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ railGrouping: 'project', railWidth: 264, theme: 'dark' }))`)
   await until(`document.querySelectorAll('.thread-jump-scope [data-flip-key^="folder:"]').length >= 2`, "folders rendered")
@@ -291,7 +291,7 @@ async function checkWindow() {
   await theme("dark")
 
   // 9. macOS keeping the scan out of Documents is one line with the action that fixes it.
-  await window.loadURL(`${base}?mock&plugins=none&found=refused`)
+  await navigate(window, `${base}?mock&plugins=none&found=refused`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws again")
   await openPalette()
   await until(`document.querySelector('[data-row-id="found:refused"]') !== null`, "the refusal line")
@@ -300,7 +300,7 @@ async function checkWindow() {
   console.log("PASS: macOS's refusal is one line with Open settings")
 
   // 10. The empty rail's first run, dark and light.
-  await window.loadURL(`${base}?mock&plugins=none&app=first-run`)
+  await navigate(window, `${base}?mock&plugins=none&app=first-run`)
   await until(`document.querySelector('[data-first-project]') !== null`, "the first-run state")
   await until(`document.querySelectorAll('[data-first-project-found]').length === 3`, "three found checkouts")
   const firstRun = await evaluate(`document.querySelector('[data-first-project]').innerText`)

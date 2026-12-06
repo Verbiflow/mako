@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -53,7 +53,7 @@ async function checkClipboard() {
     windows.push(window)
     const page = window.webContents
     page.debugger.attach("1.3")
-    await window.loadURL(new URL(`${host ? "" : "scripts/live-workflow.html"}?preview=clipboard-${windows.length}`, host ?? base).href)
+    await navigate(window, new URL(`${host ? "" : "scripts/live-workflow.html"}?preview=clipboard-${windows.length}`, host ?? base).href)
     await until(page, "Boolean(document.querySelector('.composer-input:not([readonly])'))")
     if (!host) await page.executeJavaScript(`(() => {
       window.mako.stageFile = async name => ({path:'/clipboard-fixture/'+crypto.randomUUID()+'-'+name,name,size:1});

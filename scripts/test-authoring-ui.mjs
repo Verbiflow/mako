@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Settings › Hooks and commands and › MCP servers over the authoring fixture,
@@ -79,7 +79,7 @@ async function review() {
     for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point })
   }
   const watchdog = setTimeout(() => app.exit(1), 120_000)
-  await window.loadURL(`${process.env.MAKO_AUTHORING_TEST_URL}scripts/authoring-review.html`)
+  await navigate(window, `${process.env.MAKO_AUTHORING_TEST_URL}scripts/authoring-review.html`)
   window.showInactive()
   await until(text("~/.claude/settings.json"))
   assert.ok(await evaluate(text("Runs without asking")), "a project file Claude reads without trust says so")

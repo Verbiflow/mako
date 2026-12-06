@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkWindow().catch(async (error) => {
@@ -147,7 +147,7 @@ async function checkWindow() {
   await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", {
     source: "delete HTMLCanvasElement.prototype.transferControlToOffscreen",
   })
-  await window.loadURL(`${base}scripts/live-workflow.html`)
+  await navigate(window, `${base}scripts/live-workflow.html`)
   console.log("UI fixture loaded")
   await until(`Boolean(document.querySelector('.composer-input'))`)
   await evaluate(`(async () => {
@@ -308,7 +308,7 @@ async function checkWindow() {
   await reloaded
   await until(`document.querySelector('.composer-input')?.value === 'Keep this paragraph through reload'`)
   const preview = new BrowserWindow({ width: 1000, height: 800, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  await preview.loadURL(`${base}scripts/live-workflow.html?preview=verification`)
+  await navigate(preview, `${base}scripts/live-workflow.html?preview=verification`)
   assert.equal(await preview.webContents.executeJavaScript(`document.querySelector('.composer-input').value`), "")
   await preview.webContents.executeJavaScript(`document.querySelector('.composer-input').focus()`)
   preview.webContents.debugger.attach("1.3")
@@ -319,7 +319,7 @@ async function checkWindow() {
   await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('soundVolume', 0.4))`)
   assert.equal(await preview.webContents.executeJavaScript(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.get().quitWithAgents)`), "keep")
   preview.destroy()
-  await window.loadURL(`${base}?mock`)
+  await navigate(window, `${base}?mock`)
   // The desk is up when its rail's top rows are (#337 replaced the "Thread view" group with them).
   await until(`document.querySelector('nav[data-rail-top]') !== null`)
   assert.notEqual(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), "/Users/you/api")
@@ -350,7 +350,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), beforeFailedOpen)
   assert.equal(await evaluate(`import('/src/state/tabs.ts').then(({tabsStore}) => tabsStore.get().tabs.length)`), 2)
   console.log("Failed project New leaves the current thread in place")
-  await window.loadURL(`${base}?mock`)
+  await navigate(window, `${base}?mock`)
   // The desk is up when its rail's top rows are (#337 replaced the "Thread view" group with them).
   await until(`document.querySelector('nav[data-rail-top]') !== null`)
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-composer] [aria-label="Show terminal"], [data-composer] [aria-label="Hide terminal"]'))`), false)
@@ -443,7 +443,7 @@ async function checkWindow() {
   assert.ok(await evaluate(`document.querySelectorAll('[data-thread-row]').length`) <= 80)
   await capture("recent-view.png")
   console.log("PASS: project-owned running sessions, no global running bucket, and a bounded recent view")
-  await window.loadURL(`${base}scripts/live-workflow.html?format`)
+  await navigate(window, `${base}scripts/live-workflow.html?format`)
   await until(`document.querySelector('.prompt-prose li strong')?.textContent === '85'`)
   await evaluate("document.fonts.ready.then(() => true)")
   const gap = await evaluate(`document.querySelector('.prompt-prose > p').getBoundingClientRect().top - document.querySelector('.prompt-prose > ul').getBoundingClientRect().bottom`)
@@ -453,7 +453,7 @@ async function checkWindow() {
   await until(`window.copiedText === document.querySelector('#prompt-format').dataset.source`)
   await capture("prompt-format.png")
   console.log("PASS: exact reported Markdown renders a bold bullet with a compact paragraph gap; copying preserves the original text")
-  await window.loadURL(`${base}scripts/live-workflow.html?motion`)
+  await navigate(window, `${base}scripts/live-workflow.html?motion`)
   await until(`document.querySelectorAll('canvas.activity-orb').length === 6 && [...document.querySelectorAll('canvas.activity-orb')].every(canvas => canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some(value => value > 0))`)
   assert.equal(await evaluate(`new Set([...document.querySelectorAll('canvas.activity-orb')].map(canvas => canvas.toDataURL())).size`), 6)
   const benchmark = await evaluate(`window.makoActivityBenchmark()`)
@@ -471,7 +471,7 @@ async function checkWindow() {
     await writeFile(join(root, 'activity.frames'), frames.map((frame,index) => `file ${frame.file}\nduration ${((frames[index+1]?.at ?? frame.at + 83) - frame.at) / 1000}\n`).join(''))
   }
   if (process.env.MAKO_REAL_UI_URL) {
-    await window.loadURL(process.env.MAKO_REAL_UI_URL)
+    await navigate(window, process.env.MAKO_REAL_UI_URL)
     await until(`import('/src/state/session.ts').then(({store}) => store.get().phase === 'ready' && Boolean(store.get().meta?.cwd))`)
     await evaluate(`import('/src/state/session.ts').then(({actions,store}) => actions.newConversationIn(store.get().sourceRoot))`)
     await until(`Boolean(document.querySelector('.composer-input')) && document.querySelectorAll('[data-thread-row]').length > 0`)

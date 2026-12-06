@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * The web app in a laptop's browser (`src/dev/web-desk-check.tsx`: `Desk` through its production pieces, on the mock
@@ -99,7 +99,7 @@ async function checkDesk() {
   /** Whether every element `selector` names lies inside the window, side to side. */
   const onScreen = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].every(node => { const r = node.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5 })`)
   const desk = async (theme, query = "thread=busy") => {
-    await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?${query}&theme=${theme}`)
+    await navigate(window, `${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?${query}&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the rail's rows")
     // By project, the rail's view these checks read (Apexes & Threads is its default since 2026-11-30).
     await evaluate("import('/src/state/prefs.ts').then(({ setPref }) => { setPref('railGrouping', 'project'); return true })")
@@ -214,7 +214,7 @@ async function checkDesk() {
 
     // 6. Settings are the desktop's own panes (`SettingsPanes`): the grouped nav with its search and one section beside
     //    it, holding what a browser reaches, under the desktop's ids; its switches are the desktop's `Toggle`.
-    await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?settings&theme=dark`)
+    await navigate(window, `${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?settings&theme=dark`)
     await until("document.querySelectorAll('[data-settings-section]').length > 0", "the browser's Settings")
     const nav = await evaluate("[...document.querySelectorAll('[data-settings-section]')].map((node) => node.dataset.settingsSection)")
     assert.deepEqual(nav, ["agents", "models", "usage", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "cloud-access", "account", "diagnostics"], `the browser's Settings sections: ${JSON.stringify(nav)}`)
@@ -230,7 +230,7 @@ async function checkDesk() {
     //    list, its name, purpose, plan and Fins as its Mac last said them, read-only, the strip's moon alone saying it's
     //    off; the Mac back, its row's word replaces it and the plan's lines check again, its rules and plan text still
     //    its Mac's.
-    await window.loadURL(`${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?app=apex&thread=apex&listed=off&theme=dark`)
+    await navigate(window, `${new URL("scripts/web-desk.html", process.env.MAKO_DESK_URL).href}?app=apex&thread=apex&listed=off&theme=dark`)
     await until("Boolean(document.querySelector('[data-thread-screen]'))", "the Apex's Thread")
     await evaluate("window.webDeskCheck.agents(), true")
     await until("Boolean(document.querySelector('[data-apex-header][data-apex-elsewhere]'))", "its Overview, from the account's list")

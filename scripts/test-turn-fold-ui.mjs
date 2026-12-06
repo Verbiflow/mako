@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 // A settled turn's fold is drawn once: while a later turn streams eight calls and settles, no fold above it
 // renders again. Counted on the production components (`scripts/tool-rows.html`, twelve settled turns) through
@@ -80,7 +81,7 @@ async function check() {
       await new Promise((done) => setTimeout(done, 40))
     }
   }
-  await window.loadURL(`${new URL("scripts/tool-rows.html", process.env.MAKO_FOLD_UI_URL).href}?surface=desk&turns=12&theme=dark`)
+  await navigate(window, `${new URL("scripts/tool-rows.html", process.env.MAKO_FOLD_UI_URL).href}?surface=desk&turns=12&theme=dark`)
   await until("Boolean(window.toolRows && document.querySelector('[data-transcript-viewport] [data-exchange]'))", "the transcript")
   const folds = await evaluate("document.querySelectorAll('[data-turn-fold]').length")
   assert.ok(folds >= 3, `settled turns stand folded above the stream (${folds})`)

@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // The composer's "What this agent loads" on the mock desk (scripts/live-workflow.html): from the + menu, Mako's own
 // words, the person's rules for this folder, the skills and the MCP servers the composer's harness reaches, each with
@@ -64,7 +64,7 @@ async function check() {
   try {
     for (const theme of ["dark", "light"]) {
       nativeTheme.themeSource = theme
-      await window.loadURL(new URL(`scripts/live-workflow.html?theme=${theme}`, process.env.MAKO_LOAD_URL).href)
+      await navigate(window, new URL(`scripts/live-workflow.html?theme=${theme}`, process.env.MAKO_LOAD_URL).href)
       await until("Boolean(document.querySelector('.composer-input')) && !document.querySelector('.composer-input').readOnly")
       await click('button[aria-label="Add to message"]')
       await until(`Boolean(document.querySelector('[data-add="load"]'))`)

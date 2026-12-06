@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void review().catch(async (error) => {
@@ -140,7 +140,7 @@ async function review() {
     })
   }
   const watchdog = setTimeout(() => app.exit(1), 120_000)
-  await window.loadURL(
+  await navigate(window, 
     `${process.env.MAKO_APPLICATION_TEST_URL}scripts/application-review.html`
   )
   await until("document.body.textContent.includes('7ae32bc6849e318f')")

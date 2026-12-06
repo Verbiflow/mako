@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // A Fin that waits on the person says on what wherever "Needs you" shows, and one click reaches the answer: on the
 // mock bridge's Apex scene (`?mock&app=apex`), at a 1352 × 847 desk window, each asking Fin's rail row carries its
@@ -73,7 +73,7 @@ async function check() {
   /** The rail row of the asking Fin whose title starts `title`. */
   const row = (title) => `[...document.querySelectorAll('[data-asking-fin]')].find((node) => node.innerText.startsWith(${JSON.stringify(title)}))`
 
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   await until(`Boolean(${row("Quiet-hours")})`, "the asking Fins' rail rows")
 
   // 1. The rail: "Needs you" says on what, under the Fin's name, for each asking Fin.

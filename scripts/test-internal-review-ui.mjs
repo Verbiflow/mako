@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // Production rail, search and viewing actions with an isolated bridge/profile.
 // Native internal-review metadata, never titles or a worker's selected role,
@@ -57,7 +57,7 @@ async function check() {
     }
   }
   try {
-    await window.loadURL(`${process.env.MAKO_INTERNAL_UI_URL}?mock`)
+    await navigate(window, `${process.env.MAKO_INTERNAL_UI_URL}?mock`)
     await until("Boolean(document.querySelector('[data-composer] textarea'))", "the fixture desk")
     await evaluate(`(async () => {
       const t = await import('/src/state/threads.ts');
@@ -87,7 +87,7 @@ async function check() {
       // response sequences; exercise the same production state in a renderer.
       await writeFile(join(root,'pagination.html'),'<!doctype html><title>Native page identity fixture</title>')
       const reader = new BrowserWindow({show:false,webPreferences:{contextIsolation:true,nodeIntegration:false}})
-      await reader.loadURL(new URL('/@fs'+join(root,'pagination.html'),process.env.MAKO_INTERNAL_UI_URL).href)
+      await navigate(reader, new URL('/@fs'+join(root,'pagination.html'),process.env.MAKO_INTERNAL_UI_URL).href)
       let result
       try {
         result = await reader.webContents.executeJavaScript(`(async () => {

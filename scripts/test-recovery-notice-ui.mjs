@@ -4,7 +4,7 @@ import { writeFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -39,7 +39,7 @@ async function checkWindow() {
   const capture=async(name)=>{w.showInactive();await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.target instanceof Element && a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)");await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
   const timer=setTimeout(()=>{console.error('Timed out');app.exit(1)},360000)
   try {
-    await w.loadURL(process.env.MAKO_RECOVERY_URL+'scripts/live-workflow.html')
+    await navigate(w, process.env.MAKO_RECOVERY_URL+'scripts/live-workflow.html')
     await until("Boolean(document.querySelector('.composer-input'))")
     const fixtureHarnesses = await evaluate("import('/src/dev/harness-fixtures.ts').then(({fixtureHarnesses})=>fixtureHarnesses.map(entry=>entry.provider))")
     if (process.env.MAKO_NATIVE_APPROVAL_UI) {

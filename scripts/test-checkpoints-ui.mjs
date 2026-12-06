@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * What the person is told of this Mac's cloud checkpoints, against the production components (`?mock&checkpoints=`):
@@ -116,7 +116,7 @@ async function checkWindow() {
   let loadedAt = Date.now()
   page.on("did-start-loading", () => (loadedAt = Date.now()))
   const open = async (scene) => {
-    await window.loadURL(`${base}?mock&cloud=signed-in&invited&checkpoints=${scene}`)
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&checkpoints=${scene}`)
     for (const deadline = Date.now() + 60_000; Date.now() - loadedAt < 3_000 || !(await evaluate(`Boolean(document.querySelector('.composer-input'))`)); ) {
       if (Date.now() > deadline) throw new Error("UI condition timed out: the composer, the page settled")
       await new Promise((resolveWait) => setTimeout(resolveWait, 100))

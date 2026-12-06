@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 // What `show` showed under one name, three times, as the transcript draws it (src/dev/media-shelf-check.tsx, scene
 // `versions`): each card says its name and version, the earlier ones say the newest is newer, and that jumps to it.
@@ -49,7 +50,7 @@ async function checkVersions() {
     }
   }
   try {
-    await window.loadURL(new URL("scripts/media-shelf-browser.html?scene=versions", process.env.MAKO_VERSIONS_URL).href)
+    await navigate(window, new URL("scripts/media-shelf-browser.html?scene=versions", process.env.MAKO_VERSIONS_URL).href)
     await until("document.querySelectorAll('[data-shown-version]').length === 3")
     const lines = await page.executeJavaScript(`[...document.querySelectorAll('[data-shown-version]')].map((line) => ({ version: line.dataset.shownVersion, newer: line.querySelector('[data-shown-newer]')?.textContent ?? null, text: line.textContent }))`)
     assert.deepEqual(lines.map((line) => line.version), ["Signups report@1", "Signups report@2", "Signups report@3"])

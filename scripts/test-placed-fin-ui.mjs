@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { KEPT, testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A Fin placed on another device, as every form draws it (decision D6), through production components on the mock
@@ -114,7 +114,7 @@ async function check() {
     const click = (selector) => evaluate(`(() => { const node = document.querySelector('${selector}'); if (!node) return false; (node.closest('button') ?? node).click(); return true })()`)
     const activeKey = () => evaluate("import('/src/state/acp.ts').then(({ acpStore }) => acpStore.get().activeKey)")
     const activeIs = (key, what, ms) => until(`import('/src/state/acp.ts').then(({ acpStore }) => acpStore.get().activeKey === '${key}')`, what, ms, ACTIVE)
-    await window.loadURL(url)
+    await navigate(window, url)
     return { window, evaluate, until, capture, both, click, activeKey, activeIs, errors, close: () => window.close() }
   }
 

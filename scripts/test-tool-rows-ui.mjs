@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A turn's tool rows never draw over one another, in the Mac's conversation at a laptop's size and in the phone's
@@ -154,7 +154,7 @@ async function checkRows() {
       for (const turns of [12, 230]) {
         for (const theme of ["dark", "light"]) {
           const label = `${surface}, ${turns} turns, ${theme}`
-          await window.loadURL(`${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?surface=${surface}&turns=${turns}&theme=${theme}`)
+          await navigate(window, `${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?surface=${surface}&turns=${turns}&theme=${theme}`)
           await until(`Boolean(window.toolRows && document.querySelector('[data-transcript-viewport] [data-exchange]'))`, `${label}: the transcript`)
           await evaluate("document.fonts.ready.then(() => true)")
           const windowed = await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')")
@@ -194,7 +194,7 @@ async function checkRows() {
     await send("Emulation.setDeviceMetricsOverride", SIZES.desk)
     for (const theme of ["dark", "light"]) {
       const label = `words, ${theme}`
-      await window.loadURL(`${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?rows=words&theme=${theme}`)
+      await navigate(window, `${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?rows=words&theme=${theme}`)
       await until(`Boolean(document.querySelector('[data-transcript-viewport] [data-exchange]'))`, `${label}: the transcript`)
       await evaluate("document.fonts.ready.then(() => true)")
       await evaluate(`document.querySelectorAll('[data-work-summary][aria-expanded="false"]').forEach(summary => summary.click()), true`)
@@ -216,7 +216,7 @@ async function checkRows() {
       await send("Emulation.setDeviceMetricsOverride", { ...SIZES[surface], height: 2400 })
       for (const theme of ["dark", "light"]) {
         const label = `answers, ${surface}, ${theme}`
-        await window.loadURL(`${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?rows=answers&surface=${surface}&theme=${theme}`)
+        await navigate(window, `${new URL("scripts/tool-rows.html", process.env.MAKO_ROWS_URL).href}?rows=answers&surface=${surface}&theme=${theme}`)
         await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length >= 6`, `${label}: the turns`)
         await evaluate("document.fonts.ready.then(() => true)")
         await wait(300)

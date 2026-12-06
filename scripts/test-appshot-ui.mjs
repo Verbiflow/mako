@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Appshots in the production desk with the fixture bridge (`?mock`): the
@@ -123,7 +123,7 @@ async function check() {
   }
   const text = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(n => n.textContent).join("\\n")`)
 
-  await window.loadURL(new URL("/?mock", process.env.MAKO_APPSHOT_URL).href)
+  await navigate(window, new URL("/?mock", process.env.MAKO_APPSHOT_URL).href)
   // The person is looking at Mako: a capture they asked for here flies into the draft.
   await page.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
   await until("Boolean(document.querySelector('[data-composer] textarea'))", "the composer", 30_000)

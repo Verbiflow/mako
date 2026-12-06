@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail against the production components and the fixture catalogue:
@@ -100,7 +100,7 @@ async function checkWindow() {
   const anyFlipping = () => evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].flatMap(node => node.getAnimations()).filter(animation => animation.id === 'rail-flip').length`)
   const wheel = (deltaY) => evaluate(`(() => { const s = document.querySelector('.scroll-fade-scroller'); s.scrollTop += ${deltaY}; return s.scrollTop })()`)
 
-  await window.loadURL(`${base}?mock`)
+  await navigate(window, `${base}?mock`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
   await until(`document.querySelectorAll('.thread-jump-scope [data-flip-key^="folder:"]').length >= 2`, "folders rendered")
@@ -349,7 +349,7 @@ async function checkWindow() {
   // 8. A Thread Mako starts to set a project up says so in its row's tip, and keeps saying so once the host has
   // recorded it; no other row does. The row draws no chip for it (the calm rail).
   const purposeRows = () => evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-thread-row][data-thread-purpose]')].map(row => ({ text: row.textContent, label: row.getAttribute('aria-label'), kind: row.dataset.threadPurpose, tip: row.dataset.tip ?? '', chip: row.querySelector('[data-thread-purpose]') !== null }))`)
-  await window.loadURL(`${base}?mock&app=setup`)
+  await navigate(window, `${base}?mock&app=setup`)
   await until(`document.querySelector('[data-app-control]') !== null && document.querySelectorAll('.thread-jump-scope [data-thread-row]').length > 0`, "the setup desk rendered")
   assert.deepEqual(await purposeRows(), [], "no row is a setup Thread before one starts")
   await evaluate(`(() => { const trigger = document.querySelector('[data-app-control]'); trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); trigger.click(); return true })()`)
@@ -365,7 +365,7 @@ async function checkWindow() {
   if (started[0].label) assert.match(started[0].label, /setup Thread/, "a row that names itself for assistive tech says it's a setup Thread")
   await capture("rail-setup.png")
 
-  await window.loadURL(`${base}?mock&app=rail`)
+  await navigate(window, `${base}?mock&app=rail`)
   await until(`document.querySelector('.thread-jump-scope [data-thread-row][data-thread-purpose]') !== null`, "the rail desk's setup Thread is marked")
   const recorded = await purposeRows()
   assert.equal(recorded.length, 1, `only the Thread recorded as a setup Thread is marked, received ${JSON.stringify(recorded)}`)

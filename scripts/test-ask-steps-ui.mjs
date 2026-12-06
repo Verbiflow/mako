@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * What an agent asks, one question at a time over the composer (`ask-stepper.tsx`), on the production components and
@@ -124,7 +124,7 @@ async function check() {
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
 
   // 1. The question form, from the keyboard.
-  await window.loadURL(`${base}?mock`)
+  await navigate(window, `${base}?mock`)
   await send("Ask me some questions about the retry change")
   await until(`Boolean(${card})`, "the question card over the composer")
   await until(`${steps} === '1/4'`, "1 of 4")
@@ -214,7 +214,7 @@ async function check() {
   console.log("PASS: the Inbox answers a question form a question at a time, from the keyboard")
 
   // 5. A Fin's ask over its own composer: 2 picks Friendly.
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   const row = "[...document.querySelectorAll('[data-asking-fin]')].find((node) => node.innerText.startsWith('Quiet-hours'))"
   // The rail folds an Apex's Fins until asked; its fold opens them.
   await until("Boolean(document.querySelector('[data-apex-fold]'))", "the Apex's row")
@@ -229,7 +229,7 @@ async function check() {
   console.log("PASS: a Fin's ask answered with its number key")
 
   // 6. An agent's ask through Mako's tools, as a card over the composer: 2 keeps the Thread here.
-  await window.loadURL(`${base}?mock&app=apex&ask=move`)
+  await navigate(window, `${base}?mock&app=apex&ask=move`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((node) => node.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((node) => node.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-agent-ask=move]'))", "the agent's ask")

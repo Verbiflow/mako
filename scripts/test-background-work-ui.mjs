@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // The waiting-on-background-work state in production components: the line
 // at the transcript's end, the Agents panel, the status marks, in dark and
@@ -65,7 +65,7 @@ async function check() {
   }
   const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
 
-  await window.loadURL(new URL("scripts/live-workflow.html", process.env.MAKO_BACKGROUND_UI_URL).href)
+  await navigate(window, new URL("scripts/live-workflow.html", process.env.MAKO_BACKGROUND_UI_URL).href)
   await until("Boolean(document.querySelector('[data-fixture=background]'))")
   await evaluate("document.querySelector('[data-fixture=background]').click(); true")
   await until("Boolean(document.querySelector('[data-background-work]'))")

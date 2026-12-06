@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A project's environment variables, against the production components and the fixture desk: Settings › Projects ›
@@ -126,7 +126,7 @@ async function checkWindow() {
   const partText = () => evaluate(`(${part})?.innerText.replace(/\\s+/g, ' ') ?? ''`)
   /** Settings › Projects on the mock's own project, at its environment. */
   const environmentPage = async (query = "") => {
-    await window.loadURL(`${base}?mock&cloud=signed-in&invited${query}`)
+    await navigate(window, `${base}?mock&cloud=signed-in&invited${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/mako', 'environment'); return true })`)
@@ -175,7 +175,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-project-part="Variables"] [role="switch"]')?.getAttribute('aria-checked') === 'true'`, "on for this Mac")
 
   // 6. None yet, and signed out: what to do, never a dead end.
-  await window.loadURL(`${base}?mock&cloud=signed-in&invited&variables=none`)
+  await navigate(window, `${base}?mock&cloud=signed-in&invited&variables=none`)
   await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
   await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/mako', 'environment'); return true })`)
   await until(`(${part})?.innerText.includes('None yet')`, "none yet")

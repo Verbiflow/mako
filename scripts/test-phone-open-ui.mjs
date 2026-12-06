@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Opening a Thread on a phone, by trusted touch at an iPhone's size on the phone's live Session
@@ -170,7 +170,7 @@ async function checkOpen() {
     for (const [theme, place] of [["dark", "mac"], ["light", "mac"], ["dark", "machine"]])
       for (const turns of [40, 260]) {
         const where = `${turns} turns, ${theme}${place === "machine" ? ", on a machine" : ""}`
-        await window.loadURL(`${new URL("scripts/phone-open.html", process.env.MAKO_OPEN_URL).href}?theme=${theme}&turns=${turns}&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
+        await navigate(window, `${new URL("scripts/phone-open.html", process.env.MAKO_OPEN_URL).href}?theme=${theme}&turns=${turns}&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
         await until("Boolean(document.querySelector('[data-open-thread]'))", "the fixture")
         await evaluate("document.fonts.ready.then(() => true)")
         const said = []
@@ -195,7 +195,7 @@ async function checkOpen() {
     // read from its owner, then again from what's held.
     for (const place of ["mac", "machine"]) {
       const where = `the Apex${place === "machine" ? " on a machine" : " on a Mac"}`
-      await window.loadURL(`${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
+      await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
       await until("Boolean(document.querySelector('[data-thread]'))", `${where}: the list`)
       await evaluate("document.fonts.ready.then(() => true)")
       await evaluate("window.phoneApex.forget(), true")
@@ -230,7 +230,7 @@ async function checkOpen() {
     // saying the Mac is off; the Mac back, its row's word replaces it in place and the moon goes.
     {
       const where = "the Apex, its Mac off"
-      await window.loadURL(`${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&listed=off&answer=${ANSWER_MS}`)
+      await navigate(window, `${new URL("scripts/phone-apex.html", process.env.MAKO_OPEN_URL).href}?app=apex&listed=off&answer=${ANSWER_MS}`)
       await until("Boolean(document.querySelector('[data-thread]'))", `${where}: the list`)
       await evaluate("document.fonts.ready.then(() => true)")
       const row = `[data-thread="${APEX_THREAD}"]`

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread archived from the sidebar, and restored, against the production components and the fixture desk
@@ -158,7 +158,7 @@ async function checkWindow() {
   }
   const clearToasts = () => until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the toasts closed")
 
-  await window.loadURL(`${base}?mock&cloud=signed-in&invited&events`)
+  await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'recent', railWidth: 300, theme: 'dark'}))`)
   await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
   await clearToasts()
