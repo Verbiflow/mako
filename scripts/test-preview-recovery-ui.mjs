@@ -107,10 +107,14 @@ async function check() {
         return new Response(error instanceof Error ? error.message : String(error), { status: 404, headers: { "access-control-allow-origin": "*" } })
       }
     }
-    const answer = reader === "window"
+    // Kept in the order requests come, with the reader that judges each: one that comes before the reader changes
+    // and is answered after it is still the first reader's.
+    const entry = { name: decodeURIComponent(url.pathname.split("/").at(-1)), rendition: url.searchParams.get("rendition"), reader, status: 0 }
+    served.push(entry)
+    const answer = entry.reader === "window"
       ? await readWindowFile(request, (run) => run({ resolvePath: async (path) => path }), renditions)
       : await readSignedFile(request, renditions)
-    served.push({ name: decodeURIComponent(url.pathname.split("/").at(-1)), status: answer.status, reader })
+    entry.status = answer.status
     return answer
   })
 
@@ -160,9 +164,16 @@ async function check() {
     reader = "window"
     await navigate(window, new URL(`scripts/preview-recovery-browser.html?${new URLSearchParams({ theme, files: JSON.stringify(files) })}`, process.env.MAKO_RECOVERY_URL).href)
     await until("document.querySelectorAll('[data-media-tile]').length === 3", `${theme}: the three shown files are tiles`)
-    await until("previewRecovery.reads.length >= 3", `${theme}: the tiles read their files`)
+    // Answered, not just asked: the host signs a read's URLs when it answers, so one answered after the clock below
+    // moves on is fresh, and the gateway serves it.
+    await until("previewRecovery.reads.length >= 3 && previewRecovery.reads.every((read) => read.answered)", `${theme}: the tiles read their files`)
+    // The video's tile asks for its poster (or, with no video helper here, the video's own frame) only once its read is
+    // back. Until it's drawn, that request can still come after the reader or the clock below changes, and be taken
+    // for the gallery's.
+    await until(`(() => { const media = document.querySelector('[data-media-tile] button[aria-label^="Open side_by_side_30fps.mp4"] :is(img, video)'); return media instanceof HTMLImageElement ? media.complete && media.naturalWidth > 0 : media instanceof HTMLVideoElement && media.readyState >= 2 && !media.seeking })()`, `${theme}: the video's tile draws its frame`)
   }
-  const servedVideo = (from) => served.slice(from).filter((entry) => entry.name === "side_by_side_30fps.mp4")
+  /** The video's own requests (not its poster's) since `from`. */
+  const servedVideo = (from) => served.slice(from).filter((entry) => entry.name === "side_by_side_30fps.mp4" && entry.rendition === null)
 
   for (const theme of ["light", "dark"]) {
     // Outside the Thread's folder, under the harness's own, opened two hours after its tile read it: the URL is past
