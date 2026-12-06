@@ -3028,9 +3028,20 @@ memory, its open files and the processes under it (`--runtime helper` runs it
 under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
 A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
-budgets: the JavaScript read once it settles, its start, and its idle timers,
-which come only from `HostJobs` and the loop's watch while a job runs; a timer
-of its own that fires again and again is a poll outside them.
+budgets: the JavaScript read once it settles, its start, its idle timers,
+which come only from `HostJobs` and the loop's watch while a job runs (a timer
+of its own that fires again and again is a poll outside them), and the file
+events its threads hear while idle (`--fs-sites` also names where each file
+system request was asked). In an empty home only the host writes, so a watch
+that hears anything hears the host's own files: the catalog's worker waited
+for a missing store Mako places (`cursor-sdk`, the record store's `streams`) by
+watching the user root above it, and every write to the files there woke it:
+37 times in its first 75 s, most as the host started, and the catalog's own
+cache saves after. A missing root in Mako's own user root is made, not
+waited for (`makeOwnRoot`); one in a harness's folder is waited for there, and
+a write that isn't the root rests that watch 5 s (`AWAIT_REST_MS`), so a
+harness's logs beside a sessions folder it hasn't made yet wake the catalog
+once every few seconds, not once a write.
 `bench:host-wake` times what a woken cloud machine's first message waits
 for: the same host, spawned, sent a Claude Code message the moment `/health`
 answers, to the call accepted and to the scripted model hearing it.
