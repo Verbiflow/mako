@@ -289,15 +289,6 @@ desk: an open Thread's chip lists every other device of the account that runs Th
 there, Use Claude Code). A Thread another device runs has the same chip (`DeviceRunPlace`): this Mac, the other devices and the
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
-PR 9, on the phone and in the laptop's browser: a Thread a Mac or a machine runs offers Move to… when the account has
-another device or the cloud; its sheet (`MoveSheet`) lists the cloud and every other device (`places`), each awake one
-weighed by the Thread's device as the sheet opens (`mako:thread-move-check`, `checkDeviceMove`) and said on its row:
-"Online" and choosable, or what stops it, with **Install Codex** for a harness the device lacks, run on that device
-itself (`mako:harnesses-act`) and weighed again until it's there, **Sign in** for one not signed in there (`DeviceSignIn`,
-the harness's own sign-in run there), and `placeRowFix`'s action for a device that can't
-take one. A device chosen is asked of the Thread's device as `mako:thread-move` with `to`, and the strip says "Moving
-to build-box", then "Moved to build-box" (`WebMove.to`); a cloud Thread comes back to any device that runs Threads.
-`test-web-desk-ui.mjs` drives it in a laptop's browser and at a phone's size, dark and light.
 
 ## 6. Agents
 
@@ -344,5 +335,3 @@ turn is handed off.
 8. A move to a device weighed before anything moves (`mako:thread-move-check`, `mako:place-reach`), a harness not
    signed in there refused at ready, a project folder of several repositories moved between devices, `thread_move`
    refusing with the check's fix, and an open Thread's place list on the desk.
-9. Move to… on the phone and in the laptop's browser: every device and the cloud, each weighed with its one fix, and a
-   cloud Thread brought back to any device.
