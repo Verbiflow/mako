@@ -64,6 +64,32 @@ for (const [after, caret] of [
 }
 assert.equal(removeAttachmentReference(draft, [image, text], "image"), `Compare with ${attachmentReference(text)}.`)
 
+/* Words typed or pasted against a chip stay out of its token --------------- */
+
+// A token runs to the next whitespace, so a letter straight after an anchor would make it an unknown record's, and
+// the chip would be lost: the edit puts a space between, before what it adds after a chip and after a chip it adds.
+{
+  const ending = `Compare ${attachmentReference(image)}`
+  const shown = draftView(ending, labels([image]))
+  const typed = editDraftView(ending, shown, `${shown.text}x`, shown.text.length + 1)
+  assert.equal(typed.draft, `${ending} x`, "a letter typed after a chip goes after a space")
+  assert.equal(typed.caret, typed.draft.length, "the caret stays after the letter")
+  assert.deepEqual(removedAttachments(typed.draft, [image]), [], "the chip stays")
+  const pasted = editDraftView(ending, shown, `${shown.text}Compare ${attachmentReference(text)}`, shown.text.length + 8 + attachmentReference(text).length)
+  assert.equal(pasted.draft, `${ending} Compare ${attachmentReference(text)}`, "pasted chips after a chip keep both")
+  assert.deepEqual(removedAttachments(pasted.draft, [image, text]), [])
+  const leading = `${attachmentReference(text)}Compare`
+  const before = editDraftView("Compare", draftView("Compare", labels([])), leading, attachmentReference(text).length)
+  assert.equal(before.draft, `${attachmentReference(text)} Compare`, "a chip pasted before words keeps its token apart")
+  assert.equal(before.caret, attachmentReference(text).length + 1)
+  const spaced = editDraftView(ending, shown, `${shown.text} x`, shown.text.length + 2)
+  assert.equal(spaced.draft, `${ending} x`, "a space typed by the person isn't doubled")
+  const stop = editDraftView(ending, shown, `${shown.text}.`, shown.text.length + 1)
+  assert.equal(stop.draft, `${ending}.`, "a full stop stays against the chip, outside its token")
+  const glued = editDraftView(ending, shown, `${shown.text}.x`, shown.text.length + 2)
+  assert.equal(glued.draft, `${ending} .x`, "punctuation that would join the token goes after a space")
+}
+
 /* Same names, different files ----------------------------------------------- */
 
 const duplicate: Attachment = { ...text, id: "duplicate", index: 3, stagedPath: "/retained/other-notes.txt" }

@@ -5558,7 +5558,10 @@ lines. Offsets cross between the draft and the labels only at the
 textarea; a label is one unit for the caret, Backspace and any edit
 reaching into it, and an edit over a selection is read with the selection
 taken at `beforeinput`, because comparing texts can't tell typed
-characters from a label's own. Copying writes the message as the agent
+characters from a label's own. Words typed or pasted straight after a chip, and a
+chip pasted straight before words, get a space between them in the draft
+(`editDraftView`): a token runs to the next whitespace, so a letter against
+an anchor would make it an unknown record's and lose the chip. Copying writes the message as the agent
 reads it as plain text, so another tool still gets every path, and the
 records as rich text, so a paste here brings the chips back. A paste of
 more than 12,000 characters or 250 lines becomes a text file chip, with a
