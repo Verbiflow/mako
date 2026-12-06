@@ -3743,31 +3743,6 @@ refused move paused goes on here in words that say it stayed
 (`SavedContinuation.stayed`), so no transcript draws "Moved to the cloud" over
 it.
 
-A client and a device on the same network or tailnet talk directly
-(`docs/direct-routes.md`, `@mako/protocol/direct-routes`). A host client (the
-`CloudAccount.session()` that another Mac's desk uses) and the web client's
-`Gateway` both wrap the gateway session in `directRoutedSession`. It asks the
-device for its routes through the gateway (`mako:direct-routes`, passive),
-probes them, and moves that runtime's calls and live streams onto the first
-that answers. When the route closes or goes silent, it moves them back.
-Repeats stay on the gateway, and the device runs one operation once by ID
-whichever way it came (`CarriedOperations`, shared with the direct listener).
-The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
-`direct-server.ts`):
-- a TLS listener on each private IPv4 address of a real interface, with its
-  own pinned certificate;
-- Tailscale Serve on 47443 to a loopback listener, set only where HTTPS is on
-  and the port is free, and said only after it reaches itself.
-
-Both take only a gateway-signed connection token for the device's own account
-(checked against the cloud's `/.well-known/jwks.json`, `connection-token.ts`)
-and the same actor rule as the gateway. A browser takes only the tailnet
-route: no browser trusts a LAN IP's self-signed certificate, and an https page
-can't open `ws://`. Cloud machines don't listen; the gateway is their only
-entrance. `MAKO_DIRECT_ROUTES=0` turns it off. `npm run
-test:cloud-conversations` (`test-direct-routes.ts`) and `bench:sync-latency
--- --direct` cover it.
-
 The account's devices are one component on a Mac and in a browser
 (`src/components/settings/devices.tsx`, `Devices`): Settings › Account › Devices on the
 desk (`devices-section.tsx`, fed by the host's `mako:cloud-devices`) and the
@@ -6735,11 +6710,7 @@ or `reread` past it, the one case that reads a snapshot. Followers
 stream that ends is followed again at once with jitter (`followAgainInMs`),
 and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
 has its connection pinged (`probe`) and replaced unless it answers in
-`PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
-device's direct listener keeps the same tail for its own watchers
-(`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
-that moves between it and the gateway always rereads once, never applying one
-side's number to the other's stream. The
+`PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. The
 owner numbers what it sends (`live`'s `n`) and keeps each watched
 conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
 link is served (`linked`), not at the next tick, and a new link's `watch`

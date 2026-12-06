@@ -1448,10 +1448,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   finCapacity.subscribe(() => buildSlots.changed())
   late.cloud = declareCloudAccountMethods(methods, {
     deviceTrust: () => deviceTrust?.trust,
-    // A device's own host is reached directly on its network and tailnet; a fixture desk's and a cloud machine's never
-    // are. `MAKO_DIRECT_ROUTES=0` turns them off; `MAKO_DIRECT_ADDRESSES` names the addresses a proof's hosts listen on
-    // (loopback), so two hosts on one Mac reach each other without the firewall asking about a development build.
-    ...(config.machineAgentFd === undefined && !fixtureDesk && { directRoutes: directRoutesOf(process.env) }),
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     watched: shell.subscribed,
@@ -4224,10 +4220,4 @@ function openIssueLinks(store: ThreadStore, jobs: HostJobs, subscribed: JobDeman
   jobs.every("linked GitHub issues", ISSUE_WATCH_EVERY_MS / 4, () => links.tick(), { needs: [subscribed, linked] })
   links.refresh()
   return links
-}
-
-/** This device's direct routes as its environment sets them: off, or on the addresses a proof names, or its own. */
-function directRoutesOf(env: NodeJS.ProcessEnv) {
-  const named = env.MAKO_DIRECT_ADDRESSES?.split(",").map((address) => address.trim()).filter(Boolean)
-  return { off: env.MAKO_DIRECT_ROUTES === "0", ...(named?.length && { addresses: () => named }) }
 }

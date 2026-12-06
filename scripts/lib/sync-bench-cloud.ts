@@ -1,4 +1,4 @@
-import { randomUUID, createHash, generateKeyPairSync, sign } from "node:crypto"
+import { randomUUID, createHash } from "node:crypto"
 import { once } from "node:events"
 import { createServer, type IncomingMessage } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -154,17 +154,10 @@ export async function fakeCloud(): Promise<BenchCloud> {
   const threadWatch = new Set<string>()
   const counted: AccountReports = { frames: 0, rows: 0, gone: 0, bytes: 0 }
 
-  // Signed as a gateway signs them (an Ed25519 key, as its retired one), and published where it publishes its keys, so a
-  // device's direct listener checks a token here as it would a real cloud's.
-  const signing = generateKeyPairSync("ed25519")
-  const published = { ...signing.publicKey.export({ format: "jwk" }), kid: "bench", alg: "EdDSA", use: "sig" }
   const token = (deviceId: string) => {
-    const iat = Math.floor(Date.now() / 1000)
-    const exp = iat + TOKEN_SECONDS
-    const head = Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "bench", typ: "JWT" })).toString("base64url")
-    const body = Buffer.from(JSON.stringify({ sub: account.id, did: deviceId, dkd: devices.get(deviceId)?.kind ?? "desktop", ent: account.entitlements, iat, exp, iss: "mako:bench", aud: "mako:bench:connect" })).toString("base64url")
-    const signature = sign(null, Buffer.from(`${head}.${body}`), signing.privateKey).toString("base64url")
-    return { token: `${head}.${body}.${signature}`, expiresAt: exp }
+    const exp = Math.floor(Date.now() / 1000) + TOKEN_SECONDS
+    const body = Buffer.from(JSON.stringify({ sub: account.id, did: deviceId, exp })).toString("base64url")
+    return { token: `eyJhbGciOiJub25lIn0.${body}.bench`, expiresAt: exp }
   }
   const verify = (value: string | undefined): Device | undefined => {
     if (!value) return undefined
@@ -234,7 +227,6 @@ export async function fakeCloud(): Promise<BenchCloud> {
     const url = new URL(request.url ?? "/", "http://cloud")
     const send = (status: number, body?: JsonValue) => response.writeHead(status, { "content-type": "application/json" }).end(body === undefined ? undefined : JSON.stringify(body))
     const bearer = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
-    if (request.method === "GET" && url.pathname === "/.well-known/jwks.json") return send(200, { keys: [published] })
     if (request.method === "POST" && url.pathname === "/v1/devices/enroll") {
       const { code, codeVerifier } = z.object({ code: z.string(), codeVerifier: z.string() }).parse(await json(request))
       const grant = codes.get(code)

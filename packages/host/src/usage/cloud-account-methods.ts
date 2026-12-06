@@ -1,4 +1,3 @@
-import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
@@ -48,7 +47,7 @@ import type { DomainSecrets } from "../base/host-secrets.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { CloudHarnesses } from "../contracts/cloud-harnesses.js"
 import type { MethodTable } from "../base/methods.js"
-import { CarriedOperations, DirectRoutesHost, type DirectRoutesHostOptions, type GatewayHostOptions, type HostMethods, PortRelay, hostOperationHandler, serveHostThroughGateway } from "../transport/index.js"
+import { type GatewayHostOptions, type HostMethods, PortRelay, serveHostThroughGateway } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { presentMachine, type MachineCapability } from "../base/machine.js"
 import { onMac } from "../base/platform.js"
@@ -383,14 +382,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   media,
   removed,
   deviceTrust,
-  directRoutes,
 }: {
-  /**
-   * This device's direct routes (`transport/direct-network.ts`), on while it's signed in with its runtime: a Mac's or
-   * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
-   * hands in its own Tailscale and interfaces.
-   */
-  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "fetch" | "off">
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
   deviceTrust?: () => { heard(revision?: number): void } | undefined
@@ -461,33 +453,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
-  /**
-   * Each operation another device ran here directly, by its ID: its repeat through the gateway, after its direct
-   * connection was lost, joins that run rather than running again (`CarriedOperations`).
-   */
-  const directOperations = new CarriedOperations()
-  const direct = directRoutes && new DirectRoutesHost({
-    ...directRoutes,
-    dataRoot,
-    webSockets: () => heavy.ws.load("direct routes"),
-    cloud: () => {
-      const origin = cloud.cloudOrigin()
-      return origin ? new URL(origin) : undefined
-    },
-    ownToken: () => cloud.optionalConnectionToken(),
-    handle: (operation) => directOperations.run(operation, hostOperationHandler({ invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId) })),
-    sink: (sink) => sessions?.direct?.(sink),
-  })
-  /** Its routes follow the sign-in: on with this device's runtime, off once it's signed out or its runtime is. */
-  const directFollows = (account: CloudAccountView) => {
-    if (!direct) return
-    const state = account.state
-    if (state.status === "signed-in" && state.runtime !== "off") void direct.start({ runtimeId: `d-${state.device.id}`, account: state.account.id }).catch((error: Error) => hostLog("direct", "the direct routes didn't start", { error: error.message }))
-    else void direct.stop(state.status === "signed-in" ? "no runtime" : "signed out")
-  }
   const cloud = new CloudAccounts({
     url: cloudUrl(environment),
-    direct: Boolean(directRoutes) && !directRoutes?.off,
     secrets: secrets.secrets,
     secretName: cloudSignInName(dataRoot),
     eventCursors: fixture ? memoryAccountEventCursors() : new FileAccountEventCursors(join(dataRoot, "account-events")),
@@ -502,7 +469,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onChange: (account) => {
       if (status === "signing-in" && account.state.status === "signed-in") signedIn?.()
       status = account.state.status
-      directFollows(account)
       emit({ type: "cloud-account", account })
       // A grant, a revoke, a sign-in or a sign-out changes what the sign-ins may do; read them again then,
       // or Settings keeps saying "no cloud" after the grant until something else asks.
@@ -603,7 +569,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         }
         if (watch) options.watch = watch
         if (lent) options.lending = lent
-        options.carried = directOperations
         if (media) options.media = media
         // A phone opening a Thread's website reaches it through this link, and only the ports this Mac's apps serve on.
         options.ports = new PortRelay({ allowed: () => appPorts((channel, args, client, history) => methods.invoke(channel, args, client, history)), signedFiles })
@@ -621,9 +586,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
 
   methods.handle("mako:account-usage-places", () => cloud.accountUsage())
   methods.handle("mako:cloud-account", () => cloud.ready())
-  // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
-  methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
-  methods.handle("mako:direct-routes-reading", () => direct?.reading() ?? { on: false, lan: [], tailnet: undefined })
   methods.handle("mako:cloud-sign-in", () => cloud.signIn())
   methods.handle("mako:cloud-sign-in-cancel", () => cloud.cancelSignIn())
   methods.handle("mako:cloud-devices", () => cloud.devices())
@@ -825,10 +787,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       sync?.wake()
       void attention?.look()
     },
-    stop: async () => {
+    stop: () => {
       attention?.stop()
       sync?.stop()
-      await direct?.stop("the host stops")
       return cloud.close()
     },
   }
