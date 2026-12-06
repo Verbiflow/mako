@@ -256,8 +256,10 @@ export type HostEventBody =
   | { type: "mcp-sign-ins"; reading: McpSignIns }
   /** These Threads' names changed, from any host; the rest are as they were. Window-wide. */
   | { type: "thread-titles"; titles: ThreadTitleEntry[] }
-  /** Threads the person (or a merged pull request) marked: their whole marks as they now stand. */
+  /** Threads the person (or a merged pull request, or their issues closing) marked: their whole marks as they now stand. */
   | { type: "thread-marks"; marks: ThreadMarkEntry[] }
+  /** These GitHub issues' links to Threads changed, or GitHub said something new of them (`issueKey`s). Window-wide. */
+  | { type: "issue-links"; issues: string[] }
   /** Every deliberate Apex, whenever one is made, changed or let go (`Apexes.list`). */
   | { type: "apexes"; apexes: import("./apexes.js").ApexEntry[] }
   /** Pause all stands since `at`, or was lifted (`null`): the rail's footer and the phone's header say so. */

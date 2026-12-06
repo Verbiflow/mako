@@ -35,9 +35,10 @@ const START_BYTES = 1_165_000
  * and cloud lines read Settings' code only when they have something to say (`rail-cloud-lines.tsx`). The Markdown
  * renderer stays: a window's start draws a transcript tens of milliseconds after its first paint, and held back it was
  * read in that gap every time and put the first transcript 67 ms later at a 4× slowed CPU (median of 24 reloads) for no
- * earlier paint.
+ * earlier paint. Raised 6 KB on 2026-12-05 for the Pull requests panel's issue rows (their Threads and Start a Thread),
+ * which the panel draws as it opens; an issue's preview loads where it's used (`issueFactsCode`).
  */
-const PAINT_BYTES = 2_830_000
+const PAINT_BYTES = 2_836_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

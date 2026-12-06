@@ -110,7 +110,7 @@ export class ElsewhereBoards {
     if (board.success) this.#repositories.set(folder, new Set(Object.keys(board.data.repositories)))
   }
 
-  /** Whether `mako:board-pull`'s `args` open a pull request of a repository `folder`'s board named. */
+  /** Whether `mako:board-pull`'s (or `mako:board-issue`'s) `args` open a row of a repository `folder`'s board named. */
   opens(args: readonly unknown[], folder: string): boolean {
     const request = BoardPullArgsSchema.safeParse(args)
     return request.success && Boolean(this.#repositories.get(folder)?.has(repositoryKey(request.data[0].repository)))

@@ -96,6 +96,8 @@ const ALLOWED: readonly string[] = [
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
   "mako:project-board",
   "mako:board-pull",
+  /** One issue a board listed, read when opened, with the Threads linked to it; changes nothing on GitHub. */
+  "mako:board-issue",
   // A Mac's host for a Thread on a cloud machine or another device (`cloud-conversations`, `cloud-moves`,
   // `cloud-returns`, `cloud-follow`, `cloud-archives`): preparing and starting it there, and its moves either way.
   "mako:cloud-prepare",

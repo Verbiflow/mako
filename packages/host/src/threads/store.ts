@@ -53,6 +53,7 @@ import type { RetiredWorktree, ThreadWorktree } from "../contracts/thread-worktr
 import type { ThreadPurpose, ThreadPurposeKind } from "../contracts/thread-purposes.js"
 import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
 import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
+import type { IssueLinkHow, IssueReading, IssueThread, ThreadIssueLink } from "../contracts/thread-issues.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
@@ -136,7 +137,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
-  thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
+  thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
   thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
 }))
 /** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
@@ -640,6 +641,28 @@ CREATE TABLE IF NOT EXISTS thread_marks (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id), status TEXT, status_at INTEGER, status_by TEXT, merged_pull TEXT,
   unread_at INTEGER, updated_at INTEGER NOT NULL);
 `
+/**
+ * GitHub issues linked to Threads (`contracts/thread-issues.ts`), by Thread and issue (`repository` lower-cased, as
+ * `issueKey`): how each came to be linked, how GitHub last named it and whether it was open, when it last closed
+ * (`closed_at`), and the closing that last marked its Thread Done (`done_for`), so a closing marks a Thread Done once.
+ * `how` and `state` are unchecked so a later build can add one. Added without a number.
+ */
+const ISSUE_TABLE = `
+CREATE TABLE IF NOT EXISTS thread_issues (
+  thread_id TEXT NOT NULL REFERENCES threads(id), repository TEXT NOT NULL, number INTEGER NOT NULL, name TEXT NOT NULL,
+  title TEXT NOT NULL, url TEXT NOT NULL, how TEXT NOT NULL, state TEXT, closed_at INTEGER, done_for INTEGER,
+  linked_at INTEGER NOT NULL, PRIMARY KEY (thread_id, repository, number));
+CREATE INDEX IF NOT EXISTS thread_issues_issue ON thread_issues(repository, number);
+`
+const IssueRowSchema = z.object({
+  thread_id: z.string(), repository: z.string(), number: z.number(), name: z.string(), title: z.string(), url: z.string(),
+  how: z.string(), state: z.string().nullable(), closed_at: z.number().nullable(), done_for: z.number().nullable(), linked_at: z.number(),
+})
+type IssueRow = z.infer<typeof IssueRowSchema>
+/** A link's `how`; one a newer build wrote that this one doesn't know reads as a mention. */
+function linkHow(how: string): IssueLinkHow {
+  return how === "started" || how === "agent" ? how : "mentioned"
+}
 /**
  * Deliberate Apexes (`contracts/apexes.ts`): each one's profile, kept whole as JSON a newer build may add to, by its
  * Thread. A Thread with no row is an Apex only by the Fins it leads. Added without a number. `fin_messages` counts the
@@ -2806,6 +2829,100 @@ export class ThreadStore {
     })
   }
 
+  /**
+   * Links a Thread to a GitHub issue; true when it wasn't linked before. A link kept from before keeps how it came to
+   * be, and takes the issue's newer title.
+   */
+  linkIssue(id: ThreadId, link: { repository: string; number: number; title: string; url: string; how: IssueLinkHow; state?: "open" | "closed" }): boolean {
+    return this.write(() => {
+      const thread = this.thread(id)
+      if (!thread) return false
+      const made = this.sql(`INSERT OR IGNORE INTO thread_issues (thread_id, repository, number, name, title, url, how, state, linked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(thread.id, link.repository.toLowerCase(), link.number, link.repository, link.title, link.url, link.how, link.state ?? null, this.now())
+      if (!made.changes) this.sql("UPDATE thread_issues SET title = ? WHERE thread_id = ? AND repository = ? AND number = ?").run(link.title, thread.id, link.repository.toLowerCase(), link.number)
+      return made.changes > 0
+    })
+  }
+
+  /** A Thread's link to an issue taken away; true when there was one. The issue itself is not changed. */
+  unlinkIssue(id: ThreadId, repository: string, number: number): boolean {
+    return this.write(() => {
+      const thread = this.thread(id)
+      return thread ? this.sql("DELETE FROM thread_issues WHERE thread_id = ? AND repository = ? AND number = ?").run(thread.id, repository.toLowerCase(), number).changes > 0 : false
+    })
+  }
+
+  /** Every issue link, following merges into the Thread that stands, oldest first; a link to a Thread that's gone is passed over. */
+  issueLinks(): ThreadIssueLink[] {
+    return this.issueRows().flatMap(({ thread, row }) => [{
+      thread,
+      repository: row.name,
+      number: row.number,
+      title: row.title,
+      url: row.url,
+      how: linkHow(row.how),
+      state: row.state === "open" || row.state === "closed" ? row.state : null,
+      linkedAt: row.linked_at,
+    } satisfies ThreadIssueLink])
+  }
+
+  /** The Threads linked to an issue, each once, the newest link first: what the issue's view lists. */
+  issueThreads(repository: string, number: number): IssueThread[] {
+    const found = new Map<ThreadId, IssueThread>()
+    for (const { thread, row } of this.issueRows("WHERE repository = ? AND number = ?", repository.toLowerCase(), number).reverse()) {
+      if (found.has(thread)) continue
+      const title = this.thread(thread)?.title
+      found.set(thread, {
+        thread,
+        ...(title && { title }),
+        how: linkHow(row.how),
+        linkedAt: row.linked_at,
+        status: this.markEntry(thread)?.status ?? null,
+      })
+    }
+    return [...found.values()]
+  }
+
+  private issueRows(where = "", ...args: (string | number)[]): { thread: ThreadId; row: IssueRow }[] {
+    return this.sql(`SELECT * FROM thread_issues ${where} ORDER BY linked_at`).all(...args).flatMap((raw) => {
+      const row = IssueRowSchema.parse(raw)
+      const thread = this.thread(ThreadIdSchema.parse(row.thread_id))
+      return thread ? [{ thread: thread.id, row }] : []
+    })
+  }
+
+  /**
+   * What GitHub said of an issue, for every Thread linked to it. A Thread whose linked issues are now all closed is
+   * Done, once per closing (`done_for`): a person who moves it back keeps their status through every later reading of
+   * the same closings, and an issue reopened and closed again marks it again. A Thread started from an issue already
+   * closed isn't marked by that closing. The marks that changed.
+   */
+  issueRead(repository: string, number: number, reading: IssueReading): ThreadMarkEntry[] {
+    return this.write(() => {
+      const key = repository.toLowerCase()
+      // A link first read closed, never seen open, was made to a closed issue: that closing marks nothing, a later one does.
+      if (reading.state === "closed") this.sql("UPDATE thread_issues SET done_for = ? WHERE repository = ? AND number = ? AND (state IS NULL OR (state = 'closed' AND closed_at IS NULL))")
+        .run(reading.closedAt ?? null, key, number)
+      this.sql("UPDATE thread_issues SET state = ?, closed_at = ?, title = ?, url = ? WHERE repository = ? AND number = ?")
+        .run(reading.state, reading.closedAt ?? null, reading.title, reading.url, key, number)
+      if (reading.state !== "closed") return []
+      const linked = new Set(this.issueRows("WHERE repository = ? AND number = ?", key, number).map(({ thread }) => thread))
+      const byThread = new Map<ThreadId, IssueRow[]>()
+      for (const { thread, row } of this.issueRows()) if (linked.has(thread)) byThread.set(thread, [...(byThread.get(thread) ?? []), row])
+      const marks: ThreadMarkEntry[] = []
+      const now = this.now()
+      for (const [thread, rows] of byThread) {
+        if (!rows.every((row) => row.state === "closed") || rows.every((row) => row.done_for === row.closed_at)) continue
+        for (const row of rows) this.sql("UPDATE thread_issues SET done_for = closed_at WHERE thread_id = ? AND repository = ? AND number = ?").run(row.thread_id, row.repository, row.number)
+        this.sql("INSERT OR IGNORE INTO thread_marks (thread_id, updated_at) VALUES (?, ?)").run(thread, now)
+        const changed = this.sql("UPDATE thread_marks SET status = 'done', status_at = ?, status_by = 'issue', updated_at = ? WHERE thread_id = ? AND status IS NOT 'done'").run(now, now, thread)
+        const entry = changed.changes ? this.markEntry(thread) : undefined
+        if (entry) marks.push(entry)
+      }
+      return marks
+    })
+  }
+
   /** Every deliberate Apex's profile; a row a newer build wrote that this one can't read is passed over. */
   apexes(): ApexProfile[] {
     return this.sql("SELECT record FROM apexes ORDER BY updated_at").all().flatMap((row) => {
@@ -4349,6 +4466,7 @@ export class ThreadStore {
     this.db.exec(ENVIRONMENT_TABLE)
     this.db.exec(PURPOSE_TABLE)
     this.db.exec(MARK_TABLE)
+    this.db.exec(ISSUE_TABLE)
     this.db.exec(EDGE_TABLES)
     this.db.exec(APEX_TABLES)
     this.closeInternalRuns()
@@ -4800,7 +4918,7 @@ function markEntry(thread: string, row: z.infer<typeof MarkRowSchema>): ThreadMa
     thread,
     status: status.success ? status.data : null,
     statusAt: status.success ? row.status_at : null,
-    by: status.success ? (row.status_by === "pull" ? "pull" : "person") : null,
+    by: status.success ? (row.status_by === "pull" || row.status_by === "issue" ? row.status_by : "person") : null,
     unreadAt: row.unread_at,
   }
 }

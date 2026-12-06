@@ -24,7 +24,9 @@ import {
   type BoardRequest,
   type ChecksRollup,
 } from "../contracts/project-pulls.js"
+import type { BoardIssueDetail, BoardIssueRequest, IssueThread } from "../contracts/thread-issues.js"
 import { discoverRepositories } from "./repository-discovery.js"
+import { RestIssueSchema } from "./github-issues.js"
 import { GitHubCliMissing, GitHubRateLimitError, GitHubRepositoryLookupError } from "./github-reads.js"
 
 /**
@@ -69,6 +71,8 @@ export interface ProjectBoardDeps {
   viewer(cwd: string): Promise<string | null>
   /** The GitHub repositories a project folder's checkouts name as `origin`; the local files alone, no network. */
   repositories?(folder: string): Promise<LocalRepository[]>
+  /** The Threads linked to an issue (`thread-issues.ts`), from the Thread store; none where there's no store. */
+  issueThreads?(repository: string, number: number): IssueThread[]
   now?(): number
 }
 
@@ -272,7 +276,7 @@ export class ProjectBoard {
       const held = this.#held.get(key)!
       board.repositories[key] = { name: held.name, url: held.url, ...(held.readAt !== undefined && { readAt: held.readAt }), ...(held.problem && { problem: held.problem }) } satisfies BoardRepository
       if (kind === "pulls") board.pulls.push(...held.pulls.open?.rows ?? [], ...held.pulls.closed?.rows ?? [])
-      else board.issues.push(...held.issues.open?.rows ?? [], ...held.issues.closed?.rows ?? [])
+      else board.issues.push(...[...held.issues.open?.rows ?? [], ...held.issues.closed?.rows ?? []].map((row) => this.#linked(row)))
     }
     return board
   }
@@ -315,6 +319,31 @@ export class ProjectBoard {
       files: files.map((file): BoardPullFile => ({ path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions, ...(file.patch !== undefined && { patch: file.patch }) })),
       moreFiles: (pull.changed_files ?? 0) > files.length,
     }
+  }
+
+  /**
+   * One issue opened from a list: its words, labels and assignees, a conditional GET in a checkout of its repository
+   * that a list already read, and the Threads linked to it. Asked when the person opens it, never on a timer.
+   */
+  async issue(request: BoardIssueRequest): Promise<BoardIssueDetail> {
+    const held = this.#held.get(repositoryKey(request.repository))
+    if (!held) throw new Error("Open the list this issue is in first.")
+    const raw = RestIssueSchema.parse(JSON.parse(await this.#deps.api(held.root, `repos/${held.name}/issues/${request.number}`)))
+    return {
+      body: raw.body ?? "",
+      state: raw.state === "closed" ? "closed" : "open",
+      ...(raw.state === "closed" && raw.state_reason && { stateReason: raw.state_reason }),
+      labels: (raw.labels ?? []).filter((label): label is string => Boolean(label)),
+      assignees: (raw.assignees ?? []).map((assignee) => assignee.login),
+      comments: raw.comments ?? 0,
+      threads: this.#deps.issueThreads?.(held.name, request.number) ?? [],
+    }
+  }
+
+  /** An issue row with how many Threads are linked to it now: read from the store at each answer, never kept. */
+  #linked(row: BoardIssue): BoardIssue {
+    const threads = this.#deps.issueThreads?.(row.repository, row.number).length ?? 0
+    return threads > 0 ? { ...row, threads } : row
   }
 
   /** A write or a Git action moved something: the next read asks again (each still a conditional request). */

@@ -309,6 +309,16 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       return { verb: already ? verb("Open", "Opening", "Updated") : OPEN, what: pullRequest(undefined, args), done: pullRequest(number, args), ...link && { link } }
     },
   }],
+  ["issue_link", {
+    group: "pull-request",
+    say: ({ args, text: answer }) => {
+      const issue = text(args["issue"])
+      const what = issue ? `issue ${/^\d+$/.test(issue) ? `#${issue}` : issue}` : "an issue"
+      if (args["unlink"] === true) return { verb: verb("Unlink", "Unlinking", "Unlinked"), what }
+      const already = answer ? answer.startsWith("Already linked") : false
+      return { verb: already ? verb("Link", "Linking", "Already linked") : verb("Link", "Linking", "Linked"), what }
+    },
+  }],
   ["pull_request_status", {
     group: "pull-request",
     say: ({ args, text: answer }) => {

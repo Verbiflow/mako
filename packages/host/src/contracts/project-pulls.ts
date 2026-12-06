@@ -122,6 +122,8 @@ export interface BoardIssue {
   assigned: boolean
   labels: string[]
   comments: number
+  /** How many Threads are linked to it (`thread-issues.ts`); absent (or 0, once its view read none) when none are. */
+  threads?: number
 }
 
 export interface Board {

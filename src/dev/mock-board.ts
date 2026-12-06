@@ -1,3 +1,4 @@
+import type { BoardIssueDetail, BoardIssueRequest } from "@mako/host/contracts/thread-issues"
 import { boardKey, type BoardPullDetail, type BoardPullRequest, type Board, type BoardIssue, type BoardPull, type BoardRequest } from "@mako/host/contracts/project-pulls"
 
 /**
@@ -42,10 +43,26 @@ export function mockBoard(request: BoardRequest, now = Date.now()): Board {
       pull("acme/web", 80, "Experiment: sticky composer", { state: "closed", closedAt: now - 4 * 24 * hour }),
     ] : [],
     issues: request.kind === "issues" ? [
-      issue("acme/api", 501, "Webhook retries pile up after an outage", { assigned: true, labels: ["bug"], updatedAt: now - hour }),
+      issue("acme/api", 501, "Webhook retries pile up after an outage", { assigned: true, labels: ["bug"], updatedAt: now - hour, threads: 2 }),
       issue("acme/web", 140, "Pull requests panel: show who reviews", { labels: ["design"] }),
       issue("acme/web", 133, "Dark mode contrast on faint text", { updatedAt: now - 30 * hour }),
       issue("acme/api", 498, "Rate limit headroom alarm", { state: "closed", closedAt: now - 2 * 24 * hour }),
+    ] : [],
+  }
+}
+
+/** One mock issue opened: a description, and two Threads linked to the first issue. */
+export function mockIssueDetail(request: BoardIssueRequest, now = Date.now()): BoardIssueDetail {
+  const linked = request.repository === "acme/api" && request.number === 501
+  return {
+    body: `After the payments outage on Tuesday, webhook deliveries kept retrying at once and the queue never drained.\n\n- Retries should back off\n- A delivery that keeps failing should park, and say so on the endpoint's page\n\nSeen on ${request.repository}#${request.number}.`,
+    state: "open",
+    labels: ["bug"],
+    assignees: ["mako-dev"],
+    comments: 4,
+    threads: linked ? [
+      { thread: "mock-thread-retries", title: "Back off webhook retries", how: "started", linkedAt: now - 3 * 60 * 60_000, status: "in-review" },
+      { thread: "mock-thread-park", title: "Park failing deliveries", how: "mentioned", linkedAt: now - 26 * 60 * 60_000, status: "in-progress" },
     ] : [],
   }
 }

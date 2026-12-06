@@ -20,6 +20,7 @@ import { IssueSearch } from "./issue-search.js"
 import { ProjectBoard } from "./project-board.js"
 import { projectImage } from "./project-image.js"
 import type { BoardPullRequest, BoardRequest } from "../contracts/project-pulls.js"
+import type { BoardIssueRequest, IssueThread } from "../contracts/thread-issues.js"
 import type { Git } from "@mako/git"
 
 export type { GitTab } from "./methods.js"
@@ -34,6 +35,8 @@ export { editPull, forgetGitHubReads, githubApi, openPullsFrom, githubStatus, li
 export { machinePullRequestsAs, pullRequestTools, registerPullRequestTools, type PullRequestTools, type ReachableRepository, type RepositoryPlace } from "./pull-request-tools.js"
 export { DiffComments, DiffCommentMissing, declareDiffCommentMethods, diffCommentTools, registerDiffCommentTools, type DiffCommentTools } from "./diff-comments.js"
 export { AccountLandLeases, LandLeases, type LandAccount, type LandBook } from "./land-lease.js"
+export { githubIssueSource, readIssue } from "./github-issues.js"
+export { registerIssueTools, type IssueToolDeps } from "./issue-tools.js"
 
 export { UtilityRunWhen } from "./automation-run-when.js"
 
@@ -54,15 +57,17 @@ export interface GitMethodsDeps {
   connectAccountGitHub?: (token: string) => Promise<GitHubCloudAccount>
   /** The harness order as it follows the person's account (`HarnessOrderPreference`). */
   harnessOrder?: HarnessOrderPreference
+  /** The Threads linked to an issue, from the Thread store, for the board's issues (`thread-issues.ts`). */
+  issueThreads?: (repository: string, number: number) => IssueThread[]
 }
 
 /** Status, staging, commits and their drafts, and the pull requests of the tab in front. Its utility models' work, for what else asks a fast model (`UtilityRunWhen`). */
-export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub, connectAccountGitHub }: GitMethodsDeps): UtilityWork {
+export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub, connectAccountGitHub, issueThreads }: GitMethodsDeps): UtilityWork {
   const models = openUtilityModels(environment, secrets, recordHelperRun)
   const avatars = join(environment.dataRoot, "avatars")
   const pullSearch = new PullRequestSearch()
   const issueSearch = new IssueSearch()
-  const board = new ProjectBoard({ api: githubApi, viewer: githubViewer })
+  const board = new ProjectBoard({ api: githubApi, viewer: githubViewer, ...(issueThreads && { issueThreads }) })
   const work = new UtilityWork({ models })
   installGitIpc(methods, { withHost, git, models, work, record: recordHelperRun, ...(harnessOrder && { harnessOrder }) })
   methods.handle("mako:github-status", () => withHost((h) => githubStatus(h.gitWorkspace)))
@@ -104,6 +109,8 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   methods.handle("mako:project-board", (request: BoardRequest) => board.read(request))
   /** One pull request a board listed, opened: its words, checks, reviews and files. */
   methods.handle("mako:board-pull", (request: BoardPullRequest) => board.detail(request))
+  /** One issue a board listed, opened: its words, labels and assignees, and the Threads linked to it. */
+  methods.handle("mako:board-issue", (request: BoardIssueRequest) => board.issue(request))
   methods.handle("mako:pull-branches", () => withHost((h) => listRemoteBranches(git, h.gitWorkspace)))
   methods.handle("mako:create-pull", (options: CreatePullOptions) =>
     withHost(async (h) => {

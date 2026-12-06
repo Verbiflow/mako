@@ -8,6 +8,7 @@ import { registerThreadHistoryTools } from "@mako/host/conversations/thread-hist
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { registerPullRequestTools } from "@mako/host/git/pull-request-tools"
 import { registerDiffCommentTools } from "@mako/host/git/diff-comments"
+import { registerIssueTools } from "@mako/host/git/issue-tools"
 import { registerShowTool } from "@mako/host/media/show-tool"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
 import { registerEnvironmentTools } from "@mako/host/workspaces/environment-tools"
@@ -24,6 +25,7 @@ export function makoRegistrars(role: AgentToolRole, options: { fullAccess?: bool
     (server, conversationId) => registerEnvironmentTools(server, stub, conversationId),
     (server, conversationId) => registerPullRequestTools(server, stub, conversationId, () => options.fullAccess === true),
     (server, conversationId) => registerDiffCommentTools(server, stub, conversationId),
+    (server, conversationId) => registerIssueTools(server, stub, conversationId, role),
     (server, conversationId) => registerThreadHistoryTools(server, stub, conversationId),
     (server, conversationId) => registerShowTool(server, stub, conversationId),
     (server, conversationId) => registerVariableTools(server, stub, conversationId),

@@ -11,7 +11,7 @@ import { capturedPage } from "./lib/test-window.mjs"
  * The Pull requests panel on the mock bridge (`?mock`), whose project holds three repositories: `acme/api` and
  * `acme/web` list, `acme/infra` can't be read. The tab reads "3 needs you" in the attention hue; rows sit in their
  * sections by next step, coded `name#n`, each saying what's in its way; the failed repository is one line with its one
- * fix; merged shows its latest few and closed folds; the keys walk, step between sections (opening a folded one), and switch to Issues. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
+ * fix; merged shows its latest few and closed folds; the keys walk, step between sections (opening a folded one), and switch to Issues; an issue counts and lists its linked Threads, and T starts a Thread holding its chip. `--url <base>` uses a running Vite server. Run by hand: `npm run test:pulls-ui`.
  */
 
 if (process.versions.electron) {
@@ -172,6 +172,25 @@ async function check() {
   await until("!document.querySelector('[data-pulls-page]')", "Escape puts the page away")
   console.log("Pull requests page: summary, sections, the failed line, preview, Enter as a tab, Escape passed")
 
+  // Issues: a row counts the Threads linked to it; its preview lists them, each with its status and how it was linked,
+  // and T starts a Thread in its project, the issue's chip with its description in the new Thread's composer.
+  await click('[data-rail-top-row="pulls"]')
+  await until("document.querySelectorAll('[data-pulls-page] [data-pull]').length > 0", "the page again, for issues")
+  await click('[data-pulls-page] [data-list-view="issues"]')
+  await until("document.querySelectorAll('[data-pulls-page] [data-issue]').length > 0", "the page's issues")
+  assert.equal(await evaluate("document.querySelector('[data-pulls-page] [data-issue=\"acme/api#501\"] [data-issue-threads]')?.dataset.issueThreads"), "2", "an issue counts its linked Threads")
+  assert.equal(await evaluate("document.querySelector('[data-pulls-page] [data-issue=\"acme/web#140\"] [data-issue-threads]')"), null, "one with none says nothing")
+  await evaluate("document.querySelector('[data-pulls-page] [data-issue=\"acme/api#501\"]').click(); true")
+  await until("document.querySelectorAll('[data-board-preview] [data-issue-thread]').length === 2", "the issue's Threads in its preview")
+  const issuePreview = await evaluate("document.querySelector('[data-board-preview]').innerText")
+  assert.match(issuePreview, /Back off webhook retries\s*In review · started here/, "each Thread with its status and how it was linked")
+  assert.match(issuePreview, /payments outage/, "the issue's description")
+  assert.match(issuePreview, /Start a Thread/, "and the way to start one")
+  await key("t")
+  await until("!document.querySelector('[data-pulls-page]')", "T puts the page away")
+  await until("[...document.querySelectorAll('[data-composer] [data-context-chip=\"issue\"]')].some((chip) => /501 Webhook retries/.test(chip.textContent))", "the issue's chip in the new Thread's composer")
+  console.log("Issues: linked Threads counted and listed, T starts a Thread holding the issue's chip passed")
+
   // The page and the panel in each theme, for a reader's eye: a row of Needs attention previewed.
   const shots = process.env.MAKO_PULLS_SHOTS
   if (shots) {
@@ -192,6 +211,13 @@ async function check() {
       await evaluate(paint)
       await new Promise((done) => setTimeout(done, 500))
       await writeFile(join(shots, `pulls-page-${theme}.png`), (await capturedPage(page)).toPNG())
+      await click('[data-pulls-page] [data-list-view="issues"]')
+      await until("document.querySelectorAll('[data-pulls-page] [data-issue]').length > 0", `the issues (${theme})`)
+      await evaluate("document.querySelector('[data-pulls-page] [data-issue=\"acme/api#501\"]').click(); true")
+      await until("document.querySelectorAll('[data-board-preview] [data-issue-thread]').length === 2", `the issue's preview (${theme})`)
+      await evaluate(paint)
+      await new Promise((done) => setTimeout(done, 500))
+      await writeFile(join(shots, `issues-page-${theme}.png`), (await capturedPage(page)).toPNG())
       await key("Escape")
       await until("!document.querySelector('[data-pulls-page]')", `the page away (${theme})`)
       await click("[data-side-rail] [data-surface-id=pulls]")

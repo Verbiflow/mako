@@ -83,7 +83,7 @@ import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/pl
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, ThreadTitler } from "./threads/index.js"
+import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
@@ -95,9 +95,9 @@ import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
 import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions } from "./conversations/index.js"
-import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp } from "./tools/index.js"
+import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
-import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, hostGit, LandLeases, machinePullRequestsAs, UtilityRunWhen } from "./git/index.js"
+import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, Updates, type Application } from "./application/index.js"
@@ -336,6 +336,8 @@ interface LateParts {
   recordHelperRun?: (run: import("./contracts/usage-ledger.js").HelperRun) => void
   /** Titles a Thread from its first exchange, once the utility models are open (`ThreadTitler`). */
   titles?: ThreadTitler
+  /** Threads linked to GitHub issues: links from the person's messages and agents' `issue_link`, and the closings that mark them Done. */
+  issueLinks?: IssueLinks
   updates?: Updates
   attribution?: Attribution
   /** On a cloud machine: its tracker (`openMachineTracker`), made once the conversations are. */
@@ -537,6 +539,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const conversationFiles = new ConversationFiles(git, previews, (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped))
   // On while an agent works here (a turn, an approval or question waiting, background work) or this Mac serves another
   // place's: what keeps the Mac awake, readies Threads to move and hands them off on sleep looks only then.
+  // The person's messages that name issues link their Thread to them as the turn they started runs (`IssueLinks`).
+  const linkMentionedIssues = (conversationId: string) => {
+    const held = late.issueLinks && late.conversations?.live.held(conversationId)
+    if (held) late.issueLinks?.requests(conversationId, held.requests)
+  }
   const atWork = shell.jobs.demand("agents work here")
   const fileEvents = new FileEventsServiceWatch({
     mac: onMac(),
@@ -1867,8 +1874,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     // What a turn left in its worktree is read again for the rail, as its own event rather than a window's poll.
     // A turn's start reaches the account at once: a continue while this Mac is off goes on with it (`CloudCheckpoints.started`).
-    turnStarted: (id) => late.checkpoints?.started(id),
+    turnStarted: (id) => {
+      late.checkpoints?.started(id)
+      linkMentionedIssues(id)
+    },
     turnEnded: (id, cwd) => {
+      // Read again as it ends, for a message the turn's start didn't hold yet; one read before isn't read twice.
+      linkMentionedIssues(id)
       // A run's Thread ended its turn: its run settles with what it said.
       void late.automations?.turnEnded(id)
       late.checkpoints?.ended(id)
@@ -3005,8 +3017,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     onMachine: config.machineAgentFd !== undefined,
   })
   late.mcpProxy = mcpProxy
+  // A fixture desk's store is read-only and its Threads aren't the person's: it links none, and watches none.
+  const issueLinks = threads.store && !fixtureDesk ? openIssueLinks(threads.store, shell.jobs, shell.subscribed, emit) : undefined
+  late.issueLinks = issueLinks
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
+    ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
+      threadOf: (id) => threads.store?.journalPlacement(id)?.thread,
+      cwd: (id) => live.session(id)?.cwd,
+      repository: (cwd) => githubIssueSource().repository(cwd),
+      read: async (cwd, repository, number) => (await readIssue(githubApi, cwd, repository, number))?.reading ?? null,
+      link: (thread, issue) => issueLinks.link(thread, issue),
+      unlink: (thread, repository, number) => issueLinks.unlink(thread, repository, number),
+    }, conversationId, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation))] satisfies MakoTools[] : []),
     (server, conversationId) => registerThreadHistoryTools(server, history, conversationId),
     (server, conversationId) => registerShowTool(server, { media: turnMedia, cwd: (id) => live.session(id)?.cwd, thread: (id) => threads.store?.journalPlacement(id)?.thread }, conversationId),
     // A top-level Thread isn't listed agents_report, which it could never call (`ROLE_HIDES`).
@@ -3155,6 +3178,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const helperRuns = new HelperRuns(helperRunsRoot(environment.dataRoot))
   const utilityWork = declareGitMethods(methods, {
     worktrees: workspaces.worktrees,
+    ...(threads.store && { issueThreads: (repository: string, number: number) => threads.store?.issueThreads(repository, number) ?? [] }),
     withHost,
     git,
     environment,
@@ -3666,7 +3690,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           const cloudThread = await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation })
           if (cloudThread === undefined || !(await late.cloudFollow?.state(cloudThread))) throw new Error(openElsewhereWords(elsewhere.where))
         }
-        if (answeredElsewhere(channel, args, tab.workspace) || (channel === "mako:board-pull" && cloudBoards.opens(args, tab.workspace))) {
+        if (answeredElsewhere(channel, args, tab.workspace) || ((channel === "mako:board-pull" || channel === "mako:board-issue") && cloudBoards.opens(args, tab.workspace))) {
           const answered = await elsewhere.call(channel, args)
           // Its Thread came back: the folder is this Mac's again, and this host answers it.
           if (answered !== "here") {
@@ -4057,4 +4081,30 @@ async function folderProject(git: Pick<ReturnType<typeof hostGit>, "output">, fo
   const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
   const key = url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
   return key ?? commonDirOf(resolve(folder))
+}
+
+/**
+ * Threads linked to GitHub issues, and the watch that marks one Done as its issues close (`IssueLinks`). Each issue
+ * is read in the home folder, where `gh` uses the signed-in login, as a conditional REST GET (`readIssue`); a rate
+ * limit holds the issue until GitHub says. The job needs a window watching and a link to watch.
+ */
+function openIssueLinks(store: ThreadStore, jobs: HostJobs, subscribed: JobDemand, emit: (event: HostEvent) => void): IssueLinks {
+  const linked = jobs.demand("a Thread is linked to a GitHub issue")
+  const links = new IssueLinks({
+    store,
+    read: async (repository, number) => {
+      try {
+        return (await readIssue(githubApi, homedir(), repository, number))?.reading ?? null
+      } catch (error) {
+        if (error instanceof GitHubRateLimitError) return { limitedUntil: error.retryAt }
+        throw error
+      }
+    },
+    emit,
+    watching: (on) => linked.set(on),
+    now: Date.now,
+  })
+  jobs.every("linked GitHub issues", ISSUE_WATCH_EVERY_MS / 4, () => links.tick(), { needs: [subscribed, linked] })
+  links.refresh()
+  return links
 }

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { IssueListing } from "../contracts/issue-search.js"
+import type { IssueReading } from "../contracts/thread-issues.js"
 import { githubApi, githubPullSource } from "./github.js"
 
 /**
@@ -80,4 +81,23 @@ export function githubIssueSource(api: GitHubApi = githubApi, repository: (cwd: 
       }
     },
   }
+}
+
+function time(text: string | null | undefined): number | undefined {
+  const at = text ? Date.parse(text) : Number.NaN
+  return Number.isFinite(at) ? at : undefined
+}
+
+/** An issue read by itself (`repos/o/n/issues/12`, conditional): what the watch and an issue's view say of it. Null for a pull request's number. */
+export function issueReadingOf(raw: RestIssue): IssueReading | null {
+  if (raw.pull_request !== undefined) return null
+  const closedAt = raw.state === "closed" ? time(raw.closed_at) : undefined
+  return { state: raw.state === "closed" ? "closed" : "open", ...(closedAt !== undefined && { closedAt }), title: raw.title, url: raw.html_url }
+}
+
+/** One issue, read through `api` in `cwd`; null for a number that's a pull request. Throws what `gh` threw. */
+export async function readIssue(api: GitHubApi, cwd: string, repository: string, number: number): Promise<{ raw: RestIssue; reading: IssueReading } | null> {
+  const raw = RestIssueSchema.parse(JSON.parse(await api(cwd, `repos/${repository}/issues/${number}`)))
+  const reading = issueReadingOf(raw)
+  return reading ? { raw, reading } : null
 }

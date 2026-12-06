@@ -9,6 +9,8 @@ import {
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
+  MessageSquarePlusIcon,
+  MessagesSquareIcon,
   XIcon,
 } from "lucide-react"
 import {
@@ -103,6 +105,27 @@ function OpenOnGitHub({ url }: { url: string }) {
   )
 }
 
+/** An issue row's way into Mako: a new Thread holding the issue as its first message's context (`startThreadFromIssue`). */
+function StartThread({ onStart }: { onStart: () => void }) {
+  return (
+    <IconAction size="xs" label="Start a Thread" keys={["T"]} data-start-thread onClick={(event) => { event.stopPropagation(); onStart() }}>
+      <MessageSquarePlusIcon />
+    </IconAction>
+  )
+}
+
+/** How many Threads are linked to an issue (`thread-issues.ts`); nothing when none are. */
+export function IssueThreadsCell({ issue }: { issue: BoardIssue }) {
+  if (!issue.threads) return null
+  const words = `${issue.threads} ${issue.threads === 1 ? "Thread" : "Threads"}`
+  return (
+    <span data-issue-threads={issue.threads} title={words} className="tabular flex shrink-0 items-center gap-0.5 text-label text-faint">
+      <MessagesSquareIcon aria-label={words} className="size-3" />
+      {issue.threads}
+    </span>
+  )
+}
+
 interface RowProps {
   selected: boolean
   multi: ReadonlySet<string>
@@ -142,7 +165,7 @@ export function PullRow({ pull, selected, multi, width, onSelect, onOpen, wide }
   )
 }
 
-export function IssueRow({ issue, selected, multi, width, onSelect, onOpen, wide }: RowProps & { issue: BoardIssue }) {
+export function IssueRow({ issue, selected, multi, width, onSelect, onOpen, onStart, wide }: RowProps & { issue: BoardIssue; onStart?: () => void }) {
   return (
     <ListRow
       rowKey={issue.key}
@@ -157,10 +180,11 @@ export function IssueRow({ issue, selected, multi, width, onSelect, onOpen, wide
       <span className={cn(ROW_TITLE, !wide && "text-row", "flex-1", issue.state !== "open" && "text-foreground/70")}>{issue.title}</span>
       {issue.labels.length ? <span className={cn(ROW_META, "hidden max-w-28 shrink-0 @md/list:block")}>{issue.labels.slice(0, 2).join(", ")}</span> : null}
       {wide?.project ? <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")}>{wide.project}</span> : null}
+      <IssueThreadsCell issue={issue} />
       <RowEnd
-        className={wide ? "w-14" : "w-10"}
+        className={wide ? "w-14" : "w-12"}
         age={<span className={cn(ROW_AGE, "w-auto")}>{age(issue)}</span>}
-        actions={<OpenOnGitHub url={issue.url} />}
+        actions={<>{onStart ? <StartThread onStart={onStart} /> : null}<OpenOnGitHub url={issue.url} /></>}
       />
     </ListRow>
   )

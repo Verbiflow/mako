@@ -243,6 +243,7 @@
     "test:git-remote": "tsx scripts/test-git-remote.ts && tsx scripts/test-git-push.ts && tsx scripts/test-commit-attribution.ts",
     "test:git-environment": "tsx scripts/test-git-environment.ts",
     "test:project-board": "tsx scripts/test-project-board.ts",
+    "test:issue-links": "tsx scripts/test-issue-links.ts",
     "test:pulls-ui": "node scripts/test-pulls-ui.mjs",
     "test:changes-steps-ui": "node scripts/test-changes-steps-ui.mjs",
     "test:diff-comments-ui": "node scripts/test-diff-comments-ui.mjs",

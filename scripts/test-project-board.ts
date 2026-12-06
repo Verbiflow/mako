@@ -192,6 +192,34 @@ const repositories = new Map<string, LocalRepository[]>([[
   const codes = multiRepositoryKeys(read.projects)
   assert.equal(rowCode(mine, codes), "mako#12", "two repositories in the project, so the repository is named")
 }
+// --- Issues: how many Threads are linked to each, and one opened with its words and its Threads -------------------
+{
+  const paths: string[] = []
+  const restIssue = (number: number, patch: Record<string, string | null> = {}) => ({
+    number, title: `Issue ${number}`, html_url: `https://github.com/acme/mako/issues/${number}`, state: "open", user: { login: "someone" },
+    created_at: "2026-11-27T10:00:00Z", updated_at: "2026-11-27T11:00:00Z", closed_at: null, labels: [{ name: "bug" }], assignees: [{ login: "me" }], comments: 3, body: "It breaks.", ...patch,
+  })
+  const board = new ProjectBoard({
+    now: () => NOW,
+    viewer: async () => "me",
+    repositories: async () => [{ name: "acme/mako", url: "https://github.com/acme/mako", root: "/p/makomono/mako" }],
+    issueThreads: (repository, number) => (repository.toLowerCase() === "acme/mako" && number === 7 ? [{ thread: "t1", how: "started", linkedAt: NOW, status: "in-progress" }] : []),
+    api: async (_cwd, path) => {
+      paths.push(path)
+      if (path.startsWith("repos/acme/mako/issues?state=open")) return JSON.stringify([restIssue(7), restIssue(8)])
+      if (path.startsWith("repos/acme/mako/issues?state=closed")) return "[]"
+      if (path === "repos/acme/mako/issues/7") return JSON.stringify(restIssue(7, { state: "closed", state_reason: "completed", closed_at: "2026-11-27T12:00:00Z" }))
+      throw new Error(`unexpected ${path}`)
+    },
+  })
+  await assert.rejects(board.issue({ repository: "acme/mako", number: 7 }), /Open the list/, "an issue is opened from a list read first")
+  const read = await board.read({ folders: ["/p/makomono"], kind: "issues" })
+  assert.deepEqual(read.issues.map((row) => [row.number, row.threads ?? 0]), [[7, 1], [8, 0]], "each issue counts its linked Threads; none is no count")
+  const opened = await board.issue({ repository: "acme/mako", number: 7 })
+  assert.deepEqual(opened, { body: "It breaks.", state: "closed", stateReason: "completed", labels: ["bug"], assignees: ["me"], comments: 3, threads: [{ thread: "t1", how: "started", linkedAt: NOW, status: "in-progress" }] })
+  assert.equal(paths.at(-1), "repos/acme/mako/issues/7", "one REST GET of the issue")
+  assert.ok(paths.every((path) => !path.includes("graphql")))
+}
 {
   const signedOut = new ProjectBoard({ now: () => NOW, viewer: async () => null, repositories: async (folder) => repositories.get(folder) ?? [], api: async () => { throw new Error("never asked") } })
   const read = await signedOut.read({ folders: ["/p/makomono"], kind: "pulls" })
