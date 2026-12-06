@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.24"
+    "version": "1.5.25"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/9f503823-63ba-4915-9667-d89735eed34b.db",
+      "path": ".gemini/mako-antigravity-key/conversations/ef5b6db4-f468-4fd1-b213-622852fff0e6.db",
       "known": [
         {
           "side": "-",

@@ -7,7 +7,7 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.24", on: "2026-12-04", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.24.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums; 1.5.24 rewords run_command's description, 499 to 502 characters, with the same parameters), session/new response and saved conversations (its 25 decode pairs, recorded on 1.5.24, whose steps and usage read as 1.5.22's), first read on 1.5.15." }
+const checked = { version: "1.5.25", on: "2026-12-06", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.25.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums; 1.5.24 rewords run_command's description, 499 to 502 characters, and 1.5.25 back to 499, with the same parameters), session/new response and saved conversations (its 25 decode pairs, recorded on 1.5.25, whose steps and usage read as 1.5.22's), first read on 1.5.15." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
   unknownByName: "agy's arguments are its own (`DurationSeconds`, `TaskId`, `Action`), so the first of them says nothing of a tool Mako doesn't know.",
@@ -51,7 +51,7 @@ export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
     hooks: {
       config: ["~/.gemini/antigravity-cli/hooks.json", ".agents/hooks.json", ".agent/hooks.json", "_agents/hooks.json", "_agent/hooks.json"],
       events: ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"],
-      control: "JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` or a failure denies. PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.",
+      control: "JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` denies, a failure or timeout lets it go (1.5.25; denied before). PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.",
     },
     // In the order the CLI reads them, the first skill of a name winning; it never reads `~/.agents/skills`.
     skills: ["~/.gemini/config/skills", ".gemini/skills", "~/.gemini/antigravity-cli/skills", ".agents/skills", ".agent/skills"],

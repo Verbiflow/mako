@@ -18,8 +18,9 @@ import { conversationCallGate } from "../call-gate.js"
  * Gemini endpoint in a scratch home, 2026-12-02): command hooks in a `hooks.json` of a customization root, which is
  * the launch's app data folder (`~/.gemini/antigravity-cli`, or the folder `--app-data-dir` names) or a workspace's
  * `.agents/`. agy has no ACP client hooks. Each hook gets the call or the turn's end as JSON on stdin and prints its
- * answer: a PreToolUse that prints nothing leaves the call to agy's own permissions, `{}` or a failing command denies
- * it, `{"decision": "deny", "reason"}` refuses it with the reason as the call's error; PostToolUse can only replace a
+ * answer: a PreToolUse that prints nothing leaves the call to agy's own permissions, `{}` denies it (a failing or
+ * timed-out command did too through 1.5.24; from 1.5.25 its call goes on, measured 2026-12-06),
+ * `{"decision": "deny", "reason"}` refuses it with the reason as the call's error; PostToolUse can only replace a
  * call's whole result; PostInvocation's `injectSteps` system message is in the model's next request; a Stop answered
  * `{"decision": "continue", "reason"}` sends the agent on in the same ACP turn, the reason as a system message, at
  * most ten times a turn.
@@ -67,8 +68,9 @@ const AGY_ROUTED = "run_command|mcp_.*"
 
 /**
  * One command for every event (agy names the event in what it sends, `hookEventName`): post it to Mako where the
- * launch's environment says where, and print the answer, or nothing. It always succeeds, as agy denies a call whose
- * PreToolUse fails: a Mako that can't be reached, or a grant that no longer holds (`-f`), prints nothing.
+ * launch's environment says where, and print the answer, or nothing. It always succeeds, so only what Mako prints
+ * decides (agy through 1.5.24 denied a call whose PreToolUse failed, and 1.5.25 lets it go on): a Mako that can't be
+ * reached, or a grant that no longer holds (`-f`), prints nothing.
  */
 const HOOK_COMMAND = `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m 8 -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}"; else cat >/dev/null; fi; exit 0`
 
@@ -84,7 +86,7 @@ const WINDOWS_HOOK_COMMAND = `.\\${AGY_WINDOWS_HOOK}`
 export const AGY_WINDOWS_HOOK_SCRIPT = [
   "@echo off",
   "rem Mako's hook for agy, run by the hooks.json beside it. It posts the event on stdin to Mako where the launch's",
-  "rem environment says, and prints Mako's answer, or nothing. It always succeeds: agy denies a call whose hook fails.",
+  "rem environment says, and prints Mako's answer, or nothing. It always succeeds, so only what Mako prints decides.",
   `if not defined ${AGY_CALLS_VARIABLE} goto drain`,
   `"%SystemRoot%\\System32\\curl.exe" -sf -m 8 -X POST --data-binary @- -H "Authorization: %${AGY_CALLS_AUTHORIZATION}%" "%${AGY_CALLS_VARIABLE}%"`,
   "exit /b 0",

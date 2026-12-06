@@ -1131,8 +1131,9 @@ const antigravity: Recorder = {
       await symlink(build, join(bin, "agy"))
       env.PATH = [bin, env.PATH].filter(Boolean).join(":")
     }
+    let launch: Awaited<ReturnType<typeof antigravityAcp.launch>> = null
     try {
-      const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default, attachments: stagedFolder(sandbox.project) })
+      launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: sandbox.project, env, access: antigravityAcp.access?.default, attachments: stagedFolder(sandbox.project) })
       if (!launch) throw new Error("Antigravity's ACP source declined to launch")
       launch.configureEnvironment?.(env)
       const version = await versionOf(launch.command)
@@ -1147,6 +1148,9 @@ const antigravity: Recorder = {
       if (!store || !existsSync(store)) throw new Error("agy wrote no conversation to its store")
       return { version, recording: { harness: "antigravity", session: { settings: { model: null } }, native: { version, origin: "captured" }, ...wire }, store }
     } finally {
+      // The launch's folder stays claimed in this process until it ends (`claimAgyRunDirectory`): the claim names the
+      // folder alone, so the next scenario's launch, in a home of its own, would otherwise run beside it.
+      launch?.ended?.()
       await model.close()
     }
   },
