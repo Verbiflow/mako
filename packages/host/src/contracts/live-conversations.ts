@@ -483,6 +483,8 @@ export interface LiveRequest {
    */
   failure?: ProviderFailureKind
   failureEvidence?: ProviderFailureEvidence
+  /** The page that clears this failure, where its harness named one: the failure row's one action opens it. */
+  failureLink?: import("./provider-failure.js").FailureLink
   /** Where this request's spend counts from: the meter at the last turn's end (`spentThrough`), else when it was dispatched. */
   usageFrom?: UsageMark
   /**

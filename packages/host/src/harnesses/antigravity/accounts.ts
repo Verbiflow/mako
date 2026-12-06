@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { z } from "zod"
 import { agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key-accounts.js"
 import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, markLoginPending, type AccountRoot } from "../accounts-common.js"
@@ -86,7 +87,8 @@ async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessE
   if (there && !there.isSymbolicLink()) await rm(placed, { force: true })
   if (!there?.isSymbolicLink()) await symlink(own, placed)
   return {
-    env: { ...env, HOME: home, GEMINI_HOME: join(home, ".gemini"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
+    // agy on Windows finds its home from USERPROFILE, not HOME.
+    env: { ...env, HOME: home, USERPROFILE: home, GEMINI_HOME: join(home, ".gemini"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
     async done() {
       const after = await lstat(placed).catch(() => null)
       if (!after || after.isSymbolicLink()) return
@@ -99,6 +101,21 @@ async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessE
   }
 }
 
+/**
+ * The Google account a sign-in file is for, as agy writes it there: `{ auth_method, id_token_email, token }` (agy 1.5.24,
+ * read by T3 Code in a scratch home; a refresh keeps it, and fills it again from Google's ID token if it's gone). A label
+ * for the person, never what tells two sign-ins apart.
+ */
+const SignInFile = z.object({ id_token_email: z.string() })
+async function signInEmail(file: string): Promise<string | undefined> {
+  try {
+    const email = SignInFile.safeParse(JSON.parse(await readFile(file, "utf8"))).data?.id_token_email.trim()
+    return email || undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function managedSignIns(root: AccountRoot, selection: string | null): Promise<HarnessAccount[]> {
   const accounts: HarnessAccount[] = []
   const env = childProcessEnv(process.env)
@@ -106,7 +123,9 @@ async function managedSignIns(root: AccountRoot, selection: string | null): Prom
     if (!isSignInName(name) || loginPending(root.dir("antigravity", name))) continue
     if (!(await stat(root.dir("antigravity", name)).catch(() => null))?.isDirectory()) continue
     const account: HarnessAccount = { harness: "antigravity", name, dir: join(geminiFolder(env), agySignInDirectory(name)), active: selection === name, source: "mako", route: "managed" }
-    if (!existsSync(signInFile(env, name))) account.signedOut = true
+    const email = await signInEmail(signInFile(env, name))
+    if (email) account.email = email
+    else if (!existsSync(signInFile(env, name))) account.signedOut = true
     accounts.push(account)
   }
   return accounts

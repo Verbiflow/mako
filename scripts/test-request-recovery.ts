@@ -170,3 +170,13 @@ assert.deepEqual(refusal.more, [{ kind: "copy" }])
 assert.ok(![refusal.primary, ...refusal.more].some((action) => action?.kind === "resend" || action?.kind === "fresh" || action?.kind === "continue"), "no resend of what was refused")
 assert.match(refusal.guidance ?? "", /declined this request/)
 console.log("PASS: a model's refusal offers its words back, never a resend")
+
+// A page its harness named that clears the failure (Google's account verification) is the row's one action.
+const verify = { url: "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn", label: "Verify your Google account" }
+const unverified = requestRecovery({ ...failed("permission", "accepted"), failureLink: verify }, { ...context, provider: "Antigravity" })
+assert.deepEqual(unverified.primary, { kind: "open", ...verify })
+assert.equal(recoveryLabel(unverified.primary!), "Verify your Google account")
+assert.equal(unverified.guidance, "Verify your Google account on the page it opens, then send the message again.")
+assert.ok(unverified.more.some((action) => action.kind === "restore") && !unverified.more.some((action) => action.kind === "open"), "its words stay one click away, the page isn't offered twice")
+assert.deepEqual(requestRecovery(failed("permission", "accepted"), context).primary, { kind: "settings", section: "agents" }, "without a page, the account's settings as before")
+console.log("PASS: a failure whose harness named the page that clears it offers that page as its one action")

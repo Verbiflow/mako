@@ -11,6 +11,7 @@ import { credentialFingerprint, KeyTokens } from "../accounts-common.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { availableProviderProfile, type ProviderProfileLoader } from "../profile-loader.js"
 import { agyArgs } from "./acp.js"
+import { agyDataDirectory } from "@mako/sessions"
 
 const legacyModels = z.object({ models: z.object({ availableModels: z.array(z.object({ modelId: z.string(), name: z.string() })) }) })
 const selectedModel = z.string()
@@ -87,7 +88,9 @@ export function antigravityProfile(processes: DiscoveryProcesses, dataRoot: stri
     // agy 1.5.16's newest Gemini: first of the models its own config names to lead a task (`orchestrator-model-roles`:
     // gemini-4-neon, gemini-4-carbon, gemini-4-argon), first in its picker, and one of two with an XHigh level.
     defaults: { work: [{ model: "gemini-4-neon", options: { effort: "high" } }, { model: "gemini-3.1-pro", options: { effort: "high" } }] },
-    cacheKey: (env) => credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY), env.PATH ?? null]),
+    // Each account's own app data dir is a sign-in of its own (`agyArgs`): two Google sign-ins run with no key and the
+    // same Gemini folder, and one's catalog isn't the other's.
+    cacheKey: (env) => credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY), agyDataDirectory(env), env.PATH ?? null]),
     async load(env, _cwd, context) {
       const command = agyExecutable(env)
       if (!command) throw new Error("Install Antigravity CLI to use this harness.")

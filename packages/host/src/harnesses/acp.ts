@@ -1255,8 +1255,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         const usage = live.usage.observe(...source.promptUsage(response))
         if (usage) update(live, { usage })
       }
-      const reason = response.stopReason === "end_turn" && failure?.()
-      if (reason) turn.failed(reason)
+      const failed = response.stopReason === "end_turn" && failure?.()
+      if (failed) turn.failed(failed.error, failed.failureEvidence, failed.failureLink)
       return response
     }).then(
       () => dispatch.report({ kind: "accepted", source: "native-response" }),

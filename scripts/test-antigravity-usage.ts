@@ -247,6 +247,7 @@ esac
     assert.deepEqual(agyArgs(launched).slice(-2), ["--app-data-dir", agySignInDirectory("work")])
     // Its quota through `agy usage`, in a home whose `antigravity-cli` links its sign-in; a refresh there comes back.
     await writeFile(join(bin, "agy"), `#!/bin/sh
+[ "$USERPROFILE" = "$HOME" ] || exit 7
 cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" >> "${calls}"; echo >> "${calls}"
 rm "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; echo token-2 > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
 cat "${scratch}/signed-in.json"
@@ -255,6 +256,11 @@ cat "${scratch}/signed-in.json"
     assert.equal((await readFile(calls, "utf8")).trim().split("\n").at(-1), "token-1", "agy read the account's own sign-in")
     assert.equal((await readFile(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"), "utf8")).trim(), "token-2", "the sign-in agy refreshed is kept")
     assert.notEqual(await accounts.credentialRevision("work"), await accounts.credentialRevision("default"))
+    // The file names the Google account it's for, which the account's row shows.
+    assert.equal((await accounts.listAccounts(null)).find((account) => account.name === "work")?.email, undefined, "a file that names none shows none")
+    await writeFile(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"), JSON.stringify({ auth_method: "consumer", id_token_email: " someone@example.com ", token: { access_token: "a", refresh_token: "r" } }))
+    const named = (await accounts.listAccounts(null)).find((account) => account.name === "work")
+    assert.deepEqual([named?.email, named?.signedOut], ["someone@example.com", undefined])
     // Signed out: its file gone, it says so and a launch asks for the sign-in.
     await rm(join(gemini, agySignInDirectory("work"), "antigravity-oauth-token"))
     assert.equal((await accounts.listAccounts(null)).find((account) => account.name === "work")?.signedOut, true)
@@ -265,7 +271,7 @@ cat "${scratch}/signed-in.json"
     await accounts.removeAccount("work")
     assert.ok(!existsSync(join(gemini, agySignInDirectory("work"))) && !existsSync(root.dir("antigravity", "work")))
     assert.equal(await readFile(join(shared, "conversations", "2c3d4e5f-6071-4829-9a3b-4c5d6e7f8091.db"), "utf8"), "made under work")
-    console.log("PASS: a Google sign-in kept beside the default signs in to its own folder, runs and reads its quota there, and leaves its conversations when removed")
+    console.log("PASS: a Google sign-in kept beside the default signs in to its own folder, shows its Google email, runs and reads its quota there (its home in HOME and USERPROFILE), and leaves its conversations when removed")
 
     // A saved key's launch makes its folder a link to the shared store too.
     await accounts.addApiKey!("key.3c4d5e6f-7081-492a-8b3c-5d6e7f809102", "AIzaSy-test-fixture")

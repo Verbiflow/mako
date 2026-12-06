@@ -7,7 +7,7 @@ import { AcpDecoder } from "@mako/host/harnesses/acp-decoder"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { liveToolEntry } from "../packages/sessions/src/live-entries.ts"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
-import { agyStepEntries, AGY_STEP, AntigravityProvider, RecordStore, SessionCatalog } from "@mako/sessions"
+import { agyStepEntries, agyStoredCalls, AGY_STEP, AntigravityProvider, RecordStore, SessionCatalog } from "@mako/sessions"
 import { resolveSessionSettings } from "@mako/sessions/settings"
 import { BinaryWriter } from "@bufbuild/protobuf"
 import { claudeRuntime } from "@mako/host/harnesses/claude/runtime"
@@ -638,6 +638,11 @@ assert.deepEqual(
   assert.deepEqual(resolved(), { model: "gemini-4-neon", options: { effort: "high" } })
   assert.deepEqual(resolved({ model: "gemini-4-carbon" }), { model: "gemini-4-carbon", options: { effort: "low" } }, "Carbon starts on its own default level")
   assert.deepEqual(resolved({ model: "gemini-3.1-pro", options: { effort: "high" } }), { model: "gemini-3.1-pro", options: { effort: "high" } })
+  // Each Google sign-in Mako keeps is an app data dir of its own under one Gemini folder: its catalog is its own.
+  const signIn = (account: string) => profile.cacheKey({ HOME: "/home", PATH: "/bin", MAKO_AGY_DATA_DIRECTORY: `mako-antigravity-account.${account}` })
+  assert.notEqual(signIn("work"), signIn("personal"), "two Google sign-ins never share a cached catalog")
+  assert.notEqual(signIn("work"), profile.cacheKey({ HOME: "/home", PATH: "/bin" }), "nor one with the default sign-in")
+  assert.equal(signIn("work"), signIn("work"))
 }
 {
   // Steering: a prompt sent into a running agy turn ends the running prompt at once (`end_turn`) and carries the turn on.
@@ -859,6 +864,19 @@ assert.deepEqual(
   await rm(home, { recursive: true, force: true })
 }
 {
+  // A call's model: the name it keeps, the picker's own words included, or the one its model number names.
+  const varint = (value: number): number[] => value < 0x80 ? [value] : [value & 0x7f | 0x80, ...varint(value >> 7)]
+  const field = (number: number, data: Uint8Array) => [...varint(number << 3 | 2), ...varint(data.length), ...data]
+  const text = (number: number, value: string) => field(number, new TextEncoder().encode(value))
+  const number = (id: number, value: number) => [...varint(id << 3), ...varint(value)]
+  const usage = Uint8Array.from([...number(2, 1200), ...number(3, 300), ...text(11, "call-1")])
+  const step = (model: number[]) => Uint8Array.from([...field(9, usage), ...field(24, Uint8Array.from(model))])
+  assert.equal(agyStoredCalls(step([...number(1, 1532)]), "step")[0]?.model, "gemini-4-neon", "a step naming only its model's number")
+  assert.equal(agyStoredCalls(step([...number(1, 1667), ...text(12, "model_placeholder_m26")]), "step")[0]?.model, "gemini-pro-orchestrator", "the number over a placeholder")
+  assert.equal(agyStoredCalls(step([...number(1, 1532), ...text(12, "Gemini 4 Carbon (High)")]), "step")[0]?.model, "Gemini 4 Carbon (High)", "a name it keeps wins")
+  assert.equal(agyStoredCalls(step([...number(1, 99_999)]), "step")[0]?.model, "", "a number Mako doesn't know names nothing")
+}
+{
   // A prompt fails when the conversation's database gained an executor error (step 17) after it was sent; a missing,
   // unreadable or unchanged database says nothing, and never throws into the turn.
   const watch = antigravityAcp.watchPromptFailure!
@@ -875,7 +893,7 @@ assert.deepEqual(
   assert.equal(earlier(), undefined, "a reply")
   const failing = watch(() => path)
   db.exec("INSERT INTO steps VALUES (4, 17)")
-  assert.match(failing() ?? "", /executor error/, "an error step whose words the store doesn't keep still fails the turn")
+  assert.match(failing()?.error ?? "", /executor error/, "an error step whose words the store doesn't keep still fails the turn")
   db.close()
   // Its words, where the store keeps them (24, 3, 2), are the failure's, worded so a quota reads as a limit.
   const varint = (value: number): number[] => value < 0x80 ? [value] : [value & 0x7f | 0x80, ...varint(value >> 7)]
@@ -885,8 +903,17 @@ assert.deepEqual(
   said.exec("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, step_payload blob)")
   const quota = watch(() => join(folder, "said.db"))
   said.prepare("INSERT INTO steps VALUES (0, 17, ?)").run(field(24, field(3, field(2, words))))
-  assert.equal(quota(), "429 RESOURCE_EXHAUSTED: You exceeded your current quota.")
-  assert.equal(classifyProviderText(quota()).kind, "rate-limited")
+  assert.deepEqual(quota(), { error: "429 RESOURCE_EXHAUSTED: You exceeded your current quota." })
+  assert.equal(classifyProviderText(quota()?.error).kind, "rate-limited")
+  // An unverified Google account: its permission, with the page Google named as the one action.
+  const VERIFY = "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn"
+  const body = JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "Verify your account to continue.", details: [
+    { "@type": "type.googleapis.com/google.rpc.ErrorInfo", domain: "cloudcode-pa.googleapis.com", metadata: { validation_url: VERIFY }, reason: "VALIDATION_REQUIRED" }] } }, null, 2)
+  const unverified = watch(() => join(folder, "said.db"))
+  said.prepare("INSERT INTO steps VALUES (1, 17, ?)").run(field(24, field(3, field(2, new TextEncoder().encode(
+    `agent executor error: Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue.\u001aHTTP 403 Forbidden\n\n${body}\n`)))))
+  assert.deepEqual(unverified(), { error: "403 PERMISSION_DENIED: Verify your account to continue.", failureEvidence: { kind: "permission", source: "native-error" },
+    failureLink: { url: VERIFY, label: "Verify your Google account" } })
   said.close()
   await writeFile(path, "not a database")
   assert.equal(watch(() => path)(), undefined, "an unreadable database")
