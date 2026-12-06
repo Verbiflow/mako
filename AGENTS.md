@@ -3160,7 +3160,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   surface-panel rows carry `.contain-turn`. Timelines above 40 turns or 120
   messages and calls (a few prompts can hold thousands of calls), and
   navigators above 100 prompts, additionally window measured rows; a timeline
-  stays windowed while it's shown. A window keeps two turns mounted each side
+  stays windowed while it's shown. Its rows are measured to the fraction of a
+  pixel they're laid out at, and the crossing puts the scroller on a whole
+  device pixel through an unread row's estimate, so a reader's text crosses
+  into a window without moving: rounded, it painted a pixel lower on a 1×
+  screen (`test-transcript-rows-ui.mjs`). A window keeps two turns mounted each side
   of the pane, and each of those is skipped, at the height it was laid out at,
   until it's read (`data-sized`). A row measured before stands at that size
   again, for the window's life and across a reload (`RowHeights`, twelve
