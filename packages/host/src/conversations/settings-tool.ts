@@ -57,7 +57,7 @@ export class SettingsTool {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
     const parsed = input.setting ? settingValue(input.setting, input.value) : undefined
-    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake, keep-awake-lid-closed and commit-attribution take true or false, models a list of harness or harness:model, run-out continue, wait or ask, commit-model a model, theme system, light or dark, hot-days 3, 7, 14 or 30, free-space now." }
+    if (!parsed) return { refused: "bad-value", why: "Name a setting and its value: hand-off-on-sleep, continue-after-restart, keep-awake, keep-awake-lid-closed and commit-attribution take true or false, models a list of harness or harness:model, run-out wait or ask, commit-model a model, theme system, light or dark, hot-days 3, 7, 14 or 30, free-space now." }
     if (own && this.#deps.tier(own) !== "full") {
       const ask = this.#deps.gate.ask(own, { kind: "setting", setting: parsed })
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
