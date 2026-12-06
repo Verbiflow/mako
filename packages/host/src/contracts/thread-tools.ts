@@ -11,11 +11,17 @@ import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_
  * `mako thread move` and `mako mcp`.
  */
 
-/** Where a Thread goes: `cloud`, as Move to the cloud (or Continue in the cloud, for another device's Thread while it's off); `back`, as Bring it back to this Mac. */
-export type ThreadDestination = "cloud" | "back"
+/**
+ * Where a Thread goes: `cloud`, as Move to the cloud (or Continue in the cloud, for another device's Thread while it's
+ * off); `back`, as Bring it back to this Mac; `device`, to another of the person's devices by its name
+ * (docs/device-network.md), as a move to the cloud goes.
+ */
+export type ThreadDestination = "cloud" | "back" | "device"
 
 export interface ThreadsMoveInput {
   to: ThreadDestination
+  /** `to: device` only: the device's name, as the account lists it, whatever its case. */
+  device?: string
   /** The person's own call only (a shell outside any Thread): the conversation whose Thread moves. An agent moves its own. */
   conversation?: string
   /** The caller's own key for this move: a repeat with it joins the same move. */
@@ -23,7 +29,7 @@ export interface ThreadsMoveInput {
 }
 
 /** Why a move wasn't taken up, said as the app says it. */
-export type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here"
+export type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here" | "no-device"
 
 export interface ThreadMoveRefused {
   refused: ThreadMoveRefusal
@@ -40,7 +46,7 @@ export type ThreadsMoveResult =
   | { outcome: "handing-off"; move: string; next: string }
   | { outcome: "after-turn"; move: string; next: string }
   | { outcome: "asked"; ask: string; next: string }
-  | { outcome: "moved"; cloudThread: string; conversation?: string }
+  | { outcome: "moved"; cloudThread: string; conversation?: string; device?: string }
   | { outcome: "back"; landed?: ReturnLanded }
   | { outcome: "continued"; cloudThread: string }
   | { outcome: "kept-here" | "stayed" | "failed" | "unsettled"; reason: string }
@@ -205,13 +211,14 @@ export const THREAD_MOVE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "thread_move",
     description: [
-      localWords("Move this Thread to the cloud, as Move to the cloud does in the app: its worktree, branch, files and every Session in it. Call it when the person asks to continue, move or hand off this work to the cloud, or to keep it going while their Mac is closed or off. Not agents_start: a Fin is new work beside this Thread, which stays on this Mac."),
+      localWords("Move this Thread, its worktree, branch, files and every Session, to the cloud or another of the person's devices, as the app does. Call it when the person asks to move or hand off this work, or to keep it going while their Mac is off. Not agents_start: a Fin is new work beside this Thread, which stays here."),
       "On full access it goes now; on other access Mako asks the person first.",
-      "A Thread in its own worktree hands off: keep working, and your turn pauses here and goes on in the cloud. One in the main checkout moves onto its own branch first, once your turn ends.",
+      "A Thread in its own worktree hands off: keep working, and your turn pauses here and goes on there. One in the main checkout moves onto its own branch first, once your turn ends.",
       "In a cloud Thread, to: back asks the person to bring it back.",
     ].join(" "),
     fields: {
-      to: "cloud, or back from a cloud Thread.",
+      to: "cloud; device, with device naming it; or back from a cloud Thread.",
+      device: "to: device: its name, as the account lists the person's devices.",
       clientKey: "Your own key for this move: a repeat with it is the same move.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -481,5 +488,8 @@ export const AFTER_MOVE = {
   handingOff: "Mako hands this Thread to the cloud now. Keep working as you were: in a few seconds this turn pauses here, and it goes on in the cloud from where it paused, in the same worktree and branch. If your work is done, end your turn; the Thread still moves.",
   afterTurn: "This Thread is in the main checkout, so it moves onto its own branch and then to the cloud once this turn ends. Finish now: make no further edits here, tell the person it continues in the cloud, and end your turn. Its next message runs there.",
   askedBack: localWords("Asked the person: their answer is in a card above the composer. If they allow it, this Thread goes back to its Mac and this machine ends, so push or commit what you need kept. Until then, keep working here."),
-  asked: (handsOff: boolean) => `Asked the person: their answer is in a card above the composer. If they allow it, the Thread moves to the cloud${handsOff ? "; if your turn is still running then, it pauses here and goes on there" : ", onto its own branch first, once this turn ends"}. Until then, keep working here.`,
+  asked: (handsOff: boolean, where = "the cloud") => `Asked the person: their answer is in a card above the composer. If they allow it, the Thread moves to ${where}${handsOff ? "; if your turn is still running then, it pauses here and goes on there" : ", onto its own branch first, once this turn ends"}. Until then, keep working here.`,
+  /** The same for a move to another of the person's devices, by its name. */
+  handingOffTo: (device: string) => `Mako hands this Thread to ${device} now. Keep working as you were: in a few seconds this turn pauses here, and it goes on on ${device} from where it paused, on the same branch. If your work is done, end your turn; the Thread still moves.`,
+  afterTurnTo: (device: string) => `This Thread is in the main checkout, so it moves onto its own branch and then to ${device} once this turn ends. Finish now: make no further edits here, tell the person it continues on ${device}, and end your turn. Its next message runs there.`,
 } as const

@@ -93,8 +93,11 @@ export type VariablesProvide = z.infer<typeof VariablesProvideSchema>
  * answers on any of them (`mako:agent-ask-answer`, on the conversation's owner).
  */
 export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.discriminatedUnion("kind", [
-  /** Move to the cloud. `handsOff`: its Thread works in its own worktree; otherwise it goes onto its own branch first, once its turns end. */
-  z.object({ kind: z.literal("move"), move: z.string(), handsOff: z.boolean() }),
+  /**
+   * Move to the cloud, or to another of the person's devices (`to`, by its ID and name). `handsOff`: its Thread works in
+   * its own worktree; otherwise it goes onto its own branch first, once its turns end.
+   */
+  z.object({ kind: z.literal("move"), move: z.string(), handsOff: z.boolean(), to: z.object({ device: z.string(), name: z.string() }).optional() }),
   /** Bring it back to this Mac, from inside a cloud Thread: its machine can't reach its Mac, so the person's allow presses it. */
   z.object({ kind: z.literal("back") }),
   /** Rename, Archive and Restore on the Thread's menu. `op`: the operation the answer runs under. */
@@ -140,7 +143,7 @@ export const AGENT_ASK_KEEP = "keep"
 export function agentAskLine(want: AgentAskWant): string {
   switch (want.kind) {
     case "move":
-      return "Wants to move this Thread to the cloud"
+      return `Wants to move this Thread to ${want.to?.name ?? "the cloud"}`
     case "back":
       return localWords("Wants to bring this Thread back to your Mac")
     case "rename":

@@ -6951,6 +6951,13 @@ when the device lacks the harness, can't resume it in another folder, isn't
 connected, or the Thread spans several repositories (not yet).
 `test-device-moves.ts` (in `test:moves`) moves one Thread both ways between two
 stores through the generated wire schemas.
+An agent moves its Thread there with `thread_move` `to: device` and the device's
+name (`mako thread move device <name>`), found among the account's devices as a
+Fin's place is (`deviceNamed`): on full access at once, below it once the person
+allows the ask, whose card names the device (`AgentAskWant` move's `to`). This
+device named brings a cloud Thread back; a cloud Thread goes to another device by
+coming back first (`test-thread-move-tool.ts`, `test:agent-ask-ui`'s
+`ask=move-device`).
 
 Every Thread with work its remote lacks keeps a cloud checkpoint in the account
 (`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,

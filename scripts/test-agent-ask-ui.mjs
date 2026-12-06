@@ -101,6 +101,28 @@ async function check() {
   assert.equal(kept.allow, false)
   console.log("PASS: the desk's card, and Keep here reaching the host")
 
+  // To another of the person's devices: the card names the device, light and dark, and Move to build-box allows it.
+  const { nativeTheme } = await import("electron")
+  for (const theme of ["light", "dark"]) {
+    nativeTheme.themeSource = theme
+    await window.loadURL(`${base}?mock&app=apex&ask=move-device`)
+    await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
+    await window.loadURL(`${base}?mock&app=apex&ask=move-device`)
+    await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
+    await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+    await until("Boolean(document.querySelector('[data-agent-ask=move]'))", "the device move's card")
+    const words = await evaluate("document.querySelector('[data-agent-ask=move]').innerText.replace(/\\s+/g, ' ')")
+    assert.match(words, /wants to move this Thread to build-box/i, words)
+    assert.match(words, /Move to build-box/, words)
+    await shoot(`desk-device-${theme}`, "[data-agent-ask=move]")
+  }
+  await evaluate("[...document.querySelectorAll('[data-agent-ask=move] button')].find((node) => node.innerText.includes('Move to build-box')).click(); true")
+  await until("!document.querySelector('[data-agent-ask=move]')", "the answered device card leaving the desk")
+  assert.equal((await answers()).at(-1)?.allow, true)
+  nativeTheme.themeSource = "light"
+  await evaluate(`localStorage.removeItem("mako.prefs.v1"); true`)
+  console.log("PASS: an ask to move to another device names it, light and dark")
+
   // The desk's Inbox: the ask is listed once, counted, with the card's two answers, and an answer takes it away.
   await window.loadURL(`${base}?mock&app=apex&ask=move`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")

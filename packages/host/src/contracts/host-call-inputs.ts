@@ -4844,7 +4844,12 @@ const inputs = {
     z.tuple([
       sharedInput1(),
       z.object({
-        to: z.union([z.literal("cloud"), z.literal("back")]),
+        to: z.union([
+          z.literal("device"),
+          z.literal("cloud"),
+          z.literal("back"),
+        ]),
+        device: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),

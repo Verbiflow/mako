@@ -182,7 +182,10 @@ place is, `here` for this one) and `back`, the device the person is on when they
 full access it goes; below it Mako asks the person first, as today. Every refusal names its fix as section 4 does, so
 an agent that's told "Codex isn't signed in on build-box" can move it on the harness the answer names.
 
-**Built:** not yet.
+**Built:** PR 3: `thread_move` takes `to: device` with the device's name (`mako thread move device <name>`), found as a
+Fin's place is (`deviceNamed`); an ask below full access names the device in its card. `back` is unchanged, and this
+device named brings a cloud Thread back. A cloud Thread sent to another device is refused until the cloud's return
+takes any destination.
 
 ## Order of work
 
@@ -194,4 +197,5 @@ an agent that's told "Codex isn't signed in on build-box" can move it on the har
 
 ## PRs
 
-1. The design, the protocol's destination and the host's move to a device, both ends (this page's first PR).
+1. The design, the protocol's destination and the host's move to a device, both ends (#1893).
+3. `thread_move` to another device by its name.

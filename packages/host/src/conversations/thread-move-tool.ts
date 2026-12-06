@@ -5,7 +5,7 @@ import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
-import type { ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { MoveTarget, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
@@ -20,7 +20,8 @@ export type ThreadPlace = "here" | "cloud" | "device"
 
 /** The host's own moves, as the app presses them: `mako:thread-move`, `mako:thread-return` and `mako:thread-continue`. */
 export interface HostMoves {
-  move(conversationId: string, move: string, handOff?: ThreadHandOff): Promise<ThreadMoveOutcome>
+  /** `to`: another of the person's devices, as `mako:thread-move` takes it; the cloud without it. */
+  move(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): Promise<ThreadMoveOutcome>
   /** Why a handoff of the Thread couldn't go now, read without changing anything; undefined when it could. */
   refusal(conversationId: string): Promise<string | undefined>
   /** Why the tree of agents the Thread is part of keeps it here (`CloudMoves.treeKeeps`); undefined when none does. */
@@ -43,13 +44,18 @@ export interface ThreadMoveToolDeps {
   /** This host is a cloud machine: its Threads are brought back from their Mac. */
   machine: boolean
   moves(): HostMoves | undefined
+  /**
+   * The person's device a name names (`deviceNamed`): this one, another by its ID and name, or why none does; absent
+   * where this host can't reach the person's other devices.
+   */
+  device?(name: string): Promise<{ here: true } | { device: string; name: string } | { why: string }>
   /** Where an agent's asks wait for the person. */
   gate: AgentAskGate
   /** How long after an agent's answer its handoff starts, so the answer reaches it first. */
   handOffAfterMs?: number
 }
 
-type Pending = { conversationId: string; move: string }
+type Pending = { conversationId: string; move: string; to?: MoveTarget }
 
 const refused = (reason: ThreadMoveRefused["refused"], why: string): ThreadMoveRefused => ({ refused: reason, why })
 
@@ -86,6 +92,20 @@ export class ThreadMoveTool {
     const place = this.#deps.place(conversationId)
     if (!place) return refused("no-thread", "Mako doesn't know that conversation here.")
     const key = namedUuid(`thread move\0${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}`)
+    if (input.to === "device") {
+      if (!input.device) return refused("no-device", "Name the device: to: device with device set to its name, as the account lists the person's devices.")
+      const found = (await this.#deps.device?.(input.device)) ?? { why: "This host can't reach the person's other devices: it isn't signed in to Mako." }
+      if ("why" in found) return refused("no-device", found.why)
+      // This device named: a Thread here is here already; a cloud Thread comes back, as Bring it back does.
+      if ("here" in found) {
+        if (place === "here") return refused("already-there", "This Thread runs on this device already.")
+        if (place === "device") return refused("not-yours", "This Thread runs on another device: move it from there.")
+        return returned(await moves.bringBack(conversationId, key))
+      }
+      if (place === "cloud") return refused("kept-here", `A cloud Thread goes to ${found.name} by coming back to the device it came from first: bring it back, then move it on.`)
+      if (place === "device") return refused("not-yours", `This Thread runs on another device: move it to ${found.name} from there.`)
+      return this.#toPlace(moves, conversationId, key, own, { device: found.device, name: found.name })
+    }
     if (input.to === "back") {
       if (place === "here") return refused("already-there", localWords("This Thread runs on this Mac already."))
       if (place === "device") return refused("not-yours", "This Thread runs on another device: bring it back from there, or continue it in the cloud.")
@@ -96,23 +116,28 @@ export class ThreadMoveTool {
       if (own) return refused("not-yours", "An agent moves its own Thread only.")
       return continued(await moves.continue(conversationId, key))
     }
+    return this.#toPlace(moves, conversationId, key, own)
+  }
+
+  /** A Thread here moving to the cloud, or to another of the person's devices (`to`): the same move either way. */
+  async #toPlace(moves: HostMoves, conversationId: string, key: string, own: string | undefined, to?: MoveTarget): Promise<ThreadsMoveResult> {
     // A Fin, or an Apex with Fins that haven't ended, stays with its tree: said now, whoever asks, before the person is
     // asked to allow a move that can't happen or a turn's end is waited for.
     const kept = moves.treeKeeps(conversationId)
     if (kept) return refused("kept-here", kept)
-    if (!own) return moved(await moves.move(conversationId, key, this.#deps.busy(conversationId) ? { why: "asked" } : undefined))
+    if (!own) return moved(await moves.move(conversationId, key, this.#deps.busy(conversationId) ? { why: "asked" } : undefined, to))
     const handsOff = this.#deps.ownWorktree(conversationId)
     if (handsOff) {
       const refusal = await moves.refusal(conversationId)
       if (refusal) return refused("kept-here", refusal)
     }
-    if (this.#deps.tier(conversationId) !== "full") return this.#ask(conversationId, key, handsOff)
-    return this.#go(conversationId, key, handsOff)
+    if (this.#deps.tier(conversationId) !== "full") return this.#ask(conversationId, key, handsOff, to)
+    return this.#go(conversationId, key, handsOff, to)
   }
 
   /** The person allowed an agent's ask: the Thread moves as a full-access agent's would, if it's still here. */
   allowed(conversationId: string, want: Extract<AgentAskWant, { kind: "move" }>): void {
-    if (this.#deps.place(conversationId) === "here") this.#go(conversationId, want.move, this.#deps.ownWorktree(conversationId))
+    if (this.#deps.place(conversationId) === "here") this.#go(conversationId, want.move, this.#deps.ownWorktree(conversationId), want.to)
   }
 
   /** Acknowledge the person's choice on its cloud owner; the answering client opens Bring it back on their Mac. */
@@ -126,7 +151,7 @@ export class ThreadMoveTool {
     const pending = this.#afterTurn.get(conversationId)
     if (!pending || this.#deps.busy(conversationId)) return
     this.#afterTurn.delete(conversationId)
-    this.#start(pending.conversationId, pending.move)
+    this.#start(pending.conversationId, pending.move, undefined, pending.to)
   }
 
   /** Whether a move of this conversation's Thread waits: on the person, or on its turns. */
@@ -134,27 +159,30 @@ export class ThreadMoveTool {
     return this.#afterTurn.has(conversationId) || this.#deps.gate.open(conversationId).some((ask) => ask.want.kind === "move")
   }
 
-  #ask(conversationId: string, move: string, handsOff: boolean): ThreadsMoveResult {
-    const ask = this.#deps.gate.ask(conversationId, { kind: "move", move, handsOff }, (open) => open.kind === "move")
-    return { outcome: "asked", ask: ask.id, next: AFTER_MOVE.asked(ask.want.kind === "move" ? ask.want.handsOff : handsOff) }
+  #ask(conversationId: string, move: string, handsOff: boolean, to?: MoveTarget): ThreadsMoveResult {
+    const place = to && { device: to.device, name: to.name ?? to.device }
+    const ask = this.#deps.gate.ask(conversationId, { kind: "move", move, handsOff, ...place && { to: place } }, (open) => open.kind === "move")
+    const asked = ask.want.kind === "move" ? ask.want : undefined
+    return { outcome: "asked", ask: ask.id, next: AFTER_MOVE.asked(asked?.handsOff ?? handsOff, asked?.to?.name) }
   }
 
-  #go(conversationId: string, move: string, handsOff: boolean): ThreadsMoveResult {
+  #go(conversationId: string, move: string, handsOff: boolean, to?: MoveTarget): ThreadsMoveResult {
+    const name = to && (to.name ?? to.device)
     if (handsOff) {
       // After the agent's answer reaches it: the handoff pauses the very turn that asked.
-      setTimeout(() => this.#start(conversationId, move, { why: "asked" }), this.#deps.handOffAfterMs ?? 1_000).unref?.()
-      return { outcome: "handing-off", move, next: AFTER_MOVE.handingOff }
+      setTimeout(() => this.#start(conversationId, move, { why: "asked" }, to), this.#deps.handOffAfterMs ?? 1_000).unref?.()
+      return { outcome: "handing-off", move, next: name ? AFTER_MOVE.handingOffTo(name) : AFTER_MOVE.handingOff }
     }
-    this.#afterTurn.set(conversationId, { conversationId, move })
+    this.#afterTurn.set(conversationId, { conversationId, move, ...to && { to } })
     this.settled(conversationId)
-    return { outcome: "after-turn", move, next: AFTER_MOVE.afterTurn }
+    return { outcome: "after-turn", move, next: name ? AFTER_MOVE.afterTurnTo(name) : AFTER_MOVE.afterTurn }
   }
 
-  #start(conversationId: string, move: string, handOff?: ThreadHandOff): void {
+  #start(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): void {
     const moves = this.#deps.moves()
     if (!moves) return logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move found this Mac signed out of the cloud", { conversation: conversationId, move, stage: "dispatch", ...moveDiagnosticReason({ error: localWords("Moving to the cloud needs this Mac signed in to Mako Cloud.") }) }))
     // Its steps reach the window as the app's own move's do (`thread-move-step`).
-    void Promise.resolve().then(() => moves.move(conversationId, move, handOff)).then(
+    void Promise.resolve().then(() => moves.move(conversationId, move, handOff, to)).then(
       (outcome) => logMoveDiagnostic(() => hostLog("thread-moves", "an agent's move ended", { conversation: conversationId, move, outcome: outcome.kind, ...outcome.kind === "kept-here" && { stage: "move-result", ...moveDiagnosticReason({ error: outcome.reason }) } })),
       (error) => logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move failed", { conversation: conversationId, move, stage: "move-call", ...moveDiagnosticReason({ error }) })),
     )
@@ -163,13 +191,14 @@ export class ThreadMoveTool {
   /** A cloud machine can't reach its Mac: its agent asks, and the person's allow presses Bring it back where they are. */
   #fromTheMac(input: ThreadsMoveInput, own: string | undefined): ThreadsMoveResult {
     if (input.to === "cloud") return refused("already-there", "This Thread runs in the cloud already.")
+    if (input.to === "device") return refused("from-the-mac", localWords("A cloud Thread goes to a device by coming back to the Mac it came from first: the person brings it back there, then moves it on."))
     if (!own) return refused("from-the-mac", localWords("A cloud Thread comes back from the Mac it came from: the person presses Bring it back to this Mac there, or runs `mako thread move back --conversation <id>` in a shell on it."))
     return { outcome: "asked", ask: this.#deps.gate.ask(own, { kind: "back" }).id, next: AFTER_MOVE.askedBack }
   }
 }
 
 function moved(outcome: ThreadMoveOutcome): ThreadsMoveResult {
-  if (outcome.kind === "moved" || outcome.kind === "released") return { outcome: "moved", cloudThread: outcome.cloudThread, ...(outcome.kind === "moved" && outcome.conversation && { conversation: outcome.conversation }) }
+  if (outcome.kind === "moved" || outcome.kind === "released") return { outcome: "moved", cloudThread: outcome.cloudThread, ...(outcome.kind === "moved" && outcome.conversation && { conversation: outcome.conversation }), ...(outcome.device && { device: outcome.device.name ?? outcome.device.id }) }
   return { outcome: outcome.kind, reason: outcome.reason }
 }
 
