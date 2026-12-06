@@ -208,7 +208,9 @@ conversations?.live`) rather than a domain importing another's files.
   `bench:host-load --scale person --record` says where the thread's time
   went by source (`host-load-sources.ts`), and `npm run bench:host-person`
   (local, with `MAKO_BENCH_OUT` naming a folder) fails when the steady busy
-  share or a hold outside start and stop passes its budget. What walks a
+  share or a hold outside start and stop passes its budget, or when, left
+  alone after the run (`--rest`), the host holds more than one descriptor on
+  journals for each conversation in memory (`--max-journal-files`). What walks a
   whole journal or every journal isn't on the thread either: a cold open's
   count and turn lines come from a reader (`JournalReaders.scan`), the
   start's listing, the stop's closes, the sweep that measures each journal's
@@ -314,7 +316,18 @@ conversations?.live`) rather than a domain importing another's files.
   and are let go to their listing's line; reading one back takes about a
   millisecond. What waits on the person (an approval, a question, an
   agent's ask) keeps a conversation in memory, so a row never reads one back
-  to say what it waits on.
+  to say what it waits on. A journal nothing has read or written for a minute
+  closes its connection (`JournalDormancy`, `LiveJournal.sleep`), and its next
+  read or write opens it again, in about half a millisecond: SQLite keeps a
+  file open once more for each kind of connection another thread opened and
+  closed on it (the primer's, the writer's, a reader's) for as long as any
+  connection in the process holds it, so every conversation in memory held
+  about six descriptors (5,336 sessions, 312 of them in memory: about 2,000).
+  A running turn, writes with the writer and a place on the checkpoint worker
+  keep it open; a WAL ahead of its checkpoint is checkpointed on the primer's
+  thread first, since closing the last connection checkpoints it on the
+  closing thread. `test-journal-dormancy.ts` and `test-live-retention.ts` hold
+  a journal at rest to no descriptors.
   A worker that parses much (a journal reader, the catalog's) has its young
   generation held to 32 MB (`maxYoungGenerationSizeMb`): V8 grew each to 76
   to 122 MB while it read and kept it at rest with a few MB in use.

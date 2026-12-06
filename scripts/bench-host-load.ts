@@ -23,6 +23,7 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { followHostLoadOutputs } from "./lib/host-load-output.ts"
+import { openFiles, openFilesUnder } from "./lib/open-files.ts"
 
 /**
  * Whether the host keeps answering while many Fins work: `npm run bench:host-load`.
@@ -69,7 +70,10 @@ import { followHostLoadOutputs } from "./lib/host-load-output.ts"
  * (`host-load-holds.ts`), and the yardstick's delay is cut to the same stretches. `--scale person` is the world of the
  * person's host on 2026-11-17 (`PERSON`); `--working <n>` starts n Codex Fins under its seeded Apexes, each streaming
  * text at a model's pace and patching a file, turn after turn, until the burst. `--send-every` and `--probe-every`
- * slow the timed sends and the stress probes to what a person and a window ask.
+ * slow the timed sends and the stress probes to what a person and a window ask. `--rest <seconds>` ends the run with
+ * the host left alone that long, then reads what it holds at rest (its open files, those on journals, the conversations
+ * in memory, its resident memory); `--max-journal-files` fails on more descriptors on journals than that for each
+ * conversation in memory.
  *
  *   npm run bench:host-load [-- --scale today|ci|person] [--seconds 60] [--warmup 20] [--host <mako-host.js>] [--cpu-prof <dir>] [--out <file>] [--keep]
  */
@@ -134,6 +138,11 @@ const { values } = parseArgs({
     // Settings › Storage opened every this many milliseconds of the measured seconds (`mako:storage-plan`): each store's
     // preview, which asks every scratch-owning, worktree-holding and cold Thread whether it has settled.
     "storage-every": { type: "string", default: "0" },
+    // `--rest <seconds>`: after everything else, nothing asks the host for this long, then what it holds at rest is
+    // read: its open files, those on conversations' journals, the conversations in memory, its resident memory.
+    rest: { type: "string", default: "0" },
+    // The most descriptors on journals the host may hold at rest for each conversation it keeps in memory (`--rest`).
+    "max-journal-files": { type: "string" },
   },
 })
 /** The harness the timed sends go through (`--harness`). */
@@ -788,6 +797,21 @@ if (model) {
   }
   const reportsTo = cloud?.reported?.()
   probing = false
+  // `--rest`: the host with nothing at work and nobody asking. What it holds open then follows what is at work, not
+  // every conversation it keeps in memory: each journal at rest closes its connection (`LiveJournal.sleep`).
+  let rest: { seconds: number; files: number; journalFiles: number; conversations: number; perConversation: number; rssMb: number } | undefined
+  if (Number(values.rest) > 0) {
+    say(`at rest for ${values.rest} s`)
+    await delay(Number(values.rest) * 1000)
+    const files = openFiles(hostPid)
+    const journalFiles = openFilesUnder(join(world.dataRoot, "conversations"), hostPid).length
+    const residency = z.object({ memory: z.object({ loaded: z.number() }).loose() }).loose().parse(await call("mako:provider-residency"))
+    const conversations = residency.memory.loaded
+    const kb = Number(spawnSync("ps", ["-o", "rss=", "-p", hostPid], { encoding: "utf8" }).stdout.trim())
+    rest = { seconds: Number(values.rest), files: files.length, journalFiles, conversations, perConversation: conversations ? Math.round((journalFiles / conversations) * 100) / 100 : 0, rssMb: Math.round(kb / 1024) }
+    regions("at-rest")
+    say(`at rest: ${rest.files} open files, ${rest.journalFiles} of them on journals, ${rest.conversations} conversations in memory (${rest.perConversation} each), ${rest.rssMb} MB resident`)
+  }
   await reading
   await planning
   await sending
@@ -893,7 +917,7 @@ if (model) {
     ...record && { world: worldSaid, start, ...quiet && { quiet }, phases, working: { fins: workingCount, steps: [...workSteps.values()].reduce((sum, steps) => sum + steps, 0) }, ...burst && { burst }, ...recorded && { recorded }, ...sources && { sources }, ...slowCommits && { slowCommits }, ...threads && { threads } },
     measuredWindow: { from: probedFrom, to: probedTo }, outputs, ...storagePlans.length && { storagePlans },
     ...values["tool-heavy"] && { toolWorkload: { callsPerTurn: TOOL_CALLS, requestedTurns: TOOL_TURNS, steps: Object.fromEntries(toolSteps), completed: [...completedTools] } },
-    ...answers, ...model && { sendSamples: sends, sendDetails }, eventLoop: health.eventLoop, peakMb: unread ? null : peakMb, memoryReadings: memory.readings, memoryMisses: memory.misses,
+    ...answers, ...model && { sendSamples: sends, sendDetails }, eventLoop: health.eventLoop, peakMb: unread ? null : peakMb, ...rest && { rest }, memoryReadings: memory.readings, memoryMisses: memory.misses,
     nodeArgs, ...idle && { idle }, ...reportsFrom && reportsTo && { account: accountRate(reportsFrom, reportsTo, (probedTo - probedFrom) / 60_000) }, ...snapshotsTaken.length && { snapshots: snapshotsTaken }, ...rss && { rss }, ...gc && { gc },
     ...profile && {
       profile,
@@ -924,6 +948,10 @@ if (model) {
   if ((answers.reads.p99 ?? Infinity) > readLimit) failures.push(`one read in a hundred waited ${answers.reads.p99} ms, past ${readLimit} ms`)
   if (peakLimit && peakMb > peakLimit) failures.push(`the host peaked at ${peakMb} MB, past ${peakLimit} MB`)
   if (peakLimit && unread) failures.push(`the host's memory can't be judged: ${unread}`)
+  const journalLimit = values["max-journal-files"] === undefined ? undefined : Number(values["max-journal-files"])
+  if (journalLimit !== undefined && !rest) failures.push("--max-journal-files reads the host at rest: give --rest <seconds>")
+  if (journalLimit !== undefined && rest && rest.perConversation > journalLimit)
+    failures.push(`at rest the host held ${rest.journalFiles} descriptors on journals for ${rest.conversations} conversations in memory (${rest.perConversation} each), past ${journalLimit}: a journal nothing uses keeps its connection open (LiveJournal.sleep)`)
   failures.push(...overBudget)
   const row = (name: string, result: { p50: number | null; p99: number | null; max: number | null }, limit: string) => `| ${name} | ${result.p50} | ${result.p99} | ${result.max} | ${limit} |`
   const table = [
@@ -940,6 +968,7 @@ if (model) {
     row("yardstick's 2,000-row JSON round trip", measured.chunk, "-"),
     "",
     `Host peak resident memory: ${unread ? `unmeasured (${unread})` : `${peakMb} MB`}${peakLimit ? `, fails past ${peakLimit} MB` : ""}.`,
+    ...rest ? [`At rest after ${rest.seconds} s: ${rest.rssMb} MB resident, ${rest.files} open files, ${rest.journalFiles} on journals for ${rest.conversations} conversations in memory (${rest.perConversation} each)${journalLimit !== undefined ? `, fails past ${journalLimit}` : ""}.`] : [],
     `Loop held in slices of 50 ms or more: ${report.slices ? `${report.slices.count} slices, ${report.slices.totalMs} ms` : "not profiled"}.`,
     ...failures.map((failure) => `- **${failure}**`),
   ].join("\n")

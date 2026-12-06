@@ -1,6 +1,7 @@
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
-import type { WalPrimer, WalCheckpoint } from "./wal-primer.js"
+import { checkpointCountersAvailable, type WalPrimer, type WalCheckpoint } from "./wal-primer.js"
+import type { JournalDormancy, Sleeper } from "./journal-dormancy.js"
 import { ProviderFailureEvidenceSchema, StoredFailureFields, readStoredFailure, savedFailure, storedFailureEvidence, type ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import type { ProviderFailureKind } from "../contracts/provider-failure.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
@@ -738,6 +739,10 @@ const WAL_KEPT_BYTES = 2 * 1024 * 1024
 const OFTEN_MS = 2_000
 const QUIET_MS = 5_000
 const AutoCheckpointSchema = z.object({ wal_autocheckpoint: z.number().int().nonnegative() })
+/** `PRAGMA wal_checkpoint(NOOP)`: the pages in the WAL and those of them already in the database file. */
+const WalCountersSchema = z.object({ log: z.number().int(), checkpointed: z.number().int() })
+/** How many passes a journal at rest waits for the primer to checkpoint its WAL before it closes anyway (`sleep`). */
+const SLEEP_ASKS = 3
 
 /**
  * Each commit's milliseconds by part, for a bench that asks what a commit waits on (`bench:host-load --record`): taking
@@ -762,9 +767,23 @@ export const journalCommits = topic<{ conversation: string; running: boolean; be
  * every streamed flush fsynced the WAL on the host's main thread, several
  * times a second per running conversation.
  */
-export class LiveJournal {
-  /** The journal's own connection, read through `db`. */
-  private readonly connection: DatabaseSync
+export class LiveJournal implements Sleeper {
+  /**
+   * The journal's own connection, read through `db`; closed while the conversation is at rest and unused
+   * (`sleep`), and opened again by the next read or write.
+   */
+  private connection: DatabaseSync | undefined
+  /** When the connection was last asked for (`db`), by `performance.now()`. */
+  private usedAt = performance.now()
+  /** What closes the connection once unused (`sleepWith`); without one it stays open until the journal closes. */
+  private dormancy?: JournalDormancy
+  /** Times `sleep` asked the primer to checkpoint the WAL before closing (`SLEEP_ASKS`), and the one it waits on. */
+  private sleepAsks = 0
+  private walSettling?: Promise<boolean>
+  /** The connection is closed for good (`close`, `discard`): nothing opens it again. */
+  private sealed = false
+  /** Whether its last commit was of a running turn: its connection stays open through the turn, however quiet. */
+  private running = false
   /**
    * A running turn's streamed rows go to a writer thread (`writeWith`) through these, opened at its first streamed flush
    * and let go at rest, and what they have queued since this connection last wrote. Opened for every conversation in
@@ -853,7 +872,7 @@ export class LiveJournal {
     journalOpened.publish(this.releaseKey)
     // A different LiveRecords owner, or an independent opener, takes the same file too. Even a failed open keeps
     // its data: an old close must not tidy a file another owner may already have begun opening.
-    this.connection = new DatabaseSync(this.path)
+    const connection = this.connection = new DatabaseSync(this.path)
     try {
       // The checkpoint owner's final close may still hold the WAL lock. Install the existing wait before opening it.
       this.db
@@ -876,7 +895,7 @@ export class LiveJournal {
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       COMMIT`)
-      this.indexed = turnIndexed(this.connection)
+      this.indexed = turnIndexed(connection)
       for (const value of this.db
         .prepare(
           "SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id"
@@ -890,10 +909,69 @@ export class LiveJournal {
       // Every commit writes the metadata and the base row together: a journal without the one has neither.
       if (!this.db.prepare("SELECT 1 FROM metadata WHERE id=1").get()) this.rowsNamed = false
     } catch (error) {
-      this.db.close()
+      connection.close()
       throw error
     }
     this.pager = new EntryPager(journalRows(() => this.db, () => this.appends))
+  }
+
+  /** Closes the connection once the conversation is at rest and unused for a while (`JournalDormancy`). */
+  sleepWith(dormancy: JournalDormancy): void {
+    if (this.sealed) return
+    this.dormancy = dormancy
+    if (this.connection) dormancy.woke(this)
+  }
+
+  /**
+   * Closes the connection if nothing has asked for it for `idleMs` and nothing is under way on it: no transaction, no
+   * writes with the writer, no place on the checkpoint worker, no rows being written ahead. With its connection go its
+   * descriptors (the database file, once more for each kind of connection another thread closed on it meanwhile, the
+   * WAL and its shared memory) and SQLite's memory for it. Closing the last connection checkpoints the WAL on this
+   * thread, so a WAL ahead of its checkpoint is checkpointed on the primer's thread first and this closes at the next
+   * pass.
+   */
+  sleep(now: number, idleMs: number): "slept" | "awake" | "gone" {
+    const connection = this.connection
+    if (this.sealed || !connection) return "gone"
+    if (now - this.usedAt < idleMs || this.walSettling) return "awake"
+    if (this.running || this.writes || this.queued || this.settling || this.checkpoints || this.staging || this.checkpointPages !== undefined || this.checkpointPolicyDirty || connection.isTransaction) return "awake"
+    try {
+      if (this.primer && this.sleepAsks < SLEEP_ASKS && checkpointCountersAvailable()) {
+        const { log, checkpointed } = WalCountersSchema.parse(connection.prepare("PRAGMA wal_checkpoint(NOOP)").get())
+        if (log > checkpointed) {
+          const asked = this.primer.checkpoint(this.path)
+          if (asked) {
+            this.sleepAsks += 1
+            const settling = this.walSettling = asked.finally(() => { if (this.walSettling === settling) this.walSettling = undefined })
+          }
+          return "awake"
+        }
+      }
+      this.statements.clear()
+      connection.close()
+    } catch (error) {
+      hostWarn("journal", "a journal at rest couldn't close its connection", { path: this.path, error: errorMessage({ error }) })
+      return "awake"
+    }
+    this.connection = undefined
+    this.sleepAsks = 0
+    return "slept"
+  }
+
+  /** The connection, opened again if it was closed at rest (`sleep`). */
+  private open(): DatabaseSync {
+    if (this.connection) return this.connection
+    if (this.sealed) throw new Error("The journal is closed")
+    const connection = new DatabaseSync(this.path)
+    try {
+      connection.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${WAL_KEPT_BYTES}`)
+    } catch (error) {
+      connection.close()
+      throw error
+    }
+    this.connection = connection
+    this.dormancy?.woke(this)
+    return connection
   }
 
   /**
@@ -902,7 +980,8 @@ export class LiveJournal {
    */
   private get db(): DatabaseSync {
     if (this.writes) this.settleWrites()
-    return this.connection
+    this.usedAt = performance.now()
+    return this.open()
   }
 
   /**
@@ -934,7 +1013,7 @@ export class LiveJournal {
       writes.close()
       hostWarn("journal", "a journal's writer couldn't write its streamed rows; the journal writes them itself", { path: this.path, error: failure })
       if (!queued) return
-      const db = this.connection
+      const db = this.open()
       try {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
@@ -1070,9 +1149,10 @@ export class LiveJournal {
   rest(): void {
     if (this.closed) return
     this.releaseWrites()
-    if (this.connection.isTransaction) return
+    const connection = this.connection
+    if (!connection || connection.isTransaction) return
     try {
-      this.connection.exec("PRAGMA shrink_memory")
+      connection.exec("PRAGMA shrink_memory")
     } catch { /* The pages stay until it closes. */ }
   }
 
@@ -1083,6 +1163,7 @@ export class LiveJournal {
    */
   private checkpointWhile(running: boolean): void {
     if (this.closed) return
+    this.running = running
     // A journal at rest that still commits often (an Apex's, which takes its Fins' roster as they work) keeps a place
     // too, until it has been quiet a while: its commits were the slowest left once the running ones had theirs.
     const now = performance.now()
@@ -1780,7 +1861,7 @@ export class LiveJournal {
       }
     }
     this.leaveWriter()
-    this.connection.close()
+    this.seal()
     // Closed, it writes nothing more, so it lets go of what its rows held by identity: kept, they were the paged
     // entries' last holder, so none was ever collected and a journal waiting on them (`LiveRecords.releasing`) stayed
     // for the host's life with its connection and its log (2026-11-12: 68 journals, 80 MB, after 60 opens).
@@ -1818,8 +1899,14 @@ export class LiveJournal {
     this.untidy = true
     this.stopStaging()
     this.leaveWriter()
-    this.connection.close()
+    this.seal()
     this.closing = this.leftWorker()
+  }
+
+  /** Closes the connection for good, if it is open. */
+  private seal(): void {
+    this.sealed = true
+    this.connection?.close()
   }
 
   /** Once the worker holds no connection to this journal's file: the place it has, and one it was already leaving. */
@@ -1870,13 +1957,19 @@ export class LiveJournal {
 
 /** Rows as the journal at `db` holds them; a block's appends (`appends`, by block) are folded in. */
 function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<number, number>): PagedRows {
+  let on: DatabaseSync | undefined
   let base: ReturnType<DatabaseSync["prepare"]> | undefined
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
   let tail: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
     read(table: PagedTable, row: number): string | undefined {
-      // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first.
+      // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first, and one
+      // whose connection closed at rest opens another, which the statements are prepared on again.
       const db = connection()
+      if (db !== on) {
+        on = db
+        base = block = tail = undefined
+      }
       if (table === "base") {
         base ??= db.prepare("SELECT value FROM base_entries WHERE id=?")
         return RowSchema.safeParse(base.get(row)).data?.value
