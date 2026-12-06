@@ -1379,6 +1379,7 @@ const inputs = {
     ]),
   "mako:agents-switch-account": () =>
     z.tuple([z.string(), z.string(), z.string()]),
+  "mako:agents-thread-spend": () => z.tuple([z.string()]),
   "mako:agents-wait": () =>
     z.tuple([
       sharedInput1(),
@@ -5014,6 +5015,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-status", "conversations"],
   ["mako:agents-stop", "conversations"],
   ["mako:agents-switch-account", "conversations"],
+  ["mako:agents-thread-spend", "conversations"],
   ["mako:agents-wait", "conversations"],
   ["mako:agents-wait-until", "conversations"],
   ["mako:apex-act", "conversations"],

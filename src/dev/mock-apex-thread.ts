@@ -7,6 +7,7 @@ import type { FinTuningWords } from "@mako/host/contracts/fin-tuning"
 import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
 import { appendFinReports } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
+import type { ThreadSpend } from "@mako/host/contracts/agent-tools"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadRef } from "@/lib/types"
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
@@ -333,6 +334,42 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.
   if (state.kind === "idle" && state.waitingOn && entry.child) return { ...entry, since: state.since, child: { ...entry.child, state } }
   return limited ? limited(entry) : entry
+}
+
+/** Harnesses that report no cost of their own, so the fixture's figures for them are Mako's estimates. */
+const ESTIMATED = new Set(["codex", "opencode", "cursor"])
+
+/**
+ * What the Apex and its Fins spent, as its host's `agents.threadSpend` sums it from memory: each started Fin by its tool
+ * calls, "composer-chips" with two Fins of its own under it, and "pull-refresh" out of memory, so not counted yet.
+ */
+export function apexThreadSpend(): ThreadSpend {
+  const figure = (usd: number, tokens: number, harness: string) => ({ usd: Math.round(usd * 100) / 100, tokens, ...(ESTIMATED.has(harness) && { estimated: true as const }) })
+  const own = figure(4.86, 3_120_000, "claude")
+  const fins = CHILDREN.filter((fixture) => started(fixture) && fixture.toolUses && fixture.name !== "pull-refresh").map((fixture) => {
+    const under = fixture.name === "composer-chips" ? 2 : 0
+    return { fixture, row: { name: fixture.name, under, ...figure(fixture.toolUses! * 0.071 * (1 + under * 0.6), fixture.toolUses! * 46_000 * (1 + under * 0.6), fixture.harness) } }
+  })
+  const models = new Map<string, ThreadSpend["models"][number]>()
+  const add = (harness: string, model: string, usd: number, tokens: number) => {
+    const key = `${harness}\u0000${model}`
+    const sum = models.get(key) ?? { model, harness, route: "subscription" as const, usd: 0, tokens: 0, ...(ESTIMATED.has(harness) && { estimated: true as const }) }
+    sum.usd = Math.round((sum.usd + usd) * 100) / 100
+    sum.tokens += tokens
+    models.set(key, sum)
+  }
+  add("claude", "claude-opus-5-5", own.usd, own.tokens)
+  for (const { fixture, row } of fins) add(fixture.harness, fixture.model, row.usd, row.tokens)
+  const usd = Math.round((own.usd + fins.reduce((sum, { row }) => sum + row.usd, 0)) * 100) / 100
+  return {
+    usd,
+    tokens: own.tokens + fins.reduce((sum, { row }) => sum + row.tokens, 0),
+    estimated: true,
+    own,
+    fins: fins.map(({ row }) => row).sort((left, right) => right.usd - left.usd),
+    models: [...models.values()].sort((left, right) => right.usd - left.usd),
+    unread: 1,
+  }
 }
 
 export function apexFins(): NativeAgent[] {
