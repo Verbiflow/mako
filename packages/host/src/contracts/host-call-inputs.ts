@@ -2677,6 +2677,10 @@ const inputs = {
   "mako:install-update": () => z.tuple([]),
   "mako:installation-state": () => z.tuple([]),
   "mako:integrations": () => z.tuple([]),
+  "mako:issue-search": () =>
+    z.tuple([
+      z.object({ query: z.string().optional(), limit: z.number().optional() }),
+    ]),
   "mako:keep-awake": () => z.tuple([]),
   "mako:keep-awake-set": () =>
     z.tuple([
@@ -5239,6 +5243,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:install-update", "application"],
   ["mako:installation-state", "application"],
   ["mako:integrations", "tools"],
+  ["mako:issue-search", "git"],
   ["mako:keep-awake", "conversations"],
   ["mako:keep-awake-set", "conversations"],
   ["mako:launch-prewarm", "tools"],

@@ -1,5 +1,6 @@
 import {
   AppWindowMacIcon,
+  CircleDotIcon,
   FileIcon,
   FileTextIcon,
   GitMergeIcon,
@@ -39,16 +40,18 @@ export function ContextGlyph({
           ? QuoteIcon
           : detail === "pull-request" || origin === "pull-request"
             ? GitPullRequestIcon
-            : origin === "terminal"
-              ? SquareTerminalIcon
-              : origin === "git-conflicts"
-                ? GitMergeIcon
-                : origin === "window"
-                  ? AppWindowMacIcon
-                  : mimeType?.startsWith("image/")
-                    ? ImageIcon
-                    : mimeType?.startsWith("text/")
-                      ? FileTextIcon
-                      : FileIcon
+            : detail === "issue"
+              ? CircleDotIcon
+              : origin === "terminal"
+                ? SquareTerminalIcon
+                : origin === "git-conflicts"
+                  ? GitMergeIcon
+                  : origin === "window"
+                    ? AppWindowMacIcon
+                    : mimeType?.startsWith("image/")
+                      ? ImageIcon
+                      : mimeType?.startsWith("text/")
+                        ? FileTextIcon
+                        : FileIcon
   return <Icon aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />
 }

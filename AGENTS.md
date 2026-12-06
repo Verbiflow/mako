@@ -5120,7 +5120,11 @@ snapshots), `/` invokes (at the start of the draft the commands too; anywhere
 else a skill or an MCP server the _selected_ provider will have, from the
 same reach predicate the host projects into a launch,
 `packages/host/src/contracts/mcp-reach.ts`), and `#` names a numbered thing,
-any of the repository's pull requests (`usePullRequestSearch`). `$name` is
+any of the repository's pull requests (`usePullRequestSearch`) or issues
+(`useIssueSearch`, `mako:issue-search`: REST only, a conditional list of the
+hundred recently updated, a number looked up by itself, words through GitHub's
+issue search, whose limit is its own; never GraphQL). An issue's chip carries
+its repository, state, labels and, from the board, its description. `$name` is
 how drafts before October 12 spelled a skill; it still reads and nothing
 offers it. Servers on Mako's own list wear the fin. A `/word` no skill answers
 to is a word (`/tmp` stays a path), and a slash inside a word starts
