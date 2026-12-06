@@ -658,6 +658,10 @@
   .web-sends-to {
     @apply flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint;
   }
+  /* Over the field while the Thread's device is quiet: what it is, since when, and the one thing that brings it back. */
+  .web-quiet-line {
+    @apply flex min-w-0 items-start gap-1.5 px-4 pt-2.5 text-label text-faint;
+  }
   /* "Part of <Apex>?" over a Thread's field: the same quiet line, its one action a finger's height under a touch. */
   .web-part-of {
     @apply px-4 pt-2.5;

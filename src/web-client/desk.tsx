@@ -39,6 +39,7 @@ import { WaitAtSlot } from "@/components/composer/wait-at-slot"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { commands, formatChord, keysFor, matchesChord, registerCommands } from "@/extend/commands"
 import { registerNotice } from "@/extend/notices"
+import { useCopyNotice } from "@/components/composer/copy-notice"
 import { cn } from "@/lib/utils"
 import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
@@ -177,6 +178,8 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   useEffect(() => registerNotice("account-room", useAccountRoomNotice, -4), [])
   // Messages waiting for their Thread's folder: its way back, the path asked for here, where there's no folder chooser.
   useEffect(() => registerNotice("folder-hold", useFolderHoldNotice, -6), [])
+  // A Thread read from its Mac's copy, that Mac off: what the Mac is and the one thing that brings it back, as the desk says it.
+  useEffect(() => registerNotice("device-copy", useCopyNotice), [])
 
   return (
     <AskBringBack value={askBringBack}>

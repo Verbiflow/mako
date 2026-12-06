@@ -1,7 +1,7 @@
 // Explicit isolated fixture for the web app's desk form; never imported by the application entry point.
 import { lazy, Suspense, useState } from "react"
 import { createRoot } from "react-dom/client"
-import type { ListedSession } from "@mako/protocol/thread-listing"
+import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { nativeStartedAt, personPromptedAt } from "@mako/host/contracts/worked-at"
 import { Toaster } from "@/components/ui/sonner"
@@ -144,6 +144,7 @@ if (PLACED_SCENE) apex.fins = listedFins(apexFins())
 // `?listed=off`: the Apex's Mac is off and this page read nothing from it: its row says its deliberate Apex (`apex`)
 // and its Fins, as last known, and the Overview in Agents draws them; `webDeskCheck.back()` brings the Mac back.
 const LISTED = search.get("listed")
+const QUIET_WHY = QuietWhySchema.parse(search.get("why") ?? undefined)
 const [sceneApexes, scenePlan] = LISTED && macBridge ? await Promise.all([macBridge.apexes(), macBridge.apexPlan(APEX_THREAD)]) : [[], { text: "" }]
 const sceneApex = sceneApexes.find((each) => each.thread === APEX_THREAD)
 if (sceneApex) {
@@ -164,6 +165,8 @@ store.set({ messages: [], stream: null })
 accountListStore.set({
   phase: "live",
   ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
+  // `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries it.
+  ...(QUIET_WHY && { quietWhy: new Map([[STUDIO, QUIET_WHY]]) }),
   rows: [...busy, apex, ...(placedSnapshot() ? [placedRow] : []), ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
   // Each online by its runtime link, as the account's devices say a device that's on.

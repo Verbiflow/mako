@@ -37,13 +37,14 @@ import { archiveAndSay } from "./archive-thread"
 import { useSyncing } from "./syncing"
 import { useDelayedStatus } from "./delayed-status"
 import { useBranchOpening } from "./replies"
-import { checkReach, useSessionDiagnosis } from "./thread-trouble"
+import { checkReach, useSessionDiagnosis, useSessionQuietLine } from "./thread-trouble"
 import { DiagnosisCard } from "./trouble"
 import { copyDiagnostics, useNow, useTryAgain } from "./trouble-state"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { openFiles } from "./files-open"
 import { openReview } from "./review-open"
 import { useCopyMissing } from "./copies"
+import { QuietDeviceLine } from "./quiet-line"
 import { FinOfApexContext, OpenChildContext, childSession, placedSessionOf } from "./fin-of-apex"
 import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
@@ -170,7 +171,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: {
  * What a Thread shows under its bar, on a phone, a tablet and a laptop's browser alike: archived, or the Session, live
  * or, while its Mac is asleep or offline, read from the copy that Mac keeps in the account, a message sent waiting for
  * it; with no copy to read, only the messages waiting for it. Its Mac off is said once, by the bar's moon and the
- * composer's words, never again in the body. Above it, a move while one goes, the transcript and composer kept under
+ * composer's words (what the Mac is and what brings it back), never again in the body. Above it, a move while one goes, the transcript and composer kept under
  * it; above the transcript, what can't be reached when something else can't, the offer to continue in the cloud when
  * it may, and the servers its app runs. Links in it to the app's own address open the app here.
  */
@@ -246,8 +247,9 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
 
 /**
  * What can't be reached for a Session, above its transcript: the headline in a strip, Details a tap away. Not its Mac
- * asleep or offline, which the bar's moon and the composer already say, and which ends by itself once the Mac is back:
- * the account's list follows it live. Its diagnosis is in the menu's Copy diagnostics meanwhile.
+ * quiet, which the bar's moon and the composer already say, the composer with its stage and fix (`QuietDeviceLine`), and
+ * which ends by itself once the Mac is back: the account's list follows it live. Its diagnosis is in the menu's Copy
+ * diagnostics meanwhile.
  */
 function ThreadTrouble({ session }: { session: WebSession }) {
   const client = useWebClient()
@@ -600,11 +602,13 @@ function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThrea
 /**
  * A Session whose Mac can't be reached and whose copy can't be read (the account has none yet, or neither it nor this
  * browser has it now): nothing but the messages sent to it meanwhile, each to take back, and the composer saying they
- * wait for the Mac. The bar's moon says it's off; it turns live by itself once the Mac is back, and why it can't be
- * reached is the menu's Copy diagnostics.
+ * wait for the Mac, over its words what the Mac is and the one thing that brings it back (`QuietDeviceLine`). The bar's
+ * moon says it's off; it turns live by itself once the Mac is back, and the whole diagnosis is the menu's Copy
+ * diagnostics.
  */
 export function QuietSession({ session }: { session: WebSession }) {
   const client = useWebClient()
+  const line = useSessionQuietLine(session)
   const send = async (text: string, _attachments: PromptAttachment[], id: string): Promise<boolean> => {
     try {
       // Put under the message's own ID: asked again, it's the same message.
@@ -634,7 +638,7 @@ export function QuietSession({ session }: { session: WebSession }) {
         ) : null}
       </div>
       <div className="web-dock shrink-0">
-        <Composer attach={false} placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={threadDraftKey(client.account.id, session.row.conversation)} />
+        <Composer attach={false} placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={threadDraftKey(client.account.id, session.row.conversation)} header={line ? <QuietDeviceLine line={line} /> : undefined} />
       </div>
     </div>
   )
