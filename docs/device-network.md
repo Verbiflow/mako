@@ -162,7 +162,12 @@ them at work (`Agents.carried`; the release held it before, though the plan let 
 device its Fin runs on makes that Fin the device's own again (`keepReunited`), so its reports wake it there. On a
 Linux machine that had never run OpenCode, the first move there failed now and then: its records were written into
 OpenCode's store while OpenCode's first launch, read ahead as the device got ready, was still making it. The arrival
-now waits for that read first (`MoveArrivalDeps.launching`, at most a minute).
+now waits for that read first (`MoveArrivalDeps.launching`, at most a minute). The container is for Docker's own
+system (`lib/device-image.ts`; `--platform` picks the other), so on Apple silicon it runs natively as arm64. Early runs
+of the amd64 container under Rosetta lost the Linux host to SIGTRAP (signal 5) in 3 of 5 runs, at the last step, as
+OpenCode resumed the Thread an agent had moved there, while the proof was being built. Built from main it didn't come back: 0 in
+15 runs of the amd64 image under Rosetta, with and without core dumps on, and 0 in 10 native arm64 runs that reached
+that step (2026-12-06), so which process trapped was never caught.
 
 ## 3. Starting anywhere
 

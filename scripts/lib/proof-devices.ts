@@ -11,6 +11,7 @@ import { z } from "zod"
 import { PinnedBuilds } from "@mako/host/harnesses/pinned-builds"
 import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
 import { runtimeLocation } from "@mako/host/transport/service"
+import { imagePlatform } from "./device-image.ts"
 import { assertOwnHarnessStores } from "./proof-host.ts"
 import { containerExec, localExec, markerOn, type Exec, type Searched } from "./placed-proof-evidence.ts"
 import { assertScratchEnvironment, seedScratchHome } from "../scratch-harness-home.ts"
@@ -226,7 +227,8 @@ export async function containerDevice(setup: DeviceSetup, options: { name: strin
     return (await child).stdout
   }
   await docker(["volume", "create", volume])
-  await docker(["run", "-d", "--init", "--platform", "linux/amd64", "--name", container, "-v", `${volume}:/data`, "-e", `MAKO_CLOUD_URL=${setup.cloud}`, "-e", "MAKO_GATEWAY_TRACE=1", "-e", "OPENCODE_DISABLE_MODELS_FETCH=1", "-e", "GIT_AUTHOR_NAME=Device proof", "-e", "GIT_AUTHOR_EMAIL=proof@example.invalid", "-e", "GIT_COMMITTER_NAME=Device proof", "-e", "GIT_COMMITTER_EMAIL=proof@example.invalid", "--add-host", "host.docker.internal:host-gateway", image, "--name", name])
+  // The image's own platform: an arm64 image runs natively on Apple silicon, an amd64 one emulated.
+  await docker(["run", "-d", "--init", "--platform", await imagePlatform(image), "--name", container, "-v", `${volume}:/data`, "-e", `MAKO_CLOUD_URL=${setup.cloud}`, "-e", "MAKO_GATEWAY_TRACE=1", "-e", "OPENCODE_DISABLE_MODELS_FETCH=1", "-e", "GIT_AUTHOR_NAME=Device proof", "-e", "GIT_AUTHOR_EMAIL=proof@example.invalid", "-e", "GIT_COMMITTER_NAME=Device proof", "-e", "GIT_COMMITTER_EMAIL=proof@example.invalid", "--add-host", "host.docker.internal:host-gateway", image, "--name", name])
   const inside = (command: string, cwd?: string) => docker(["exec", ...(cwd ? ["-w", cwd] : []), container, "sh", "-c", command])
   // Copied rather than read through `exec`, so a container that stopped early still leaves its host's log, and says why it stopped.
   const keepLogs = async () => {
