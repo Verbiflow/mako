@@ -7,6 +7,7 @@ import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { cn } from "@/lib/utils"
 import type { LiveSteering } from "@/lib/types"
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
+import { ImageMarkupSlot } from "@/components/composer/image-markup-slot"
 import { COMPOSER_BOX, COMPOSER_COLUMN, COMPOSER_CONTROLS, ComposerStatus } from "@/components/composer/composer-frame"
 import { useApexStop } from "@/components/composer/stop-apex"
 import { Ticking } from "@/components/ui/ticking"
@@ -283,6 +284,23 @@ export function Composer({
     setPicked((current) => current.filter((other) => other.id !== each.id))
   }
 
+  // A picture drawn on before it's sent takes its place, read as any picked file is (`readPicked`).
+  const [drawing, setDrawing] = useState<Picked>()
+  const redraw = async (each: Picked, file: File) => {
+    setDrawing(undefined)
+    setReading((count) => count + 1)
+    try {
+      const next = await readPicked(file)
+      previews.hold(next)
+      setPicked((current) => current.map((other) => (other.id === each.id ? next : other)))
+      previews.release([each])
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    } finally {
+      setReading((count) => count - 1)
+    }
+  }
+
   /**
    * The mic: pressed, it starts listening at once. Let go within `HOLD_MS`, it listens on until stopped (a tap); held
    * longer, it stops on release (push-to-talk). Listening puts the recording in the mic's place, so the button pressed
@@ -315,7 +333,11 @@ export function Composer({
       <ul role="list" aria-label="Attachments" className="web-scroll web-attachments flex gap-2 overflow-x-auto">
         {picked.map((each) => (
           <AttachmentTile key={each.id} id={each.id}>
-            {each.preview ? <img src={each.preview} alt="" className="size-full object-cover" /> : (
+            {each.preview ? (
+              <button type="button" aria-label={`Draw on ${each.attachment.name}`} className="size-full" onClick={() => setDrawing(each)}>
+                <img src={each.preview} alt="" className="size-full object-cover" />
+              </button>
+            ) : (
               <span className="flex size-full flex-col items-center justify-center gap-1 px-1.5 text-center">
                 <FileIcon className="size-4 text-muted-foreground" />
                 <span className="w-full truncate text-label text-muted-foreground">{each.attachment.name}</span>
@@ -331,6 +353,15 @@ export function Composer({
         ))}
       </ul>
     ) : null
+  const markup = drawing?.preview ? (
+    <ImageMarkupSlot
+      source={drawing.preview}
+      name={drawing.attachment.name}
+      focusAfter={desk ? () => input.current : undefined}
+      onCancel={() => setDrawing(undefined)}
+      onDone={(file) => void redraw(drawing, file)}
+    />
+  ) : null
   const addButton = attach && !editing ? (
     <>
       <button type="button" aria-label="Add photos or files" className="web-icon-button web-composer-add" disabled={disabled} onClick={() => files.current?.click()}>
@@ -434,6 +465,7 @@ export function Composer({
           ) : null}
           {header}
           {attachments}
+          {markup}
           <textarea
             ref={input}
             value={text}

@@ -90,6 +90,8 @@ const SUITES = [
   [21, "test:history-ui", LINUX],
   [20, "test:fin-pips-ui", LINUX],
   [17, "test:agent-load-ui", LINUX],
+  // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
+  [25, "test:image-markup-ui", MAC],
   [15, "test:animations-ui", MAC],
   [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],

@@ -123,6 +123,8 @@ export function useAttachments(key = "default") {
   const nextIndex = useRef(new Map<string, number>())
   const live = useRef(new Map<string, Attachment[]>())
   const removed = useRef(new Map<string, Attachment[]>())
+  /** The file each attachment is being staged from, the latest when it was replaced. */
+  const staging = useRef<Record<string, File>>({})
   const updateItems = useCallback(
     (update: (current: Attachment[]) => Attachment[]) =>
       setBuckets((current) => {
@@ -165,9 +167,13 @@ export function useAttachments(key = "default") {
     }
   }, [])
 
-  /** Returns the markers to insert, so the caller can place them at the caret. */
+  /**
+   * Returns the markers to insert, so the caller can place them at the caret. `replacing`: the one file takes that
+   * attachment's place, its record, anchor and number (a picture drawn on before sending, `image-markup.tsx`), staged
+   * as any other is.
+   */
   const add = useCallback(
-    (files: AttachmentInput[]): string => {
+    (files: AttachmentInput[], replacing?: Attachment): string => {
       const accepted: PendingAttachment[] = []
 
       for (const input of files) {
@@ -183,15 +189,15 @@ export function useAttachments(key = "default") {
         }
         const kind = classify(file)
         const mimeType = file.type || mediaTypeForPath(file.name) || "application/octet-stream"
-        const index = Math.max(
+        const index = replacing?.index ?? Math.max(
           nextIndex.current.get(key) ?? 1,
           ...(live.current.get(key) ?? []).map((item) => item.index + 1),
           ...(removed.current.get(key) ?? []).map((item) => item.index + 1)
         )
-        nextIndex.current.set(key, index + 1)
+        if (!replacing) nextIndex.current.set(key, index + 1)
         accepted.push({
           attachment: {
-            id: crypto.randomUUID(),
+            id: replacing?.id ?? crypto.randomUUID(),
             index,
             name: file.name,
             contextLabel,
@@ -210,61 +216,43 @@ export function useAttachments(key = "default") {
       }
       if (accepted.length === 0) return ""
 
-      updateItems((current) => [
-        ...current,
-        ...accepted.map((entry) => entry.attachment),
-      ])
+      if (replacing?.preview) URL.revokeObjectURL(replacing.preview)
+      updateItems((current) =>
+        replacing
+          ? current.map((item) => (item.id === replacing.id ? accepted[0]!.attachment : item))
+          : [...current, ...accepted.map((entry) => entry.attachment)]
+      )
 
       // Reading and staging happen after the chips are on screen, so a large
-      // file never delays the acknowledgement that it was accepted.
+      // file never delays the acknowledgement that it was accepted. What lands
+      // is the attachment's while it's still the file staged: one replaced
+      // meanwhile keeps its replacement.
       void Promise.all(
-        accepted.map(async (entry) => {
-          const { attachment, file } = entry
+        accepted.map(async ({ attachment, file }) => {
+          staging.current[attachment.id] = file
+          let settled: (item: Attachment) => Attachment
           try {
             const resolved = await resolve(attachment, file)
-            removed.current.set(
-              key,
-              (removed.current.get(key) ?? []).map((item) =>
-                item.id === attachment.id ? attachmentMetadata({ ...resolved, index: item.index, reference: item.reference }) : item
-              )
-            )
-            updateItems((current) =>
-              current.map((item) =>
-                item.id === attachment.id
-                  ? { ...resolved, index: item.index, reference: item.reference, preview: item.preview }
-                  : item
-              )
-            )
+            settled = (item) => ({ ...resolved, index: item.index, reference: item.reference, preview: item.preview })
           } catch (error) {
             toast.error(
               `Could not attach ${attachment.name}: ${error instanceof Error ? error.message : error}`
             )
-            removed.current.set(
-              key,
-              (removed.current.get(key) ?? []).map((item) =>
-                item.id === attachment.id
-                  ? {
-                      ...item,
-                      pending: false,
-                      error:
-                        "Staging failed; remove and attach this file again",
-                    }
-                  : item
-              )
-            )
-            updateItems((current) =>
-              current.map((item) =>
-                item.id === attachment.id
-                  ? {
-                      ...item,
-                      pending: false,
-                      error:
-                        "Staging failed; remove and attach this file again",
-                    }
-                  : item
-              )
-            )
+            settled = (item) => ({ ...item, pending: false, error: "Staging failed; remove and attach this file again" })
           }
+          if (staging.current[attachment.id] !== file) return
+          delete staging.current[attachment.id]
+          removed.current.set(
+            key,
+            (removed.current.get(key) ?? []).map((item) =>
+              item.id === attachment.id ? attachmentMetadata(settled(item)) : item
+            )
+          )
+          updateItems((current) =>
+            current.map((item) =>
+              item.id === attachment.id ? settled(item) : item
+            )
+          )
         })
       )
 

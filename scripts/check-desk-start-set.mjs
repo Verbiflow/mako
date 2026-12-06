@@ -48,8 +48,10 @@ const START_BYTES = 1_167_000
  * Raised 1 KB more the same day for a message waiting for its Thread's folder: the queued row's and failure row's words
  * and the check that one waits draw with the composer; the line above it and its ways back load once one does
  * (`folder-notice-slot.ts`).
+ * Raised 1 KB more the same day for drawing on a picture before it's sent: Draw in its tile's preview and the way a
+ * drawn picture takes its attachment's place draw with the composer; the editor loads when it opens (`image-markup-slot.tsx`).
  */
-const PAINT_BYTES = 2_842_000
+const PAINT_BYTES = 2_843_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/
