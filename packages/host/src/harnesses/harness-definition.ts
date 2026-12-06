@@ -19,7 +19,7 @@ import {
   type UniqueCapability,
 } from "../contracts/harness-features.js"
 import type { ProviderConnectionCapability } from "./connection-capability.js"
-import type { ProviderDecoderSource } from "./decoder-source.js"
+import type { DecoderLoader } from "./decoder-source.js"
 import type { ProviderHost } from "./host.js"
 import { validateLiveDriver, type ProviderLiveDriver } from "./live-driver.js"
 import { liveCapabilities, type LiveCapabilities } from "./live-capabilities.js"
@@ -91,7 +91,7 @@ export interface HarnessDefinition {
   skillEditing: ProviderEditingCapability | Absent
   mcpEditing: ProviderMcpEditing | Absent
   live: ProviderLiveDriver
-  decoder: ProviderDecoderSource | Absent
+  decoder: DecoderLoader | Absent
   profile: ProviderProfileLoader
   accounts: ProviderAccountCapability | Absent
   acp: ProviderAcpSource | Absent

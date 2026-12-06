@@ -80,8 +80,8 @@ export const BUILD_STEPS: readonly Step[] = [
   },
   {
     title: "The definition",
-    what: "`packages/host/src/harnesses/<harness>/index.ts` calling `installHarness(host, definition)`, added to `harnessModules` in `harness-host.ts` (its place there is Mako's order). Fill every field the contract below names: the families (a capability, `lacks(reason)` where the harness has none, `notBuilt(reason)` where Mako hasn't built it), the live driver (an ACP agent is a `ProviderAcpSource` run by `createAcpLiveDriver`), `usage`, `rendering`, `models`, `features` and `unique`. Then `npm run harness:descriptors`.",
-    enforcedBy: "the types, `installHarness`, `test-harness-definitions.ts`, `test:seventh-harness`",
+    what: "`packages/host/src/harnesses/<harness>/index.ts` calling `installHarness(host, definition)`, added to `harnessModules` in `harness-host.ts` (its place there is Mako's order). Fill every field the contract below names: the families (a capability, `lacks(reason)` where the harness has none, `notBuilt(reason)` where Mako hasn't built it), the live driver (an ACP agent is a `ProviderAcpSource` run by `createAcpLiveDriver`; any other loads the code that runs its sessions at its first use, through `loadedAtFirstUse` in `session-code.ts` or a dynamic import as Codex's does, so a host that never starts it never reads that code), the decoder as a `DecoderLoader` that imports it, `usage`, `rendering`, `models`, `features` and `unique`. Then `npm run harness:descriptors`.",
+    enforcedBy: "the types, `installHarness`, `test-harness-definitions.ts` (a driver whose session code loads later declares what that code does), `test:seventh-harness`, `check:host-headless` (what a start loads)",
     check: (harness) => providerHost.harnesses.get(harness) ? done : missing("not installed"),
   },
   {

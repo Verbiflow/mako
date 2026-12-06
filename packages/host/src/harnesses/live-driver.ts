@@ -1,4 +1,5 @@
 import type { HostWarmup } from "./host-warmup.js"
+import type { SessionCode } from "./session-code.js"
 import type { InstructionReach } from "../contracts/instruction-reach.js"
 import type { MakoProcesses } from "../threads/index.js"
 import type { StartPrefetch } from "./start-prefetch.js"
@@ -622,6 +623,11 @@ export interface ProviderLiveDriver extends ProviderCapability {
    * person has used here (`host-warmup.ts`): packages and readers only, never the harness's process.
    */
   hostWarmup?: HostWarmup
+  /**
+   * The code that runs its sessions, where it loads at its first use rather than with the host (`session-code.ts`):
+   * the driver it hands each session call to, which declares what this one does.
+   */
+  sessionCode?: SessionCode
   available(appPath: string): boolean
   start(cwd: string, options: AdmittedStartOptions): Promise<LiveSessionState>
   /**

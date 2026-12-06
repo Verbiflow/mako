@@ -16,9 +16,8 @@ import { cursorProcessProbe } from "./process-probe.js"
 import { createCursorProfileLoader } from "./profile.js"
 import { CursorSdkAuth } from "./sdk/auth.js"
 import { CursorAccountKeys, CursorCredentialStore, cursorLegacyFiles } from "./sdk/credentials.js"
-import { cursorDecoderSource } from "./sdk/decoder-source.js"
 import { CursorCheckpointCollector } from "./sdk/checkpoint-collector.js"
-import { createCursorSdkDriver } from "./sdk/driver.js"
+import { createCursorLiveDriver } from "./sdk/live-declared.js"
 import { createCursorModelCache, listCursorSdkModels } from "./sdk/models.js"
 import { cursorSdkNativeRunner } from "./sdk/native-runner.js"
 import { cursorSkillSource } from "./skills.js"
@@ -117,7 +116,7 @@ export const installCursor: ProviderModule = (host, context) => {
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),
     skillEditing: { provider: "cursor", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createCursorMcpEditing(),
-    live: createCursorSdkDriver({
+    live: createCursorLiveDriver({
       auth,
       stateRoot,
       stores: context.stores,
@@ -126,7 +125,7 @@ export const installCursor: ProviderModule = (host, context) => {
       heapSnapshots: join(logsRoot(context.dataRoot), "cursor-heaps"),
       checkpoints,
     }),
-    decoder: cursorDecoderSource,
+    decoder: { provider: "cursor", load: async () => (await import("./sdk/decoder-source.js")).cursorDecoderSource },
     profile: createCursorProfileLoader({
       sdkModels: async (base, cwd, context) => {
         const { env } = await auth.childLaunch(base)

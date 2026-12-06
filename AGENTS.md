@@ -67,8 +67,12 @@ which `create-host.ts` imports a part a turn of the loop before the core
 opens (workspaces, harnesses, conversations: with the compile cache warm no
 part holds the loop 50 ms, where each whole held it 60 to 90). A part is
 only modules the entry imports anyway; a harness added to the host is a
-part of `harnesses/load.ts`. `transport/` is how a host is
-reached: the socket server and the method table, and the wire's client end
+part of `harnesses/load.ts`. That part is the harness's description (its
+definition, capabilities, accounts and profile); the code that runs its
+sessions, its SDK and its decoder load at its first start
+(`harnesses/session-code.ts`, `DecoderLoader`), or on a cloud machine at its
+boot-time run ahead, so a host reads only the harnesses it starts.
+`transport/` is how a host is reached: the socket server and the method table, and the wire's client end
 (`connection.ts`, and `service.ts` for where a host lives and how it starts),
 which the desktop imports by file and another host through the entry.
 `application/` is the host's own life: its lifecycle (quit, restart, install
@@ -3027,6 +3031,9 @@ as built. `check:host-headless`, in the PR gate, holds that start to its
 budgets: the JavaScript read once it settles, its start, and its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs; a timer
 of its own that fires again and again is a poll outside them.
+`bench:host-wake` times what a woken cloud machine's first message waits
+for: the same host, spawned, sent a Claude Code message the moment `/health`
+answers, to the call accepted and to the scripted model hearing it.
 
 The harnesses' sign-ins are read for Mako Cloud (`CloudSignInSync`) on a
 minute's timer only while there is somewhere to send them: signed in to an

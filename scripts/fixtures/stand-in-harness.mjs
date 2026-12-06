@@ -173,7 +173,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     skillEditing: none,
     mcpEditing: none,
     live: createAcpLiveDriver(acp, providerHost, context),
-    decoder: acpDecoderSource(acp),
+    decoder: { provider: acp.provider, load: async () => acpDecoderSource(acp) },
     profile,
     accounts: none,
     acp,

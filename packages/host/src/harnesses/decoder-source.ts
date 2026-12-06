@@ -47,6 +47,14 @@ export interface ProviderDecoderSource extends ProviderCapability {
   open(session: JsonObject): RecordedDecoder
 }
 
+/**
+ * A harness's decoder as the host holds it: loaded by whoever reads recorded messages (the fixture runner, the decode
+ * tool), never by a host's start, since the live driver decodes with its own.
+ */
+export interface DecoderLoader extends ProviderCapability {
+  load(): Promise<ProviderDecoderSource>
+}
+
 export interface RecordedDecoder {
   decode(message: JsonValue): Decoded<DecoderEffect>[]
   /**

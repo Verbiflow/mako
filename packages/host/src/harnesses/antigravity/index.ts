@@ -8,7 +8,6 @@ import { join } from "node:path"
 import { makosOwn, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
-import { acpDecoderSource } from "../acp-decoder-source.js"
 import { installHarness, lacks, notBuilt } from "../harness-definition.js"
 import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
 import type { ProviderModule } from "../host.js"
@@ -76,7 +75,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
       },
     },
     unique: [],
-    acp, live: createAcpLiveDriver(acp, host, context), decoder: acpDecoderSource(acp),
+    acp, live: createAcpLiveDriver(acp, host, context), decoder: { provider: acp.provider, load: async () => (await import("../acp-decoder-source.js")).acpDecoderSource(acp) },
     profile: antigravityProfile(host.discovery, context.dataRoot), accounts: antigravityAccounts(host.accounts.root, context.secrets.secrets),
     skills: { provider: acp.provider, command: () => agyExecutable(), userRoots: () => [skillRoot("config"), skillRoot("antigravity-cli")],
       // A project's `.agents/skills` loads, `~/.agents/skills` doesn't (agy 1.5.22, `npm run harness:skills`, 2026-12-03).

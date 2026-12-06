@@ -34,6 +34,8 @@ import { toolHarnesses } from "@mako/host/harnesses/tool-harnesses"
 const nativeStores = new NativeStores(false)
 
 const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
+/** Every harness's decoder, loaded as a host loads it at its first use (`DecoderLoader`). */
+const decoderSources = new Map(await Promise.all(providerHost.decoders.list().map(async (loader) => [loader.provider, await loader.load()] as const)))
 
 const processes = new DiscoveryProcesses()
 
@@ -395,7 +397,7 @@ export function versionReport(
 }
 
 export function decoderReport(harness: string, files: FixtureFile[], invalid: string[]): DecoderReport {
-  const source = providerHost.decoders.get(harness)
+  const source = decoderSources.get(harness)
   const captured = files.filter((file) => file.fixture.native.origin === "captured").length
   const counts = { fixtures: files.length, captured, written: files.length - captured, invalid }
   if (!source) {
@@ -418,7 +420,7 @@ export function decoderReport(harness: string, files: FixtureFile[], invalid: st
  * this tells those apart from the ones still open.
  */
 function handledKinds(harness: string, files: FixtureFile[]): Map<string, string> {
-  const source = providerHost.decoders.get(harness)
+  const source = decoderSources.get(harness)
   const handled = new Map<string, string>()
   if (!source) return handled
   for (const file of files)

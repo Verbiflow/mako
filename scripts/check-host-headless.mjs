@@ -17,8 +17,11 @@ import { benchHeadlessHost, describe } from "./bench-host-headless.mjs"
  *
  *   node scripts/check-host-headless.mjs     needs a built checkout (`npm run build:electron`)
  */
-/** 15.7 MB on 2026-12-06, on a Mac and on Linux alike (a Mac's Helper loads browser and computer use besides, for its window). */
-const MODULE_BYTES = 17_000_000
+/**
+ * 15.3 MB on 2026-12-06, on a Mac and on Linux alike, once harnesses load their session code at its first use (15.7
+ * before); a Mac's Helper loads browser and computer use besides, for its window.
+ */
+const MODULE_BYTES = 16_000_000
 const START_MS = 1_500
 const IDLE_TIMERS_PER_S = 1
 const STRAY_FIRES = 3
