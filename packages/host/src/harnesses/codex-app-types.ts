@@ -161,6 +161,8 @@ export type RpcParams = {
   "plugin/installed": { cwds: string[] }
   "thread/inject_items": ThreadInjectItemsParams
   "thread/unsubscribe": ThreadUnsubscribeParams
+  /** A tool-free completion over the thread's context for its latest finished turn (0.173.0, experimental). */
+  "thread/sample": { threadId: string; expectedTurnId: string; prompt: string; effort: "low" }
 }
 
 export type RpcResults = {
@@ -186,6 +188,7 @@ export type RpcResults = {
   "plugin/installed": JsonObject
   "thread/inject_items": JsonObject
   "thread/unsubscribe": ThreadUnsubscribeResponse
+  "thread/sample": { text: string | null }
 }
 
 export type RpcMethod = keyof RpcParams

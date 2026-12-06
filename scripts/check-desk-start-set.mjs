@@ -25,8 +25,10 @@ import { build } from "vite"
  * (about 20 KB), which only control's own code reads. A limit's moves load with the views that offer them
  * (`limit-moves.ts`), not with the asks every Apex row reads (`fin-asks.ts`). Raised 1 KB on 2026-12-05 for the
  * `session-lost` failure kind, which every failure row and recovery card reads to name it and offer Continue with history.
+ * Raised 1 KB more the same day for a conversation's suggested next prompt, which its state carries from the first
+ * batch (`acp-state.ts`, `live-recovery.ts`).
  */
-const START_BYTES = 1_166_000
+const START_BYTES = 1_167_000
 /**
  * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
@@ -38,8 +40,10 @@ const START_BYTES = 1_166_000
  * read in that gap every time and put the first transcript 67 ms later at a 4× slowed CPU (median of 24 reloads) for no
  * earlier paint. Raised 6 KB on 2026-12-05 for the Pull requests panel's issue rows (their Threads and Start a Thread),
  * which the panel draws as it opens; an issue's preview loads where it's used (`issueFactsCode`).
+ * Raised 3 KB more on 2026-12-05 for the composer's suggested next prompt (`prompt-suggestion.ts`, the Tab key beside it),
+ * which the first paint draws in a Thread whose last turn has one.
  */
-const PAINT_BYTES = 2_836_000
+const PAINT_BYTES = 2_839_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

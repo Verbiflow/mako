@@ -132,6 +132,8 @@ const reads = [
   "mako:apex-elsewhere",
   /** A description drafted for a Thread being made an Apex: one utility-model call; it keeps nothing. */
   "mako:apex-describe-draft",
+  /** A conversation's next-prompt suggestion: asked once a turn, a repeat answered with the one already made. */
+  "mako:live-suggest",
   /** Whether Pause all stands. */
   "mako:pause-all-state",
   /** Routing records and clusters as they are, and a description drafted for one: they keep nothing. */

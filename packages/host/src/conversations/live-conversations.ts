@@ -106,6 +106,7 @@ import { emittedBatches, liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
 import { LiveSources, settled, updateBinding, type SettledBases } from "./live-sources.js"
 import { LiveThreads } from "./live-threads.js"
+import { suggestionTurn, type PromptSuggestion } from "../contracts/prompt-suggestions.js"
 import { holdSwitches, LiveTransfers, withdrawGone } from "./live-transfers.js"
 
 /** A fork point made from just before a prompt (`ForkInput.point`, as a journal keeps it). */
@@ -2610,6 +2611,28 @@ export class LiveConversations {
     this.keep(resident)
   }
 
+  /**
+   * What memory holds of a conversation now, for a suggestion (`PromptSuggestions`): one only on disk, or unloaded, is
+   * not read in for one.
+   */
+  heldForSuggestion(id: string): LiveSnapshot | undefined {
+    const resident = this.records.get(id)
+    return resident && !this.records.isReleased(resident) ? resident.snapshot : undefined
+  }
+
+  /**
+   * Offers `suggestion` in the conversation's empty composer, if the turn it follows is still its latest with nothing
+   * waiting (`suggestionTurn`): the re-check every late answer goes through. False when it no longer stands.
+   */
+  offerSuggestion(id: string, suggestion: PromptSuggestion): boolean {
+    const resident = this.records.get(id)
+    if (!resident || this.records.isReleased(resident) || suggestionTurn(resident.snapshot) !== suggestion.after) return false
+    if (resident.snapshot.suggestion?.text === suggestion.text && resident.snapshot.suggestion.after === suggestion.after) return true
+    resident.snapshot = { ...resident.snapshot, suggestion }
+    this.keep(resident)
+    return true
+  }
+
   /** Whether the snapshot took a change of its wait's line. */
   private takeWait(resident: Resident): boolean {
     const turnWait = this.dependencies.agents?.()?.turnWaitLine?.(resident.snapshot.session.id)
@@ -2877,6 +2900,9 @@ export class LiveConversations {
     // A Stop's latch holds whatever its requests became since, in the one place every change is written.
     const latched = latchedByStop(resident.snapshot.requests)
     if (latched !== resident.snapshot.requests) resident.snapshot = { ...resident.snapshot, requests: latched }
+    // A suggestion goes with the turn it followed: a message sent or waiting, or a later turn, takes it away.
+    const suggested = resident.snapshot.suggestion
+    if (suggested && suggestionTurn(resident.snapshot) !== suggested.after) resident.snapshot = { ...resident.snapshot, suggestion: undefined }
     const previous = resident.journalSnapshot ?? resident.snapshot
     if (
       !resident.updates.length &&
@@ -2929,6 +2955,7 @@ export class LiveConversations {
         goal: previous.goal !== snapshot.goal ? (snapshot.goal ?? null) : undefined,
         side: previous.side !== snapshot.side ? (snapshot.side ?? null) : undefined,
         turnWait: previous.turnWait !== snapshot.turnWait ? (snapshot.turnWait ?? null) : undefined,
+        suggestion: previous.suggestion !== snapshot.suggestion ? (snapshot.suggestion ?? null) : undefined,
         historyFailure: previous.historyFailure !== snapshot.historyFailure ? (snapshot.historyFailure ?? null) : undefined,
         harnessTurns: previous.harnessTurns !== snapshot.harnessTurns ? snapshot.harnessTurns : undefined,
         spentThrough: previous.spentThrough !== snapshot.spentThrough ? (snapshot.spentThrough ?? null) : undefined,

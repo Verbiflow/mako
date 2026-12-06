@@ -13,7 +13,7 @@ import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
 import { snapshotFacts } from "./live-moves.js"
-import { activeBinding, conversationControl, launchAccount, launchCalls, launched, launchFinStop, launchRouting, noteStartedWith, residentOf, revokeTools, startableDriver, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, conversationControl, launchAccount, launchCalls, launched, launchFinStop, launchRouting, launchSuggestions, noteStartedWith, residentOf, revokeTools, startableDriver, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
@@ -292,6 +292,7 @@ export class LiveLaunches {
           threadEnvironment,
           nativeRouting: launchRouting(dependencies, conversation, conversationTools),
           finStop: launchFinStop(dependencies, conversation, conversationTools),
+          promptSuggestions: launchSuggestions(dependencies, conversation),
           nativeCalls: launchCalls(dependencies, conversation, cwd, conversationTools, threadEnvironment),
           pinnedAccount: launchAccount(resident, provider),
           unattended: dependencies.unattended,

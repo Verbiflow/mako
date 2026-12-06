@@ -267,6 +267,8 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   commandsAnywhere?: { verified: string }
   fork: AcpFork
   sideQuestions: AcpSideQuestions
+  /** ACP itself carries no suggestion; an agent's extension for one is a gap Mako hasn't built, said with why. */
+  promptSuggestions: DriverAbsent
   agents: AcpAgents
   compaction: import("./acp-compaction.js").AcpCompactionSpec
   /**

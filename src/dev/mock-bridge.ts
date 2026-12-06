@@ -1,3 +1,4 @@
+import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -128,6 +129,9 @@ import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
+
+/** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
+const MOCK_PROMPT_SUGGESTION = "Run the full suite and open a pull request"
 
 /** The repository's pull requests as the `#` menu finds them. */
 /** A row the fixture didn't place gets the Thread id the host's store would give it: one per path, the same every read. */
@@ -403,7 +407,7 @@ function mockUtilityWork(): UtilityWorkSettings {
     const resolved = choice === "auto" ? options[0] : options.find((option) => option.id === choice)
     return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Git to generate commit messages." }
   }
-  return { commit: state("commit"), titles: utilityChoices.titles === true }
+  return { commit: state("commit"), titles: utilityChoices.titles === true, suggestions: utilityChoices.suggestions !== false }
 }
 
 /** What the mock "person" picks: the fixture pricing page's trial button, drawn here for its crop. */
@@ -1924,8 +1928,12 @@ export function installMockBridge() {
       requests: 1,
     }),
     cancelCommitGeneration: async () => {},
-    chooseUtilityModel: async (task: UtilityTask | "titles", choice: string) => {
+    chooseUtilityModel: async (task: UtilityTask | "titles" | "suggestions", choice: string) => {
       if (task === "titles") utilityChoices.titles = choice === "on"
+      else if (task === "suggestions") {
+        if (choice === "on") delete utilityChoices.suggestions
+        else utilityChoices.suggestions = false
+      }
       else utilityChoices[task] = choice
     },
     saveHarnessOrder: async (order: string[]) => {
@@ -3303,6 +3311,17 @@ export function installMockBridge() {
     }),
     liveAttach: async () => null,
     liveSnapshot: async (id: string) => liveSnapshots.get(id) ?? null,
+    // `?prompt-suggestion`: the host's answer to a window asking for a turn's next prompt, said in a batch as it is.
+    liveSuggest: async (id: string) => {
+      const snapshot = liveSnapshots.get(id)
+      const after = snapshot && new URLSearchParams(window.location.search).has("prompt-suggestion") ? suggestionTurn(snapshot) : undefined
+      if (!snapshot || !after) return null
+      const suggestion: PromptSuggestion = { text: MOCK_PROMPT_SUGGESTION, after, by: "utility" }
+      const next = { ...snapshot, revision: snapshot.revision + 1, suggestion }
+      liveSnapshots.set(id, next)
+      emit({ type: "live-batch", batch: { id, revision: next.revision, updates: [], suggestion } })
+      return suggestion
+    },
     liveContextBreakdown: async (id: string) => {
       const session = liveSnapshots.get(id)?.session
       return session?.harness === "claude" && session.usage?.used && session.usage.size

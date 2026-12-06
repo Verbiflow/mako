@@ -1,4 +1,5 @@
 // Explicit isolated fixture for the phone's live Session; never imported by the application entry point.
+import type { PrincipalId } from "@mako/host/contracts/thread-identity"
 import { Profiler } from "react"
 import { createRoot } from "react-dom/client"
 import { Toaster } from "@/components/ui/sonner"
@@ -135,8 +136,12 @@ const answer = [
   "Every case passes, including the one that used to time out on the slow runner.",
 ].join("\n")
 
+/** `?prompt-suggestion`: the person sent each message, as the host records them, so the last turn's suggestion is offered. */
+// SAFETY: a fixed UUID, the shape `PrincipalIdSchema` brands.
+const person = search.has("prompt-suggestion") ? { actor: { kind: "person" as const, principal: "00000000-0000-4000-8000-0000000000aa" as PrincipalId } } : {}
+
 function request(id: string, text: string, tuning: SessionSettings, mode: string): LiveRequest {
-  return { id, text, attachments: [], status: "completed", tuning, mode }
+  return { id, text, attachments: [], status: "completed", tuning, mode, ...person }
 }
 
 /** The Session's record: three turns, the access raised and the model changed before the third. */

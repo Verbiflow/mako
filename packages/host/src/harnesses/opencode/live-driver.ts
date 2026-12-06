@@ -829,6 +829,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       via: "Its built-in `/review` command, through `session.command`: the uncommitted changes with no argument, else a commit hash or a base branch. It runs as a subtask, and its reply is prose.",
       start: { via: "message", text: openCodeReviewCommand },
     },
+    promptSuggestions: { kind: "unavailable", reason: "Its server (2.4.4) sends no next prompt. The `promptSuggestions` its build holds is the Claude Agent SDK it bundles." },
     sideQuestions: {
       kind: "native",
       via: "`session.generate`, which answers from the session's context without adding to its history, with the side conversation's earlier exchanges ahead of each follow-up.",

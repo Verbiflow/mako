@@ -77,7 +77,12 @@ export class UtilityWork {
         reason: found.kind === "unavailable" ? found.reason : undefined,
       }
     }
-    return { commit: state("commit"), titles: choices.titles === true }
+    return { commit: state("commit"), titles: choices.titles === true, suggestions: choices.suggestions !== false }
+  }
+
+  /** Whether next-prompt suggestions are on (`PROMPT_SUGGESTIONS`): on unless the person turned them off. */
+  async suggestsPrompts(): Promise<boolean> {
+    return (await this.options.models.choices()).suggestions !== false
   }
 
   /** Whether the person turned generated Thread titles on (`THREAD_TITLES`). */

@@ -6447,6 +6447,38 @@ show the row as they did; `auto_title` and `title_exchanges`, which a build
 of October 2026 wrote, are kept and not read. `npm run test:thread-titles`
 covers it with a scripted model.
 
+Once a turn the person sent completes, the Thread's empty composer offers a
+suggested next prompt (`contracts/prompt-suggestions.ts`,
+`conversations/prompt-suggestions.ts`): the placeholder becomes the suggestion
+with a Tab key beside it, Tab or a click takes it into the draft, and typing
+or Escape puts it aside for that turn. The desk, the browser and the phone
+read the same `suggestion` on the conversation's snapshot (host-held like
+`turnWait`, never journaled; a batch's `null` takes it away), so one made on
+the Thread's host shows everywhere. It follows one request (`suggestionTurn`):
+the latest, completed, sent by the person (`actor`), no goal-loop turn, with
+nothing queued, held or on its way; a failed or stopped turn gets none, and
+the host drops it the moment that stops being true (`LiveConversations.write`),
+which is also the re-check every late answer passes (`offerSuggestion`).
+Never for a Fin or a linked run (any Thread with a parent edge). Where it
+comes from is the harness contract's `promptSuggestions`: Claude Code
+(`pushed`) is asked as the session launches (the SDK's `promptSuggestions`,
+only for the person's Thread with the switch on) and sends one after a turn's
+`result`, which the driver passes on as `live-prompt-suggestion`; Codex
+(`asked`) is sampled with `thread/sample` on the turn's own id; the others
+declare none, with why, and the person's utility model suggests for them,
+one short call with the last message (800 characters) and the end of the
+reply (1,200), a helper run (`prompt-suggestion`, "Mako: Next-prompt
+suggestions") whose excerpt and reply are never logged. Nothing is made for
+a Thread nobody looks at: a window asks (`mako:live-suggest`, routed to the
+Thread's host like any conversation call) only once the turn has settled and
+while it's shown (`usePromptSuggestion`), and the host makes at most one a
+turn however many windows and devices ask. Settings › Conversation › Suggest
+the next prompt (`PROMPT_SUGGESTIONS`) is on unless turned off; off, no
+harness is asked and no call is made. `test-prompt-suggestions.ts` (in
+`test:thread-titles`) and `test-claude-sdk.ts` cover it, and
+`test:prompt-suggestions-ui` takes it by Tab on the mock desk and by a tap
+on the phone, light and dark.
+
 Every Session also has an execution owner (this device or a named cloud
 runtime) and a generation that rises on every owner change, including to
 nobody while in transit (`packages/host/src/contracts/thread-execution.ts`, the

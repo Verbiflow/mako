@@ -1,4 +1,6 @@
 import { useExit } from "@/components/ui/exit-motion"
+import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
+import { SuggestionKey } from "@/components/composer/suggestion-key"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { FileIcon, MicIcon, PencilIcon, PlusIcon, SquareIcon, XIcon } from "lucide-react"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
@@ -80,6 +82,7 @@ export function Composer({
   hold,
   stopFor,
   foldStatus = false,
+  suggests = false,
 }: {
   placeholder: string
   /** Sends a message under `id`; says whether it went. One that didn't comes back into an empty field, or to `onUnsent`. */
@@ -128,6 +131,8 @@ export function Composer({
    * whose access can wait for the keyboard to go. New's never folds, since it says where the Thread will run.
    */
   foldStatus?: boolean
+  /** The field offers the Thread's suggested next prompt while it's empty (`usePromptSuggestion`): a Thread's dock only. */
+  suggests?: boolean
 }) {
   const [text, setText] = useState(() => (draftKey ? openingText(draftKey, outboxHolds) : ""))
   const [picked, setPicked] = useState<Picked[]>([])
@@ -181,6 +186,15 @@ export function Composer({
 
   const over = encodedBytes(picked) > ATTACHMENT_BUDGET
   const hasContent = Boolean(text.trim() || dictation.hearing) || picked.length > 0
+  const suggested = usePromptSuggestion(suggests && !text && !hasContent && !running && !answering && !editing && !straight && !disabled && !dictation.listening)
+  const takeSuggestion = () => {
+    if (!suggested) return
+    dismissSuggestion(suggested.conversation, suggested.after)
+    setText(suggested.text)
+    const node = input.current
+    node?.focus()
+    requestAnimationFrame(() => node?.setSelectionRange(suggested.text.length, suggested.text.length))
+  }
   const presentation = sendPresentation({ running, hasContent, editingQueued: editing !== undefined, canSteer: steering?.canSteer === true, steerByDefault, sendLabel, answering, straight })
   // A file still being read isn't in `picked` yet: the message waits for it rather than going without it.
   const reads = reading === 0 ? undefined : reading === 1 ? "Reading a file" : `Reading ${reading} files`
@@ -425,6 +439,8 @@ export function Composer({
             value={text}
             onChange={(event) => {
               taken.current = undefined
+              // Typing anything puts the suggestion aside: it doesn't come back when the words go.
+              if (suggested && event.target.value) dismissSuggestion(suggested.conversation, suggested.after)
               setText(event.target.value)
               if (event.target.value.trim()) onWrite?.()
             }}
@@ -432,7 +448,7 @@ export function Composer({
             enterKeyHint={desk ? undefined : "send"}
             autoFocus={autoFocus}
             disabled={disabled}
-            placeholder={dictation.listening ? "Listening…" : placeholder}
+            placeholder={dictation.listening ? "Listening…" : (suggested?.text ?? placeholder)}
             aria-label="Message"
             className="web-composer-input"
             onFocus={() => setFocused(true)}
@@ -444,6 +460,15 @@ export function Composer({
               if (event.key === "Enter" && sends) {
                 event.preventDefault()
                 void send()
+              }
+              // Tab takes the suggestion into the field, to send or change; Escape puts it aside for this turn.
+              if (suggested && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                event.preventDefault()
+                takeSuggestion()
+              }
+              if (suggested && event.key === "Escape") {
+                event.preventDefault()
+                dismissSuggestion(suggested.conversation, suggested.after)
               }
               if (event.key === "Escape" && editing) {
                 event.preventDefault()
@@ -457,6 +482,7 @@ export function Composer({
                 {addButton}
                 {/* Not the desktop's scrolling row: its one chip truncates instead, and its touch reaches past it. */}
                 <div className="web-composer-tools">{tools}</div>
+                {suggested ? <SuggestionKey onTake={takeSuggestion} words={desk ? undefined : "Use"} className="web-suggestion-key static" /> : null}
                 {mic}
               </>
             )}
