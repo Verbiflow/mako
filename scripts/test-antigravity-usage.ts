@@ -1,7 +1,8 @@
 // Antigravity's account usage: what `agy usage --json` prints for a Google sign-in, read as a five-hour and a weekly
-// window for each model group. Google documents no JSON for it, and no signed-in run has been seen, so the fixture is
-// the shape agy 1.5.22's binary declares (its `printmode.quotaJSON`, `groupJSON` and `bucketJSON` structs and their
-// JSON tags); the refusal is agy 1.5.22's own, captured signed out in a scratch home on 2026-12-02.
+// window for each model group. The signed-in fixture is agy 1.5.22's own output, recorded from a real run by T3 Code
+// (`apps/server/src/provider/antigravityUsageLimits.test.ts`, descriptions trimmed there): the quota summary under the
+// command reply's `command.data`. The bare summary, the shape the binary's `printmode.quotaJSON` declares, still reads;
+// the refusal is agy 1.5.22's own, captured signed out in a scratch home on 2026-12-02.
 import assert from "node:assert/strict"
 import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { existsSync } from "node:fs"
@@ -23,8 +24,45 @@ const LogLine = z.object({ level: z.string(), scope: z.string(), message: z.stri
 const FIVE_HOURS = "2026-12-02T15:00:00Z"
 const NEXT_WEEK = "2026-12-08T00:00:00Z"
 
-/** The shape agy 1.5.22 declares: `{ description?, groups: [{ name, description?, buckets: [bucketJSON] }] }`. */
+/** agy 1.5.22's own reply, recorded from a real run: the summary in `command.data`, an untouched bucket's reset at the epoch. */
 const signedIn = {
+  conversation_id: "",
+  status: "SUCCESS",
+  response: "",
+  command: {
+    name: "usage",
+    data: {
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.4327886402606964, reset_time: "2026-12-08T06:54:52Z" },
+            { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0, reset_time: "2026-12-02T20:37:12Z" },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [{ id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" }],
+        },
+      ],
+    },
+  },
+}
+
+const read = parseAgyUsage(JSON.stringify(signedIn))
+assert.equal(read.kind, "read")
+assert.deepEqual(read.kind === "read" && read.usage, {
+  status: "ok",
+  windows: [
+    { usedPercent: 100, windowMinutes: 300, resetsAt: Date.parse("2026-12-02T20:37:12Z"), scope: "Gemini Models" },
+    { usedPercent: 0, windowMinutes: 300, resetsAt: null, scope: "Claude and GPT models" },
+    { usedPercent: 56.72, windowMinutes: 7 * 24 * 60, resetsAt: Date.parse("2026-12-08T06:54:52Z"), scope: "Gemini Models" },
+  ],
+})
+console.log("PASS: agy 1.5.22's reply reads from `command.data`: each group's five-hour and weekly buckets, shortest first, an untouched bucket's epoch no reset")
+
+/** The bare summary, as agy 1.5.22's binary declares it: `{ description?, groups: [{ name, description?, buckets: [bucketJSON] }] }`. */
+const bare = {
   description: "Models in a group share a weekly limit and a five-hour limit.",
   groups: [
     {
@@ -45,10 +83,8 @@ const signedIn = {
     { name: "GPT models", buckets: [{ id: "gpt-weekly", name: "Weekly limit", disabled: true }] },
   ],
 }
-
-const read = parseAgyUsage(JSON.stringify(signedIn))
-assert.equal(read.kind, "read")
-assert.deepEqual(read.kind === "read" && read.usage, {
+const bareRead = parseAgyUsage(JSON.stringify(bare))
+assert.deepEqual(bareRead.kind === "read" && bareRead.usage, {
   status: "ok",
   windows: [
     { usedPercent: 60, windowMinutes: 300, resetsAt: Date.parse(FIVE_HOURS), scope: "Gemini Pro" },
@@ -57,7 +93,8 @@ assert.deepEqual(read.kind === "read" && read.usage, {
     { usedPercent: 100, windowMinutes: 7 * 24 * 60, resetsAt: Date.parse(NEXT_WEEK), scope: "Claude" },
   ],
 })
-console.log("PASS: each model group's five-hour and weekly buckets read as its windows, shortest first; a disabled one shows none")
+assert.deepEqual(parseAgyUsage(JSON.stringify({ ...signedIn, command: { name: "usage", data: { groups: [] } } })), { kind: "read", usage: { status: "ok", windows: [] } })
+console.log("PASS: the bare summary reads too, and a disabled bucket shows none")
 
 // The protobuf's own spelling, as a later agy might print it: camelCase, wrapped, the window only in its name or id.
 const protobuf = parseAgyUsage(JSON.stringify({

@@ -9,14 +9,15 @@ import { isBoolean, isNumber, isString, objectValue } from "../../base/json-valu
 import { parseUsageReset } from "../accounts-common.js"
 
 /**
- * `agy usage --json`, as agy 1.5.22 writes it. Google documents only the interactive `/usage` panel ("Models &
- * Quota": each model group's remaining quota, its models sharing a five-hour and a weekly limit), not this output, so
- * the fields are read from the binary: its `printmode.quotaJSON` is `{ description?, groups }`, each `groupJSON`
- * `{ name, description?, buckets }`, and each `bucketJSON` `{ id?, name, description?, window?, disabled?,
- * remaining_fraction?, remaining_amount?, reset_time? }`, filled from Cloud Code's `RetrieveUserQuotaSummary`, whose
- * protobuf names the same fields in camelCase. What a bucket's `window` holds is the server's, so its length is read
- * from the words it, the bucket's name or its id use. Both spellings and a wrapping object are taken, so a later agy
- * printing the protobuf as it is still reads.
+ * `agy usage --json`, as agy 1.5.22 writes it for a Google sign-in: the reply every `agy` command prints in JSON,
+ * `{ conversation_id, status: "SUCCESS", response, command: { name: "usage", data } }`, whose `data` is the quota
+ * summary (`printmode.quotaJSON`): `{ description?, groups }`, each group `{ name, description?, buckets }`, and each
+ * bucket `{ id?, name, description?, window?, disabled?, remaining_fraction?, remaining_amount?, reset_time? }`, filled
+ * from Cloud Code's `RetrieveUserQuotaSummary`. Recorded from a real run by T3 Code (`antigravityUsageLimits.test.ts`):
+ * a group's buckets are its five-hour (`window: "5h"`) and weekly (`"weekly"`) limits, and a bucket nothing has drawn
+ * on yet names no reset, written as the Unix epoch. What a bucket's `window` holds is the server's, so its length is
+ * read from the words it, the bucket's name or its id use. The summary bare, the protobuf's camelCase and other
+ * wrapping objects are taken too, so a later agy printing it another way still reads.
  */
 const Json = z.json()
 const Time = z.union([z.string(), z.number()]).optional()
@@ -41,8 +42,9 @@ const Group = z.object({
 const Summary = z.object({ groups: z.array(Group).optional(), buckets: z.array(Bucket).optional() })
   .refine((summary) => summary.groups !== undefined || summary.buckets !== undefined)
 
-/** The summary itself, or inside the object a later agy might wrap it in. */
+/** The summary inside the command reply agy 1.5.22 prints, bare, or inside an object a later agy might wrap it in. */
 const Usage = z.union([
+  z.object({ command: z.object({ data: Summary }) }).transform(({ command }) => command.data),
   Summary,
   z.object({ quota: Summary }).transform(({ quota }) => quota),
   z.object({ quota_summary: Summary }).transform(({ quota_summary }) => quota_summary),
@@ -77,6 +79,12 @@ function windowMinutes(...words: (string | number | undefined)[]): number {
   return 0
 }
 
+/** A bucket's reset, but none for the Unix epoch, which agy writes for a bucket nothing has drawn on yet. */
+function resetAt(value: string | number | undefined): number | null {
+  const at = parseUsageReset(value)
+  return at !== null && at > 0 ? at : null
+}
+
 function bucketWindow(bucket: Bucket, group: string | undefined): UsageWindow | null {
   const remaining = bucket.remaining_fraction ?? bucket.remainingFraction
   // A disabled bucket has no limit to show, and one with only a count left has nothing to measure it against.
@@ -89,7 +97,7 @@ function bucketWindow(bucket: Bucket, group: string | undefined): UsageWindow | 
     // To a hundredth of a percent, so a fraction like 0.9 reads as 10% used rather than 9.999…
     usedPercent: Math.min(100, Math.max(0, Math.round((1 - remaining) * 10_000) / 100)),
     windowMinutes: minutes,
-    resetsAt: parseUsageReset(bucket.reset_time ?? bucket.resetTime),
+    resetsAt: resetAt(bucket.reset_time ?? bucket.resetTime),
     ...scope && { scope },
   }
 }
