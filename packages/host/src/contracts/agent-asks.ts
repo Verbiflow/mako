@@ -98,8 +98,11 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
    * its own worktree; otherwise it goes onto its own branch first, once its turns end.
    */
   z.object({ kind: z.literal("move"), move: z.string(), handsOff: z.boolean(), to: z.object({ device: z.string(), name: z.string() }).optional() }),
-  /** Bring it back to this Mac, from inside a cloud Thread: its machine can't reach its Mac, so the person's allow presses it. */
-  z.object({ kind: z.literal("back") }),
+  /**
+   * Bring it back to this Mac, from inside a cloud Thread: its machine can't reach its Mac, so the person's allow presses
+   * it. `to`: another of the person's devices, by the name the agent gave, which takes it (docs/device-network.md).
+   */
+  z.object({ kind: z.literal("back"), to: z.object({ name: z.string() }).optional() }),
   /** Rename, Archive and Restore on the Thread's menu. `op`: the operation the answer runs under. */
   z.object({ kind: z.literal("rename"), op: z.string(), title: z.string() }),
   z.object({ kind: z.literal("archive"), op: z.string() }),
@@ -143,9 +146,9 @@ export const AGENT_ASK_KEEP = "keep"
 export function agentAskLine(want: AgentAskWant): string {
   switch (want.kind) {
     case "move":
-      return `Wants to move this Thread to ${want.to?.name ?? "the cloud"}`
     case "back":
-      return localWords("Wants to bring this Thread back to your Mac")
+      if (want.kind === "back" && !want.to) return localWords("Wants to bring this Thread back to your Mac")
+      return `Wants to move this Thread to ${want.to?.name ?? "the cloud"}`
     case "rename":
       return `Wants to rename this Thread to ${want.title}`
     case "archive":

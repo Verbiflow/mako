@@ -26,7 +26,7 @@ import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
-import type { SessionExecution } from "../contracts/thread-execution.js"
+import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
 import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
 import { gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
@@ -334,6 +334,8 @@ export type AwayThreads = {
   sessionPlacement(session: SessionId): ThreadPlacement | undefined
   journalPlacement(conversationId: string): ThreadPlacement | undefined
   adoptElsewhere(input: { operationId: string; conversationId: string; actor: StoreActor } & ({ session: SessionId } | { forkOf: string; forkSession: SessionId })): ThreadPlacement
+  /** Sessions it knows as elsewhere on `from` recorded on `to` (`ThreadStore.movedOn`): a cloud Thread another device took. */
+  movedOn?(input: { from: ExecutionOwner; to: ExecutionOwner; sessions: ReadonlyArray<{ id: SessionId; generation: number }>; actor: StoreActor }): number
   person(): StoreActor
 }
 
@@ -2122,7 +2124,7 @@ export class CloudConversations {
     for (const archived of this.#list.archived().values())
       for (const row of archived.sessions) if (picked(row.conversation)) wanted.set(row.conversation, { row: { ...row, state: "idle" }, threadId: archived.thread, where: CLOUD_FOLDER_WHERE, quietSince: undefined, archived: true })
     const rows = [...this.#list.sessions().values()].filter((row) => picked(row.conversation))
-    const executions = this.#executions(rows)
+    const executions = this.#tookElsewhere(rows, this.#executions(rows))
     for (const row of rows) {
       const continued = row.continued
       if (continued && continued.from === this.#device && continued.phase !== "failed" && executions.get(row.session)?.state === "here") this.#options.continued?.(row.session, continued)
@@ -2337,6 +2339,44 @@ export class CloudConversations {
     // Moved to another device: its store names an owner of its own, and the device that lists it is where it runs.
     if (execution.owner.kind === "device") return row.runsOn.kind === "device" && row.runsOn.deviceId !== this.#device
     return row.runsOn.kind === "cloud" && execution.owner.runtime === cloudRuntimeOf(row.runsOn.threadId)
+  }
+
+  /**
+   * A cloud Thread this Mac moved there that another of the account's devices took from the cloud
+   * (docs/device-network.md): the list names that device for its Sessions, past the generation this Mac's store knows
+   * them at in the cloud. Recorded in the store as that device's (`ThreadStore.movedOn`), and its conversations this
+   * Mac followed in the cloud are listed as that device's from now, as a move of this Mac's own to it would leave them.
+   * Answers the executions as they stand after.
+   */
+  #tookElsewhere(rows: readonly ListedSession[], executions: ReadonlyMap<string, SessionExecution>): ReadonlyMap<string, SessionExecution> {
+    const store = this.#options.threads?.()
+    if (!store?.movedOn) return executions
+    const taken = new Map<string, { from: ExecutionOwner; to: ExecutionOwner; sessions: Array<{ id: SessionId; generation: number }>; conversations: string[] }>()
+    for (const row of rows) {
+      if (row.runsOn.kind !== "device" || row.runsOn.deviceId === this.#device) continue
+      const execution = executions.get(row.session)
+      if (execution?.state !== "elsewhere" || execution.owner.kind !== "cloud" || row.generation <= execution.generation) continue
+      const device = DeviceIdSchema.safeParse(row.runsOn.deviceId)
+      const session = SessionIdSchema.safeParse(row.session)
+      if (!device.success || !session.success) continue
+      const key = `${execution.owner.runtime}\n${device.data}`
+      const group = taken.get(key) ?? { from: execution.owner, to: { kind: "device" as const, device: device.data }, sessions: [], conversations: [] }
+      group.sessions.push({ id: session.data, generation: row.generation })
+      group.conversations.push(row.conversation)
+      taken.set(key, group)
+    }
+    if (!taken.size) return executions
+    for (const { from, to, sessions, conversations } of taken.values()) {
+      const moved = store.movedOn({ from, to, sessions, actor: store.person() })
+      if (!moved) continue
+      for (const conversation of conversations) {
+        const entry = this.#entries.get(conversation)
+        if (entry && !entry.listed) this.#forget(entry)
+      }
+      this.#saveSoon()
+      hostLog("cloud-conversations", "a cloud Thread of this Mac's was taken by another device; it's followed as that device's", { from: from.kind === "cloud" ? from.runtime : from.device, device: to.kind === "device" ? to.device : to.runtime, sessions: moved })
+    }
+    return this.#executions(rows)
   }
 
   /** This Mac's store says the row's Session moved to another device: listed as that device's, whatever this Mac keeps of it. */

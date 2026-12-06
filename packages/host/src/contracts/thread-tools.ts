@@ -483,11 +483,15 @@ export const AFTER_ACT = {
   started: "It's under way and goes on without you, and it may still fail. Read harness again: its result says how it ended. Settings › Harnesses shows it too.",
 } as const
 
+/** What a cloud Thread's agent hears once it asked to come back; `askedTo` says it of another device. */
+const ASKED_BACK = localWords("Asked the person: their answer is in a card above the composer. If they allow it, this Thread goes back to its Mac and this machine ends, so push or commit what you need kept. Until then, keep working here.")
 /** What a move's answer tells an agent to do next. */
 export const AFTER_MOVE = {
   handingOff: "Mako hands this Thread to the cloud now. Keep working as you were: in a few seconds this turn pauses here, and it goes on in the cloud from where it paused, in the same worktree and branch. If your work is done, end your turn; the Thread still moves.",
   afterTurn: "This Thread is in the main checkout, so it moves onto its own branch and then to the cloud once this turn ends. Finish now: make no further edits here, tell the person it continues in the cloud, and end your turn. Its next message runs there.",
-  askedBack: localWords("Asked the person: their answer is in a card above the composer. If they allow it, this Thread goes back to its Mac and this machine ends, so push or commit what you need kept. Until then, keep working here."),
+  /** The same for a cloud Thread going to another of the person's devices, by its name. */
+  askedTo: (device: string) => ASKED_BACK.replace(/goes back to its \w+/, `goes to ${device}`),
+  askedBack: ASKED_BACK,
   asked: (handsOff: boolean, where = "the cloud") => `Asked the person: their answer is in a card above the composer. If they allow it, the Thread moves to ${where}${handsOff ? "; if your turn is still running then, it pauses here and goes on there" : ", onto its own branch first, once this turn ends"}. Until then, keep working here.`,
   /** The same for a move to another of the person's devices, by its name. */
   handingOffTo: (device: string) => `Mako hands this Thread to ${device} now. Keep working as you were: in a few seconds this turn pauses here, and it goes on on ${device} from where it paused, on the same branch. If your work is done, end your turn; the Thread still moves.`,

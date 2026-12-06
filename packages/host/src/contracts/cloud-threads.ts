@@ -247,7 +247,12 @@ export const ReturnProjectMissingSchema = z.lazy(() => z.object({ folder: z.stri
 export type ReturnProjectMissing = z.infer<typeof ReturnProjectMissingSchema>
 
 /** How a person asks a Thread back: `project`, the folder its project is in now, when the one it was made from moved. */
-export type ThreadReturnOptions = { project?: string }
+/**
+ * `project`: the folder its project is in now, when the one its worktree was made from moved. `to`: another of the
+ * person's devices, by its name or ID, which takes the Thread: the host asked relays the return to that device's own
+ * (docs/device-network.md).
+ */
+export type ThreadReturnOptions = { project?: string; to?: { name: string } }
 
 /**
  * Who a return is waiting on, when it's unsettled: `cloud`, an answer this Mac didn't hear; `here`, work of this Mac's
