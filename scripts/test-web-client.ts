@@ -1244,6 +1244,13 @@ test("a move is followed from its steps, said by the list from its first step, a
   stepHeard({ conversation: "c1", move: "m1", way: "cloud", step: { kind: "moved", conversations: ["c1"] }, thread, mac: undefined })
   assert.equal(movesStore.get().moves.get(thread)?.end?.kind, "failed", "an end is said once")
   putMove({ thread: uuid(200), conversation: "c2", way: "device", mac: { deviceId: STUDIO, name: "Studio" }, step: "asking", stepAt: 0, handOff: false, ours: true })
+  // Straight to another device: its destination stays with the move through each step heard, and goes with a new move.
+  const box = { deviceId: uuid(300), name: "build-box" }
+  putMove({ thread: uuid(201), conversation: "c3", way: "cloud", mac: { deviceId: STUDIO, name: "Studio" }, to: box, move: "m3", step: "asking", stepAt: 0, handOff: false, ours: true })
+  stepHeard({ conversation: "c3", move: "m3", way: "cloud", step: { kind: "packing" }, thread: undefined, mac: undefined })
+  assert.deepEqual(movesStore.get().moves.get(uuid(201))?.to, box, "a step heard keeps where it goes")
+  stepHeard({ conversation: "c3", move: "m4", way: "cloud", step: { kind: "packing" }, thread: undefined, mac: undefined })
+  assert.equal(movesStore.get().moves.get(uuid(201))?.to, undefined, "another move isn't said to go there")
   movesStore.set({ moves: new Map() })
   const going = foldThreads({ rows: [row(1, { runsOn: { kind: "device", deviceId: STUDIO }, move: { to: "cloud", step: "packing", since: at(1) } })], devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]!
   assert.equal(going.standing, "moving", "a Thread on its way stands with the ones at work from its first step")

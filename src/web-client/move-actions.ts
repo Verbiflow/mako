@@ -1,4 +1,5 @@
-import type { ThreadMoveOutcome, ThreadReturnOutcome } from "@mako/host/contracts/cloud-threads"
+import type { MoveTarget, ThreadMoveOutcome, ThreadReturnOutcome } from "@mako/host/contracts/cloud-threads"
+import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { continueTreeCut } from "@mako/protocol/continues"
 import { treeCutWords } from "@mako/protocol/moves"
@@ -33,6 +34,24 @@ export function moveKept(row: ListedSession, rows: readonly ListedSession[], mac
   return cut && treeCutWords(cut, mac)
 }
 
+/**
+ * What moving the Thread from its device straight to another would meet there, weighed by the device that runs it
+ * (`mako:thread-move-check`, `DeviceMoveCheck`) before anything moves: asked as the move's sheet opens, said on that
+ * device's row with its one fix. An owner that can't be asked (an older Mako, the link down) says nothing, and the move
+ * weighs it all itself.
+ */
+export async function checkDeviceMove(client: WebClient, owner: MoveMac, conversation: string, to: MoveMac): Promise<DeviceMoveCheck | undefined> {
+  return macCall<DeviceMoveCheck>(client.gateway, client.deviceId, owner.deviceId, "mako:thread-move-check", [conversation, { device: to.deviceId, name: to.name }], { passive: true }).catch(() => undefined)
+}
+
+/**
+ * Installs a harness on another of the person's devices, as Settings › Harnesses does there (`mako:harnesses-act`),
+ * asked of that device itself: what its move's row offers for a harness it lacks. Answers once it's under way.
+ */
+export async function installOnDevice(client: WebClient, device: MoveMac, harness: string): Promise<void> {
+  await macCall(client.gateway, client.deviceId, device.deviceId, "mako:harnesses-act", [{ kind: "person" }, { action: "install", harness, clientKey: `device-install:${harness}:${crypto.randomUUID()}` }])
+}
+
 /** How long this browser waits before asking again after a move's answer was lost: soon, then less and less often. */
 export const ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
 
@@ -42,23 +61,24 @@ export const ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
  * on the Mac and carried on in the cloud. A refusal says why and offers Retry, a new move; never repeated by itself.
  * One by its tree of agents offers none: asked again, the Mac would say the same.
  */
-export async function startMove(client: WebClient, ask: { thread: WebThread; conversation: string; way: MoveWay; mac: MoveMac; handOff: boolean }): Promise<void> {
+export async function startMove(client: WebClient, ask: { thread: WebThread; conversation: string; way: MoveWay; mac: MoveMac; handOff: boolean; to?: MoveMac | undefined }): Promise<void> {
   const move = crypto.randomUUID()
-  putMove({ thread: ask.thread.id, conversation: ask.conversation, way: ask.way, mac: ask.mac, move, step: "asking", stepAt: Date.now(), handOff: ask.handOff, ours: true })
+  putMove({ thread: ask.thread.id, conversation: ask.conversation, way: ask.way, mac: ask.mac, move, step: "asking", stepAt: Date.now(), handOff: ask.handOff, ours: true, ...ask.to && { to: ask.to } })
   // A way back's steps are the Mac's, which isn't the conversation's owner while it's in the cloud: followed there.
   const conversations = await client.conversations()
   const stop = ask.way === "device" ? conversations.followMac(ask.mac.deviceId, ask.conversation) : undefined
   try {
-    await followAnswer({ thread: ask.thread.id, conversation: ask.conversation, way: ask.way, mac: ask.mac, move }, (attempt) => askMac(client, ask.way, ask.mac, ask.conversation, move, attempt))
+    const to: MoveTarget | undefined = ask.way === "cloud" && ask.to ? { device: ask.to.deviceId, name: ask.to.name } : undefined
+    await followAnswer({ thread: ask.thread.id, conversation: ask.conversation, way: ask.way, mac: ask.mac, move }, (attempt) => askMac(client, ask.way, ask.mac, ask.conversation, move, attempt, to))
   } finally {
     stop?.()
   }
 }
 
 /** One ask of the Mac for a move by its ID: the first starts it, a repeat joins it or answers how it went. */
-function askMac(client: WebClient, way: MoveWay, mac: MoveMac, conversation: string, move: string, attempt: number): Promise<MoveEnd> {
+function askMac(client: WebClient, way: MoveWay, mac: MoveMac, conversation: string, move: string, attempt: number, to: MoveTarget | undefined): Promise<MoveEnd> {
   const ask = way === "cloud"
-    ? macCall<ThreadMoveOutcome>(client.gateway, client.deviceId, mac.deviceId, "mako:thread-move", [conversation, move, { why: "asked" }]).then(cloudEnd)
+    ? macCall<ThreadMoveOutcome>(client.gateway, client.deviceId, mac.deviceId, "mako:thread-move", [conversation, move, { why: "asked" }, ...to ? [to] : []]).then(cloudEnd)
     : macCall<ThreadReturnOutcome>(client.gateway, client.deviceId, mac.deviceId, "mako:thread-return", [conversation, move]).then(deviceEnd)
   return attempt === 0 ? whileBusy(ask) : ask
 }

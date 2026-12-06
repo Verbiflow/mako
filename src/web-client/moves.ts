@@ -20,6 +20,8 @@ export interface WebMove {
   way: MoveWay
   /** The Mac it leaves, or comes back to. */
   mac: { deviceId: string; name: string }
+  /** Another of the person's devices it goes to straight from `mac`, in place of the cloud (`mako:thread-move`'s `to`). */
+  to?: { deviceId: string; name: string }
   move?: string
   /** The owner's step (`ThreadMoveStep`, `ThreadReturnStep`), or `asking` before the first is heard. */
   step: string
@@ -136,6 +138,7 @@ export function stepHeard(heard: HeardStep): void {
     ...(sent ? { sent } : same && held.sent ? { sent: held.sent } : {}),
     handOff: (held?.handOff ?? false) || step.kind === "pausing",
     ours: held?.ours ?? false,
+    ...held?.move === heard.move && held.to && { to: held.to },
   })
 }
 

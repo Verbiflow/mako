@@ -352,7 +352,8 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
   // Whether its tree of agents keeps it on its Mac, by the list this browser follows: gone as its last Fin ends there.
   const kept = useAccountList((state) => (onMac ? moveKept(session.row, state.rows, session.where) : undefined))
   const inCloud = session.owner.kind === "cloud"
-  const hasMac = [...devices.values()].some((device) => device.kind === "desktop")
+  const hasMac = [...devices.values()].some((device) => device.kind === "desktop" || device.kind === "runtime")
+  const onlyMachines = ![...devices.values()].some((device) => device.kind === "desktop")
   const archive = () => void archiveAndSay(client, thread, setBusy, onArchived)
   // At work as the open Session says it, at once, or as the list does: the list hears of a turn just sent only at its owner's next report.
   const liveWorking = useAcp((state) => {
@@ -360,11 +361,14 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
     return live?.key === session.row.conversation && live.session.status === "running"
   })
   const working = liveWorking || session.row.state === "working"
-  const move = (mac: MoveMac) => {
+  const move = (mac: MoveMac, to?: MoveMac) => {
     setAsking(undefined)
     askBringBack(undefined)
-    if (way) void startMove(client, { thread, conversation: session.row.conversation, way, mac, handOff: working })
+    if (way) void startMove(client, { thread, conversation: session.row.conversation, way, mac, handOff: working, to })
   }
+  // Another of the account's devices that runs Threads: a Thread a device runs moves there straight, as to the cloud.
+  const elsewhere = onMac ? [...devices.values()].some((device) => device.id !== onMac.deviceId && (device.kind === "desktop" || device.kind === "runtime")) : false
+  const cloud = cloudOn(client.account.entitlements)
   if (busy)
     return (
       <span role="status" className="flex shrink-0 items-center gap-1.5 pr-3 text-label text-muted-foreground">
@@ -411,10 +415,10 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
               Open app
             </MenuItem>
           ) : null}
-          {onMac && cloudOn(client.account.entitlements) && !moving ? (
-            <MenuItem onSelect={() => setAsking("cloud")} className={item}>
+          {onMac && (cloud || elsewhere) && !moving ? (
+            <MenuItem onSelect={() => setAsking("cloud")} className={item} data-thread-move-item>
               <ArrowUpIcon className={glyph} />
-              Move to the cloud
+              {elsewhere ? "Move to…" : "Move to the cloud"}
             </MenuItem>
           ) : null}
           {offered ? (
@@ -434,7 +438,7 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
           {inCloud && hasMac && !moving ? (
             <MenuItem onSelect={() => setAsking("device")} className={item}>
               <ArrowDownIcon className={glyph} />
-              Bring back to a Mac
+              {onlyMachines ? "Bring back to a device" : "Bring back to a Mac"}
             </MenuItem>
           ) : null}
           {quietDiagnosis ? (
@@ -455,6 +459,8 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
         working={working}
         from={onMac ? { deviceId: onMac.deviceId, name: session.where } : undefined}
         kept={kept}
+        conversation={session.row.conversation}
+        cloud={cloud}
         onDismiss={() => {
           setAsking(undefined)
           askBringBack(undefined)
