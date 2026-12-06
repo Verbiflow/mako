@@ -47,6 +47,9 @@ const StoredSchema = z.object({
 })
 type Stored = { held: Preferences; revision?: number; account?: string; unsent: Preferences; offered: string[] }
 
+/** What a device kept of some preferences before the account kept them, by name: undefined where it kept nothing. */
+export type PreferenceOffers = { [Name in PreferenceName]?: PreferenceValue<Name> | undefined }
+
 const sameEntry = (left: PreferenceEntry | undefined, right: PreferenceEntry | undefined) => left?.op === right?.op && left?.at === right?.at
 
 /**
@@ -125,9 +128,8 @@ export class PreferenceStore {
    * as the person's if it's later than what's in effect, and sent. Answers whether it was.
    */
   edit<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null, at: number): boolean {
-    // SAFETY: `PreferenceValue<Name>` is JSON by `PREFERENCE_SCHEMAS`; null clears it.
-    const entry: PreferenceEntry = { value: value as JsonValue | null, at: Math.max(0, Math.round(at)), op: randomUUID() }
-    if (!laterEdit(entry, this.#entry(name))) return false
+    const entry = this.#later(name, value, at)
+    if (!entry) return false
     const stored = this.#read()
     this.#write({ ...stored, unsent: { ...stored.unsent, [name]: entry } })
     this.#announce()
@@ -144,6 +146,30 @@ export class PreferenceStore {
     if (stored.offered.includes(name)) return
     this.#write({ ...stored, offered: [...stored.offered, name] })
     if (value !== undefined) this.edit(name, value, at)
+  }
+
+  /**
+   * Several offers at once, in one write: a new host's first start offers every Fin setting its file kept, and a write
+   * each (with its two `fsync`s) held the loop 80 ms of the core's start on a Mac, where a cloud machine's first
+   * message waits on it.
+   */
+  offerEach(offers: PreferenceOffers, at: number): void {
+    const stored = this.#read()
+    const names = PREFERENCE_NAMES.filter((name) => name in offers && !stored.offered.includes(name))
+    if (!names.length) return
+    const unsent = { ...stored.unsent }
+    let edited = false
+    for (const name of names) {
+      const value = offers[name]
+      const entry = value === undefined ? undefined : this.#later(name, value, at)
+      if (!entry) continue
+      unsent[name] = entry
+      edited = true
+    }
+    this.#write({ ...stored, offered: [...stored.offered, ...names], unsent })
+    if (!edited) return
+    this.#announce()
+    void this.sync()
   }
 
   /**
@@ -192,6 +218,13 @@ export class PreferenceStore {
     }
     const answer = await account.read()
     if (answer !== undefined) this.heard(answer, true)
+  }
+
+  /** An edit of `name` to `value` made at `at`, where it's later than the one in effect. */
+  #later<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null, at: number): PreferenceEntry | undefined {
+    // SAFETY: `PreferenceValue<Name>` is JSON by `PREFERENCE_SCHEMAS`; null clears it.
+    const entry: PreferenceEntry = { value: value as JsonValue | null, at: Math.max(0, Math.round(at)), op: randomUUID() }
+    return laterEdit(entry, this.#entry(name)) ? entry : undefined
   }
 
   #entry(name: PreferenceName): PreferenceEntry | undefined {

@@ -159,9 +159,13 @@ test("Fin settings follow the account: read from it, written to it, mirrored int
   const root = scratch()
   const file = join(root, "fin-defaults.json")
   writeFileSync(file, `${JSON.stringify({ version: 1, chosen: { codex: { model: "gpt-5" } }, used: { claude: { model: "sonnet" } }, policy: { rules: [], forFins: "Small PRs" }, limit: 4, ceiling: 30 })}\n`)
-  const preferences = store(root, cloud)
+  const announced: PreferenceValues[] = []
+  const preferences = store(root, cloud, announced)
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
+  // Every Fin setting offered at once, in one write and one announcement: a write each held a new host's start 80 ms.
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "preferences.json"), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.moveOnLimit", "fins.rules", "limits.onRunOut"])
+  assert.equal(announced.length, 1, "the offers are announced together")
   await preferences.sync()
   assert.deepEqual(cloud.held()["fins.chosen"]?.value, { codex: { model: "gpt-5" } }, "the file's choices fill what the account held nothing for")
   assert.equal(cloud.held()["fins.chosen"]?.at, 0, "offered at an unknown time: the file's time says nothing of when they were chosen")
