@@ -86,7 +86,7 @@ async function check() {
     )
     console.log("Terminal fixture loaded")
     await until(
-      "document.querySelector('.xterm-rows')?.textContent.includes('Connected to workspace')"
+      "terminalText()?.includes('Connected to workspace')"
     )
     await evaluate("document.fonts.ready.then(() => true)")
     await capture("dark.png")
@@ -100,12 +100,28 @@ async function check() {
       beforeResize,
       "Sub-cell resize must not send PTY resize"
     )
+    const onScreen = `'[data-terminal-active="true"]'`
+    assert.ok(
+      await call(`return f.drawsWithWebgl(${onScreen})`),
+      "The terminal on screen draws with WebGL"
+    )
+    // A lost context (the GPU process restarted) leaves the terminal drawing in the DOM, with what it showed.
+    await call(`f.loseWebglContext(${onScreen})`)
+    await until(
+      `document.querySelector('[data-terminal-active="true"] .xterm-rows')?.textContent.includes('Connected to workspace')`
+    )
+    assert.equal(await call(`return f.drawsWithWebgl(${onScreen})`), false)
+    // The DOM measures a cell wider than WebGL's whole device pixels: the grid is fitted again, the PTY told.
+    assert.ok(
+      (await call("return f.metrics.resizes")) > beforeResize,
+      "A renderer switch fits the grid again"
+    )
     const beforeBurst = await call("return f.metrics.acknowledgements")
     await call(
       "await Promise.all(Array.from({length:100}, (_, i) => new Promise(resolve => setTimeout(() => { f.output('burst-' + i + '\\r\\n'); resolve() }, i))))"
     )
     await until(
-      "document.querySelector('.xterm-rows')?.textContent.includes('burst-99')"
+      "terminalText()?.includes('burst-99')"
     )
     const burstAcks =
       (await call("return f.metrics.acknowledgements")) - beforeBurst
@@ -115,15 +131,15 @@ async function check() {
     )
     await call("f.recreateRenderer()")
     await until(
-      "document.querySelector('.xterm-rows')?.textContent.includes('renderer recovery')"
+      "terminalText()?.includes('renderer recovery')"
     )
     await call('f.output("\\r\\nRECOVERED_INPUT")')
     await until(
-      "document.querySelector('.xterm-rows')?.textContent.includes('RECOVERED_INPUT')"
+      "terminalText()?.includes('RECOVERED_INPUT')"
     )
     await call("f.reconnect()")
     await until(
-      "document.querySelector('.xterm-rows')?.textContent.includes('RECOVERED_INPUT')"
+      "terminalText()?.includes('RECOVERED_INPUT')"
     )
     await evaluate(
       "window.dispatchEvent(new CustomEvent('mako:terminal-search'))"
@@ -164,14 +180,14 @@ async function check() {
     )
     await call(`f.terminalFor(${JSON.stringify(splitIds[0])}).scrollToBottom()`)
     await until(
-      `document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows')?.textContent.includes('LEFT_ONLY')`
+      `terminalText('[data-terminal-session="${splitIds[0]}"]')?.includes('LEFT_ONLY')`
     )
     await until(
-      `document.querySelector('[data-terminal-session="${splitIds[1]}"] .xterm-rows')?.textContent.includes('RIGHT_ONLY')`
+      `terminalText('[data-terminal-session="${splitIds[1]}"]')?.includes('RIGHT_ONLY')`
     )
     assert.equal(
       await evaluate(
-        `document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows').textContent.includes('RIGHT_ONLY')`
+        `terminalText('[data-terminal-session="${splitIds[0]}"]').includes('RIGHT_ONLY')`
       ),
       false
     )
@@ -181,14 +197,14 @@ async function check() {
     )
     await page.debugger.sendCommand("Input.insertText", { text: "LEFT_INPUT" })
     await until(
-      `document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows')?.textContent.includes('LEFT_INPUT')`
+      `terminalText('[data-terminal-session="${splitIds[0]}"]')?.includes('LEFT_INPUT')`
     )
     assert.equal(await call("return f.inputs.at(-1).id"), splitIds[0])
     assert.equal(await call("return f.metrics.attachments"), beforeFocusAttach)
     const beforeReplayWrites = await call("return f.metrics.writes")
     await call("f.replayQueries()")
     await until(
-      `document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows')?.textContent.includes('REPLAY_SAFE')`
+      `terminalText('[data-terminal-session="${splitIds[0]}"]')?.includes('REPLAY_SAFE')`
     )
     assert.equal(
       await call("return f.metrics.writes"),
@@ -197,7 +213,7 @@ async function check() {
     )
     await call('f.output("\\x1b[6n")')
     await until(
-      `document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows') !== null`
+      `terminalText('[data-terminal-session="${splitIds[0]}"]') !== undefined`
     )
     await new Promise((resolve) => setTimeout(resolve, 80))
     assert.ok(
@@ -205,7 +221,7 @@ async function check() {
       "Live terminal queries still receive replies"
     )
     await call('f.output("\\x1b[?1049h\\x1b[2J\\x1b[HALTERNATE_SCREEN")')
-    await until(`document.querySelector('[data-terminal-session="${splitIds[0]}"] .xterm-rows')?.textContent.includes('ALTERNATE_SCREEN')`)
+    await until(`terminalText('[data-terminal-session="${splitIds[0]}"]')?.includes('ALTERNATE_SCREEN')`)
     await call('f.reconnect()')
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(await call(`return f.terminalFor(${JSON.stringify(splitIds[0])}).buffer.active.type`), 'alternate')
@@ -292,7 +308,13 @@ async function check() {
     const initialRenders = await call("return f.rendererCount()")
     await call('f.activate("terminal-0")')
     await until(
-      "document.querySelector('[data-terminal-session=\"terminal-0\"][data-terminal-active=\"true\"] .xterm-rows')?.textContent.includes('Connected to workspace')"
+      "terminalText('[data-terminal-session=\"terminal-0\"][data-terminal-active=\"true\"]')?.includes('Connected to workspace')"
+    )
+    assert.ok(
+      await call(
+        `return f.drawsWithWebgl('[data-terminal-session="terminal-0"][data-terminal-active="true"]')`
+      ),
+      "A terminal shown again draws with WebGL again"
     )
     const afterFirstSwitch = await call("return f.rendererCount()")
     assert.ok(afterFirstSwitch > initialRenders)
@@ -317,6 +339,8 @@ async function check() {
       JSON.stringify({
         burstChunks: 100,
         acknowledgements: burstAcks,
+        webgl: "passed",
+        webglContextLoss: "passed",
         rendererRecovery: "passed",
         reconnect: "passed",
         search: "passed",

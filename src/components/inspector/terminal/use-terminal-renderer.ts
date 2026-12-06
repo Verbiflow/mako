@@ -9,6 +9,12 @@ import { viewer } from "@/state/viewer"
 import { detectMacOptionIsMeta } from "@/lib/mac-option-meta"
 import { createTerminalFileLinks } from "@/lib/terminal-links"
 import {
+  TERMINAL_LINE_HEIGHT,
+  TERMINAL_MINIMUM_CONTRAST,
+  drawWithWebgl,
+  measureUnicode11,
+} from "@/lib/terminal-renderer"
+import {
   createTerminalWriter,
   type TerminalWriter,
 } from "@/lib/terminal-writer"
@@ -104,9 +110,11 @@ export function useTerminalRenderer(
       cursorInactiveStyle: "outline",
       fontFamily: style.getPropertyValue("--font-mono"),
       fontSize: 12,
-      lineHeight: 1.4,
+      lineHeight: TERMINAL_LINE_HEIGHT,
+      minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST,
       scrollback: 5_000,
       allowTransparency: false,
+      allowProposedApi: true,
       macOptionIsMeta: false,
       rightClickSelectsWord: true,
       scrollOnUserInput: true,
@@ -118,6 +126,7 @@ export function useTerminalRenderer(
     const searchAddon = new SearchAddon()
     terminal.loadAddon(addon)
     terminal.loadAddon(searchAddon)
+    measureUnicode11(terminal)
     terminal.loadAddon(
       new WebLinksAddon(
         (_event, uri) => void openTerminalLink(sessionCwd, uri),
@@ -250,6 +259,12 @@ export function useTerminalRenderer(
       cancelled = true
     }
   }, [optionAsMeta, rendererAttempt])
+
+  useEffect(() => {
+    const terminal = terminalRef.current
+    if (!visible || !terminal) return
+    return drawWithWebgl(terminal, fit)
+  }, [visible, rendererAttempt, fit])
 
   useEffect(() => {
     if (!visible) return
