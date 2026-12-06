@@ -12,7 +12,7 @@ import { HostJobs } from "@mako/host/base/host-jobs"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
 import type { AgentCaller } from "@mako/host/contracts/agents"
-import type { ThreadHandOff } from "@mako/host/contracts/cloud-threads"
+import type { MoveTarget, ThreadHandOff } from "@mako/host/contracts/cloud-threads"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
@@ -44,14 +44,22 @@ interface Conversation {
   worktree?: boolean
 }
 
+/** The person's devices as the account names them, whatever its case: this one is `studio`. */
+function deviceNamed(name: string): { here: true } | { device: string; name: string } | { why: string } {
+  const wanted = name.trim().toLowerCase()
+  if (wanted === "studio") return { here: true }
+  if (wanted === "build-box") return { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" }
+  return { why: `No device of this account is named ${name}. Its other devices: build-box.` }
+}
+
 function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]> } = {}) {
-  const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff } | { kind: "back" | "continue"; id: string; move: string }> = []
+  const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string }> = []
   // What `LiveAsks` keeps in each conversation's control: a new tool over the same map is a host after a restart.
   const kept = options.kept ?? new Map<string, AgentAsk[]>()
   const moves: HostMoves = {
-    move: async (id, move, handOff) => {
-      calls.push({ kind: "move", id, move, ...(handOff && { handOff }) })
-      return { kind: "moved", cloudThread: "t-cloud" }
+    move: async (id, move, handOff, to) => {
+      calls.push({ kind: "move", id, move, ...(handOff && { handOff }), ...(to && { to }) })
+      return to ? { kind: "moved", cloudThread: "", device: { id: to.device, ...to.name && { name: to.name } } } : { kind: "moved", cloudThread: "t-cloud" }
     },
     refusal: async () => options.refusal,
     treeKeeps: (id) => options.tree?.[id],
@@ -81,6 +89,7 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
     ownWorktree: (id) => conversations[id]?.worktree === true,
     machine: options.machine === true,
     moves: () => (options.signedOut ? undefined : moves),
+    device: async (name) => deviceNamed(name),
     gate,
     handOffAfterMs: 0,
   }
@@ -225,6 +234,48 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   assert.equal(calls.at(-1)?.kind, "continue", "another device's Thread continues in the cloud")
 }
 
+{
+  // To another of the person's devices, by its name: the same move, its target named; below full access the person is
+  // asked with the device in the card, and their Allow moves it there. This device named is here, or Bring it back.
+  const { tool, gate, calls, kept } = world({
+    full: { session: "s-full", place: "here", tier: "full", worktree: true, busy: true },
+    main: { session: "s-main", place: "here", tier: "full" },
+    asking: { session: "s-asking", place: "here", tier: "auto", worktree: true },
+    away: { session: "s-away", place: "cloud" },
+    there: { session: "s-there", place: "device" },
+  })
+  const target = { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" }
+  const handing = await tool.move(agent("s-full"), { to: "device", device: "Build-Box", clientKey: "k" })
+  assert.equal("outcome" in handing && handing.outcome, "handing-off", "named whatever its case")
+  assert.match("next" in handing ? handing.next : "", /goes on on build-box/)
+  await tick()
+  assert.deepEqual(calls.at(-1), { kind: "move", id: "full", move: "move" in handing ? handing.move : "", handOff: { why: "asked" }, to: target })
+  const after = await tool.move(agent("s-main"), { to: "device", device: "build-box", clientKey: "k" })
+  assert.match("next" in after ? after.next : "", /then to build-box once this turn ends/)
+  await tick()
+  assert.deepEqual(calls.at(-1), { kind: "move", id: "main", move: "move" in after ? after.move : "", to: target }, "after its turn, to the device")
+  const asked = await tool.move(agent("s-asking"), { to: "device", device: "build-box", clientKey: "k" })
+  assert.equal("outcome" in asked && asked.outcome, "asked")
+  assert.match("next" in asked ? asked.next : "", /moves to build-box/)
+  const want = kept.get("asking")?.[0]?.want
+  assert.deepEqual(want, { kind: "move", move: want?.kind === "move" ? want.move : "", handsOff: true, to: target }, "the ask names the device")
+  await gate.answer("asking", "ask" in asked ? asked.ask : "", true)
+  await tick()
+  const allowed = calls.at(-1)
+  assert.deepEqual(allowed?.kind === "move" ? allowed.to : undefined, target, "the person's Allow moves it to the device asked for")
+
+  assert.deepEqual(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "main", clientKey: "p" }), { outcome: "moved", cloudThread: "", device: "build-box" }, "the person's call waits and says where it went")
+  assert.equal(refusalOf(await tool.move(agent("s-main"), { to: "device", clientKey: "k2" })), "no-device", "a device must be named")
+  assert.deepEqual(await tool.move(agent("s-main"), { to: "device", device: "laptop", clientKey: "k3" }), { refused: "no-device", why: "No device of this account is named laptop. Its other devices: build-box." })
+  assert.equal(refusalOf(await tool.move(agent("s-main"), { to: "device", device: "studio", clientKey: "k4" })), "already-there", "this device is where it runs")
+  const before = calls.length
+  assert.deepEqual(await tool.move({ kind: "person" }, { to: "device", device: "studio", conversation: "away", clientKey: "p2" }), { outcome: "back" }, "a cloud Thread sent to this device comes back")
+  assert.equal(calls.at(-1)?.kind, "back")
+  assert.equal(refusalOf(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "away", clientKey: "p3" })), "kept-here", "a cloud Thread goes to another device by coming back first")
+  assert.equal(refusalOf(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "there", clientKey: "p4" })), "not-yours", "another device's Thread moves from there")
+  assert.equal(calls.length, before + 1)
+}
+
 // Every door: the in-Thread server, `mako mcp` and `mako thread move`, against one host's socket.
 const repo = resolve(import.meta.dirname, "..")
 const cli = join(repo, "packages/client/dist/cli.js")
@@ -258,7 +309,7 @@ try {
 
   const listed = (await thread.listTools()).tools.find((tool) => tool.name === "thread_move")
   assert.ok(listed, "the in-Thread server lists thread_move")
-  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["clientKey", "to"], "an agent names where and its key; never another conversation")
+  assert.deepEqual(Object.keys(listed.inputSchema.properties ?? {}).sort(), ["clientKey", "device", "to"], "an agent names where, a device by its name, and its key; never another conversation")
   assert.deepEqual([...(listed.inputSchema.required ?? [])].sort(), ["clientKey", "to"])
   assert.ok(THREAD_MOVE_TOOL.mcp.description.length < 700, "its description stays short")
   const overStdio = (await stdio.listTools()).tools.find((tool) => tool.name === "thread_move")

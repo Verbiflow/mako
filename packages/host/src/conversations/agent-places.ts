@@ -69,6 +69,20 @@ interface Room {
 /** A refusal for a call to another place; `lost` when the call left and no answer came, so what it did there isn't known. */
 export type AwayRefused = AgentRefused & { lost?: true }
 
+/**
+ * The one device of the account a name names, whatever its case: this one (`here`), another, or why none does (no
+ * device of that name, or several). A Fin's place and a Thread's move (`thread_move`'s `device`) read names by it.
+ */
+export function deviceNamed(devices: readonly PlaceDevice[], self: string, name: string): { here: boolean; device: PlaceDevice } | { why: string } {
+  const wanted = name.trim().toLowerCase()
+  const found = devices.filter((device) => device.name.trim().toLowerCase() === wanted)
+  const others = devices.filter((device) => device.id !== self).map((device) => device.name)
+  if (!found.length) return { why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
+  if (found.length > 1) return { why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Account › Devices, then name it.` }
+  const device = found[0]!
+  return { here: device.id === self, device }
+}
+
 /** A place a start named, resolved: this device, another one, or why it can't be one. */
 export type ResolvedPlace = { kind: "here" } | { kind: "away"; target: PlaceTarget; where: string } | AgentRefused
 
@@ -273,16 +287,10 @@ export class AgentPlaces {
       return { refused: "place-unavailable", why: `The account's devices couldn't be read (${errorMessage({ error })}), so ${name} can't be found. Leave place out to start it here.` }
     }
     if (!self) return { refused: "place-unavailable", why: `This device isn't signed in to Mako, so it can't reach ${name}. Leave place out to start it here.` }
-    const wanted = name.trim().toLowerCase()
-    const found = devices.filter((device) => device.name.trim().toLowerCase() === wanted)
-    const others = devices.filter((device) => device.id !== self).map((device) => device.name)
-    if (!found.length)
-      return { refused: "place-unavailable", why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
-    if (found.length > 1)
-      return { refused: "place-unavailable", why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Account › Devices, then name it.` }
-    const device = found[0]!
-    if (device.id === self) return { kind: "here" }
-    return { kind: "away", target: { kind: "device", device: device.id, name: device.name }, where: `device:${device.name}` }
+    const named = deviceNamed(devices, self, name)
+    if ("why" in named) return { refused: "place-unavailable", why: named.why }
+    if (named.here) return { kind: "here" }
+    return { kind: "away", target: { kind: "device", device: named.device.id, name: named.device.name }, where: `device:${named.device.name}` }
   }
 
   /**

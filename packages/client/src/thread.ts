@@ -8,8 +8,9 @@ import { ThreadMoveAnswerSchema, threadToolText } from "@mako/host/conversations
 import { localHost } from "./transport.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-export const THREAD_HELP = localWords(`  mako thread move cloud|back [--conversation <id>] [--key <k>]
+export const THREAD_HELP = localWords(`  mako thread move cloud|back|device <name> [--conversation <id>] [--key <k>]
                     cloud: Move to the cloud, or Continue in the cloud for another device's Thread while it's off.
+                    device <name>: to another of your devices, as the account names it.
                     back: Bring it back to this Mac. From a Thread's shell (${SESSION_VARIABLE}) it moves that Thread,
                     as thread_move does; from your own shell, name the conversation, and it waits for the move's end.
   mako thread rename <title> | archive | restore | file <apex> | unfile | status <backlog|in-progress|in-review|done|none> | unread [--conversation <id>] [--key <k>]
@@ -41,9 +42,12 @@ function caller(): AgentCaller {
 /** `mako thread move <to>`'s input, from its arguments. */
 export function threadMoveInput(argv: string[]): ThreadsMoveInput {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
-  const [, , to] = positionals
-  if (to !== "cloud" && to !== "back") throw new Error("thread move needs where: cloud or back")
-  return { to, clientKey: values.key ?? randomUUID(), ...(values.conversation && { conversation: values.conversation }) }
+  const [, , to, ...name] = positionals
+  const base = { clientKey: values.key ?? randomUUID(), ...(values.conversation && { conversation: values.conversation }) }
+  // `device <name>`: another of the person's devices, its name possibly of several words.
+  if (to === "device" && name.length) return { to, device: name.join(" "), ...base }
+  if (to !== "cloud" && to !== "back") throw new Error("thread move needs where: cloud, back, or device <name>")
+  return { to, ...base }
 }
 
 const StatusSchema = z.enum(["backlog", "in-progress", "in-review", "done", "none"], { error: "status takes backlog, in-progress, in-review, done or none" })

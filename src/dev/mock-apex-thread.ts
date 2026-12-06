@@ -702,6 +702,8 @@ export function apexSnapshot(): LiveSnapshot {
       transfers: [],
       actions: [],
       ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
+      // An agent asking to move its Thread to another of the person's devices (`thread_move` with `to: device`).
+      ...(ASK_SCENE === "move-device" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000ac", at: STARTED, want: { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000ad", handsOff: true, to: { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" } } }] }),
       ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
       ...(ASK_SCENE === "server-values" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000aa", at: STARTED, want: SERVER_WANT }] }),
       ...(ASK_SCENE === "server-sign-in" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000ab", at: STARTED, want: SIGN_IN_WANT }] }),

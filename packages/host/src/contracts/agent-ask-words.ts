@@ -18,16 +18,19 @@ export interface AgentAskWords {
 export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
   const title = `${name} ${agentAskLine(want).replace(/^W/, "w")}`
   switch (want.kind) {
-    case "move":
+    case "move": {
+      // To another of the person's devices (`to`), or the cloud.
+      const where = want.to?.name
       return {
         title,
-        description: want.handsOff ? "with its worktree, branch and sessions" : "onto its own branch first, then the cloud",
+        description: want.handsOff ? "with its worktree, branch and sessions" : `onto its own branch first, then ${where ?? "the cloud"}`,
         detail: want.handsOff
-          ? "Its worktree, branch and every session go to a cloud machine. A turn still running pauses here and goes on there."
-          : "Only its own changes leave the project folder for a new branch, once this turn ends; then it moves to a cloud machine.",
-        allow: "Move to the cloud",
+          ? `Its worktree, branch and every session go to ${where ?? "a cloud machine"}. A turn still running pauses here and goes on there.`
+          : `Only its own changes leave the project folder for a new branch, once this turn ends; then it moves to ${where ?? "a cloud machine"}.`,
+        allow: where ? `Move to ${where}` : "Move to the cloud",
         keep: "Keep here",
       }
+    }
     case "back":
       return { title, description: "with its worktree, branch and sessions", detail: localWords("Its work comes back to the Mac it came from, and the cloud machine ends."), allow: "Bring it back", keep: "Keep in the cloud" }
     case "rename":
