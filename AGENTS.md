@@ -7112,7 +7112,9 @@ repository, makes a worktree before the cloud is asked, and claims it past the
 cloud's generation under the same IDs. The device it came from hears the list
 name the other device past what its store knew and records it so
 (`ThreadStore.movedOn`, `CloudConversations.#tookElsewhere`)
-(`test-cloud-takes.ts` in `test:moves`).
+(`test-cloud-takes.ts` in `test:moves`). A project of several repositories,
+named by the carry, is made here as a device move makes one
+(`#makeTakeProject`: `findProject`, a mirroring folder, one worktree row).
 A device has one checkout finder (`Conversations.checkouts`, `PlacedCheckouts`):
 a Thread started there (`mako:place-checkout`), one moved there and a Fin placed
 there all ask it, and it keys a find by remote before its first look, so two asks

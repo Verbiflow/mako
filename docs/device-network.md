@@ -66,8 +66,10 @@ handoff the cloud kept, `ThreadTakingSchema`; the list alone against an older ga
 (`PlacedCheckouts`) and makes a worktree in it before the cloud is asked, then runs the return's steps toward itself:
 the machine releases to it, its checkout is laid in that worktree, the records are taken and the Thread is claimed in
 its store past every generation the cloud knew, under the same IDs. A Thread begun in the cloud lands the same way.
-What it carried from outside its folder waits apart, since none of it left that device; a project of several
-repositories is given back, as a move to a device refuses one. The device it came from hears the account list it on
+What it carried from outside its folder waits apart, since none of it left that device. A project of several
+repositories, which the carry names once the machine packs, comes as a move to a device brings one: the project cloned
+whole (`PlacedCheckouts.findProject`), a folder mirroring the machine's with each repository's worktree at its place,
+kept as one, and the worktree the plan made first goes. The device it came from hears the account list it on
 the other device and records it so (`ThreadStore.movedOn`), so its windows, rail and `thread_move` treat it as that
 device's (`test-cloud-takes.ts`, `test-cloud-conversations.ts`).
 

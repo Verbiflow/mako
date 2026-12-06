@@ -1463,7 +1463,7 @@ async function checkWindow() {
   // 17. A Thread build-box runs: its chip names build-box and offers every place it can go from there, this Mac among
   // them, each weighed by build-box; the move is asked of build-box, which takes it straight there.
   // One build-box runs, listed here from the account as Settings' devices test lists it.
-  await window.loadURL(`${base}?mock&cloud=signed-in&invited&events&app=rail`)
+  await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
   await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
   await evaluate(`(globalThis.makoMockHost.emit({ type: "live-listed", summaries: [{
     session: { id: "7a1c3e5f-2b4d-4f6a-8c0e-1a3b5c7d9e01", harness: "codex", cwd: "/Users/you/api", title: "Rebuild the search index", status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
