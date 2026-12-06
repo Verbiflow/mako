@@ -99,11 +99,14 @@ async function check() {
     )
     const glyphs = await call("return f.promptGlyphs")
     const codePoint = (glyph) => `U+${glyph.codePointAt(0).toString(16).toUpperCase()}`
+    // A Mac's own monospace may have a few of them (the powerline ones); what it lacks must come from the symbols font.
+    // GitHub's and Node's icons are in no system font.
     for (const glyph of glyphs) {
       const pixels = await call(`return f.glyphPixels(${JSON.stringify(glyph)}, ${onScreen})`)
+      const fromSymbols = pixels.likeSymbols && !pixels.likeWithout
       assert.ok(
-        pixels.likeSymbols && !pixels.likeWithout,
-        `${codePoint(glyph)} draws from the symbols font through ${pixels.family}, not as a box`
+        pixels.inked > 0 && (fromSymbols || pixels.likeWithout) && (fromSymbols || !["\uf113", "\ue718"].includes(glyph)),
+        `${codePoint(glyph)} draws through ${pixels.family}, from the symbols font where the code font lacks it: ${JSON.stringify(pixels)}`
       )
     }
     // On screen: GitHub's and Node's cells change once the font leaves the list (they draw nothing), and come back with

@@ -176,15 +176,17 @@ export function glyphPixels(glyph: string, scope = "") {
     canvas.width = canvas.height = size * 3
     const context = canvas.getContext("2d")!
     context.font = `${size}px ${list}`
-    context.textBaseline = "top"
-    context.fillText(glyph, size, size)
-    return context.getImageData(0, 0, canvas.width, canvas.height).data.join()
+    // On the baseline, not the top: "top" is placed by the first font's metrics, which differ between the lists.
+    context.fillText(glyph, size, size * 2)
+    return context.getImageData(0, 0, canvas.width, canvas.height).data
   }
   const drawn = draw(family)
+  const same = (other: Uint8ClampedArray) => drawn.every((value, index) => value === other[index])
   return {
     family,
-    likeSymbols: drawn === draw(`"${TERMINAL_SYMBOLS_FAMILY}"`),
-    likeWithout: drawn === draw(withoutSymbols(family)),
+    inked: drawn.filter((value, index) => index % 4 === 3 && value > 0).length,
+    likeSymbols: same(draw(`"${TERMINAL_SYMBOLS_FAMILY}"`)),
+    likeWithout: same(draw(withoutSymbols(family))),
   }
 }
 function withoutSymbols(family: string) {
