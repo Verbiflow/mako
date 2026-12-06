@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A project's app setup against the production components and the fixture
@@ -23,10 +23,9 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  // The job's shared dev server where CI started one, its pages compiled already (`ui-vite.mjs`); else its own.
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const root = testScratch("mako-app-setup-ui-")
-  const server = await uiVite({
+  const server = await createServer({
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -52,10 +51,8 @@ async function checkWindow() {
   const root = process.env.MAKO_UI_TEST_ROOT
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
-  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({ width: 1280, height: 1240, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  atSize(window, 1280, 1240)
   const page = window.webContents
   page.debugger.attach("1.3")
   const watchdog = setTimeout(() => {
@@ -120,21 +117,8 @@ async function checkWindow() {
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  /** The middle of what `selector` matches, once it has held still for a frame, so a press lands where it is now. */
   const point = (selector) =>
-    evaluate(`new Promise((resolve, reject) => {
-      let last
-      const read = () => {
-        const node = document.querySelector(${JSON.stringify(selector)})
-        if (!node) return reject(new Error('Missing target ' + ${JSON.stringify(selector)}))
-        const r = node.getBoundingClientRect()
-        const at = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
-        if (last && last.x === at.x && last.y === at.y) return resolve(at)
-        last = at
-        requestAnimationFrame(read)
-      }
-      read()
-    })`)
+    evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
   const press = async (selector, button) => {
     const at = await point(selector)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })

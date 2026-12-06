@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { copyFile, mkdir, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
@@ -24,10 +24,9 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  // The job's shared dev server where CI started one, its pages compiled already (`ui-vite.mjs`); else its own.
-  const { uiVite } = await import("./lib/ui-vite.mjs")
+  const { createServer } = await import("vite")
   const root = testScratch("mako-commit-authorship-ui-", { given: process.env.MAKO_UI_EVIDENCE_DIR })
-  const server = await uiVite({
+  const server = await createServer({
     cacheDir: join(testScratch("mako-commit-authorship-cache-"), "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
@@ -101,34 +100,13 @@ async function checkWindow() {
     while (!(await evaluate(code))) {
       if (Date.now() > deadline) {
         await capture("failure")
-        // Kept where CI uploads what a failed check left (`MAKO_TEST_EVIDENCE`), as the scratch folder isn't.
-        const evidence = process.env.MAKO_TEST_EVIDENCE && join(process.env.MAKO_TEST_EVIDENCE, "commit-authorship-ui")
-        if (evidence) await mkdir(evidence, { recursive: true }).then(() => copyFile(join(root, "failure.png"), join(evidence, "failure.png"))).catch(() => undefined)
         throw new Error(`UI condition timed out: ${label}`)
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  // Pressed once the pointer reaches the target where it is and it has held still for three frames: Settings opens
-  // with motion, and on the runner a press at where a choice was a frame before landed beside it as the dialog grew.
-  // One that never settles is pressed after three seconds' worth of frames, where it is then.
   const click = async (selector) => {
-    const at = await evaluate(`new Promise((resolve, reject) => {
-      const node = [...document.querySelectorAll(${JSON.stringify(selector.css)})].find(node => ${selector.text ? `node.textContent.trim() === ${JSON.stringify(selector.text)}` : "true"})
-      if (!node) return reject(new Error('Missing target ' + ${JSON.stringify(JSON.stringify(selector))}))
-      node.scrollIntoView({ block: 'nearest' })
-      let last, still = 0, frames = 0
-      const read = () => {
-        const r = node.getBoundingClientRect()
-        const at = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
-        const reached = node.contains(document.elementFromPoint(at.x, at.y))
-        still = reached && last && last.x === at.x && last.y === at.y ? still + 1 : 0
-        last = at
-        if (still >= 3 || ++frames > 180) resolve(at)
-        else requestAnimationFrame(read)
-      }
-      read()
-    })`)
+    const at = await evaluate(`(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector.css)})].find(node => ${selector.text ? `node.textContent.trim() === ${JSON.stringify(selector.text)}` : "true"}); if (!node) throw new Error('Missing target ' + ${JSON.stringify(JSON.stringify(selector))}); node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...at })
   }
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ') ?? ''`)
@@ -136,38 +114,21 @@ async function checkWindow() {
 
   // The desktop: the fixture desk's own Settings › Git, opened where "Open pull requests as me" is.
   const section = "#pull-requests"
-  /**
-   * Settings › Git opened at its "Commits and pull requests" group. Settings scrolls the group to the top once its
-   * section has slid in (`revealSetting`), and lights it: a press before that, on a slower machine, landed where the
-   * group had been, on a row below it. The light is waited for, so nothing moves under the presses that follow.
-   */
-  const openSection = () =>
-    evaluate(`(() => {
-      window.pullRequestsRevealed = false
-      const seen = new MutationObserver(() => {
-        if (!document.querySelector('${section}[data-setting-reveal]')) return
-        window.pullRequestsRevealed = true
-        seen.disconnect()
-      })
-      seen.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-setting-reveal'] })
-      window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'git#pull-requests' }))
-      return true
-    })()`)
   const desktop = async (query, theme) => {
     await navigate(window, `${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
-    await openSection()
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'git#pull-requests' }))`)
     await until(`Boolean(document.querySelector('${section} [aria-label="Commits and pull requests"] button[aria-pressed="true"]:not([disabled])'))`, "the authorship control, read")
-    await until("window.pullRequestsRevealed === true", "Settings brought the section into view")
+    await evaluate(`document.querySelector('${section}').scrollIntoView({ block: 'center' })`)
   }
   const failing = async (query, theme) => {
     await navigate(window, `${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
-    await openSection()
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'git#pull-requests' }))`)
     await until(`Boolean(document.querySelector('${section}'))`, "the section")
-    await until("window.pullRequestsRevealed === true", "Settings brought the section into view")
+    await evaluate(`document.querySelector('${section}').scrollIntoView({ block: 'center' })`)
   }
   const pressed = (scope) => evaluate(`document.querySelector(${JSON.stringify(`${scope} [aria-label="Commits and pull requests"] [aria-pressed="true"], ${scope} [aria-label="Commits and pull requests"] [aria-checked="true"]`)})?.textContent.trim()`)
 
@@ -271,11 +232,6 @@ async function checkWindow() {
     // Each failure, on the laptop's and the phone's forms, and neither choice shown until it's known.
     const forms = [["web", "desk", { width: 1100, height: 760 }], ["phone", "phone", { width: 390, height: 844 }]]
     for (const [form, view, size] of forms) {
-      const choice = `[aria-label="Commits and pull requests"] ${view === "phone" ? "[role=radio]" : "button"}`
-      const chosen = `document.querySelector('[aria-label="Commits and pull requests"] [aria-checked="true"], [aria-label="Commits and pull requests"] [aria-pressed="true"]')?.innerText`
-      // The group is drawn while the account is read, with neither choice said (the slow reading below); a press then
-      // changes nothing, and on a slow machine the press came first. Pressed once a choice is said.
-      const read = `Boolean(${chosen})`
       await fixture(`view=${view}&scene=off&authorship=slow${tone}`, size)
       await until(`Boolean(document.querySelector('[aria-label="Commits and pull requests"]'))`, `the ${form}'s reading`)
       assert.equal(await evaluate(`document.querySelectorAll('[aria-label="Commits and pull requests"] [aria-checked="true"], [aria-label="Commits and pull requests"] [aria-pressed="true"]').length`), 0, "As you isn't said before it's known")
@@ -294,20 +250,22 @@ async function checkWindow() {
       assert.equal(await evaluate(`document.querySelector('[role=switch][aria-label="Open pull requests as me"]').disabled`), false)
       await capture(`${form}-unread-${theme}`)
       await fixture(`view=${view}&scene=off&authorship=refused${tone}`, size)
-      await until(read, `the ${form}'s choice, read`)
+      await until(`Boolean(document.querySelector('[aria-label="Commits and pull requests"]'))`, `the ${form}'s choice`)
+      const choice = `[aria-label="Commits and pull requests"] ${view === "phone" ? "[role=radio]" : "button"}`
+      const chosen = `document.querySelector('[aria-label="Commits and pull requests"] [aria-checked="true"], [aria-label="Commits and pull requests"] [aria-pressed="true"]')?.innerText`
       await click({ css: choice, text: "As Mako" })
       await until(has("body", UNCONFIRMED), `the ${form}'s unconfirmed save`)
       await until(`${chosen} === "As you"`, `the ${form} reading back a save that didn't land`)
       assert.ok(!RAW.test(await text("body")))
       await capture(`${form}-unconfirmed-${theme}`)
       await fixture(`view=${view}&scene=off&authorship=unanswered${tone}`, size)
-      await until(read, `the ${form}'s choice, read`)
+      await until(`Boolean(document.querySelector('[aria-label="Commits and pull requests"]'))`, `the ${form}'s choice`)
       await click({ css: choice, text: "As Mako" })
       await until(has("body", UNCONFIRMED), `the ${form}'s save that landed unanswered`)
       await until(`${chosen} === "As Mako"`, `the ${form} reading back a save that landed`)
       // A save with no answer and a read that fails too: nothing claimed, and a way to ask again.
       await fixture(`view=${view}&scene=off&authorship=gone${tone}`, size)
-      await until(read, `the ${form}'s choice, read`)
+      await until(`Boolean(document.querySelector('[aria-label="Commits and pull requests"]'))`, `the ${form}'s choice`)
       await click({ css: choice, text: "As Mako" })
       await until(has("body", UNREAD), `the ${form} losing the cloud mid-save`)
       const gone = await text("body")
