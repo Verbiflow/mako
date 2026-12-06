@@ -538,7 +538,7 @@ function describe(harness: AccountHarness, name: string) {
   const selected = listed.find((entry) => entry.harness === harness && entry.active)
   return {
     label: known.find((entry) => entry.provider === harness)?.label ?? harness,
-    identity: account?.email ?? "this account",
+    identity: account ? accountIdentity(account) : "this account",
     selected: selected ? accountIdentity(selected) : "the selected account",
   }
 }

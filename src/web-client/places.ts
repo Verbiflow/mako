@@ -5,22 +5,27 @@ import { z } from "zod"
 import { projectFolder, pathInside } from "@mako/host/contracts/worktree-paths"
 import type { AccountListState } from "./account-list"
 import type { Catalog, OfferedHarness } from "./start"
+import { choosable, CLOUD_PLACE, defaultPlace, placeList, type Place } from "@mako/host/contracts/run-places"
+import { deviceReadings } from "./device-readings"
 
 /**
- * Where a new Thread can run, from a phone: one of the account's Macs, by name, or the cloud. The phone itself runs
- * nothing, so "here" is never offered; a Mac that's off is listed, and can't be chosen.
+ * Where a new Thread can run, from a phone or a browser: one of the account's devices that run Threads (its Macs and
+ * the person's own Linux machines), by name, or the cloud, as every client lists them (`placeList`). The browser itself
+ * runs nothing, so "here" is never offered; a device that's asleep, off or behind on Mako is listed, and can't be
+ * chosen.
  */
-export type Place = { kind: "mac"; deviceId: string; name: string; quietSince?: string; usedAt: number } | { kind: "cloud" }
+export type { Place } from "@mako/host/contracts/run-places"
+export type DevicePlace = Extract<Place, { kind: "device" }>
 
-/** A place as the phone keeps it: a Mac by its device, or the cloud. */
+/** A place as the phone keeps it: a device by its ID, or the cloud. */
 export type PlaceKey = string
-export const CLOUD_PLACE: PlaceKey = "cloud"
+export { CLOUD_PLACE }
 
 export function placeKey(place: Place): PlaceKey {
-  return place.kind === "cloud" ? CLOUD_PLACE : place.deviceId
+  return place.key
 }
 
-type ListParts = Pick<AccountListState, "rows" | "devices" | "quiet">
+type ListParts = Pick<AccountListState, "rows" | "devices" | "quiet" | "phase" | "asOf">
 
 /** The account's computers: the devices that run Threads, its Macs and the machines of the person's own (not browsers or terminals). */
 export function computerCount(list: Pick<AccountListState, "devices">): number {
@@ -30,37 +35,31 @@ export function computerCount(list: Pick<AccountListState, "devices">): number {
 }
 
 /**
- * Where a Thread can start: the account's Macs that are on, most recently worked on first, then those that are off,
- * then the cloud when the account has it.
+ * Where a Thread can start: the account's devices that can take one, most recently worked on first, then those that
+ * can't, then the cloud when the account has it. A device's state is the account's word on it (quiet since a time),
+ * else what the list hears of it while it's current, else its own record (`deviceHealth`).
  */
-export function places(list: ListParts, cloud: boolean): Place[] {
+export function places(list: ListParts, cloud: boolean, now = Date.now()): Place[] {
   const used = new Map<string, number>()
   for (const row of list.rows) if (row.runsOn.kind === "device") used.set(row.runsOn.deviceId, Math.max(used.get(row.runsOn.deviceId) ?? 0, Date.parse(row.activityAt)))
-  const macs: Array<Extract<Place, { kind: "mac" }>> = []
-  for (const device of list.devices.values()) {
-    if (device.kind !== "desktop") continue
-    const mac: Extract<Place, { kind: "mac" }> = { kind: "mac", deviceId: device.id, name: device.name, usedAt: used.get(device.id) ?? 0 }
-    const quietSince = list.quiet.get(device.id)
-    if (quietSince) mac.quietSince = quietSince
-    macs.push(mac)
-  }
-  macs.sort((left, right) => Number(left.quietSince !== undefined) - Number(right.quietSince !== undefined) || right.usedAt - left.usedAt)
-  return cloud ? [...macs, { kind: "cloud" }] : macs
+  return placeList({ devices: [...list.devices.values()], quiet: list.quiet, heard: deviceReadings(list, now).heard, used, cloud, now })
 }
 
-/** Whether a Thread can start there now: the cloud always can; a Mac while it's on. */
+/** Whether a Thread can start there now: the cloud always can; a device while it's online and its Mako is current. */
 export function startable(place: Place): boolean {
-  return place.kind === "cloud" || place.quietSince === undefined
+  return choosable(place)
+}
+
+/** The account's Macs that can answer now, the most recently used first: what reads a Mac's settings from here. */
+export function awakeMacs(list: ListParts): DevicePlace[] {
+  return places(list, false).filter((place): place is DevicePlace => place.kind === "device" && place.family === "mac" && choosable(place))
 }
 
 /**
  * Where a new Thread starts unless the person picks: the place they last started from on this phone, while it can
- * still start one; else the Mac they worked on most recently, if it's on; else the cloud.
+ * still start one; else the device they worked on most recently, if it can; else the cloud.
  */
-export function defaultPlace(all: readonly Place[], last: PlaceKey | undefined): Place | undefined {
-  const remembered = last ? all.find((place) => placeKey(place) === last && startable(place)) : undefined
-  return remembered ?? all.find(startable)
-}
+export { defaultPlace }
 
 /** A project a Thread can start in: a Mac's folder, by its own path, or a cloud repository's address. */
 export interface StartProject {

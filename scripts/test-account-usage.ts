@@ -795,7 +795,7 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     assert.ok((await accounts.standing("opencode")).every((login) => !login.spent && !login.active), "nor stands as spent or active")
     list.mock.mockImplementation(async () => logins.slice(0, 1))
     accounts.usage.forget("opencode", "anthropic")
-    assert.equal((await accounts.limited("opencode"))?.account, "anthropic", "a sole login is the one its sessions run on")
+    assert.equal((await accounts.limited("opencode"))?.account, "Anthropic login", "a sole login is the one its sessions run on, named as Settings names it")
   } finally {
     list.mock.restore()
     read.mock.restore()

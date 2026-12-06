@@ -58,7 +58,7 @@ import type { SideConversation, SideExchange, SideQuestionCommand } from "@mako/
 import { reviewDisplayText, type ReviewTarget } from "@mako/host/contracts/live-reviews"
 import { REVIEW_FENCE, type ReviewReport } from "@mako/sessions/review"
 import { confirmAccount, type ExecutionContext } from "@mako/host/contracts/execution-context"
-import type { AccountRemovalOutcome, AccountRemovalWait } from "@mako/host/contracts/accounts"
+import { apiKeyLabel, type AccountRemovalOutcome, type AccountRemovalWait } from "@mako/host/contracts/accounts"
 import type { FolderRecovery, SignInHold, SignInReadiness } from "@mako/host/contracts/live-conversations"
 import type { FolderHold } from "@mako/host/contracts/folder-hold"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
@@ -471,6 +471,10 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 
 /** The MCP servers' values the mock was given, by name (`provideMcpSecret`), never a value. */
 const mcpSecretsGiven: string[] = []
+
+/** Each start on another device the mock was asked for, on `window.__mockDeviceStarts` for a check to read. */
+const mockDeviceStarts: Array<{ device: string; cwd: string; worktree: boolean; cloud: boolean }> = []
+Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
 export function installMockBridge() {
   // The UI checks read which names were given (`test-agent-ask-ui.mjs`).
@@ -2389,7 +2393,7 @@ export function installMockBridge() {
     ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
-    cloudStartPlan: mockCloudStart().cloudStartPlan,
+    ...mockCloudStart(),
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),
@@ -2430,6 +2434,7 @@ export function installMockBridge() {
           ] },
         ] },
       ] satisfies AccountProviderInfo[]
+      const MOCK_KEY_NAMES = new Map([["antigravity", "Gemini API key"], ["claude", "Anthropic API key"], ["codex", "OpenAI API key"], ["grok", "xAI API key"]])
       const pasteKinds = new Map<string, NonNullable<AccountLogin["paste"]>>([["claude", "code"], ["grok", "address"], ["devin", "code"]])
       const pageUrls = new Map([
         ["claude", "https://claude.ai/oauth/authorize?code=true&client_id=fixture"],
@@ -2584,10 +2589,12 @@ export function installMockBridge() {
       }
       return {
         accounts: async () => ({ providers, accounts: list }),
-        addAccountKey: async (harness) => {
+        addAccountKey: async (harness, key) => {
           const name = "key." + crypto.randomUUID()
+          // Named as the host names a saved key: what its provider calls it and its last four characters.
+          const label = apiKeyLabel(MOCK_KEY_NAMES.get(harness) ?? "API key", key)
           list = [...list.map(account => account.harness === harness ? { ...account, active: false } : account),
-            { harness, name, dir: "", active: true, source: "mako", route: "managed", authType: "api" }]
+            { harness, name, label, dir: "", active: true, source: "mako", route: "managed", authType: "api" }]
         },
         captureAccount: async () => {},
         selectAccount: async (harness: string, name: string | null) => {
@@ -2967,6 +2974,19 @@ export function installMockBridge() {
         permissions: reply?.permission ? [reply.permission] : [],
         requests: request ? [request] : [],
         blocks: request && reply ? reduceLiveUpdates([], withHarness(session.harness, framed(session.id, session.harness, reply.updates))) : [],
+      }
+      // Started on another device (`LiveStartOptions.device`): in its checkout there, named as that device's, as the
+      // host's start on a device answers. What was asked is kept for a check to read (`__mockDeviceStarts`).
+      if (options.device) {
+        const listed = await window.mako?.cloudDevices().catch(() => undefined)
+        const device = listed?.devices.find((each) => each.id === options.device)
+        if (!device) throw new Error("That device isn't on your account.")
+        mockDeviceStarts.push({ device: device.id, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined })
+        const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
+        const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
+        acpSessions.set(session.id, there.session)
+        liveSnapshots.set(session.id, there)
+        return presented(there)
       }
       acpSessions.set(session.id, snapshot.session)
       liveSnapshots.set(session.id, snapshot)

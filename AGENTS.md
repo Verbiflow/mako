@@ -3802,7 +3802,11 @@ The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
 
 Both take only a gateway-signed connection token for the device's own account
 (checked against the cloud's `/.well-known/jwks.json`, `connection-token.ts`)
-and the same actor rule as the gateway. A browser takes only the tailnet
+and the same actor rule as the gateway. A device removed or signed out
+(`device-removed` on the account's stream) loses every direct connection at
+once: listeners close its connections and refuse its tokens
+(`DirectRoutesHost.revoke`), and clients stop reaching it directly
+(`DirectRoutedSession.removed`). A browser takes only the tailnet
 route: no browser trusts a LAN IP's self-signed certificate, and an https page
 can't open `ws://`. Cloud machines don't listen; the gateway is their only
 entrance. `MAKO_DIRECT_ROUTES=0` turns it off. `npm run
@@ -5597,6 +5601,29 @@ since approving would run commands past the harness's own asking. `test-thread-p
 (spares), `test-thread-worktrees.ts` (carry) and `test-recipe-setup.ts` (a machine's snapshot) cover it, and
 `test-recipe-approval-ui.mjs` draws the card, an agent's draft and Settings.
 
+A new Thread starts on any place the account has, from every client, read from one list
+(`contracts/run-places.ts`, `placeList`): this Mac first on a Mac, then the account's other devices that run Threads
+(Macs and machines of the person's own; never a browser or a terminal), those that can take one first and the most
+recently used first among each, then the cloud when the account has it. A device's state is `deviceHealth`'s and
+`needsMakoUpdate`'s, in one set of words (`placeLine`: "Online", "Asleep or off since 2:14 PM", "Never connected",
+"Needs Mako's update"); one that's quiet, never connected or behind is listed with that line and can't be chosen
+(`choosable`). On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
+over `PlacePicker`/`PlaceList` in `composer/place-picker.tsx`, whose rows, a checked one and an optional action each,
+serve an open Thread's place too); `runPlaceStore.device` names a device chosen, and `mako:live-start` carries it as
+`options.device`. `CloudConversations.route` takes that start (`#startOn`): it reads the folder's `origin`, asks the
+device for its checkout of it (`mako:place-checkout`, gateway-allowed, `PlacedCheckouts.find`: one of its folders,
+else a clone into its projects folder; a remote that's a path is refused), starts there in that folder with the
+person's options less this Mac's (thread path, worktree start), and follows the conversation as that device's from its
+first batch, kept through a list that doesn't name it yet (`STARTED_ON_LIST_MS`). A project with no remote can't start
+elsewhere: each device's row says so (`noRemoteLine`, from the renderer-only `mako:folder-remote`) before anything is
+asked of the device. The web app's New (a phone's sheet, a laptop browser's form; `web-client/new-thread.tsx`,
+`PlaceSheet`) lists the same places in the same words, a Linux machine as a Mac, and starts on any of them as on a Mac
+(`startOnDevice`); a GitHub repository typed for a device it has no Thread in is found or cloned there first
+(`deviceCheckout`). What reads a Mac's own settings in the browser asks a Mac that's on (`awakeMacs`), never a machine.
+`test-account-devices.ts` and `test-web-client.ts` (the list), `test-cloud-conversations.ts` (a start on another
+device), `test-cloud-start-ui.mjs` (the desk's picker) and `test-composer-edges-ui.mjs` (the browser's and the phone's
+sheet, and a start on a machine) cover it.
+
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
 commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
@@ -5607,8 +5634,8 @@ goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage`
 starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
 lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's
 GitHub App, or Run on this Mac where the person's own GitHub account can't read it), its access kept ten minutes once
-open and a few seconds once refused; a folder whose remote isn't on GitHub keeps the choice on this Mac and says why
-on the chip. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
+open and a few seconds once refused; a folder whose remote isn't on GitHub lists the cloud's row in the picker with
+why, and it can't be chosen. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
 set it up (`startProjectSetup`); the account builds the snapshot again as soon as a version is published, so no second
 press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
 captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.

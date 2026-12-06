@@ -5,11 +5,11 @@ import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { WebHarnessIcon } from "./harness-icon"
 import { WEB_HARNESSES, webHarnessLabel } from "./labels"
-import { places, startable, type Place } from "./places"
+import { awakeMacs, type DevicePlace } from "./places"
 import { Group, Row } from "./settings-rows"
 import { macCall } from "./start"
 
-type Mac = Extract<Place, { kind: "mac" }>
+type Mac = DevicePlace
 
 /** A harness as a Mac answers for it: still asking, its profile, or why it couldn't say. */
 type Reading = { kind: "asking" } | { kind: "read"; profile: HarnessProfile } | { kind: "failed"; why: string }
@@ -21,7 +21,7 @@ type Reading = { kind: "asking" } | { kind: "read"; profile: HarnessProfile } | 
  */
 export function AgentsSettings() {
   const list = useAccountList((state) => state)
-  const macs = places(list, false).filter((place): place is Mac => place.kind === "mac" && startable(place))
+  const macs = awakeMacs(list)
   if (!macs.length)
     return (
       <Group title="Agents" footer="Each Mac signs in to its own agents. Turn on a Mac to see them here.">

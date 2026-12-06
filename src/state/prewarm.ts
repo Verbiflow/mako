@@ -57,6 +57,8 @@ export function noteComposing(text: string, now = Date.now()): void {
   const cwd = openSessionDraft(threadGroupsStore.get())?.cwd ?? sessionStore.get().meta?.cwd
   if (!cwd) return
   if (runPlaceStore.get().cloud) return prepareCloud(cwd, text, now)
+  // Another device starts its own harness: nothing here is warmed for it.
+  if (runPlaceStore.get().device) return
   const key = `folder\0${cwd}`
   if (!due(key, now)) return
   void getMako().launchPrewarm(cwd).catch(() => signalled.delete(key))

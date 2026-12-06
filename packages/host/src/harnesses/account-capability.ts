@@ -54,6 +54,8 @@ interface AccountCapabilityBase
 interface SelectableAccounts extends AccountCapabilityBase {
   mode: "selectable"
   addApiKey?(name: string, key: string): Promise<void>
+  /** What its provider calls the key `addApiKey` takes, "Gemini API key": a key's account is named by it (`apiKeyLabel`). */
+  keyName?: string
   /** Copy the CLI's current login into a named profile. Adapters whose logins refresh in place leave this out. */
   captureAccount?(name: string): Promise<void>
   /** Forget the profile here; a key Mako minted for it is revoked at the provider first. */

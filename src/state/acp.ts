@@ -480,7 +480,9 @@ export const acp = {
     /** Where that worktree starts, when the person chose. */
     worktreeStart?: WorktreeStart,
     /** Run it on a cloud machine, in a clone of `cwd`'s GitHub repository; only a new Thread asks. */
-    cloud = false
+    cloud = false,
+    /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
+    device?: string
   ): Promise<boolean> {
     if (!hasBridge()) return false
     const existing = threadPath
@@ -508,6 +510,7 @@ export const acp = {
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
+    if (device) options.device = device
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
@@ -546,6 +549,10 @@ export const acp = {
       return sent
     }
     const own = prefsStore.get().newThreadsInWorktree
+    // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
+    // started there from its newest (a branch chosen here may not be there).
+    const device = runPlaceStore.get().device
+    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, device)
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)

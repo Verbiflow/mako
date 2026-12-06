@@ -101,13 +101,13 @@ accountListStore.set({
   // The placed Fin's device, Loft, is listed either way.
   devices: search.has("machine")
     ? new Map([
-        [DEVICE, { id: DEVICE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04" }],
-        [STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin" }],
-        [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12" }],
+        [DEVICE, { id: DEVICE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", link: { up: true, at: new Date().toISOString(), quiet: false } }],
+        [STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false } }],
+        [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: { up: true, at: new Date().toISOString(), quiet: false } }],
       ])
     : new Map([
-        [DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin" }],
-        [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12" }],
+        [DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false } }],
+        [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: { up: true, at: new Date().toISOString(), quiet: false } }],
       ]),
 })
 

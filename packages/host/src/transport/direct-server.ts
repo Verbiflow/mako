@@ -58,6 +58,8 @@ export type DirectServerOptions = {
   account(): string | undefined
   /** Checks a connection token as the gateway would; throws `ConnectionTokenError` for one it doesn't take. */
   verify(token: string): Promise<ConnectionPrincipal>
+  /** Whether a device was removed from the account: its tokens are refused, though they haven't run out (`revoke`). */
+  removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
   handle(operation: Operation): Promise<Reply>
   /** `ws`'s server class, loaded when direct routes start (`heavy.ws`). */
@@ -115,9 +117,25 @@ export class DirectServer {
     if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "too many connections")
     void this.#options.verify(token).then((principal) => {
       if (principal.userId !== this.#options.account()) return refuse(403, "another account's token")
+      if (this.#options.removed(principal.deviceId)) return refuse(403, "a removed device's token")
       this.#readings.accepted += 1
       this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url)))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "token not checked"))
+  }
+
+  /**
+   * A device removed from the account: each of its connections is told so and closed now, as the gateway closes its
+   * own, rather than when its token runs out. `removed` refuses it from then on.
+   */
+  revoke(deviceId: string): number {
+    let ended = 0
+    for (const connection of this.#connections) {
+      if (connection.principal.deviceId !== deviceId) continue
+      this.#send(connection, { type: "closing", problem: problem("forbidden", "This device was removed", crypto.randomUUID(), "not-applied", { status: 403 }) })
+      this.#end(connection, CLOSE_CODES.credentialRevoked, "device removed")
+      ended += 1
+    }
+    return ended
   }
 
   /** Ends every connection, saying why first: their clients go on through the gateway. */
@@ -198,6 +216,7 @@ export class DirectServer {
       const principal = await this.#options.verify(token)
       const was = connection.principal
       if (principal.userId !== was.userId || principal.deviceId !== was.deviceId) throw new ConnectionTokenError("invalid", "A renewal speaks for someone else")
+      if (this.#options.removed(principal.deviceId)) throw new ConnectionTokenError("invalid", "A removed device's renewal")
       connection.principal = principal
       this.#expireAt(connection)
       this.#send(connection, { type: "renewed", expiresAt: principal.expiresAt })

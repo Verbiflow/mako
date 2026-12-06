@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import WebSocket from "ws"
 import {
+  CLOSE_CODES,
   COMPACT_LIVE_FORM,
   Inbox,
   PING,
@@ -365,6 +366,64 @@ test("a repeat of a call that went through the gateway stays on the gateway", as
   const repeat = await routed.call({ ...operation, attempt: 2 })
   assert.equal(repeat.ok && repeat.value?.text, "\"gateway\"")
   assert.equal(ran.includes(operation.id), false)
+  routed.close()
+})
+
+test("a device removed from the account is cut off at once, its token refused from then on, and the others stay", async () => {
+  const removed = randomUUID()
+  const kept = randomUUID()
+  const gone = connect(lan(), clientsPath, token(removed))
+  const stays = connect(lan(), clientsPath, token(kept))
+  assert.equal(await outcome(gone), "open")
+  assert.equal(await outcome(stays), "open")
+  const heard = frames(gone)
+  const closed = new Promise<number>((resolve) => gone.once("close", (code) => resolve(code)))
+  const before = host.reading().server?.connections ?? 0
+  // Its token is good for minutes yet: the account's word that it was removed ends it now.
+  host.revoke(removed)
+  const closing = decodeGatewayClientFrame(await heard.next(2_000))
+  assert.equal(closing.type === "closing" && closing.problem.type, "urn:mako:problem:forbidden")
+  assert.equal(await closed, CLOSE_CODES.credentialRevoked)
+  await until(() => host.reading().server?.connections === before - 1, "its connection gone")
+  assert.equal(await outcome(connect(lan(), clientsPath, token(removed))), 403, "its still-good token opens nothing")
+  const keptHeard = frames(stays)
+  stays.send(PING)
+  assert.equal(await keptHeard.next(2_000), PONG, "another device's connection carries on")
+  stays.close()
+})
+
+test("a client's direct connection to a removed device ends at once, and it's never reached directly again", async () => {
+  const gateway = standInGateway(() => host.routes())
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => host.routes(),
+    usable: () => true,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100],
+  })
+  const call = (): Operation => ({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await routed.call(call())
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const conversation = randomUUID()
+  const stream = sessionStream(runtimeId, conversation)
+  const subscription = routed.subscribe({ stream, after: 0 })
+  await subscription.next(2_000)
+  const before = host.reading().server?.connections ?? 0
+  routed.removed(runtimeId)
+  assert.deepEqual(routed.routeOf(runtimeId), { via: "gateway", why: "removed", failures: 0 })
+  await assert.rejects(subscription.next(2_000), "its direct stream ends, so the follower follows again through the gateway")
+  await until(() => (host.reading().server?.connections ?? 0) < before, "the direct connection closed")
+  // Past every retry it would have made, it's still reached only through the gateway, which refuses a removed device.
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const later = await routed.call(call())
+  assert.equal(later.ok && later.value?.text, "\"gateway\"")
+  assert.equal(routed.routeOf(runtimeId)?.via, "gateway")
+  // One never reached before is held the same way, and never asked for its routes.
+  const unseen = `d-${randomUUID()}`
+  routed.removed(unseen)
+  const asked = gateway.calls.length
+  await routed.call({ ...call(), target: { kind: "runtime", runtimeId: unseen } })
+  assert.equal(gateway.calls.length, asked + 1, "only the call itself went, with no ask for routes")
   routed.close()
 })
 

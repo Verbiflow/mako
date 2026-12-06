@@ -79,6 +79,69 @@ export function sameLogin(a: Pick<HarnessAccount, "email" | "identity">, b: Pick
   return a.email !== undefined && b.email !== undefined && a.email.trim().toLowerCase() === b.email.trim().toLowerCase()
 }
 
+/** A key shorter than this shows no ending: four characters would be too much of it. */
+const KEY_ENDING_MIN_LENGTH = 12
+
+/**
+ * What an API key's account is called (`HarnessAccount.label`): what its provider calls the key and the key's last four
+ * characters, "Gemini API key ••••c7ab", the way the provider's own console lists it. Never more of the key than that.
+ */
+export function apiKeyLabel(keyName: string, key: string): string {
+  const trimmed = key.trim()
+  return trimmed.length >= KEY_ENDING_MIN_LENGTH ? `${keyName} ••••${trimmed.slice(-4)}` : keyName
+}
+
+const OPENCODE_PROVIDERS = new Map([
+  ["openai", "OpenAI"],
+  ["anthropic", "Anthropic"],
+  ["google", "Google"],
+  ["openrouter", "OpenRouter"],
+])
+
+export function providerName(id: string): string {
+  return OPENCODE_PROVIDERS.get(id) ?? id.charAt(0).toUpperCase() + id.slice(1)
+}
+
+export function authName(type: HarnessAccount["authType"]): string {
+  if (type === "oauth") return "subscription"
+  if (type === "api") return "API key"
+  if (type === "wellknown") return "well-known login"
+  return "login"
+}
+
+/** What `accountIdentity` reads of an account: everything optional but its name. */
+export type AccountNaming = Pick<HarnessAccount, "name"> &
+  Partial<Pick<HarnessAccount, "email" | "label" | "authType" | "source" | "route" | "providerId" | "missing">>
+
+/** Just what names `account`, for a line that names it somewhere else (`AccountLimitOffer`). */
+export function accountNaming(account: AccountNaming): AccountNaming {
+  const naming: AccountNaming = { name: account.name }
+  if (account.email !== undefined) naming.email = account.email
+  if (account.label !== undefined) naming.label = account.label
+  if (account.authType !== undefined) naming.authType = account.authType
+  if (account.source !== undefined) naming.source = account.source
+  if (account.route !== undefined) naming.route = account.route
+  if (account.providerId !== undefined) naming.providerId = account.providerId
+  return naming
+}
+
+/**
+ * An account as the person knows it, one rule for every harness and every place that names one (Settings, the
+ * composer's model chip, limit and switch cards, the host's own lines): its email, else the label its harness gave it
+ * (an API key's `apiKeyLabel`, an Agent Platform project), else words for what it is. Never its `name`, where Mako made
+ * that name (`account-1a2b3c4d`, `key.<uuid>`): nobody would recognize a random id.
+ */
+export function accountIdentity(account: AccountNaming): string {
+  if (account.missing) return "Account no longer available"
+  if (account.email) return account.email
+  if (account.label) return account.label
+  if (account.source === "model-provider")
+    return `${providerName(account.providerId ?? account.name)} ${authName(account.authType)}`
+  if (account.authType === "api") return "API key"
+  if (account.name === "default") return account.route ? "Your terminal’s login" : "Signed in"
+  return account.source === "mako" ? "Account added in Mako" : account.name
+}
+
 /** One limit an account spends against, as the provider reports it. */
 export interface UsageWindow {
   usedPercent: number

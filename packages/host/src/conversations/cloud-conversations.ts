@@ -45,6 +45,8 @@ import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { CloudStartPlan } from "../contracts/cloud-start.js"
+import { PlaceCheckoutSchema } from "../contracts/place-checkout.js"
+import { noRemoteLine } from "../contracts/run-places.js"
 
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
@@ -55,6 +57,11 @@ const TAKE_AGAIN_MS = 30_000
 /** For this long after a wake, a follow tries again this often: the network comes back within a second or two. */
 const WOKEN_MS = 15_000
 const SAVE_MS = 1_000
+/**
+ * How long a Thread this Mac started on another device stays listed here before the account's list names it: the
+ * device lists it within seconds of its start; past this, the list's word stands.
+ */
+const STARTED_ON_LIST_MS = 5 * 60_000
 /** Where a routed call's repeats are said: this module's lines in the host's log. */
 const CALL_LOG: GatewayCallLog = { warn: (message, fields) => hostWarn("cloud-conversations", message, fields), info: (message, fields) => hostLog("cloud-conversations", message, fields) }
 /** A Thread made ahead is taken up only this soon after this Mac last asked: the cloud ends one unused 30 minutes on. */
@@ -239,6 +246,8 @@ export type CloudConversationsOptions = {
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
   repositoryOf(cwd: string): Promise<CloudRepository>
+  /** A folder's `origin` remote: what another device clones to start a Thread of it there (`LiveStartOptions.device`). */
+  folderRemote?(folder: string): Promise<string | undefined>
   /** What a cloud start of a folder starts from and leaves here (`CloudStartPlans`), as Cloud is chosen. */
   startPlan?(folder: string): Promise<CloudStartPlan>
   /**
@@ -478,6 +487,11 @@ export class CloudConversations {
    */
   readonly #unsettled = new Map<string, WaitingMessage>()
   #takeAgain: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Conversations this Mac started on another device (`#startOn`), by when, until the account's list names them: a
+   * list read before the device's row reaches it leaves them, rather than unlisting what a window just opened.
+   */
+  readonly #startedOn = new Map<string, number>()
   /** The windows' reads of copies, answered as every client answers them (`CopyHistory`). */
   readonly #copyHistory = new CopyHistory()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
@@ -547,6 +561,7 @@ export class CloudConversations {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:live-start`'s schema before routing it.
       const [harness, cwd, options] = args as [string, string, LiveStartOptions]
       if (options.cloud) return { handled: true, value: await this.#start(harness, cwd, options) }
+      if (options.device !== undefined) return { handled: true, value: await this.#startOn(options.device, harness, cwd, options) }
       const away = options.session === undefined ? undefined : await this.#awayThread(SessionIdSchema.parse(options.session))
       if (!away) return { handled: false }
       return { handled: true, value: await this.#startAway(away, harness, cwd, options) }
@@ -834,6 +849,67 @@ export class CloudConversations {
     threads.adoptElsewhere({ operationId: namedUuid(`mako cloud tab\0${session}\0${entry.conversationId}`), conversationId: entry.conversationId, session, actor: threads.person() })
     hostLog("cloud-conversations", "a new tab of a Thread in the cloud started on its machine", { conversationId: entry.conversationId, threadId: entry.threadId, session, harness })
     return encodeRuntimeValue({ ...started, elsewhere: CLOUD_FOLDER_WHERE })
+  }
+
+  /**
+   * A new Thread the person started here to run on another of the account's devices (`LiveStartOptions.device`): that
+   * device finds its checkout of the folder's Git remote or clones it (`mako:place-checkout`), then starts it there
+   * as its own windows' starts go, in a worktree of it when the composer asked for one. From then on it's that device's
+   * conversation, followed here as one the account's list names is (`runtime`), so its batches arrive as it starts.
+   * Nothing of it is remembered here: the device lists it to the account, and the list says it again from there.
+   * Each step is the device's own and settled by the conversation's ID, so a start repeated after a lost answer finds
+   * the checkout and the conversation the first made.
+   */
+  async #startOn(device: string, harness: string, folder: string, options: LiveStartOptions): Promise<EncodedValue> {
+    await this.start()
+    if (device === this.#device) throw new Error(localWords("That's this Mac: start it here."))
+    // A device that runs nothing the list names yet (a machine just joined) is named from the account's devices.
+    if (!this.#deviceNames.has(device)) for (const known of (await this.#options.account()?.devices?.().catch(() => undefined))?.devices ?? []) this.#heardDevice(known)
+    const name = this.#deviceNames.get(device) ?? "That device"
+    const kind = this.#deviceKinds.get(device)
+    const remote = await this.#options.folderRemote?.(folder)
+    if (!remote) throw new Error(`${noRemoteLine(name)}.`)
+    const runtime = `d-${device}`
+    const id = options.conversationId
+    const how = { conversationId: id, runtime }
+    const stream = sessionStream(runtime, id)
+    const began = performance.now()
+    let checkout
+    try {
+      checkout = PlaceCheckoutSchema.parse(decodeRuntimeValue(await this.#callThread(stream, "mako:place-checkout", [{ remote }], how)))
+    } catch (error) {
+      if (error instanceof OwnerUnavailableError) throw new Error(`${name} is asleep or off, so the Thread didn't start there. Start it here or on another place.`, { cause: error })
+      throw error
+    }
+    if ("refused" in checkout) throw new Error(checkout.refused)
+    // Followed from before its start, so the batches it sends as it starts come here; a list read meanwhile that
+    // doesn't name it yet leaves it (`#startedOn`).
+    const entry: Entry = { conversationId: id, threadId: stream, harness, createdAt: Date.now(), created: true, seq: 0, listed: true, runtime }
+    this.#entries.set(id, entry)
+    this.#startedOn.set(id, Date.now())
+    this.#follow(entry)
+    // The device's own start, in its folder: nothing of this Mac's Thread store, worktree choice or cloud goes with it.
+    const start: LiveStartOptions = { ...options }
+    for (const key of ["cloud", "device", "session", "threadPath", "worktreeStart"] as const) delete start[key]
+    let value: EncodedValue
+    try {
+      value = await this.#callThread(stream, "mako:live-start", [harness, checkout.folder, start], how)
+    } catch (error) {
+      if (this.#entries.get(id) === entry) this.#forgetStarted(entry)
+      throw error
+    }
+    const started = LiveSummarySchema.parse(decodeRuntimeValue(value))
+    const where = { elsewhere: name, ...(kind && { elsewhereKind: kind }) }
+    entry.summary = summaryOf({ ...started, ...where })
+    hostLog("cloud-conversations", "a new Thread started on another device", { conversationId: id, device, harness, worktree: options.worktree === true, ms: Math.round(performance.now() - began) })
+    return encodeRuntimeValue({ ...started, ...where })
+  }
+
+  /** A start on another device that failed: no longer followed, and gone from the windows that heard its batches. */
+  #forgetStarted(entry: Entry): void {
+    this.#entries.delete(entry.conversationId)
+    this.#startedOn.delete(entry.conversationId)
+    this.#following.get(entry.threadId)?.close()
   }
 
   /**
@@ -2075,6 +2151,7 @@ export class CloudConversations {
     // Deleting from a Map as it's walked is safe: the walk goes on past what went.
     for (const entry of this.#entries.values()) {
       if (!entry.listed || !picked(entry.conversationId) || undecided.has(entry.conversationId) || wanted.get(entry.conversationId)?.threadId === entry.threadId) continue
+      if (this.#awaitsList(entry.conversationId)) continue
       this.#entries.delete(entry.conversationId)
       this.#heardRows.delete(entry.conversationId)
       this.controlPreviews.forget(entry.conversationId)
@@ -2084,6 +2161,7 @@ export class CloudConversations {
       perThread.set(entry.threadId, left)
       if (left <= 0) this.#following.get(entry.threadId)?.close()
     }
+    for (const id of wanted.keys()) this.#startedOn.delete(id)
     const listed: LiveSummary[] = []
     const everyRow = [...this.#list.sessions().values()]
     const quiet = this.#list.quiet()
@@ -2154,6 +2232,15 @@ export class CloudConversations {
     if (listed.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: listed }))
     if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
+  }
+
+  /** Whether a conversation started on another device here is still within the time its row takes to reach the list. */
+  #awaitsList(conversationId: string): boolean {
+    const at = this.#startedOn.get(conversationId)
+    if (at === undefined) return false
+    if (Date.now() - at < STARTED_ON_LIST_MS) return true
+    this.#startedOn.delete(conversationId)
+    return false
   }
 
   /**

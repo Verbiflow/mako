@@ -3,7 +3,9 @@ import { loadWebApexes, useEveryWebApex, webRoute } from "./apexes"
 import { ROUTE_MIN_WORDS } from "@mako/host/contracts/routing"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import { ApexMark } from "@/components/ui/apex-mark"
-import { CheckIcon, ChevronDownIcon, CloudIcon, FolderIcon, LaptopIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, FolderIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
+import { PlaceMark } from "@/components/ui/place-mark"
+import { placeLine } from "@mako/host/contracts/run-places"
 import { OceanScene } from "@/components/ui/ocean-scene"
 import { Welcome } from "@/components/transcript/transcript"
 import { modelByIdentity } from "@mako/sessions/settings"
@@ -12,7 +14,7 @@ import { errorMessage } from "@mako/host/contracts/error-message"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { Spinner } from "@/components/ui/spinner"
-import { copyAge, formatRelative } from "@/lib/format"
+import { formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
@@ -26,10 +28,10 @@ import { Composer } from "./composer"
 import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
-import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type Place, type PlaceKey, type StartProject } from "./places"
+import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
 import { Sheet, SheetScroll } from "./sheet"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, cloudCatalog, macCatalog, macWorktrees, startInCloud, startOnMac, type Catalog, type CloudStep, type OfferedHarness, type Owner, type Started } from "./start"
+import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type OfferedHarness, type Owner, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
@@ -104,7 +106,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     const first = defaultPlace(all, memory.place)
     return first ? placeKey(first) : undefined
   })
-  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.owner.kind === "cloud" ? ({ kind: "cloud" } as const) : undefined)
+  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.owner.kind === "cloud" ? ({ kind: "cloud", key: CLOUD_PLACE, name: "Cloud", mark: "cloud" } as const) : undefined)
   const key = place ? placeKey(place) : undefined
   const remembered = key ? memory.loadouts[key] : undefined
 
@@ -115,16 +117,19 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const [picking, setPicking] = useState<Picking>(undefined)
   // The chip a choice was opened from: wide, its choices grow from it.
   const [chip, setChip] = useState<HTMLElement | null>(null)
+  // When the place sheet was opened: what its lines say "since" against.
+  const [placesAt, setPlacesAt] = useState(0)
   const pick = (which: Exclude<Picking, undefined>) => (from: HTMLElement) => {
     setChip(from)
     setPicking(which)
+    if (which === "place") setPlacesAt(Date.now())
   }
   const [status, setStatus] = useState<string | undefined>(undefined)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   // A message one of the person's Apexes handles: offered to it before a new Thread starts (`webRoute`), once per message.
   const apexes = useEveryWebApex()
   const [routing, setRouting] = useState<{ text: string; attachments: PromptAttachment[]; to: (ApexEntry & { deviceId: string })[] } | null>(null)
-  const routedDevice = place?.kind === "mac" ? place.deviceId : undefined
+  const routedDevice = place?.kind === "device" ? place.deviceId : undefined
   useEffect(() => {
     if (routedDevice) void loadWebApexes(client, routedDevice)
   }, [client, routedDevice])
@@ -153,13 +158,14 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     const { place: at, all: every, rows, adding: into } = asked.current
     if (!at || !startable(at)) return
     let current = true
-    const mac = at.kind === "mac" ? at : every.find((each): each is Extract<Place, { kind: "mac" }> => each.kind === "mac" && startable(each))
+    // The access ladders, from the device itself, else a Mac of the person's that can answer.
+    const mac = at.kind === "device" ? at : every.find((each): each is DevicePlace => each.kind === "device" && each.family === "mac" && startable(each))
     if (mac)
       void macLadders(client.gateway, client.deviceId, mac.deviceId).then(
         (found) => current && setLadders(found),
         () => undefined
       )
-    if (at.kind === "mac") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.folder, (found) => current && setCatalog(found))
+    if (at.kind === "device") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.folder, (found) => current && setCatalog(found))
     else {
       // The cloud's harnesses, with the models the person's most recent Mac lists for each.
       let macs: Catalog | undefined
@@ -180,7 +186,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
     if (!into) {
       const projectsAsked =
-        at.kind === "mac"
+        at.kind === "device"
           ? macWorktrees(client.gateway, client.deviceId, at.deviceId).then((worktrees) => macProjects(rows, at.deviceId, worktrees), () => macProjects(rows, at.deviceId, undefined))
           : accountProjects(client.gateway).then((found) => found.map((each) => ({ id: each.url, name: each.name, usedAt: Date.parse(each.usedAt) })))
       projectsAsked.then(
@@ -236,7 +242,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     if (!text && !attachments.length) return false
     setFailure(undefined)
     // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
-    if (!adding && !asked && place.kind === "mac" && text.trim().split(/\s+/).length >= ROUTE_MIN_WORDS) {
+    if (!adding && !asked && place.kind === "device" && text.trim().split(/\s+/).length >= ROUTE_MIN_WORDS) {
       setStatus("Starting…")
       const to = await webRoute(client, place.deviceId, text, project, apexes)
       setStatus(undefined)
@@ -251,9 +257,16 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       if (adding) {
         setStatus(`Starting ${webHarnessLabel(harness)} in this Thread…`)
         started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, model, mode: access?.mode, message })
-      } else if (place.kind === "mac") {
+      } else if (place.kind === "device") {
+        // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
+        const repository = projects?.some((each) => each.id === project) ? undefined : typedRepository(project)
+        let folder = project
+        if (repository) {
+          setStatus(`Getting ${repository.url.split("/").slice(-2).join("/")} on ${place.name}…`)
+          folder = await deviceCheckout(client.gateway, client.deviceId, place.deviceId, repository.url)
+        }
         setStatus(`Starting on ${place.name}…`)
-        started = await startOnMac(client.gateway, client.deviceId, place.deviceId, { folder: project, harness, model, mode: access?.mode, message })
+        started = await startOnDevice(client.gateway, client.deviceId, place.deviceId, { folder, harness, model, mode: access?.mode, message })
       } else {
         const repository = typedRepository(project)
         if (!repository) throw new Error("That isn't a GitHub repository: owner/repository")
@@ -275,8 +288,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const where = (
     <>
       <Chip label="Where it runs" disabled={Boolean(adding)} onClick={pick("place")} quiet>
-        {place?.kind === "cloud" ? <CloudIcon className="size-3" /> : <LaptopIcon className="size-3" />}
-        <span>{adding ? adding.where : place ? (place.kind === "cloud" ? "Cloud" : place.name) : "Choose where"}</span>
+        <PlaceMark place={place?.mark ?? "device"} className="size-3" />
+        <span>{adding ? adding.where : place ? place.name : "Choose where"}</span>
       </Chip>
       <Chip label="Project" disabled={Boolean(adding)} onClick={pick("project")} quiet>
         <FolderIcon className="size-3" />
@@ -321,7 +334,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         </div>
       ) : null}
       <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.thread}` : "thread")} />
-      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} onPick={(next) => {
+      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={(next) => {
         if (next !== chosenPlace) {
           setProjects(undefined)
           setCatalog(undefined)
@@ -400,9 +413,9 @@ function Chip({ label, disabled, onClick, children, shrinks, quiet, access }: { 
   )
 }
 
-function Choice({ chosen, disabled, onClick, children, detail }: { chosen: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; detail?: string }) {
+function Choice({ chosen, disabled, onClick, children, detail, place }: { chosen: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode; detail?: string; place?: string }) {
   return (
-    <button type="button" aria-pressed={chosen} disabled={disabled} onClick={onClick} className="web-choice">
+    <button type="button" aria-pressed={chosen} disabled={disabled} onClick={onClick} data-place-option={place} className="web-choice">
       <span className="flex min-w-0 flex-1 items-center gap-3">{children}</span>
       {detail ? <span className="shrink-0 text-label text-faint">{detail}</span> : null}
       <CheckIcon aria-hidden className={cn("size-4 shrink-0 text-foreground", !chosen && "invisible")} />
@@ -410,18 +423,33 @@ function Choice({ chosen, disabled, onClick, children, detail }: { chosen: boole
   )
 }
 
-function PlaceSheet({ anchor, open, onDismiss, all, chosen, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; all: Place[]; chosen: string | undefined; onPick: (place: string) => void }) {
+/**
+ * Where it runs: the account's devices that run Threads and the cloud, as every client lists them (`placeList`), each
+ * with its state under its name. One that can't take a Thread now is listed, its line saying why, and can't be chosen.
+ * The devices are read again as it opens, so a machine that came back since the page did is offered.
+ */
+function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; all: Place[]; chosen: string | undefined; now: number; onPick: (place: string) => void }) {
+  const client = useWebClient()
+  useEffect(() => {
+    if (open) void client.list.refreshDevices().catch(() => undefined)
+  }, [open, client])
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Where it runs" anchor={anchor}>
       <h3 className="web-sheet-title">Where it runs</h3>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-        {all.length === 0 ? <p className="px-3 py-4 text-ui text-muted-foreground">No Mac is signed in to this account yet, and the cloud isn't on for it.</p> : null}
-        {all.map((place) => (
-          <Choice key={placeKey(place)} chosen={chosen === placeKey(place)} disabled={!startable(place)} onClick={() => onPick(placeKey(place))} detail={place.kind === "mac" && place.quietSince ? `Off · ${copyAge(Date.parse(place.quietSince))}` : undefined}>
-            {place.kind === "cloud" ? <CloudIcon className="size-[18px] text-muted-foreground" /> : <LaptopIcon className="size-[18px] text-muted-foreground" />}
-            <span className="truncate">{place.kind === "cloud" ? "Cloud" : place.name}</span>
-          </Choice>
-        ))}
+        {all.length === 0 ? <p className="px-3 py-4 text-ui text-muted-foreground">No computer is signed in to this account yet, and the cloud isn't on for it.</p> : null}
+        {all.map((place) => {
+          const line = place.kind === "cloud" ? "On a machine of Mako's, in a clone of a GitHub repository" : placeLine(place, now)
+          return (
+            <Choice key={placeKey(place)} chosen={chosen === placeKey(place)} disabled={!startable(place)} onClick={() => onPick(placeKey(place))} place={placeKey(place)}>
+              <PlaceMark place={place.mark} className="size-[18px] shrink-0 self-start text-muted-foreground" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{place.name}</span>
+                {line ? <span className="text-label text-faint">{line}</span> : null}
+              </span>
+            </Choice>
+          )
+        })}
       </SheetScroll>
     </Sheet>
   )
@@ -439,8 +467,8 @@ function ProjectSheet({ anchor, open, onDismiss, place, projects, chosen, onPick
             <Spinner className="size-3.5" />
             Reading its projects…
           </span>
-        ) : projects.length === 0 && place?.kind === "mac" ? (
-          <p className="px-3 py-4 text-ui text-muted-foreground">No project on {place.name} has a Thread yet. Start one there first, and it's offered here after.</p>
+        ) : projects.length === 0 && place?.kind === "device" ? (
+          <p className="px-3 py-4 text-ui text-muted-foreground">No project on {place.name} has a Thread yet. Name a GitHub repository, and {place.name} clones it.</p>
         ) : null}
         {projects?.map((each) => (
           <Choice key={each.id} chosen={chosen === each.id} onClick={() => onPick(each.id)} detail={each.usedAt ? formatRelative(each.usedAt) : undefined}>
@@ -448,7 +476,7 @@ function ProjectSheet({ anchor, open, onDismiss, place, projects, chosen, onPick
             <span className="truncate">{each.name}</span>
           </Choice>
         ))}
-        {place?.kind === "cloud" ? (
+        {place ? (
           <form
             className="flex gap-2 px-2 pt-3"
             onSubmit={(event) => {
