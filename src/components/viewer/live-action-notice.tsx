@@ -4,7 +4,6 @@ import { useAcp, activeLiveAcp } from "@/state/acp"
 import { actionNotice, describeActionRecovery } from "@mako/host/contracts/operation-recovery"
 import { acknowledgeLiveAction } from "@/state/live-actions"
 import type { ComposerNotice } from "@/extend/notices"
-import { openSettings } from "@/lib/open-settings"
 
 /** The person's newest compaction or steering command above the composer while it runs, or while what went wrong still stands. */
 export function useLiveActionNotice(): ComposerNotice | null {
@@ -44,7 +43,7 @@ export function useLiveActionNotice(): ComposerNotice | null {
       </>
     ) : undefined,
     actions: fixesAccount ? [{ label: failure.kind === "auth" ? "Sign in" : "Check account", primary: true,
-      onClick: () => openSettings("agents") }]
+      onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) }]
       : state.kind === "uncertain"
       ? [{ label: action.input.kind === "compact" ? "Disconnect and keep history" : "Acknowledge without resending", primary: true, onClick: () => void acknowledgeLiveAction(id, action.input.id) }]
       : undefined,

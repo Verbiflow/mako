@@ -259,10 +259,6 @@
   --text-prose: 16px;
   --text-prose--line-height: 1.65;
   --text-prose--letter-spacing: -0.04px;
-  /* A figure read at a glance: a plan window's "58% left" in Settings › Usage. */
-  --text-figure: 26px;
-  --text-figure--line-height: 30px;
-  --text-figure--letter-spacing: -0.6px;
 
   /*
    * Weights come off Geist's variable axis (100-900, step 1). The half

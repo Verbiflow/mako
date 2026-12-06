@@ -6,7 +6,6 @@ import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { KEEP_AWAKE_BATTERY_FLOOR } from "@mako/host/contracts/keep-awake"
 import { localWords } from "@mako/protocol/computer-words"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { openSettings } from "@/lib/open-settings"
 
 export function ConversationSection() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
@@ -104,7 +103,7 @@ function ThreadTitlesRow() {
       {key ? (
         <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
       ) : (
-        <Action tone="tonal" size="sm" onClick={() => openSettings("git#commit-messages")}>
+        <Action tone="tonal" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))}>
           Add a key
         </Action>
       )}

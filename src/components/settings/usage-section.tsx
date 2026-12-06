@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { Eyebrow } from "@/components/ui/kit"
-import { PlanLimitMeters } from "./usage-limits"
+import { AccountLimits } from "@/components/identity/account-usage"
 import { accounts } from "@/state/accounts"
 import { SpendOverview } from "./usage-spend"
 import { AccountSpend } from "./usage-account"
@@ -31,7 +31,7 @@ function PlanLimits() {
         where a read starts the agent itself.
       </p>
       <div className="pt-2">
-        <PlanLimitMeters />
+        <AccountLimits density="page" />
       </div>
     </section>
   )

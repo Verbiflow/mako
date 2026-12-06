@@ -20,7 +20,6 @@ import { useDeskIdentity, type DeskIdentity, type SignInMethod } from "@/compone
 import { cn } from "@/lib/utils"
 import type { CloudAccountState } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Who the desk is working as: the person on top — their Mako account, or
@@ -340,3 +339,6 @@ function Connection({
   )
 }
 
+function openSettings(section: string) {
+  window.dispatchEvent(new CustomEvent("mako:settings", { detail: section }))
+}

@@ -2,12 +2,11 @@ import { mcpServerUnreachable, type McpSignIn } from "@mako/host/contracts/mcp-s
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { signInMcp, useMcpSignIns } from "@/state/mcp-sign-ins"
-import { openSettings } from "@/lib/open-settings"
 
 const ACTION = "pressable -my-0.5 h-5 shrink-0 px-1.5 text-label font-medium text-foreground/80 hover:bg-fill-hover hover:text-foreground disabled:opacity-50"
 
 function openMcpSettings() {
-  openSettings("integrations#mcp-servers")
+  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" }))
 }
 
 /** The one thing that fixes it, in its words: "Sign in to todoist", "Signing in…", or "Try again" after one that didn't finish. */

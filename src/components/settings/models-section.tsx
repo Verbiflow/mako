@@ -24,7 +24,6 @@ import { openAccountRow } from "@/state/account-row"
 import { providers, useProviders } from "@/state/providers"
 import { HarnessDefaultPicker } from "./harness-default-picker"
 import { RunOutRow } from "./run-out"
-import { openSettings } from "@/lib/open-settings"
 
 const DRAG_TYPE = "application/x-mako-model"
 
@@ -114,7 +113,7 @@ function YourModels() {
         {hidden.length ? (
           <span className="flex min-w-0 items-center gap-2 text-label text-faint">
             <span className="truncate">{hiddenWords(hidden)}</span>
-            <Action size="xs" onClick={() => (hidden.length === 1 ? openAccountRow(hidden[0]!) : openSettings("agents"))}>
+            <Action size="xs" onClick={() => (hidden.length === 1 ? openAccountRow(hidden[0]!) : window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })))}>
               Sign in
             </Action>
           </span>

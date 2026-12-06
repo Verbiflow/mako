@@ -51,7 +51,6 @@ import { terminalGroupFor } from "@/lib/terminal-layout"
 import { toast } from "sonner"
 import { chooseInFinder, openProjectPalette } from "@/state/open-project"
 import { localWords } from "@mako/protocol/computer-words"
-import { openSettings } from "@/lib/open-settings"
 
 const openPalette = () => {
   window.dispatchEvent(new CustomEvent("mako:palette"))
@@ -388,7 +387,7 @@ const DESK_COMMANDS: DeskCommand[] = [
       stage.open("changes")
       const { model, status } = await currentCommitModel()
       if (!model || status.kind === "disconnected") {
-        openSettings("git#commit-messages")
+        window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))
         return
       }
       const cwd = draftRepository(store.get())
@@ -681,17 +680,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     title: "Settings",
     section: "View",
     keys: "mod+,",
-    run: () => openSettings(),
-  },
-  {
-    // Straight to what's left of each plan and what agents spent, the one place both are read at length.
-    id: "view.usage",
-    title: "Usage",
-    section: "View",
-    keys: "mod+u",
-    hint: "What's left of each plan, and what agents spent",
-    keywords: "limits plan quota left reset spend cost tokens",
-    run: () => openSettings("usage"),
+    run: () => window.dispatchEvent(new CustomEvent("mako:settings")),
   },
   {
     id: "view.project-setup",

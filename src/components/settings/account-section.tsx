@@ -29,7 +29,6 @@ import { cn } from "@/lib/utils"
 import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import { DevicesSection } from "./devices-section"
-import { openSettings } from "@/lib/open-settings"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
 
@@ -528,7 +527,7 @@ function CloudSignInRowView({ row }: { row: CloudSignInRow }) {
           tone={view.negative ? "solid" : "tonal"}
           size="xs"
           aria-label={localWords(`Sign in to ${name} on this Mac`)}
-          onClick={() => openSettings("agents")}
+          onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}
         >
           Sign in
         </Action>

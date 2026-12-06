@@ -16,7 +16,6 @@ import { useCloudAccount } from "@/state/cloud-account"
 import { cloudTurnOn, stepOf, useCloudTurnOn } from "@/state/cloud-turn-on"
 import { useThreads } from "@/state/thread-store"
 import { localWords } from "@mako/protocol/computer-words"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Mako Cloud in Settings › Account: one calm surface that says where the cloud stands and what it's doing, in the
@@ -203,7 +202,7 @@ function whatNeedsYou(
           title={localWords(`${name} is signed out on this Mac`)}
           detail={localWords("Cloud Threads use the same sign-in as this Mac, so signing in here is all it takes.")}
           action={
-            <Action tone="solid" size="sm" onClick={() => openSettings("agents")} data-turn-on-fix="sign-in-agent">
+            <Action tone="solid" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))} data-turn-on-fix="sign-in-agent">
               Sign in
             </Action>
           }
@@ -451,7 +450,7 @@ function RailLine({ turnOn }: { turnOn: CloudTurnOn }) {
     <button
       type="button"
       data-turn-on-rail={turnOn.phase}
-      onClick={() => openSettings("account")}
+      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}
       className="pressable flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-fill-hover"
     >
       <CloudMark state={working || needs ? "plain" : "on"} small />

@@ -8,7 +8,6 @@ import { openProjectSetup } from "@/state/project-setup"
 import { useProviderConnections } from "@/state/provider-connections"
 import { createStore } from "@/state/store"
 import { useThreadApp } from "@/state/thread-app"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Finish setting up: what's left of a new desk, read from real facts, each step opening the place that does it. It
@@ -24,7 +23,7 @@ export interface SetupStep {
   run: () => void
 }
 
-const settings = (section: string) => () => openSettings(section)
+const settings = (section: string) => () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: section }))
 
 /** A phone or tablet the account was used from: a browser session on iOS, iPadOS or Android. */
 export function phoneLinked(browsers: ReadonlyArray<{ os: string | null }> | undefined): boolean {

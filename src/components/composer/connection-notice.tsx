@@ -4,7 +4,6 @@ import { connectionFor, providerConnections, useProviderConnections } from "@/st
 import { useThreads } from "@/state/threads"
 import type { ComposerNotice } from "@/extend/notices"
 import { useRunPlace } from "@/state/run-place"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * One line above the composer when the provider a reply would run under is
@@ -37,7 +36,7 @@ export function useProviderConnectionNotice(): ComposerNotice | null {
   const working = busy?.provider === connection.provider
   const reason = failure?.message ?? problem?.message
 
-  const settings = { label: "Settings", onClick: () => openSettings("agents") }
+  const settings = { label: "Settings", onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) }
   return {
     id: "provider-connection",
     tone: working ? "progress" : reason ? "caution" : "info",

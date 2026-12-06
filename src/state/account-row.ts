@@ -1,5 +1,4 @@
 import { createHook, createStore } from "@/state/store"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Settings › Agents & accounts is where each harness's accounts live: signing in, adding another, switching, signing
@@ -12,7 +11,7 @@ const useRequested = createHook(requested)
 /** Opens Settings on `harness`'s row in Agents & accounts, expanded. */
 export function openAccountRow(harness: string): void {
   requested.set({ harness })
-  openSettings(`agents#${accountRowId(harness)}`)
+  window.dispatchEvent(new CustomEvent("mako:settings", { detail: `agents#${accountRowId(harness)}` }))
 }
 
 /** The row's element ID, which the settings deep link scrolls to. */

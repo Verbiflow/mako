@@ -10,7 +10,7 @@ import { meterLeft, meterTone, type MeterTone } from "@/lib/meter-left"
  */
 
 /** The hatching for what a reset gives back, the same as the context bar's reserve (`usage-details.tsx`). */
-export const HATCH = "bg-[repeating-linear-gradient(135deg,var(--color-foreground)_0_1px,transparent_1px_4px)] opacity-25"
+export const HATCH = "bg-[repeating-linear-gradient(135deg,var(--color-foreground)_0_1px,transparent_1px_4px)] opacity-30"
 
 /** One window as its meter reads at `now`. */
 export interface MeterReading {

@@ -2,7 +2,6 @@ import { useState } from "react"
 import { CircleAlertIcon, KeyRoundIcon } from "lucide-react"
 import { GITHUB_PERSON_SETTINGS, MAKO_GITHUB_APP, openAsAppPrompt, personTokenWords, type PersonTokenProblem } from "@mako/host/contracts/github-person"
 import { askAgent } from "@/state/git-actions"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Under a pull request tool's refusal of the person's own GitHub token: what happened, and the person's two ways on,
@@ -23,7 +22,7 @@ export function PersonTokenNotice({ problem }: { problem: PersonTokenProblem }) 
       <div className="flex flex-wrap gap-1.5 pl-5">
         <button
           type="button"
-          onClick={() => openSettings(GITHUB_PERSON_SETTINGS)}
+          onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: GITHUB_PERSON_SETTINGS }))}
           className="pressable flex items-center gap-1.5 bg-foreground px-2 py-1 text-label text-background hover:opacity-90"
         >
           <KeyRoundIcon className="size-3" />

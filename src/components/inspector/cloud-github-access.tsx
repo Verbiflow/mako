@@ -8,7 +8,6 @@ import { desktop } from "@/state/desktop"
 import { cloudGitHubWords } from "@mako/host/contracts/git-actions"
 import { GITHUB_PERSON_SETTINGS } from "@mako/host/contracts/github-person"
 import { localWords } from "@mako/protocol/computer-words"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * A cloud Thread whose machine can't reach GitHub, with what fixes what the account says is missing: Connect GitHub
@@ -50,7 +49,7 @@ export function CloudGitHubAccess({ repo }: { repo?: string }) {
                   Give access
                 </Action>
               ) : null}
-              <Action tone="ghost" size="xs" onClick={() => openSettings(GITHUB_PERSON_SETTINGS)}>
+              <Action tone="ghost" size="xs" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: GITHUB_PERSON_SETTINGS }))}>
                 Use your GitHub sign-in
               </Action>
             </>

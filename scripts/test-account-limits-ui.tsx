@@ -13,9 +13,6 @@ import { meterReading, resetWhen, resetWords } from "../src/lib/usage-meter"
 import { leftWords, meterText, paceText } from "../src/lib/usage-meter-words"
 import { UsageMeter } from "../src/components/usage/usage-meter"
 import { MeterBar, WindowBar, WindowResets } from "../src/components/usage/meter-bar"
-import { PoolMeter, SegmentDetail } from "../src/components/usage/pool-meter"
-import { PlanLimitMeters } from "../src/components/settings/usage-limits"
-import { poolWindows, refillWords, shortLabel, spanWords, type PoolAccount } from "../src/lib/usage-pool"
 
 /**
  * Plan limits read the same in the identity menu, Settings → Agents and
@@ -257,83 +254,5 @@ assert.doesNotMatch(renderToStaticMarkup(<MeterBar left={100} tone="neutral" ref
 // The model picker's bar, read as code of its own: the window as its meter reads it.
 assert.match(renderToStaticMarkup(<WindowBar window={{ usedPercent: 92, windowMinutes: 300, resetsAt: now + 2 * hour }} now={now} />), /data-pace-at="0.400"[^]*bg-caution[^]*scaleX\(0.08\)/, "a tenth left or less in the warning hue, with the pace's gap")
 assert.equal(renderToStaticMarkup(<WindowResets window={{ usedPercent: 40, windowMinutes: 300, resetsAt: now + 2 * hour + 13 * minute }} now={now} />), "resets in 2h 13m", "the picker's line says the reset as the meters do")
-
-
-// A harness's accounts pooled: one segment each, in the order given, an even share each; what the next reset gives back.
-const pooledAt = Date.now()
-const poolOf = (key: string, label: string, windows: PoolAccount["windows"], extra: Partial<PoolAccount> = {}): PoolAccount => ({ key, label, windows, ...extra })
-const pools = poolWindows([
-  poolOf("claude:default", "personal@example.com", [
-    { usedPercent: 42, windowMinutes: 300, resetsAt: pooledAt + 2 * hour },
-    { usedPercent: 18, windowMinutes: 10_080, resetsAt: pooledAt + 3 * day },
-    { usedPercent: 81, windowMinutes: 10_080, resetsAt: pooledAt + 3 * day, scope: "Opus" },
-  ], { plan: "max", active: true, readAt: pooledAt - 12 * minute }),
-  poolOf("claude:team", "team@example.com", [
-    { usedPercent: 12, windowMinutes: 300, resetsAt: pooledAt + 4 * hour },
-    { usedPercent: 100, windowMinutes: 10_080, resetsAt: pooledAt + 2 * day },
-  ]),
-], pooledAt)
-assert.deepEqual(pools.map((pool) => [pool.name, pool.segments.length]), [["5-hour limit", 2], ["Weekly limit", 2], ["Weekly Opus limit", 1]], "shortest first, a model's own after, each with the accounts that read it")
-const [fiveHour, weekly] = pools
-assert.deepEqual(fiveHour!.segments.map((segment) => [segment.account.key, segment.share]), [["claude:default", 0.5], ["claude:team", 0.5]])
-assert.deepEqual(fiveHour!.segments[1]!.reading.out, true, "an account whose weekly is out has nothing in its 5 hours either")
-assert.equal(fiveHour!.segments[1]!.held?.windowMinutes, 10_080, "held by its weekly")
-assert.equal(fiveHour!.left, 29, "the pool: 58% left on one account, none on the other held out")
-assert.deepEqual([fiveHour!.next?.segment.account.key, fiveHour!.next?.restores], ["claude:default", 21], "the soonest reset that gives anything back: 42 points of half the pool")
-assert.equal(refillWords(fiveHour!, pooledAt), "+21% in 2h")
-assert.equal(weekly!.left, 41)
-assert.equal(refillWords(weekly!, pooledAt), "+50% in 2d", "the spent weekly gives all of its half back")
-assert.deepEqual([spanWords(57 * minute), spanWords(2 * hour + 13 * minute), spanWords(3 * day + 11 * hour)], ["57m", "2h 13m", "3d 11h"])
-assert.equal(shortLabel(fiveHour!.segments[0]!.account, [fiveHour!.segments[0]!.account]), "personal")
-assert.equal(shortLabel(poolOf("a", "me@one.example", []), [poolOf("a", "me@one.example", []), poolOf("b", "me@two.example", [])]), "me@one.example", "the whole label when the short one isn't unique")
-const pooledMarkup = renderToStaticMarkup(<PoolMeter pool={fiveHour!} now={pooledAt} />)
-assert.match(pooledMarkup, /data-pooled="2"/)
-assert.match(pooledMarkup, /role="meter" aria-label="5-hour limit, across 2 accounts"[^>]*aria-valuenow="29"/)
-assert.match(pooledMarkup, /data-pool-figure="true"[^>]*>29%</, "the figure: what's left across the pool")
-assert.match(pooledMarkup, /\+21%<\/span> in 2h/, "the refill line: what the next reset gives back, and when")
-assert.equal((pooledMarkup.match(/<button/g) ?? []).length, 2, "a segment each, each opening its card")
-assert.equal((pooledMarkup.match(/data-meter-refill/g) ?? []).length, 1, "only the next reset's segment is hatched")
-assert.match(pooledMarkup, />personal<[^]*>58% left</)
-assert.match(pooledMarkup, /aria-label="team@example.com: out until /)
-assert.doesNotMatch(pooledMarkup, /select|switch|Continue on/i, "a pool reads; it never switches accounts")
-const card = renderToStaticMarkup(<SegmentDetail segment={fiveHour!.segments[0]!} pool={fiveHour!} now={pooledAt} manage={() => undefined} />)
-assert.match(card, />personal@example.com<[^]*>Max</, "the card: the account and its plan")
-assert.match(card, />5-hour limit · in use</)
-assert.match(card, />Now<[^]*>58% left</)
-assert.match(card, />Resets<[^]*>in 2h</)
-assert.match(card, />Even pace<[^]*>40% left by now<[^]*>behind pace</)
-assert.match(card, />Next reset<[^]*>\+42%[^]*\+21% of the pool</)
-assert.match(card, />Read 12m ago</, "a kept reading says how old it is")
-assert.match(card, /data-segment-manage[^>]*>Manage accounts</)
-const heldCard = renderToStaticMarkup(<SegmentDetail segment={fiveHour!.segments[1]!} pool={fiveHour!} now={pooledAt} />)
-assert.match(heldCard, />Held by<[^]*>weekly limit</)
-assert.doesNotMatch(heldCard, /Manage accounts|Read \d/, "nothing to manage from a card that wasn't given it, and a fresh reading says nothing of its age")
-
-// Settings › Usage: three Claude accounts, one signed out. The pool has the two that read; the signed-out one keeps its
-// row with the fix, and no row repeats the windows the pool draws.
-accountsStore.set({
-  loadedAt: pooledAt,
-  providers: [{ provider: "claude", label: "Claude Code", mode: "selectable", loginCommand: "claude /login", nativeLogin: true }],
-  accounts: [
-    { harness: "claude", name: "default", email: "personal@example.com", active: true },
-    { harness: "claude", name: "work", email: "work@example.com", active: false, source: "mako", signedOut: true },
-    { harness: "claude", name: "team", email: "team@example.com", active: false, source: "mako" },
-  ],
-  usage: {
-    "claude:default": { status: "ok", plan: "max", windows: [{ usedPercent: 42, windowMinutes: 300, resetsAt: pooledAt + 2 * hour }], balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }] },
-    "claude:work": { status: "missing-credentials" },
-    "claude:team": { status: "ok", windows: [{ usedPercent: 12, windowMinutes: 300, resetsAt: pooledAt + 4 * hour }], readAt: pooledAt - 20 * minute },
-  },
-})
-const settingsMarkup = renderToStaticMarkup(<PlanLimitMeters />)
-assert.match(settingsMarkup, /data-harness-pool="claude"/)
-assert.match(settingsMarkup, /data-pool-window="300:"[^>]*data-pool-left="73"[^>]*data-pooled="2"/, "two of the three accounts read: 58% and 88% left")
-assert.match(settingsMarkup, /data-pool-segment="claude:default"/)
-assert.doesNotMatch(settingsMarkup, /data-pool-segment="claude:work"/, "a signed-out account has no reading to pool")
-assert.match(settingsMarkup, />Signed out</)
-assert.match(settingsMarkup, /This Claude Code login expired or was signed out\.[^]*>Sign in again</, "its row keeps the one action that fixes it")
-assert.match(settingsMarkup, /\$37.60 of \$50 extra usage left/, "balances stay on the account's row")
-assert.match(settingsMarkup, /Read 20m ago/, "and a kept reading's age")
-assert.equal((settingsMarkup.match(/data-usage-meter=/g) ?? []).length, 0, "no row repeats the windows the pool draws")
 
 console.log("Account limits render grouped by harness as one meter: what's left, the pace's gap, resets, balances, and nothing beside the name")

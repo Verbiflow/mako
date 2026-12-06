@@ -2,7 +2,6 @@ import { accounts, accountsStore, useAccounts } from "@/state/accounts"
 import { providers } from "@/state/providers"
 import { connectionFor, providerConnections, useProviderConnections } from "@/state/provider-connections"
 import type { HarnessUpdateInfo } from "@mako/host/contracts/harness-updates"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * Installs a harness from wherever the person asked for it (Settings › Agents & accounts, the harness picker, the line above
@@ -36,7 +35,7 @@ export function useSignInNeeded(harness: string | null | undefined): "account" |
 
 /** Starts the harness's own sign-in in its Settings › Agents & accounts row, which opens to show it. */
 export function signInToHarness(harness: string): void {
-  openSettings("agents")
+  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
   if (accountsStore.get().signIn?.harness === harness) return
   void accounts.signIn(harness)
 }

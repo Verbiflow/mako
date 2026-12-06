@@ -5,7 +5,6 @@ import { Slot } from "@/extend/slot"
 import type { ComposerControlSlotProps } from "@/extend/slots"
 import { agentLoadCode } from "@/desk/pieces"
 import { CodePiece } from "@/components/ui/code-piece"
-import { openSettings } from "@/lib/open-settings"
 
 const itemClass = "pressable flex min-h-9 w-full items-center gap-3 px-3 py-2 text-left text-ui text-foreground hover:bg-fill-hover focus-visible:bg-fill-hover disabled:opacity-40"
 
@@ -51,7 +50,7 @@ export function ComposerAdditions({ onAttach, onReference, ...controls }: Compos
           <BookOpenIcon className="size-4 text-muted-foreground" />Use a skill or command<span className="ml-auto text-label text-faint">/</span>
         </button>
         <div className="h-2" />
-        <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); openSettings("integrations#mcp-servers") }}>
+        <button type="button" data-add="mcp" className={itemClass} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#mcp-servers" })) }}>
           <PlugIcon className="size-4 text-muted-foreground" />Manage MCP tools
         </button>
         <button type="button" data-add="load" className={itemClass} onClick={() => setView("load")}>

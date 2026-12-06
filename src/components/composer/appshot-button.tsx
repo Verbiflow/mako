@@ -18,7 +18,6 @@ import { usePrefs } from "@/state/prefs"
 import { useAppshotShortcut } from "@/state/appshot-shortcut"
 import { formatChord } from "@/extend/commands"
 import { shortcutLabel } from "@mako/host/contracts/appshot-shortcut"
-import { openSettings } from "@/lib/open-settings"
 
 type Windows =
   | { kind: "loading" }
@@ -191,7 +190,7 @@ export function AppshotButton({
             onClick={() => {
               setOpen(false)
               dismiss?.()
-              openSettings("appshots")
+              window.dispatchEvent(new CustomEvent("mako:settings", { detail: "appshots" }))
             }}
           >
             {!shortcutOn

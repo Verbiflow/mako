@@ -7,7 +7,6 @@ import { providers, useProviders } from "@/state/providers"
 import { useThreads } from "@/state/threads"
 import { useRunPlace } from "@/state/run-place"
 import type { ComposerNotice } from "@/extend/notices"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * One line above the composer when the harness a reply would run under is
@@ -64,7 +63,7 @@ export function useRuntimeVersionNotice(): ComposerNotice | null {
     actions: [
       runtime.update
         ? { label: problem ? "Try again" : "Update", primary: true, disabled: updating, onClick: () => void update() }
-        : { label: "Settings", onClick: () => openSettings("agents") },
+        : { label: "Settings", onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) },
     ],
     data: { "data-runtime-version-notice": harness },
   }

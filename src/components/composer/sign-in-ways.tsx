@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { CheckIcon, CopyIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
-import { openSettings } from "@/lib/open-settings"
 
 /** The ways back in that don't fit the line: the CLI's own login, another account, or trying now. */
 export function SignInWays({ loginCommand, onResumeAnyway }: { loginCommand?: string; onResumeAnyway(): void }) {
@@ -26,7 +25,7 @@ export function SignInWays({ loginCommand, onResumeAnyway }: { loginCommand?: st
         </p>
       ) : null}
       <span className="flex items-center gap-1">
-        <Action size="xs" onClick={() => openSettings("agents")}>
+        <Action size="xs" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}>
           Use another account
         </Action>
         <Action size="xs" title="Try now, without waiting to see a new sign-in" onClick={onResumeAnyway}>

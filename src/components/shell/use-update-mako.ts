@@ -1,6 +1,5 @@
 import { application, useApplication } from "@/state/application"
 import { updates, useUpdates } from "@/state/updates"
-import { openSettings } from "@/lib/open-settings"
 
 /** Update Mako as one action: install a downloaded update, look for one, or open Updates. */
 export function useUpdateMakoAction() {
@@ -13,7 +12,7 @@ export function useUpdateMakoAction() {
   const act = () => {
     if (status === "ready" || localReady) void application.request("install")
     else if (distribution === "signed") void updates.check()
-    else openSettings("updates")
+    else window.dispatchEvent(new CustomEvent("mako:settings", { detail: "updates" }))
   }
   return { label, disabled: busy, onClick: act }
 }

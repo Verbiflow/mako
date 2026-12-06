@@ -50,7 +50,7 @@ export function commandItems(list: readonly DeskCommand[], keybindings: Readonly
     if (command.when?.() === false) continue
     if (command.id === "view.command-palette") continue
     const projectSettings = command.id.startsWith(PROJECT_SETTINGS_COMMAND)
-    const setting = projectSettings || command.id === "view.settings" || command.id === "view.settings-file" || command.id === "view.usage"
+    const setting = projectSettings || command.id === "view.settings" || command.id === "view.settings-file"
     const suggested = SUGGESTED.indexOf(command.id)
     items.push({
       id: `command:${command.id}`,
@@ -325,13 +325,7 @@ export function useSettingsItems(open: boolean, load: (() => Promise<readonly Se
       current = false
     }
   }, [open, sections, load])
-  // A section with a command of its own (`view.usage`, ⌘U) is found by that command, its key beside it, not twice.
-  const list = useCommands()
-  return useMemo(() => {
-    if (!open || !sections) return []
-    const own = new Set(list.map((command) => command.id))
-    return settingsItems(sections, (section) => own.has(`view.${section.id}`))
-  }, [open, sections, list])
+  return useMemo(() => (open && sections ? settingsItems(sections) : []), [open, sections])
 }
 
 /** A laptop browser's Threads (`WebThread`, folded from the account's list), as the palette's rows. */

@@ -9,7 +9,6 @@ import { signInRecovery, signInRecoveryKey, useSignInRecovery } from "@/state/si
 import { shallowEqual } from "@/state/store"
 import type { ComposerNotice, ComposerNoticeAction } from "@/extend/notices"
 import { signInPause, type SignInPause } from "@mako/host/contracts/sign-in-hold"
-import { openSettings } from "@/lib/open-settings"
 
 /**
  * The notice above the composer while this session's work is paused because
@@ -84,7 +83,7 @@ export function useSignInRecoveryNotice(): ComposerNotice | null {
       disabled: signingIn,
       onClick: () => {
         void accounts.signIn(harness, name)
-        openSettings("agents")
+        window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
       },
     })
   return {

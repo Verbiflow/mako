@@ -20,7 +20,6 @@ import { accountIdentity } from "@/lib/account-identity"
 import { shallowEqual } from "@/state/store"
 import type { ComposerNotice, ComposerNoticeAction, ComposerNoticeChoice } from "@/extend/notices"
 import type { LimitPlace } from "@mako/host/contracts/agents"
-import { openSettings } from "@/lib/open-settings"
 
 const NONE: ProviderAccount[] = []
 
@@ -54,7 +53,7 @@ export function useAccountSwitchNotice(): ComposerNotice | null {
   if (reading.kind === "waiting" && stopSwitches(reading.waitingFor))
     actions.push({ label: live.canceling ? "Stopping…" : "Stop and switch", primary: true, disabled: live.canceling, onClick: () => void acp.cancel() })
   if (reading.kind === "differs")
-    actions.push({ label: "Settings", primary: true, onClick: () => openSettings("agents") })
+    actions.push({ label: "Settings", primary: true, onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) })
   return {
     id: "account-switch",
     tone: reading.kind === "differs" ? "caution" : "info",
@@ -103,7 +102,7 @@ export function limitLineNotice(line: LimitLine, label: string, now = Date.now()
       { label: "Try now", onSelect: line.tryNow },
       ...elsewhere.map((place) => ({ label: placeWords(place), onSelect: () => line.continueAt(place.place) })),
       { label: "Switch model or harness…", onSelect: () => window.dispatchEvent(new CustomEvent("mako:palette", { detail: { scope: "models" } })) },
-      { label: "Manage accounts", onSelect: () => openSettings("agents") },
+      { label: "Manage accounts", onSelect: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) },
     ],
   })
   return {
