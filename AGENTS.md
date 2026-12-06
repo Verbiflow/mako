@@ -992,73 +992,73 @@ the model's speed option, or its fast sibling where the harness lists one as
 a model (Grok, Devin). The host keeps the choices and what the person used in
 `<user root>/fin-defaults.json` (`mako:fin-defaults`), so the web app reads
 them through the Mac, and a Fin's row says its model, reasoning and fast lane
-(`NativeAgent.runsOn`). A harness whose account in use is at its limit
-(`HarnessAccounts.limited`, read for at most `LIMIT_READ_MS`) takes no Fin:
-one whose Apex named no harness or model starts on the person's next harness
-with room (`harnessOrder`), its answer's `limited` and its row's note saying
-until when and which other account of that harness has room; a named one,
-or one with nowhere to go, is refused (`limited`) with the same. That is the
-rule when the person chose wait or ask for "When a model runs out"
-(`limits.onRunOut`, `RunOut`: continue, wait or ask; a setting, never a
-question: continue until the person picks another, with one control under
-Your models in Settings › Models on the desk and the web, and the account
-limit's notice saying which applies). Older builds read
-`fins.moveOnLimit`, written beside it (false for wait and ask) and read with it
-(`runOutOf`), so an older build's switch still counts. Under continue, the
-default, a Fin goes on at the first step of one harness-blind order with room
-(`fallbackOrder`, `contracts/fin-fallback.ts`, read by `FinMoves`): the
-person's other accounts of its harness in their order
-(`HarnessAccounts.standing`; an unread one is never taken), keeping harness
-and model; their model connections its harness's routes take for its model's
-family (`ModelRouteAdapter.model` names the model as the harness lists it);
-then their next harness that fits its access and has room. At a start it
-applies whether or not the harness was named, and a named model keeps the
-refusal. Another account runs only that Fin's launches
-(`ProviderStartOptions.pinnedAccount`, from its binding's `account`),
-never the person's selection, and admission checks the pin before each input
-as it checks a selection. Mid-run, what waits out the limit (#391's held
-request with its `retry`: the continuation of a turn the limit cut, or a
-message the harness refused) moves instead, when the harness's own marker
-(`TurnReply.limit`) or the account's reading says it's a limit: the move takes
-that very request over through `continueOn`, first with the move's words on it,
+(`NativeAgent.runsOn`). When a model runs out, Mako never moves work to
+another account, model or harness by itself: the person clicks once
+(`docs/multiple-accounts.md`). A Fin whose harness's account in use is at its
+limit (`HarnessAccounts.limited`, read for at most `LIMIT_READ_MS`) starts
+there anyway and waits for the reset (`heldStart`): its answer and its row's
+note say until when, which other account of that harness has room, and that
+the person can move it with one click in its tree's notice. Settings ›
+Models' "When a model runs out" (`limits.onRunOut`, `RunOut`; a setting,
+never a question, with one control under Your models on the desk and the
+web) has two choices, and both hold the work: ask, the default, raises the
+tree's notice in Needs you; wait keeps it quiet until the reset (`quiet`).
+The schema keeps `continue` only so an older build's value, or the web's,
+still parses: it reads as ask (`runOutOf`), and choosing it writes ask
+(`chooseRunOut`). Builds before the choice read `fins.moveOnLimit`, written
+false beside it; a host that finds `continue`, nothing, or that switch turned
+back on writes ask with `fins.moveOnLimit: false` once (`retireContinue`,
+`movesOnByItself`), so an older build on another Mac holds the work too.
+Mid-run, what waits out the limit (#391's held request with its `retry`: the
+continuation of a turn the limit cut, or a message the harness refused)
+waits, and goes on by itself at the reset on the same account, which is no
+switch (`limitMove`, `holdLimit`). Its tree's one notice for the episode says
+when the reset is and offers the places the person can click to, best first
+(`fallbackOrder`, `contracts/fin-fallback.ts`, read by `FinMoves`): their
+other accounts of its harness in their order (`HarnessAccounts.standing`; an
+unread one is never offered), keeping harness and model; their model
+connections its harness's routes take for its model's family
+(`ModelRouteAdapter.model` names the model as the harness lists it); then
+their next harness that fits its access and has room. In Needs you it's a row
+with Continue on and Wait (`LimitNoticeRow`). A top-level Thread, an Apex or
+one with no Fins, waits the same way, whatever waits in it, its person's
+message included (`apexLimit`), and its composer line offers the next place
+(`Agents.nextPlace`, `limitPlaces`). The person's click (`continueNext` for
+a notice's Fins, `continueAt` for a Thread) goes through `continueOn`, which
+takes the waiting request over there, first with the move's words on it,
 yielding to a Stop (`unlessStopped`), and handOff guards its send as every
-send's. What it was decided on (`stillDecided`: the Fin open and not released,
-this host's claim on the same wait) is read at admission and again before
-commit; when that or the request's state (a Stop's latch, `pause`) no longer
-holds, the move is retired in the store and nothing says it moved. Any
-top-level Thread, an Apex or one with no Fins, moves the same way under
-continue, whatever waits, its person's message included, and what stood idle on
-that account goes with the tree; a Fin that finished stays until a message finds
-it. Under wait or ask nothing moves by itself: a Thread's composer line offers
-the next place (`Agents.nextPlace`), and under ask a Fin held for the reset is
-said once in its tree's notice for the episode (`askLimit`, `paused`), in Needs
-you with Continue on and Wait. However it ends, the episode leaves one quiet
-line in the Thread's transcript and asks nothing more: "Moved to …" for a move,
-"Back on …" for the way back, and "Waited until 3:10 PM PST" once a message held
-for a reset it knew goes at that reset (`waitedWords`, written as the held-wakes
-job releases it, once however many messages go); the limit's own line gives way
-to it (`standingNotes`). Each limit move keeps where it came from
-(`FinTurn.back`, `FinBack`: the first place, the place it went, the reset), kept
-across turns: at the reset, at the Thread's next turn boundary (idle at once, or
-when the running turn settles), it goes back through `continueOn` under continue
-and is offered back ("Back to Claude", `useLimitBack`) under wait or ask. It
-stays if the person moved it since, if the plan it left is at its limit again
-(it waits for that reset), or if the Fin finished (`test-limit-back.ts`). It goes
-on in the same session on another account where its driver declares
-`accountContinuation` `resumes`, on another account handed the conversation
-where it declares `handoff` (never where `unsupported`;
-`contracts/several-accounts.ts`, `docs/multiple-accounts.md`), on a
-connection's model, or by a hand-off to the next harness, each told where it stopped and what moved in
-its checkout since (`finMovedText`). The logical turn's places, the waits it
-moved for and the host generation taking a move are the store's (`fin_moves`,
-`FinTurn`, cleared when a turn ends without a limit), so a restart never sends
-it back to a place it ran on; with every step at its limit or run on, the Fin
-stops, its row saying "Out of accounts: personal and work are at their limits
-until …" (`outOfAccountsLine`). A turn the person sent in the Fin's Thread, or
-a run Mako doesn't drive, never moves.
-Its row and strip say "Moved to Claude (work): personal is at its limit until
-…" (`child.moved`, `movedLine`), its transcript has the line, and its Apex's
-next digest says it once without being woken for it (`test:fin-fallback`). The person's rules for Fins (`FinPolicy`,
+send's. What it was decided on (`stillDecided`: the Fin open and not
+released, this host's claim on the same wait) is read at admission and again
+before commit; when that or the request's state (a Stop's latch, `pause`) no
+longer holds, the move is retired in the store and nothing says it moved.
+Another account runs only that Fin's launches
+(`ProviderStartOptions.pinnedAccount`, from its binding's `account`), never
+the person's selection, and admission checks the pin before each input as it
+checks a selection. However it ends, the episode leaves one quiet line in the
+Thread's transcript and asks nothing more: "Continued on work: you chose it
+when personal hit its 5-hour limit" for a move, "Back on …" for the way back,
+and "Waited until 3:10 PM PST" once a message held for a reset it knew goes at
+that reset (`waitedWords`, written as the held-wakes job releases it, once
+however many messages go); the limit's own line gives way to it
+(`standingNotes`). Each limit move keeps where it came from (`FinTurn.back`,
+`FinBack`: the first place, the place it went, the reset), kept across turns:
+once that place has room, between turns, the way back is offered ("Back to
+Claude", `useLimitBack`, `goBackNow`), never taken by itself. The offer goes
+if the person moved it since or the Fin finished, and waits again if the plan
+it left is at its limit again (`test-limit-back.ts`). It goes on in the same
+session on another account where its driver declares `accountContinuation`
+`resumes`, on another account handed the conversation where it declares
+`handoff` (never where `unsupported`; `contracts/several-accounts.ts`), on a
+connection's model, or by a hand-off to the next harness, each told where it
+stopped and what moved in its checkout since (`finMovedText`). The logical
+turn's places, the waits it moved for and the host generation taking a move
+are the store's (`fin_moves`, `FinTurn`, cleared when a turn ends without a
+limit), so a restart never offers a place it already ran on. A turn the
+person sent in the Fin's Thread, or a run Mako doesn't drive, is theirs, and
+no notice speaks for it. Its row and strip say "Continued on work: you chose
+it when personal hit its 5-hour limit" (`child.moved`, `movedLine`), its
+transcript has the line, and its Apex's next digest says it once without
+being woken for it (`test:fin-fallback`). The person's rules for Fins (`FinPolicy`,
 Settings › Fins: their own words, each to a harness and maybe a model, first
 fit wins, and where the rest go) reach every Thread's agent ahead of the
 person's next message once they change (`finPolicyNote`, `rulesNote`), and
@@ -6092,7 +6092,7 @@ The person's preferences that follow them across Macs, the web and the phone
 have the same one owner, the account (`@mako/protocol/preferences`,
 `GET`/`PATCH /v1/preferences`, a `preferences-changed` event carrying only
 what changed, at a revision): the theme, the Fin settings (each harness's
-choice, the rules, the role rules, the ceiling, move-on-limit) and Your models
+choice, the rules, the role rules, the ceiling, when a model runs out) and Your models
 (the harness order, and the list with any pinned models), named and typed in
 `contracts/preferences.ts`. Each key holds
 its value with when the person made that edit (`at`) and the edit's ID (`op`),
