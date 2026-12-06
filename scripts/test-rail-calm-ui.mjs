@@ -239,6 +239,36 @@ async function checkWindow() {
   await until(`[...document.querySelectorAll('[data-sonner-toast]')].some((toast) => toast.textContent.includes('Handle copied'))`, "the toast that says so")
   console.log("PASS: a Thread's handle in its row's tip and Copy handle in its menu")
 
+  // 4d. A row's menus mount when they're first asked for (`ContextMenuOnDemand`, `MenuOnDemand`): at rest a row is no
+  // Radix trigger at all. A right-click on a row never asked opens its menu at the pointer, the row lit as before;
+  // Enter on another row's ⋯ opens that one, ↓ reaches its first row, and Escape gives the ⋯ its focus back.
+  await until(`document.querySelector('[role="menu"]') === null`, "the menu closed")
+  await move(900, 500)
+  // Two rows on screen whose menus nobody has asked for yet: past the three above.
+  const [rightClicked, keyed] = await evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].map((row, index) => ({ row, index })).filter(({ row, index }) => index > 3 && row.offsetParent !== null && !row.closest('[inert]')).slice(0, 2).map(({ index }) => index)`)
+  assert.ok(keyed !== undefined, "two more rows on screen")
+  const unasked = await evaluate(`[${rightClicked}, ${keyed}].map((index) => { const row = document.querySelectorAll('.thread-jump-scope [data-thread-row]')[index]; const dots = row.querySelector('[aria-label^="Actions for"]'); return { row: row.getAttribute('data-state'), dots: dots.getAttribute('data-state'), popup: dots.getAttribute('aria-haspopup') } })`)
+  assert.deepEqual(unasked, [{ row: null, dots: null, popup: "menu" }, { row: null, dots: null, popup: "menu" }], `no menu mounted on rows never asked: ${JSON.stringify(unasked)}`)
+  const spot = await target(`(${row(rightClicked)}.querySelector('[data-row-title]'))`)
+  await move(spot.x, spot.y)
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "right", buttons: 2, clickCount: 1, ...spot })
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "right", clickCount: 1, ...spot })
+  await until(`document.querySelector('[role="menu"] [data-thread-action="unread"]') !== null`, "the row's menu from its first right-click")
+  const placed = await evaluate(`(() => { const box = document.querySelector('[role="menu"]').getBoundingClientRect(); return { dx: Math.round(box.left - ${spot.x}), dy: Math.round(box.top - ${spot.y}), lit: ${row(rightClicked)}.dataset.state } })()`)
+  assert.ok(Math.abs(placed.dx) <= 8 && Math.abs(placed.dy) <= 8 && placed.lit === "open", `it opens at the pointer, its row lit: ${JSON.stringify(placed)}`)
+  await capture("calm-context-first.png")
+  await press("Escape", "Escape", 27)
+  await until(`document.querySelector('[role="menu"]') === null`, "Escape closed it")
+  await evaluate(`${row(keyed)}.querySelector('[aria-label^="Actions for"]').focus(), true`)
+  await press("Enter", "Enter", 13)
+  await until(`document.querySelector('[role="menu"] [data-thread-action="unread"]') !== null`, "the ⋯ menu from Enter")
+  await press("ArrowDown", "ArrowDown", 40)
+  await until(`document.activeElement?.getAttribute('role') === 'menuitem'`, "↓ reaches a row of it")
+  await press("Escape", "Escape", 27)
+  await until(`document.querySelector('[role="menu"]') === null`, "Escape closed the ⋯ menu")
+  await until(`document.activeElement === ${row(keyed)}.querySelector('[aria-label^="Actions for"]')`, "focus back on the ⋯")
+  console.log("PASS: a row's menus mount on first use, by right-click and by keyboard")
+
   // 4c. Typed after `@` in the composer, a handle finds its Thread, and picking it writes the token any mention of it does.
   const title = await evaluate(`${row(1)}.querySelector('[data-row-title]').textContent`)
   await click("main textarea")

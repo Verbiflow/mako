@@ -32,7 +32,9 @@ working.
 | Working Apex shown, restyles in 10 s | 1,230 | 356–375 | #1944 |
 | Minimized window, wakes in 10 s | 22 | 2 (the mock's own) | #1944 |
 | Components drawn per Thread switch | 3,730 | 2,560 | #1943 |
-| Longest task before the first turn | 107–109 ms | 88–89 ms | first render in slices |
+| Longest task before the first turn | 107–109 ms | 88–89 ms | #1999 |
+| Components drawn at start, to a second after the first turn | 5,336 | 4,184 | rail menus on first use |
+| Components drawn per Thread switch, again | 2,552 | 2,444 | rail menus on first use |
 | Components drawn per key, 4,000-character draft | 134 | 53 | #1943 |
 | Components drawn per key, mention list open | 312 | 150 | #1943 |
 | React commits per key, long draft / mention list open | 3 / 3 | 1 / 1 | #1991 |
@@ -197,6 +199,23 @@ and tips: Radix's `Presence`, `Popper` and `Menu` were most of the 3,730
 components. A row now reads only whether it is the one shown. What remains
 per switch is mostly the transcript that opens and the Changes rows.
 
+### Every rail row mounted its menus, closed
+
+Each Thread row mounted its right-click menu, its `…` menu and its Restore
+dialog, closed, and each project and Apex folder header its two menus: Radix's
+`Menu`, `Popper`, `Presence`, `Portal` and their slots, about 60 components a
+row, drawn at start and again whenever the row drew. `ContextMenuOnDemand` and
+`MenuOnDemand` (`src/components/ui/menu.tsx`) leave the row as it is until its
+menu is first asked for: a right-click, the keyboard's menu key or a held
+finger mounts the right-click menu with a trigger of its own, out of sight,
+and hands it the same event at the same point; a press, Enter, Space or ↓ on
+`…` mounts that menu open. Each stays mounted after. The Restore dialog mounts
+when Restore is first chosen, and is code of its own (`src/desk/pieces.ts`),
+which pays for the two components' bytes in the first paint. The start renders 22%
+fewer components (5,336 to 4,184 in a production build) and a switch about
+110 fewer. `test-rail-calm-ui.mjs` opens both menus on rows never asked, by
+right-click and by keyboard.
+
 ### The composer's surroundings drew with every key
 
 A key re-rendered the composer, and with it the model picker, plan toggle,
@@ -262,7 +281,8 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
 | Commits per key, long draft and mention list ≤ 1 | 1 | 3 |
 | Components per key ≤ 60 | 52 | 134 |
 | Components per key, mention list open ≤ 100 | 83 | 312 |
-| Components per switch ≤ 3,000 | 2,560 | 3,730 |
+| Components per switch ≤ 2,600 | 2,444 | 3,730 |
+| Components at start ≤ 4,500 | 4,044 | 5,196 |
 | Hidden window's wakes in 10 s ≤ 3 | 2 | 23 |
 | Working Apex's restyles in 10 s ≤ 800 | 356–394 | 1,230 |
 
@@ -278,9 +298,6 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
   250 ms after the last key, within two seconds of steady typing, and at once
   when the window hides or before Quit. The writer loads after the first
   paint, outside the start set.
-- **Switching.** Each rail row still mounts its context menu, dropdown and
-  tips, closed: about 90 Radix components a row. Mounting them on first open
-  would cut the rail's share of a switch and of start.
 - **Attended motion.** Stepped at 30 a second on one grid (above): a
   working Apex the person is looking at costs 6.5–7% of a core in the GPU
   process, from 15%. Under 4% would take fewer moving marks at once (one

@@ -1,8 +1,8 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useRef, useState, type ReactElement } from "react"
 import { toast } from "sonner"
 import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
 import { CheckIcon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu"
+import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
 import { WorkGlyph } from "@/components/rail/work-status"
@@ -17,7 +17,8 @@ import { discardSessionDraft, useThreadGroups } from "@/state/thread-groups"
 import { wholeThreadTargets } from "@/state/session-archive"
 import { viewer } from "@/state/viewer"
 import { lostVersions } from "@/state/lost-versions"
-import { RestoreVersions } from "@/components/rail/restore-versions"
+import { CodePiece } from "@/components/ui/code-piece"
+import { restoreVersionsCode } from "@/desk/pieces"
 import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { automationFromThread } from "@/state/automations-view"
 import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
@@ -60,13 +61,19 @@ function useThreadMenu(props: ThreadMenuProps) {
   // Versions of its files the disk lost: asked when the menu opens, so the entry shows only when there are some.
   const [lost, setLost] = useState(0)
   const [restoring, setRestoring] = useState(false)
+  // Restore chosen at least once: its dialog mounts from then (`Restore`).
+  const [restored, setRestored] = useState(false)
   const renaming = useRef(false)
   return {
     controls,
     error,
     lost,
     restoring,
-    restore: () => setRestoring(true),
+    restored,
+    restore: () => {
+      setRestored(true)
+      setRestoring(true)
+    },
     doneRestoring: () => setRestoring(false),
     onOpenChange: (open: boolean) => {
       if (!open) { setControls(null); return }
@@ -268,7 +275,17 @@ function MenuKey({ children }: { children: string }) {
   return <span className="ml-auto pl-4 text-label text-faint">{children}</span>
 }
 
-/** A row's trailing controls: Stop while it runs, and the `…` menu. */
+/** A Thread's Restore dialog, code of its own: mounted once first chosen, and kept for its closing to play. */
+function Restore({ thread, title, menu }: { thread: string | undefined; title: string; menu: ReturnType<typeof useThreadMenu> }) {
+  if (!menu.restored) return null
+  return (
+    <CodePiece code={restoreVersionsCode} what="Restore">
+      {({ RestoreVersions }) => <RestoreVersions thread={menu.restoring ? thread : undefined} title={title} onClose={menu.doneRestoring} />}
+    </CodePiece>
+  )
+}
+
+/** A row's trailing controls: Stop while it runs, and the `…` menu, mounted when it's first opened (`MenuOnDemand`). */
 export function ThreadActions(props: ThreadMenuProps) {
   const { target, title, running, controlled } = props
   const menu = useThreadMenu(props)
@@ -282,29 +299,36 @@ export function ThreadActions(props: ThreadMenuProps) {
   return (
     <span className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       {running && controlled ? <button type="button" aria-label={`Stop ${title}`} title="Stop this run and pause its queue" disabled={busy} onClick={() => { void stop() }} className="pressable flex size-6 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"><SquareIcon className="size-2.5 fill-current" strokeWidth={0} /></button> : null}
-      <Menu modal={false} onOpenChange={menu.onOpenChange}>
-        <MenuTrigger asChild><button type="button" aria-label={`Actions for ${title}`} className="pressable flex size-6 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"><MoreHorizontalIcon className="size-3.5" /></button></MenuTrigger>
-        <MenuContent align="end" sideOffset={4} className="min-w-52" onCloseAutoFocus={menu.onCloseAutoFocus}>
-          <ThreadMenuItems props={props} menu={menu} />
-        </MenuContent>
-      </Menu>
-      <RestoreVersions thread={menu.restoring ? props.thread : undefined} title={title} onClose={menu.doneRestoring} />
+      <MenuOnDemand
+        onOpenChange={menu.onOpenChange}
+        trigger={<button type="button" aria-label={`Actions for ${title}`} className="pressable flex size-6 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"><MoreHorizontalIcon className="size-3.5" /></button>}
+        content={
+          <MenuContent align="end" sideOffset={4} className="min-w-52" onCloseAutoFocus={menu.onCloseAutoFocus}>
+            <ThreadMenuItems props={props} menu={menu} />
+          </MenuContent>
+        }
+      />
+      <Restore thread={props.thread} title={title} menu={menu} />
     </span>
   )
 }
 
-/** Right-click on a row opens the same menu as its `…`, at the pointer. */
-export function ThreadContextMenu({ children, ...props }: ThreadMenuProps & { children: ReactNode }) {
+/** Right-click on a row opens the same menu as its `…`, at the pointer, mounted when it's first asked for (`ContextMenuOnDemand`). */
+export function ThreadContextMenu({ children, ...props }: ThreadMenuProps & { children: ReactElement }) {
   const menu = useThreadMenu(props)
   return (
     <>
-      <ContextMenu modal={false} onOpenChange={menu.onOpenChange}>
-        <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-        <ContextMenuContent className="min-w-52" onCloseAutoFocus={menu.onCloseAutoFocus}>
-          <ThreadMenuItems props={props} menu={menu} />
-        </ContextMenuContent>
-      </ContextMenu>
-      <RestoreVersions thread={menu.restoring ? props.thread : undefined} title={props.title} onClose={menu.doneRestoring} />
+      <ContextMenuOnDemand
+        onOpenChange={menu.onOpenChange}
+        content={
+          <ContextMenuContent className="min-w-52" onCloseAutoFocus={menu.onCloseAutoFocus}>
+            <ThreadMenuItems props={props} menu={menu} />
+          </ContextMenuContent>
+        }
+      >
+        {children}
+      </ContextMenuOnDemand>
+      <Restore thread={props.thread} title={props.title} menu={menu} />
     </>
   )
 }

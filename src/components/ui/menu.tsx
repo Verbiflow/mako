@@ -1,5 +1,6 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from "react"
-import { ContextMenu as ContextMenuPrimitive, DropdownMenu } from "radix-ui"
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { ContextMenu as ContextMenuPrimitive, DropdownMenu, Slot } from "radix-ui"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -175,5 +176,131 @@ export function MenuLabel({ children }: { children: ReactNode }) {
     <Label className="truncate px-2 pt-1.5 pb-1 text-label font-medium text-faint">
       {children}
     </Label>
+  )
+}
+
+/** A right-click at `point`, for a menu's own trigger to open there. */
+function handTo(trigger: HTMLElement | null, point: { x: number; y: number }) {
+  trigger?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: point.x, clientY: point.y }))
+}
+
+/** How long a finger holds still on something before its right-click menu opens, as Radix's own trigger waits. */
+const LONG_PRESS_MS = 700
+
+/**
+ * A right-click menu that mounts none of Radix's menu until it's first asked for. A rail lists dozens of rows, and each
+ * row's closed menu, dropdown and dialog were about 90 components drawn at start and again with the row. `children` is
+ * what's right-clicked, and stays as it is: never wrapped in a Radix trigger, so asking for the menu re-mounts nothing.
+ * The first `contextmenu` on it (a right-click, the keyboard's menu key, or a finger held still) mounts the menu with
+ * a trigger of its own, out of sight, and hands it the same event at the same point; the menu stays mounted after.
+ * `content` is a `ContextMenuContent`, whose rows render only while it's open.
+ */
+export function ContextMenuOnDemand({ children, content, modal = false, onOpenChange }: { children: ReactElement; content: ReactNode; modal?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [asked, setAsked] = useState(false)
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLSpanElement>(null)
+  const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /**
+   * The first ask's point, handed to the menu's own trigger in the commit that mounts it, and only once: a layout effect
+   * runs again when a part of the page a Suspense boundary hid is shown again, and handing it again opened the menu by
+   * itself.
+   */
+  const waiting = useRef<{ x: number; y: number } | null>(null)
+  useLayoutEffect(() => {
+    const point = waiting.current
+    waiting.current = null
+    if (asked && point) handTo(anchor.current, point)
+  }, [asked])
+  const ask = (point: { x: number; y: number }) => {
+    if (anchor.current) return handTo(anchor.current, point)
+    waiting.current = point
+    setAsked(true)
+  }
+  const letGo = () => clearTimeout(press.current)
+  return (
+    <>
+      <Slot.Root
+        data-state={asked ? (open ? "open" : "closed") : undefined}
+        onContextMenu={(event: ReactMouseEvent) => {
+          if (event.defaultPrevented) return
+          event.preventDefault()
+          letGo()
+          ask({ x: event.clientX, y: event.clientY })
+        }}
+        onPointerDown={(event: ReactPointerEvent) => {
+          letGo()
+          if (event.pointerType === "mouse") return
+          const point = { x: event.clientX, y: event.clientY }
+          press.current = setTimeout(() => ask(point), LONG_PRESS_MS)
+        }}
+        onPointerMove={(event: ReactPointerEvent) => {
+          if (event.pointerType !== "mouse") letGo()
+        }}
+        onPointerUp={letGo}
+        onPointerCancel={letGo}
+      >
+        {children}
+      </Slot.Root>
+      {asked
+        ? createPortal(
+            <ContextMenu
+              modal={modal}
+              open={open}
+              onOpenChange={(next) => {
+                setOpen(next)
+                onOpenChange?.(next)
+              }}
+            >
+              <ContextMenuTrigger ref={anchor} hidden />
+              {content}
+            </ContextMenu>,
+            document.body
+          )
+        : null}
+    </>
+  )
+}
+
+/**
+ * A button's menu that mounts none of Radix's menu until it's first opened: until then `trigger` is the button alone,
+ * and a press, Enter, Space or ↓ on it mounts the menu already open, with the button as its trigger from then on.
+ * `content` is a `MenuContent`.
+ */
+export function MenuOnDemand({ trigger, content, modal = false, onOpenChange }: { trigger: ReactElement; content: ReactNode; modal?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [mounted, setMounted] = useState(false)
+  const [open, setOpen] = useState(false)
+  const change = (next: boolean) => {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
+  const first = () => {
+    setMounted(true)
+    change(true)
+  }
+  if (mounted)
+    return (
+      <Menu modal={modal} open={open} onOpenChange={change}>
+        <MenuTrigger asChild>{trigger}</MenuTrigger>
+        {content}
+      </Menu>
+    )
+  return (
+    <Slot.Root
+      aria-haspopup="menu"
+      aria-expanded={false}
+      // As Radix's trigger: a left press opens it, and keeps focus where it was.
+      onPointerDown={(event: ReactPointerEvent) => {
+        if (event.button !== 0 || event.ctrlKey) return
+        event.preventDefault()
+        first()
+      }}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key !== "Enter" && event.key !== " " && event.key !== "ArrowDown") return
+        event.preventDefault()
+        first()
+      }}
+    >
+      {trigger}
+    </Slot.Root>
   )
 }
