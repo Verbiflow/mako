@@ -107,8 +107,7 @@ const SUITES = [
   [7, "test:sent-attachment-ui", LINUX],
   [3, "test:highlight-pool-ui", LINUX],
   // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
-  // took away): each passed alone on a Mac, its seconds from there. Over a minute there, and so not here yet:
-  // test:project-variables-ui, test:pulls-ui, test:stage-panes-ui, test:turn-fold-ui and test:turn-wait-ui.
+  // took away): each passed alone on a Mac, its seconds from there.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
@@ -160,6 +159,14 @@ const SUITES = [
   [41, "test:machine-notice-ui", MAC],
   [36, "test:phone-composer-ui", MAC],
   [32, "test:apex-handoff-ui", MAC],
+  // Left out of the above as over a minute on this Mac (65 to 82 s), which was each compiling its pages cold in a Vite
+  // server of its own. On the runner, from the job's shared server (`ui-vite.mjs`, which stage-panes and turn-wait
+  // didn't use), they took the seconds here (runs 47685433796 and 47710466322).
+  [32, "test:project-variables-ui", MAC],
+  [8, "test:pulls-ui", MAC],
+  [22, "test:stage-panes-ui", MAC],
+  [6, "test:turn-fold-ui", MAC],
+  [15, "test:turn-wait-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
