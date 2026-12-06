@@ -104,6 +104,12 @@ export async function writeAgySettings(appData: string, kind: AgyAccountKind): P
   await publishFile(file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, foreignFolder: true })
 }
 
+/** Whether the app data dir's settings start agy on Agent Platform (`auth.type`), whichever account wrote them. */
+export async function agyOnAgentPlatform(appData: string): Promise<boolean> {
+  const settings = readSettings(await readFile(join(appData, "settings.json"), "utf8").catch(() => undefined))
+  return settings.auth?.["type"] === "agent-platform"
+}
+
 const agyMethod = (kind: AgyAccountKind) => kind.kind === "enterprise" ? "oauth-business" : "agent-platform"
 
 /**

@@ -30,6 +30,8 @@ export function createAcpLiveDriver(
   const held = new Set<string>()
   /** The conversations whose folder was trusted after their session opened without its files (`AcpFolderTrust`). */
   const trustedLate = new Set<string>()
+  /** When each conversation's process is to be let go between turns, where its launch said (`AcpLaunch.lifetime`). */
+  const renewals = new Map<string, number>()
   const engine = () => (loading ??= import("./acp.js").then(({ createAcpEngine }) => createAcpEngine(source, {
     processes: host.discovery,
     servesMcp: () => host.mcpSources.get(source.provider) !== undefined,
@@ -43,6 +45,7 @@ export function createAcpLiveDriver(
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },
     ...source.folderTrust && { trustedLate: (conversationId: string) => void trustedLate.add(conversationId) },
     ...source.folderTrust && context.projectTrust && { projectTrust: context.projectTrust },
+    renewBy: (conversationId: string, at: number | undefined) => void (at === undefined ? renewals.delete(conversationId) : renewals.set(conversationId, at)),
   })))
   // Observers are pure until a session feeds them, so one made here only reads what it can do.
   const stopsOneBackground = source.observeBackground?.().stopOne !== undefined
@@ -78,6 +81,7 @@ export function createAcpLiveDriver(
     ...folderTrust && { projectTrusted: (folder: string) => folderTrust.trusts(folder, process.env) },
     nativeIdentity: ACP_NATIVE_IDENTITY,
     nativeExclusion: NO_NATIVE_EXCLUSION,
+    renewBy: (id) => renewals.get(id),
     nativePromptIdentity: source.nativePromptIdentity,
     approvalEvidence: source.approvalEvidence,
     planning: source.planning,

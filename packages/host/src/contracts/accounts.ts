@@ -38,6 +38,8 @@ export interface HarnessAccount {
   email?: string
   /** What names a login that has no email, such as the cloud project an Agent Platform account bills: a label too. */
   label?: string
+  /** The kind it was added as (`AccountKindInfo.id`), where it isn't the harness's own sign-in: signing in again asks the same. */
+  kind?: string
   accountId?: string
   /**
    * Who the login is at its provider, by the provider's own ids: Claude's organization and account, a ChatGPT
