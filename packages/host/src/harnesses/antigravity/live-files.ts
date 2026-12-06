@@ -3,7 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { z } from "zod"
-import { agyApiError, agyCallSteps, agyDataDirectory, agyErrorWords } from "@mako/sessions"
+import { agyApiError, agyCallSteps, agyErrorWords, agyRunDirectory } from "@mako/sessions"
 import { agyCommandOutput } from "@mako/sessions/harnesses"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import type { NativeActivityObservation } from "../../contracts/native-activity.js"
@@ -108,7 +108,8 @@ export class AgyLiveFiles implements AcpLiveFiles {
   constructor(input: AgyLiveFilesInput) {
     this.input = input
     this.clock = input.clock ?? Date.now
-    this.root = join(input.env.GEMINI_HOME || join(input.env.HOME || homedir(), ".gemini"), agyDataDirectory(input.env))
+    // The folder the session's agy runs in (`agyRunDirectory`): its logs are that folder's own, its `brain` the store's.
+    this.root = join(input.env.GEMINI_HOME || join(input.env.HOME || homedir(), ".gemini"), agyRunDirectory(input.env))
     this.tasks = join(this.root, "brain", input.nativeId, ".system_generated", "tasks")
   }
 

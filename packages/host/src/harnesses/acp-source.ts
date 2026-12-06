@@ -52,6 +52,8 @@ export interface AcpLaunchOptions {
   nativeSpawnsOff?: boolean
   /** The launch routes the agent's calls (`ProviderStartOptions.nativeCalls`), for a source that gates them by a hook of its own. */
   routesCalls?: boolean
+  /** The process only answers `initialize`, to warm the agent ahead of a start (`startPrefetch`): it opens no session. */
+  warmup?: boolean
 }
 
 export interface AcpLaunch {
@@ -71,6 +73,8 @@ export interface AcpLaunch {
    * native: its instructions carry the refused routes as rules (`UNCHECKED_CALLS`), as for a harness with no hook.
    */
   callsUnchecked?: true
+  /** The launch's process exited: what the launch holds for it, such as a folder only it may run in, is let go. */
+  ended?(): void
   /** `holdsWrites`: what this launch's `holdsWrites` answered, for a config that installs its hook to match. */
   prepareMcp?(servers: readonly McpServer[], env: NodeJS.ProcessEnv, holdsWrites?: boolean): Promise<() => Promise<void>>
   /**

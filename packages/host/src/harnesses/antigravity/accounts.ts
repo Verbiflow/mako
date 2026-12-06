@@ -3,7 +3,7 @@ import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink } from "node
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
-import { agyDataDirectory, agySignInDirectory } from "@mako/sessions"
+import { AGY_RUNS, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key-accounts.js"
 import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, markLoginPending, type AccountRoot } from "../accounts-common.js"
 import type { AccountLoginLaunch, AccountLoginTarget } from "../account-capability.js"
@@ -216,9 +216,12 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
     },
     async removeAccount(name) {
       if (!name || name === "default") throw new Error("The terminal owns this sign-in.")
-      // Its own app data dir goes with it: its sign-in and agy's state. Its conversations are links into the shared
-      // store, which a removal never follows, so every conversation stays.
-      await rm(join(geminiFolder(childProcessEnv(process.env)), agySignInDirectory(name)), { recursive: true, force: true })
+      // Its own app data dir goes with it: its sign-in and agy's state, and the folders its launches ran in beside it
+      // (`claimAgyRunDirectory`). Its conversations are links into the shared store, which a removal never follows, so
+      // every conversation stays.
+      const gemini = geminiFolder(childProcessEnv(process.env))
+      await rm(join(gemini, agySignInDirectory(name)), { recursive: true, force: true })
+      await rm(join(gemini, AGY_RUNS, agySignInDirectory(name)), { recursive: true, force: true })
       await rm(root.dir("antigravity", name), { recursive: true, force: true })
       return {}
     },

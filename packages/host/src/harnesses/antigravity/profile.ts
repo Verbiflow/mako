@@ -1,6 +1,7 @@
 import { agyExecutable } from "./executable.js"
 import { z } from "zod"
 import { mkdir } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import type { NewSessionResponse } from "@agentclientprotocol/sdk"
 import { normalizeAcpOptions, type HarnessModelCatalog } from "@mako/sessions/model-catalog"
@@ -11,6 +12,7 @@ import { credentialFingerprint, KeyTokens } from "../accounts-common.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { availableProviderProfile, type ProviderProfileLoader } from "../profile-loader.js"
 import { agyArgs } from "./acp.js"
+import { claimAgyRunDirectory } from "./run-directory.js"
 import { agyDataDirectory } from "@mako/sessions"
 
 const legacyModels = z.object({ models: z.object({ availableModels: z.array(z.object({ modelId: z.string(), name: z.string() })) }) })
@@ -97,7 +99,9 @@ export function antigravityProfile(processes: DiscoveryProcesses, dataRoot: stri
       const cwd = join(dataRoot, "antigravity-models")
       await mkdir(cwd, { recursive: true, mode: 0o700 })
       const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } = await heavy.acpSdk.load("Antigravity models")
-      const catalog: HarnessModelCatalog = await processes.run({ command, args: agyArgs(env), env, cwd, signal: context?.signal }, async ({ child }) => {
+      // Never in a folder another agy runs a turn in: agy resumes, as it starts, whatever its folder says was running.
+      const run = await claimAgyRunDirectory({ gemini: env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), account: agyDataDirectory(env), runsNoTurn: true })
+      const catalog: HarnessModelCatalog = await processes.run({ command, args: agyArgs(env, run.directory), env, cwd, signal: context?.signal }, async ({ child }) => {
         const client = new ClientSideConnection(() => ({
           requestPermission: async () => ({ outcome: { outcome: "cancelled" } }), sessionUpdate: async () => {},
         }), ndJsonStream(acpWritable(childInput(child)), acpReadable(child.stdout)))
