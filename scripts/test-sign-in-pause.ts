@@ -72,7 +72,7 @@ try {
         if (refuseStart) {
           // As an ACP or Codex driver ends the process of a start that failed: it reports the session closed, then the
           // start rejects with why.
-          options.emit?.({ type: "live-session", session: { id: options.conversationId, harness: provider, nativeId: null, cwd: root, status: "closed", connection: "starting", modes: [], currentMode: null, configOptions: [] } })
+          options.emit?.({ type: "live-session", session: { id: options.conversationId, harness: provider, cwd: root, status: "closed", connection: "starting", modes: [], currentMode: null, configOptions: [] } })
           saidWhileRefused.push(live.snapshot(options.conversationId)?.session.status)
           await delay(5)
           throw new HostFailureError("auth", `The selected ${label} account is signed out. Sign in again in Settings → Agents.`)
