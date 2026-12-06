@@ -59,6 +59,8 @@ import { cn } from "@/lib/utils"
 import { FileReferenceLink } from "./file-reference-link"
 import { REVIEW_FENCE } from "@mako/sessions/review"
 import { ReviewFence } from "./review-card"
+import { ShellRunButton } from "./shell-run"
+import { SentProseContext } from "./shell-run-context"
 
 /**
  * Markdown is the most expensive thing in the transcript, and while a message
@@ -249,6 +251,7 @@ export const Prose = memo(function Prose({
       data-prose-worker={Boolean(parsed || parts) || undefined}
     >
       <ProseStreamingContext value={Boolean(streaming)}>
+        <SentProseContext value={Boolean(sent)}>
         <AnswerMediaContext value={keeps}>
         <PromptReferencesContext value={referenceMap}>
           <PromptSkillsContext value={skillMap}>
@@ -259,6 +262,7 @@ export const Prose = memo(function Prose({
           </PromptSkillsContext>
         </PromptReferencesContext>
         </AnswerMediaContext>
+        </SentProseContext>
       </ProseStreamingContext>
     </div>
   )
@@ -456,27 +460,35 @@ function CodeBlock({ children }: { children?: ReactNode }) {
             {showSource ? "Diagram" : "Source"}
           </button>
         ) : null}
-        <button
-          type="button"
-          aria-label="Copy code"
-          onClick={() => {
-            void copy()
-          }}
-          className={cn(
-            "pressable ml-auto flex h-5 items-center gap-1 px-1.5 text-label",
-            "text-faint opacity-0 transition-opacity duration-150",
-            "group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
-          )}
-        >
-          {copied ? (
-            <CheckIcon className="size-3 text-positive" />
-          ) : (
-            <CopyIcon className="size-3" />
-          )}
-          <span role="status" className="min-w-8">
-            <ChangingLabel text={copied ? "Copied" : "Copy"} />
-          </span>
-        </button>
+        <div className="ml-auto flex items-center">
+          <ShellRunButton
+            source={source}
+            language={language}
+            closed={closedFence(children)}
+            streaming={streaming}
+          />
+          <button
+            type="button"
+            aria-label="Copy code"
+            onClick={() => {
+              void copy()
+            }}
+            className={cn(
+              "pressable flex h-5 items-center gap-1 px-1.5 text-label",
+              "text-faint opacity-0 transition-opacity duration-150",
+              "group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
+            )}
+          >
+            {copied ? (
+              <CheckIcon className="size-3 text-positive" />
+            ) : (
+              <CopyIcon className="size-3" />
+            )}
+            <span role="status" className="min-w-8">
+              <ChangingLabel text={copied ? "Copied" : "Copy"} />
+            </span>
+          </button>
+        </div>
       </div>
       {diagram && !showSource && !streaming ? (
         <DiagramPreview source={source} />
@@ -511,6 +523,11 @@ function extractLanguage(node: ReactNode): string | null {
   if (!isCodeElement(node)) return null
   const match = /language-([\w+-]+)/.exec(node.props.className ?? "")
   return match?.[1] ?? null
+}
+
+/** Whether the block's closing fence was written (`remarkClosedFences`). */
+function closedFence(node: ReactNode): boolean {
+  return isCodeElement(node) && "data-fence" in node.props && node.props["data-fence"] === "closed"
 }
 
 function isCodeElement(
