@@ -152,13 +152,20 @@ if (sceneApex) {
   apex.fins = listedFins(apexFins())
 }
 const placedRow = row({ session: PLACED_SESSION, thread: PLACED_THREAD, conversation: PLACED_CONVERSATION, harness: "opencode", title: PLACED_TITLE, state: "waiting", waitingOn: PLACED_ASKS, waitingFor: "approval", runsOn: { kind: "device", deviceId: PLACED_DEVICE }, createdAt: now, activityAt: now })
+/** `?places`' Mac behind on Mako, which updates itself when asked. */
+const STALE_MAC = "5f0d0000-0000-4000-8000-00000000f0f0"
 /** A device's runtime link as the account holds one that's up. */
 const LINK_UP = { up: true, at: new Date(Date.now() - 60 * 60_000).toISOString(), quiet: false }
-/** `?places`: a machine online, one quiet three hours, one behind on Mako, as New's place sheet lists them. */
+/**
+ * `?places`: a machine online, one quiet three hours without a word, one behind on Mako, a Mac asleep, and a Mac behind
+ * on Mako that updates itself when asked (`mako:place-update`), as New's place sheet lists them.
+ */
 const OTHER_PLACES: Array<[string, WebDevice]> = [
   ["5f0d0000-0000-4000-8000-00000000b0b0", { id: "5f0d0000-0000-4000-8000-00000000b0b0", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: LINK_UP }],
   ["5f0d0000-0000-4000-8000-00000000c0c0", { id: "5f0d0000-0000-4000-8000-00000000c0c0", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(), quiet: true } }],
   ["5f0d0000-0000-4000-8000-00000000e0e0", { id: "5f0d0000-0000-4000-8000-00000000e0e0", kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", link: LINK_UP }],
+  ["5f0d0000-0000-4000-8000-00000000a0a0", { id: "5f0d0000-0000-4000-8000-00000000a0a0", kind: "desktop", name: "Den", platform: "macOS 26.0", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 40 * 60_000).toISOString(), quiet: true, why: "sleep" } }],
+  [STALE_MAC, { id: STALE_MAC, kind: "desktop", name: "Attic", platform: "macOS 26.0", appVersion: "0.1.37", link: LINK_UP }],
 ]
 threadsStore.set({ composerHarness: "claude", descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
@@ -229,6 +236,16 @@ const deviceCalls: Array<{ channel: string; runtime: string; args: readonly unkn
 Object.assign(window, { __webDeviceCalls: deviceCalls })
 const CheckoutAskSchema = z.tuple([PlaceCheckoutInputSchema])
 function deviceStart(channel: string, args: readonly unknown[], runtime: string): string | undefined {
+  if (channel === "place-update" && runtime === `d-${STALE_MAC}`) {
+    // Asked to update: it installs once its turns end, and a moment later the account lists it on this build's Mako.
+    deviceCalls.push({ channel, runtime, args })
+    setTimeout(() => {
+      const state = accountListStore.get()
+      const attic = state.devices.get(STALE_MAC)
+      if (attic) accountListStore.set({ devices: new Map([...state.devices, [STALE_MAC, { ...attic, appVersion: "0.4.0" }]]) })
+    }, 1_500)
+    return JSON.stringify({ kind: "installing", version: "0.4.0" })
+  }
   if (channel !== "place-checkout" && channel !== "live-start") return undefined
   deviceCalls.push({ channel, runtime, args })
   if (channel === "place-checkout") return JSON.stringify({ folder: `/home/ada/projects/${String(CheckoutAskSchema.parse(args)[0].remote.split("/").pop()).replace(/\.git$/, "")}` })

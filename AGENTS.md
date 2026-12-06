@@ -5619,9 +5619,20 @@ A new Thread starts on any place the account has, from every client, read from o
 (`contracts/run-places.ts`, `placeList`): this Mac first on a Mac, then the account's other devices that run Threads
 (Macs and machines of the person's own; never a browser or a terminal), those that can take one first and the most
 recently used first among each, then the cloud when the account has it. A device's state is `deviceHealth`'s and
-`needsMakoUpdate`'s, in one set of words (`placeLine`: "Online", "Asleep or off since 2:14 PM", "Never connected",
-"Needs Mako's update"); one that's quiet, never connected or behind is listed with that line and can't be chosen
-(`choosable`). On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
+`needsMakoUpdate`'s, in one set of words (`placeLine`: "Online", "Asleep since 2:14 PM", "Mako closed since…",
+"Signed out since…", "Off since…" for one that went without a word, "Never connected", "Needs Mako's update"; the
+reason is the account's: the conversations' `quietWhy`, else the `/v1/devices` link's `why`); one that's quiet, never
+connected or behind is listed with that line and can't be chosen (`choosable`). Every picker builds such a row with
+one pure helper (`src/lib/place-fixes.ts`, `placeRowFix(place, now, deps)`; the desk's deps are `usePlaceFixes`, the
+web app's `useWebPlaceFixes`): the one action this client can take that brings the device back, else what to do on
+it, never a row that only says it's stuck. A machine this Mac set up over SSH is set up again from here
+(`mako:machine-setup-again`, by its device in `machines.json`; `mako:machine-setup-known` lists them), which updates
+its host, starts its service or joins it again; a Mac behind on Mako is asked over the account (`mako:device-update`
+on the desk relays the gateway-allowed `mako:place-update`, which checks for the update and installs it once the
+turns end, as Settings › Updates' Install once agents finish does), and `askDeviceUpdate` (`state/device-updates.ts`)
+asks again every 10 s, the row reading "Updating…" until the account lists the device current. Waking a device is a
+slot (`state/device-wake.ts`): `provideDeviceWake(waker)` fills it and every asleep or silent row offers the waker's
+action; empty, those rows say how to wake it there. On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
 over `PlacePicker`/`PlaceList` in `composer/place-picker.tsx`, whose rows, a checked one and an optional action each,
 serve an open Thread's place too); `runPlaceStore.device` names a device chosen, and `mako:live-start` carries it as
 `options.device`. `CloudConversations.route` takes that start (`#startOn`): it reads the folder's `origin`, asks the

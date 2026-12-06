@@ -64,8 +64,10 @@ const START_BYTES = 1_162_000
  * `start-elsewhere-code.ts`), whose shared pieces the build then groups into fewer, larger chunks before the first paint.
  * Raised 200 bytes the same day: a cloud agent's ask to go to another device draws on the composer's card (its line,
  * words and the device its allow sends the return to, `agent-asks.ts`, `agent-ask-words.ts`).
+ * Raised 1 KB more that day for each quiet device's reason: the account's device list reads its link's `why` as it
+ * loads, and the place words that say it ("Asleep since", "Off since") are the ones Settings' devices use.
  */
-const PAINT_BYTES = 2_791_200
+const PAINT_BYTES = 2_792_200
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

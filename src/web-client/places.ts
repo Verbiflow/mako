@@ -25,7 +25,7 @@ export function placeKey(place: Place): PlaceKey {
   return place.key
 }
 
-type ListParts = Pick<AccountListState, "rows" | "devices" | "quiet" | "phase" | "asOf">
+type ListParts = Pick<AccountListState, "rows" | "devices" | "quiet" | "phase" | "asOf"> & Partial<Pick<AccountListState, "quietWhy">>
 
 /** The account's computers: the devices that run Threads, its Macs and the machines of the person's own (not browsers or terminals). */
 export function computerCount(list: Pick<AccountListState, "devices">): number {
@@ -36,13 +36,13 @@ export function computerCount(list: Pick<AccountListState, "devices">): number {
 
 /**
  * Where a Thread can start: the account's devices that can take one, most recently worked on first, then those that
- * can't, then the cloud when the account has it. A device's state is the account's word on it (quiet since a time),
- * else what the list hears of it while it's current, else its own record (`deviceHealth`).
+ * can't, then the cloud when the account has it. A device's state is the account's word on it (quiet since a time,
+ * and why where it said), else what the list hears of it while it's current, else its own record (`deviceHealth`).
  */
 export function places(list: ListParts, cloud: boolean, now = Date.now()): Place[] {
   const used = new Map<string, number>()
   for (const row of list.rows) if (row.runsOn.kind === "device") used.set(row.runsOn.deviceId, Math.max(used.get(row.runsOn.deviceId) ?? 0, Date.parse(row.activityAt)))
-  return placeList({ devices: [...list.devices.values()], quiet: list.quiet, heard: deviceReadings(list, now).heard, used, cloud, now })
+  return placeList({ devices: [...list.devices.values()], quiet: list.quiet, ...list.quietWhy && { why: list.quietWhy }, heard: deviceReadings(list, now).heard, used, cloud, now })
 }
 
 /** Whether a Thread can start there now: the cloud always can; a device while it's online and its Mako is current. */

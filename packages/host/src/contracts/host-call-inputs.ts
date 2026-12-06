@@ -2357,6 +2357,7 @@ const inputs = {
       z.union([z.literal("mako:agents-list"), z.literal("mako:agents-read")]),
       z.string(),
     ]),
+  "mako:device-update": () => z.tuple([z.string()]),
   "mako:diff-comment-write": () =>
     z.tuple([
       z.union([
@@ -3525,6 +3526,9 @@ const inputs = {
     ]),
   "mako:machine-leaving": () =>
     z.tuple([z.union([z.literal("suspend"), z.literal("shutdown")])]),
+  "mako:machine-setup-again": () =>
+    z.tuple([z.string(), z.string().optional()]),
+  "mako:machine-setup-known": () => z.tuple([]),
   "mako:machine-setup-start": () =>
     z.tuple([
       z.object({
@@ -4126,6 +4130,7 @@ const inputs = {
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
   "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-harnesses": () => z.tuple([]),
+  "mako:place-update": () => z.tuple([]),
   "mako:plan-build-claim": () =>
     z.tuple([
       z.string(),
@@ -5281,6 +5286,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-trust", "control"],
   ["mako:device-trust-act", "control"],
   ["mako:device-trust-proof-call", "control"],
+  ["mako:device-update", "application"],
   ["mako:diff-comment-write", "git"],
   ["mako:diff-comments", "git"],
   ["mako:direct-routes", "usage"],
@@ -5441,6 +5447,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-wait-stop", "conversations"],
   ["mako:lost-versions", "attribution"],
   ["mako:machine-leaving", "application"],
+  ["mako:machine-setup-again", "usage"],
+  ["mako:machine-setup-known", "usage"],
   ["mako:machine-setup-start", "usage"],
   ["mako:machine-setup-stop", "usage"],
   ["mako:machine-setups", "usage"],
@@ -5510,6 +5518,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pick-folder", "workspaces"],
   ["mako:place-checkout", "conversations"],
   ["mako:place-harnesses", "harnesses"],
+  ["mako:place-update", "application"],
   ["mako:plan-build-claim", "workspaces"],
   ["mako:plan-build-record", "workspaces"],
   ["mako:plan-build-release", "workspaces"],

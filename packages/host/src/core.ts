@@ -101,7 +101,7 @@ import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
-import { declareApplicationMethods, Updates, type Application } from "./application/index.js"
+import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
@@ -3763,6 +3763,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     crashes,
     logPath: owner.logPath,
   })
+  // This device's update, asked from another of the person's devices; and another's, asked from here (the place picker).
+  declarePlaceUpdateMethods(methods, { updates: appUpdates, lifecycle: application.lifecycle }, (device, channel, args) => devicesLink.call({ kind: "device", device, name: device }, channel, args))
   opened.share((event) => {
     sessions.event("event", event)
     if (!shell.closing()) web()?.conversationEvent(event)

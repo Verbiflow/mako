@@ -1,4 +1,5 @@
-import { deviceFamily, deviceHealth, needsMakoUpdate, runPlace, type DeviceFamily, type DeviceRecord, type RunPlace } from "./account-devices.js"
+import type { QuietWhy } from "@mako/protocol/thread-listing"
+import { deviceFamily, deviceHealth, needsMakoUpdate, QUIET_SINCE, runPlace, type DeviceFamily, type DeviceRecord, type RunPlace } from "./account-devices.js"
 
 /**
  * The places a new Thread can start, as every client lists them: the desk's place picker and a browser's or a phone's
@@ -12,10 +13,13 @@ export const HERE_PLACE = "here"
 export const CLOUD_PLACE = "cloud"
 
 /**
- * Why a place can't take a Thread now, as the account says it today: quiet since a time (asleep and off are told apart
- * once the account tells them apart), never connected since it joined, or a Mako older than this build works with.
+ * Why a place can't take a Thread now, as the account says it: quiet since a time, and why where the device said so
+ * as it went (`why`: asleep, Mako quit, signed out; none reads as off), never connected since it joined, or a Mako
+ * older than this build works with (`quiet` too when it's also gone quiet, which an update over the account can't
+ * reach).
  */
-export type PlaceStop = { kind: "quiet"; since: number } | { kind: "never" } | { kind: "update" }
+export type PlaceQuiet = { since: number; why?: QuietWhy }
+export type PlaceStop = ({ kind: "quiet" } & PlaceQuiet) | { kind: "never" } | { kind: "update"; quiet?: PlaceQuiet }
 
 /** One place a list offers. `key` is `HERE_PLACE`, `CLOUD_PLACE`, or the device's ID. */
 export type Place =
@@ -35,6 +39,8 @@ export interface PlaceFacts {
   hereName?: string
   /** The account's word that a device is quiet, since when (its `device-quiet`), where the list hears it. */
   quiet?: ReadonlyMap<string, string>
+  /** Why each quiet device went, where the list heard it say (`QuietDevice.why`); else its link's own word. */
+  why?: ReadonlyMap<string, QuietWhy>
   /** Devices heard from on a list that's current: there, whatever their record last wrote. */
   heard?: ReadonlySet<string>
   /** When the person last worked on each device, in ms since the epoch: the most recent first among those online. */
@@ -76,10 +82,12 @@ export function placeList(facts: PlaceFacts): Place[] {
 
 /** What keeps a device from taking a Thread now: its Mako behind first (it can't, awake or not), then its health. */
 function placeStop(device: DeviceRecord, facts: PlaceFacts): PlaceStop | undefined {
-  if (needsMakoUpdate(device.appVersion)) return { kind: "update" }
   const health = deviceHealth(device, { current: false, quietSince: facts.quiet?.get(device.id), heard: facts.heard?.has(device.id) ?? false, now: facts.now })
+  const why = facts.why?.get(device.id) ?? (device.link && !device.link.up ? device.link.why : undefined)
+  const quiet: PlaceQuiet | undefined = health.state === "quiet" ? { since: health.since, ...why && { why } } : undefined
+  if (needsMakoUpdate(device.appVersion)) return { kind: "update", ...quiet && { quiet } }
   if (health.state === "online") return undefined
-  return health.state === "never" ? { kind: "never" } : { kind: "quiet", since: health.since }
+  return quiet ? { kind: "quiet", ...quiet } : { kind: "never" }
 }
 
 /** Whether a Thread can start there now. */
@@ -88,9 +96,10 @@ export function choosable(place: Place): boolean {
 }
 
 /**
- * A place's state as its row says it under its name: "Online", "Asleep or off since 2:14 PM" (the day too once it
- * isn't today's), "Never connected", "Needs Mako's update". Nothing for the device the list is drawn on, or the cloud,
- * whose rows say what a start there does instead.
+ * A place's state as its row says it under its name: "Online", "Asleep since 2:14 PM", "Mako closed since 2:14 PM",
+ * "Signed out since 2:14 PM", "Off since 2:14 PM" for one that went without a word (the day too once it isn't
+ * today's), "Never connected", "Needs Mako's update". Nothing for the device the list is drawn on, or the cloud, whose
+ * rows say what a start there does instead.
  */
 export function placeLine(place: Place, now: number): string | undefined {
   if (place.kind !== "device") return undefined
@@ -98,7 +107,12 @@ export function placeLine(place: Place, now: number): string | undefined {
   if (!stop) return "Online"
   if (stop.kind === "update") return "Needs Mako's update"
   if (stop.kind === "never") return "Never connected"
-  return `Asleep or off since ${sinceWords(stop.since, now)}`
+  return quietWords(stop, now)
+}
+
+/** A quiet device's state: "Asleep since 2:14 PM", "Mako closed since…", "Signed out since…", "Off since…". */
+export function quietWords(quiet: PlaceQuiet, now: number): string {
+  return `${quiet.why ? QUIET_SINCE[quiet.why] : "Off"} since ${sinceWords(quiet.since, now)}`
 }
 
 /** "2:14 PM" today, "Dec 4, 2:14 PM" before, with the year once it isn't this one's. */

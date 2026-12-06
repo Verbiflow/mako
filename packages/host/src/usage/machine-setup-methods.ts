@@ -14,4 +14,7 @@ export function declareMachineSetupMethods(methods: MethodTable, setups: () => M
     return here.start(input)
   })
   methods.handle("mako:machine-setup-stop", (id: string): MachineSetup | null => setups()?.stop(id) ?? null)
+  // The place picker's fixes for a machine this Mac set up: which those are, and one set up again from this build.
+  methods.handle("mako:machine-setup-known", async (): Promise<string[]> => (await setups()?.machines()) ?? [])
+  methods.handle("mako:machine-setup-again", async (device: string, name?: string): Promise<MachineSetup | null> => (await setups()?.again(device, name)) ?? null)
 }

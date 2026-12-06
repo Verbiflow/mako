@@ -69,6 +69,10 @@ export interface MachineSetupCall {
   (call: "setups"): Promise<MachineSetup[]>
   (call: "setup-start", input: MachineSetupInput): Promise<MachineSetup>
   (call: "setup-stop", id: string): Promise<MachineSetup | null>
+  /** The devices this Mac set up over SSH. */
+  (call: "setup-known"): Promise<string[]>
+  /** One of them set up again from this Mac's build; null for a device this Mac didn't set up. */
+  (call: "setup-again", device: string, name?: string): Promise<MachineSetup | null>
 }
 
 /** A setup still going by itself: not waiting on the person, not ready, not stopped. */
