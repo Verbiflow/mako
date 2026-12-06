@@ -4709,7 +4709,14 @@ domain's entry, and loads what a desktop handler needs at the host's first
 ask (`desktop-answers-electron.ts`); `check-main-start-set.mjs`, in
 `npm run lint`, holds it. Through `@mako/sessions` and the application
 domain's entry it read every harness's tool names, Git and the model SDKs'
-loaders before its first window, half of its 1.00 MiB start. Client windows are
+loaders before its first window, half of its 1.00 MiB start. Main checks the
+arguments only of the calls it answers or acts on itself (the client calls and
+`DESKTOP_OWN_CALLS`, with `desktop-call-inputs.ts`, generated from the host's
+handlers as the host's own table is) and forwards every other call as the
+window sent it, for the host to check (`HostMethods`); it registers each call
+by name from `host-channels.ts`, so the whole table (`host-call-inputs.ts`,
+190 KB) stays out of its start. The check keeps that table out and holds
+main's start to a budget of files and source bytes. Client windows are
 created with the shell colour as `backgroundColor` and shown on
 `ready-to-show`, so neither the first frame nor a maximize flashes white.
 
@@ -6236,7 +6243,10 @@ web host's `close()`.
 edge cases, not the default UI verification path. Changes to host handler
 arguments require `npm run generate:host-inputs`, which reads every workspace
 package from source, so it needs no build first; `npm run test:web` checks drift
-and rejects invalid requests before dispatch. The web gateway stays loopback-only
+and rejects invalid requests before dispatch. It writes the host's table, every
+call's name alone (`host-channels.ts`) and the schemas of Electron main's own
+calls (`desktop-call-inputs.ts`, `DESKTOP_OWN_CALLS`); a call main branches on
+must be listed there (`test-host-inputs.ts`). The web gateway stays loopback-only
 and same-origin; the host endpoint is a private local socket.
 
 Dev launches default to manual renderer updates. Reload UI loads current renderer

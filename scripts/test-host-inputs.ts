@@ -93,3 +93,32 @@ assert.deepEqual(hostCallSchema("mako:agents-wait-until").parse(["conversation",
 assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "at" }, waits]))
 assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "at", at: -1 }, waits]))
 assert.throws(() => hostCallSchema("mako:agents-wait-until").parse(["conversation", "operation", { kind: "reset" }, { ...waits, waits: [] }]))
+
+// Electron's main checks only the calls it answers or acts on itself, with the host's own schemas, and forwards the
+// rest unread for the host to check; it registers every call by name from a list that loads no schema.
+const { HOST_CHANNELS } = await import("@mako/host/contracts/host-channels")
+const { DesktopCallInputs, isDesktopCall } = await import("@mako/host/contracts/desktop-call-inputs")
+const { DESKTOP_OWN_CALLS } = await import("@mako/host/contracts/desktop-own-calls")
+const { CLIENT_CALLS } = await import("@mako/host/contracts/client-calls")
+const { hostChannels } = await import("@mako/host/contracts/host-call-inputs")
+const { z } = await import("zod")
+assert.deepEqual([...HOST_CHANNELS], [...hostChannels], "main registers every call the schemas name, and only those")
+const mainOwn = [...CLIENT_CALLS, ...DESKTOP_OWN_CALLS]
+assert.deepEqual(HOST_CHANNELS.filter(isDesktopCall).sort(), [...mainOwn].sort(), "main holds the schemas of its own calls alone")
+const own = new DesktopCallInputs()
+for (const call of mainOwn)
+  assert.deepEqual(z.toJSONSchema(own.of(call)), z.toJSONSchema(hostCallSchema(call)), `main checks ${call} as the host does`)
+assert.throws(() => own.of("mako:pick-folder").parse([42]), "a folder chooser's default path is a path")
+assert.throws(() => own.of("mako:open-url").parse([]), "a link to open is named")
+assert.throws(() => own.of("mako:control-preview-frame").parse(["stream"]), "a frame read names its stream, key and place")
+
+// What main's relay branches on: each call is one it checks, or one it routes without reading its arguments.
+const { readFile } = await import("node:fs/promises")
+const relay = await readFile("electron/client-main.ts", "utf8")
+const ROUTED_UNREAD = new Set(["mako:boot", "mako:control-preview", "mako:control-video"])
+const branched = [...relay.matchAll(/channel === "(mako:[^"]+)"/g)].map((match) => match[1])
+assert.ok(branched.length >= DESKTOP_OWN_CALLS.length, "the relay's branches are found")
+for (const call of branched)
+  assert.ok(isDesktopCall(call) || ROUTED_UNREAD.has(call), `main branches on ${call}, so it must check its arguments: add it to DESKTOP_OWN_CALLS`)
+console.log(`Electron main: ${HOST_CHANNELS.length} calls registered by name, ${mainOwn.length} checked with the host's schemas, the rest checked by the host alone`)
+
