@@ -44,7 +44,7 @@ const ClaimsSchema = z.object({
 const SaidClaimsSchema = z.object({ iss: z.string().optional(), sub: z.string().optional(), did: z.string().optional() })
 
 /**
- * The longest a gateway's connection token lives: mako-cloud's `CONNECTION_TOKEN_SECONDS`, which an environment may
+ * The longest a gateway's connection token lives: the gateway's `CONNECTION_TOKEN_SECONDS`, which an environment may
  * make shorter, never longer. What refuses a device's tokens before they run out holds the refusal at least this long.
  */
 export const CONNECTION_TOKEN_LONGEST_MS = 5 * 60_000
