@@ -74,6 +74,11 @@ export class HostStopping {
   spawnedAt: ((pid: number) => number | undefined) | undefined
   /** On Windows, the verdicts on programs this host's launches found (`executable-trust.ts`), once composition makes them. */
   trust: ExecutableTrust | undefined
+  /**
+   * Masks the person's variables this host holds in text it writes beside its records (`maskWritten`), once composition
+   * makes them: each value the same length in bytes as its mask.
+   */
+  masked: ((text: string) => string) | undefined
 
   get signal(): AbortSignal { return this.controller.signal }
 

@@ -51,7 +51,7 @@ export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
 import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
-import { registerVariableTools, type ProjectVariables, type VariableAsks } from "./project-variables.js"
+import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
@@ -95,7 +95,7 @@ export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError } from "./worktree-reattach.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
 export { CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions } from "./cloud-global-instructions.js"
-export { ProjectVariables, VariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariablesStore } from "./project-variables.js"
+export { ProjectVariables, VariableAsks, MachineVariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariableAsking, type VariablesStore } from "./project-variables.js"
 export { declareSetupMethods, SetupViews, type SetupViewDeps } from "./setup-view.js"
 export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } from "./thread-recipe.js"
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
@@ -581,7 +581,7 @@ export interface WorkspaceMoversDeps {
   land?: LandBook
   /** A project's variables, for the agents' `environment_variables` tool: names only. `onMachine`: a cloud machine's host. */
   /** `asks`: an agent's request for values only the person gives. */
-  variables?: { projects: ProjectVariables | undefined; asks: VariableAsks | undefined; onMachine: boolean }
+  variables?: { projects: ProjectVariables | undefined; asks: VariableAsking | undefined; onMachine: boolean }
   /** Text an agent gives Mako to publish (a pull request's title and body) with the values this host holds hidden. */
   hidden?(text: string): string
 }

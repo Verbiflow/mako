@@ -9,6 +9,7 @@ import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { hostLog } from "../base/host-log.js"
 import { SyncScope } from "../base/sync-scope.js"
 import { nativeStreamJson } from "../base/native-diagnostic-json.js"
+import { maskWritten } from "../base/written-mask.js"
 import { topic } from "../base/topic.js"
 
 /**
@@ -40,7 +41,9 @@ import { topic } from "../base/topic.js"
  *
  * It holds conversation content, as the harness's own records do, and stays
  * on this machine. Fields that name credentials are redacted
- * (`nativeStreamJson`); nothing else is changed or cut.
+ * (`nativeStreamJson`), and the person's variables the host holds are masked
+ * in place, each as long as it was (`maskWritten`); nothing else is changed
+ * or cut.
  *
  * `Frame` is what the driver's decoder source reads back: the harness's
  * messages as its SDK or the driver's wire parser types them, and what the
@@ -355,7 +358,9 @@ export function nativeStream<Frame>(
     }
   }
 
-  const append = (line: string): StreamFrame | undefined => {
+  const append = (given: string): StreamFrame | undefined => {
+    // The person's values the host holds are masked as written, each its own length, so every place handed out holds.
+    const line = maskWritten(given)
     const target = batch()
     target.lines.push(line)
     schedule()

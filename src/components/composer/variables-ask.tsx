@@ -18,11 +18,12 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
   const [busy, setBusy] = useState(false)
   // ⌘↩ reaches the field and the Inbox's own chord alike: one answer goes.
   const sending = useRef(false)
-  const here = useProjectVariables((state) => (provide.server ? undefined : state.byFolder[provide.cwd]?.here))
+  // A server's values aren't the project's, and a cloud machine's folder isn't this Mac's: nothing of its variables to read.
+  const local = !provide.server && !provide.machine
+  const here = useProjectVariables((state) => (local ? state.byFolder[provide.cwd]?.here : undefined))
   useEffect(() => {
-    // A server's values aren't the project's: nothing of its variables to read.
-    if (!provide.server) void readProjectVariables(provide.cwd)
-  }, [provide.cwd, provide.server])
+    if (local) void readProjectVariables(provide.cwd)
+  }, [provide.cwd, local])
   if (provide.signIn && provide.server) return <SignInAsk provide={provide} keep={keep} onAnswer={onAnswer} said={said} />
   const ready = provide.names.every((name) => values[name] && variableValueProblem(values[name]) === undefined)
   const answer = async (allowed: boolean) => {

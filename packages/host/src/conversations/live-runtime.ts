@@ -175,6 +175,11 @@ export interface Resident {
   turnInProgress?: { request: string; refusals: number }
   /** Set while an input waiting for an account switch retires and reopens this session. */
   accountSwitching?: boolean
+  /**
+   * The person gave its Thread new variables (`LiveConversations.refreshEnvironment`): its provider starts again on them
+   * before its next message, at the first moment it can close without cutting work short.
+   */
+  freshEnvironment?: boolean
   /** The Resume of work paused on a sign-out while it runs; a second press shares it. */
   signInResume?: Promise<SignInResume>
   retireWhenIdle?: boolean

@@ -92,6 +92,23 @@ export class ProjectVariables {
     return this.view(folder)
   }
 
+  /**
+   * Writes a variable an agent asked for, from its card, by the repository or Thread the ask named rather than a folder
+   * here: a cloud Thread's card names its machine's folder, which this Mac doesn't have. As `write`, the value goes to
+   * the account and is kept nowhere here.
+   */
+  async put(put: VariablePut): Promise<void> {
+    const problem = variableNameProblem(put.name) ?? variableValueProblem(put.value)
+    if (problem) throw new Error(problem)
+    if (put.scope === "project" && !put.repository) throw new Error("A project's variable names its repository.")
+    if (put.scope === "thread" && !put.thread) throw new Error("A Thread's variable names its Thread.")
+    const account = await this.#options.account()
+    if ("blocked" in account) throw new Error(account.blocked === "signed-out" ? "Sign in to Mako first." : "This account's plan doesn't include the cloud.")
+    await this.#options.values.saw(put.name, put.value)
+    await account.store.put(put)
+    this.#taken.clear()
+  }
+
   async remove(folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> {
     const { store, repository } = await this.#ready(folder, remove.scope)
     const where: VariableWhere = {}
@@ -182,6 +199,46 @@ export interface VariableAsksDeps {
   ask(conversationId: string, want: VariablesWant, same: (open: AgentAsk["want"]) => boolean): AgentAsk
   /** Tells the agent in Mako's note; `key` names the note, so a repeat is the same one. */
   tell(conversationId: string, key: string, text: string): Promise<void>
+  /**
+   * The values changed for the conversation's processes: its harness starts again on them before its next message
+   * (`LiveConversations.refreshEnvironment`), or only at its next start, when it can't reopen its session now.
+   */
+  refresh?(conversationId: string): "next-message" | "next-start"
+}
+
+/** What answers an agent's `environment_variables` `request`, on a Mac (`VariableAsks`) or a cloud machine (`MachineVariableAsks`). */
+export interface VariableAsking {
+  request(conversationId: string, where: { cwd: string; thread: string | undefined }, input: { names: readonly string[]; why: string; scope: "thread" | "project" }): Promise<string>
+  provided(conversationId: string, want: VariablesWant, askId: string): Promise<void>
+  declined(conversationId: string, want: VariablesWant, askId: string): Promise<void>
+}
+
+/** The names a request asks for, each one a variable can have, or what the agent hears instead. */
+function askedNames(names: readonly string[]): { names: string[] } | { refused: string } {
+  const asked = [...new Set(names.map((name) => name.trim()))]
+  if (!asked.length) return { refused: "Name the variables you need in `names`." }
+  if (asked.length > VARIABLES_ASKED_MAX) return { refused: `Ask for at most ${VARIABLES_ASKED_MAX} at once.` }
+  for (const name of asked) {
+    const problem = variableNameProblem(name)
+    if (problem) return { refused: `${name}: ${problem}` }
+  }
+  return { names: asked }
+}
+
+/** What the agent hears of the names it asked for that are already set. */
+function alreadyWords(already: readonly string[]): string {
+  return already.length ? `${namesWords(already)} ${already.length === 1 ? "is" : "are"} already set; read ${already.length === 1 ? "it" : "them"} as $NAME.` : ""
+}
+
+function askedWords(already: readonly string[], pending: readonly string[]): string {
+  const them = pending.length === 1 ? "it" : "them"
+  return [alreadyWords(already), `Asked the person for ${namesWords(pending)}. Mako tells you when they provide ${them} or decline; go on with what doesn't need ${them}, or end your turn.`].filter(Boolean).join(" ")
+}
+
+/** The person's Not now, as the agent hears it: plainly, so it neither asks again nor stops. */
+function declinedWords(names: readonly string[]): string {
+  const one = names.length === 1
+  return `The person declined to provide ${namesWords(names)}. Don't ask for ${one ? "it" : "them"} again, in chat or any other way: go on without ${one ? "it" : "them"}, and say in your reply what ${one ? "it" : "they"} would have unblocked.`
 }
 
 /**
@@ -189,7 +246,7 @@ export interface VariableAsksDeps {
  * per set of names, whose card takes each value and writes it as Settings does (`ProjectVariables.write`, which hides
  * it from then on). The agent never sees a value: it hears the names it asked for, provided or declined.
  */
-export class VariableAsks {
+export class VariableAsks implements VariableAsking {
   readonly #deps: VariableAsksDeps
 
   constructor(deps: VariableAsksDeps) {
@@ -198,49 +255,122 @@ export class VariableAsks {
 
   /** Asks the person for the names not already set; answers the agent's words. */
   async request(conversationId: string, where: { cwd: string; thread: string | undefined }, input: { names: readonly string[]; why: string; scope: "thread" | "project" }): Promise<string> {
-    const asked = [...new Set(input.names.map((name) => name.trim()))]
-    if (!asked.length) return "Name the variables you need in `names`."
-    if (asked.length > VARIABLES_ASKED_MAX) return `Ask for at most ${VARIABLES_ASKED_MAX} at once.`
-    for (const name of asked) {
-      const problem = variableNameProblem(name)
-      if (problem) return `${name}: ${problem}`
-    }
+    const checked = askedNames(input.names)
+    if ("refused" in checked) return checked.refused
+    const asked = checked.names
     if (input.scope === "thread" && !where.thread) return "This conversation has no Thread to keep a variable for; ask with scope project."
     const view = await this.#deps.variables.view(where.cwd)
     if (view.state === "signed-out" || view.state === "no-cloud") return localWords("The account keeps variables, and this Mac isn't signed in to one with the cloud, so nothing can be provided now.")
     if (view.state === "unavailable" || view.problem) return localWords("The account's variables can't be read from this Mac now; ask again later.")
     if (view.state === "no-repository") return "This folder has no GitHub repository, which the account keeps variables by, so it can't have any."
-    const want = { scope: input.scope, ...(input.scope === "thread" && where.thread && { thread: where.thread }) }
+    const want = { scope: input.scope, ...(input.scope === "thread" && where.thread && { thread: where.thread }), ...(view.repository && { repository: view.repository }) }
     const set = new Set(view.variables.filter((row) => !row.overridden && (row.scope !== "thread" || row.thread === where.thread)).map((row) => row.name))
     const known = asked.filter((name) => set.has(name))
     const missing = asked.filter((name) => !set.has(name))
-    const already = known.length ? `${namesWords(known)} ${known.length === 1 ? "is" : "are"} already set; read ${known.length === 1 ? "it" : "them"} as $NAME. ` : ""
-    if (!missing.length) return already.trim()
+    if (!missing.length) return alreadyWords(known)
     const ask = this.#deps.ask(
       conversationId,
       { kind: "variables", names: missing, why: input.why.trim().slice(0, 300), cwd: view.project, ...want },
       (open) => open.kind === "variables" && open.scope === input.scope && open.cwd === view.project && sameNames(open.names, missing)
     )
-    const pending = ask.want.kind === "variables" ? ask.want.names : missing
-    return `${already}Asked the person for ${namesWords(pending)}. Mako tells you when they provide ${pending.length === 1 ? "it" : "them"} or decline; go on with what doesn't need ${pending.length === 1 ? "it" : "them"}, or end your turn.`
+    return askedWords(known, ask.want.kind === "variables" ? ask.want.names : missing)
   }
 
-  /** The person's allow, once the card wrote each value: every name must be set, then the agent hears which. */
+  /**
+   * The person's allow, once the card wrote each value: every name must be set, then this Mac's Threads of the project
+   * are turned on to them if they weren't (the person gave them for this Thread), and the agent hears which.
+   */
   async provided(conversationId: string, want: VariablesWant, askId: string): Promise<void> {
-    const view = await this.#deps.variables.view(want.cwd)
+    let view = await this.#deps.variables.view(want.cwd)
     const set = new Set(view.variables.filter((row) => isAsked(row, want)).map((row) => row.name))
     const missing = want.names.filter((name) => !set.has(name))
     if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "has" : "have"} no value yet.`)
+    if (!view.here && view.repository) view = await this.#deps.variables.setHere(want.cwd, true)
     const them = want.names.length === 1 ? "it" : "them"
-    const reach = view.here
-      ? `Apps you start from now on have ${them}; your own shell gets ${them} when this Thread's harness next starts. Read ${them} as $NAME, never print ${them}.`
-      : localWords(`${want.names.length === 1 ? "It reaches" : "They reach"} this project's cloud Threads; this Mac's Threads get ${them} once the person turns the project on here in Settings.`)
+    const reach = !view.here
+      ? localWords(`${want.names.length === 1 ? "It reaches" : "They reach"} this project's cloud Threads; this Mac's Threads get ${them} once the person turns the project on here in Settings.`)
+      : this.#deps.refresh?.(conversationId) === "next-message"
+        ? `Your shell has ${them} from this message on: read ${them} as $NAME, and never print ${them}.`
+        : `Apps you start from now on have ${them}; your own shell gets ${them} when this Thread's harness next starts. Read ${them} as $NAME, never print ${them}.`
     await this.#deps.tell(conversationId, `variables\0${askId}\0provided`, `Provided ${namesWords(want.names)}. ${reach}`)
   }
 
   /** The person's Not now: the agent hears it, and goes on without them. */
   async declined(conversationId: string, want: VariablesWant, askId: string): Promise<void> {
-    await this.#deps.tell(conversationId, `variables\0${askId}\0declined`, `The person didn't provide ${namesWords(want.names)}. Go on without ${want.names.length === 1 ? "it" : "them"}, or say what ${want.names.length === 1 ? "it's" : "they're"} for in your reply.`)
+    await this.#deps.tell(conversationId, `variables\0${askId}\0declined`, declinedWords(want.names))
+  }
+}
+
+export interface MachineVariableAsksDeps {
+  ask: VariableAsksDeps["ask"]
+  tell: VariableAsksDeps["tell"]
+  /** The project's GitHub repository, which the account keeps its variables by; throws for a folder it can't. */
+  repositoryOf(folder: string): Promise<string>
+  /** The names placed on this machine now (`placedVariableNames`). */
+  placed?(): Promise<string[]>
+  /** How long an allow waits for the values to reach this machine. */
+  waitMs?: number
+}
+
+/** How long a cloud machine's allow waits for the account to place what the card wrote: it takes them within seconds. */
+const PLACED_WAIT_MS = 20_000
+const PLACED_STEP_MS = 500
+
+/**
+ * A cloud machine's agent's request: the same person-only ask, its card on whichever surface the person answers it,
+ * which writes each value to the account by the project's repository (sealed there, as Settings' are). The account
+ * places them on the machine (`/run/mako/secrets/borrow/vars`), where every new shell exports them, and the allow waits
+ * until they're there before the agent hears so. A machine keeps no Thread's own variables apart: what it asks for is
+ * the project's.
+ */
+export class MachineVariableAsks implements VariableAsking {
+  readonly #deps: MachineVariableAsksDeps
+
+  constructor(deps: MachineVariableAsksDeps) {
+    this.#deps = deps
+  }
+
+  #placed(): Promise<string[]> {
+    return this.#deps.placed?.() ?? placedVariableNames()
+  }
+
+  async request(conversationId: string, where: { cwd: string; thread: string | undefined }, input: { names: readonly string[]; why: string; scope: "thread" | "project" }): Promise<string> {
+    const checked = askedNames(input.names)
+    if ("refused" in checked) return checked.refused
+    const asked = checked.names
+    const repository = await this.#deps.repositoryOf(where.cwd).catch(() => undefined)
+    if (!repository) return "This folder has no GitHub repository, which the account keeps variables by, so it can't have any."
+    const set = new Set(await this.#placed())
+    const known = asked.filter((name) => set.has(name))
+    const missing = asked.filter((name) => !set.has(name))
+    if (!missing.length) return alreadyWords(known)
+    const ask = this.#deps.ask(
+      conversationId,
+      { kind: "variables", names: missing, why: input.why.trim().slice(0, 300), scope: "project", cwd: where.cwd, repository, machine: true },
+      (open) => open.kind === "variables" && open.machine === true && open.cwd === where.cwd && sameNames(open.names, missing)
+    )
+    const words = askedWords(known, ask.want.kind === "variables" ? ask.want.names : missing)
+    return input.scope === "thread" ? `${words} On a cloud machine they're kept as the project's.` : words
+  }
+
+  async provided(conversationId: string, want: VariablesWant, askId: string): Promise<void> {
+    const until = Date.now() + (this.#deps.waitMs ?? PLACED_WAIT_MS)
+    const unplaced = async () => {
+      const placed = new Set(await this.#placed())
+      return want.names.filter((name) => !placed.has(name))
+    }
+    let missing = await unplaced()
+    while (missing.length && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, PLACED_STEP_MS))
+      missing = await unplaced()
+    }
+    if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "hasn't" : "haven't"} reached this machine yet. Try again in a moment.`)
+    const them = want.names.length === 1 ? "it" : "them"
+    await this.#deps.tell(conversationId, `variables\0${askId}\0provided`, `Provided ${namesWords(want.names)}. Every new shell on this machine has ${them}: read ${them} as $NAME, and never print ${them}.`)
+  }
+
+  async declined(conversationId: string, want: VariablesWant, askId: string): Promise<void> {
+    await this.#deps.tell(conversationId, `variables\0${askId}\0declined`, declinedWords(want.names))
   }
 }
 
@@ -272,29 +402,32 @@ export function declareProjectVariablesMethods(methods: MethodTable, variables: 
   const unavailable = () => Promise.reject(new Error("This Mako can't keep a project's variables."))
   methods.handle("mako:project-variables", (folder: string): Promise<ProjectVariablesView> => variables?.view(folder) ?? unavailable())
   methods.handle("mako:project-variables-write", (folder: string, write: ProjectVariableWrite): Promise<ProjectVariablesView> => variables?.write(folder, WriteSchema.parse(write)) ?? unavailable())
+  methods.handle("mako:variables-put", (put: VariablePut): Promise<void> => variables?.put(PutSchema.parse(put)) ?? unavailable())
   methods.handle("mako:project-variables-remove", (folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> => variables?.remove(folder, RemoveSchema.parse(remove)) ?? unavailable())
   methods.handle("mako:project-variables-here", (folder: string, on: boolean): Promise<ProjectVariablesView> => variables?.setHere(folder, on === true) ?? unavailable())
 }
 
 const ScopeSchema = z.enum(["thread", "project", "personal"])
 const WriteSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), thread: z.string().max(128).optional() }).strict()
+const PutSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), repository: z.string().max(300).optional(), thread: z.string().max(128).optional() }).strict()
 const RemoveSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, thread: z.string().max(128).optional() }).strict()
 
 /**
  * The `mako` server's tool for them: the variables a Thread's processes get, by name and scope, never a value, and a
- * request for ones only the person can give (`VariableAsks`). On a cloud machine, the names its agent placed; on a Mac,
- * the project's and the person's, and whether this Mac gives them.
+ * request for ones only the person can give (`VariableAsks`, a cloud machine's `MachineVariableAsks`). On a cloud
+ * machine, the names its agent placed; on a Mac, the project's and the person's, and whether this Mac gives them. Its
+ * words send the agent to find a secret itself first: most it needs are already in reach.
  */
 export function registerVariableTools(
   server: McpServer,
-  deps: { onMachine: boolean; cwd(conversationId: string): string | undefined; thread(conversationId: string): string | undefined; variables: ProjectVariables | undefined; asks: VariableAsks | undefined },
+  deps: { onMachine: boolean; cwd(conversationId: string): string | undefined; thread(conversationId: string): string | undefined; variables: ProjectVariables | undefined; asks: VariableAsking | undefined },
   conversationId: () => string
 ): void {
   server.registerTool(
     "environment_variables",
     {
       description:
-        "List the environment variables the person set for this project (names and where each comes from, never values), or request ones you need, such as an API key, instead of hard-coding one. They're in every new shell's environment where this Thread runs; read one as $NAME, and never print, echo or write a value into a file, a commit or your reply.",
+        "List the person's variables for this project (names and scopes, never values), or request a key, token or password. Look for it yourself first: your environment, this list, .env files and config you may read, signed-in CLIs (gh auth token, aws, gcloud, op), the keychain. Request only when none has it, never in chat. Read one as $NAME; never print it or write it to a file, a commit or your reply.",
       inputSchema: z.object({
         action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),
@@ -306,8 +439,6 @@ export function registerVariableTools(
     async (input) => {
       try {
         if (input.action === "request") {
-          // A machine takes its values from the account, where the person adds them: nothing here carries one to it.
-          if (deps.onMachine) return text("A cloud machine can't ask for values. Tell the person the names: they add them in Settings › Projects › Environment, and this machine takes them within seconds.")
           const cwd = deps.cwd(conversationId())
           if (!cwd || !deps.asks) return text("This Mako keeps no project variables.")
           if (!input.why?.trim()) return text("Say in `why` what the values are for: the person reads it on the card.")
@@ -315,7 +446,7 @@ export function registerVariableTools(
         }
         if (deps.onMachine) {
           const names = await placedVariableNames()
-          return text(names.length ? `In this machine's environment for new shells: ${names.join(", ")}.` : "No variables are set for this Thread. The person adds them in Settings › Projects › Environment.")
+          return text(names.length ? `In this machine's environment for new shells: ${names.join(", ")}.` : "No variables are set for this Thread. Ask for what you need with request.")
         }
         const cwd = deps.cwd(conversationId())
         if (!cwd || !deps.variables) return text("This Mako keeps no project variables.")

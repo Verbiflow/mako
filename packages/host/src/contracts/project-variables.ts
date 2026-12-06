@@ -5,7 +5,7 @@ import type { VariableListing, VariableScope } from "@mako/protocol/variables"
  * and when, and how many running Threads hold the newest value. A value goes up once, written or replaced, and is
  * never shown, answered or read back by anything here.
  */
-export { VARIABLE_SCOPES, VARIABLE_VALUE_MAX, variableNameProblem, variableValueProblem, variablesInEffect, type VariableListing, type VariableScope } from "@mako/protocol/variables"
+export { VARIABLE_SCOPES, VARIABLE_VALUE_MAX, variableNameProblem, variableValueProblem, variablesInEffect, type VariableListing, type VariablePut, type VariableScope } from "@mako/protocol/variables"
 
 /** One variable as the table lists it. `overridden`: a narrower one of its name wins for this project's Threads. */
 export type ProjectVariableRow = VariableListing & { overridden?: "thread" | "project" }

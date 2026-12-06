@@ -4881,6 +4881,20 @@ const inputs = {
       ]),
     ]),
   "mako:utility-model-settings": () => z.tuple([]),
+  "mako:variables-put": () =>
+    z.tuple([
+      z.object({
+        name: z.string(),
+        scope: z.union([
+          z.literal("thread"),
+          z.literal("project"),
+          z.literal("personal"),
+        ]),
+        value: z.string(),
+        repository: z.string().optional(),
+        thread: z.string().optional(),
+      }),
+    ]),
   "mako:view-hints": () => z.tuple([]),
   "mako:watch-file": () => z.tuple([z.string()]),
   "mako:window-shown": () => z.tuple([z.boolean()]),
@@ -5551,6 +5565,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:utility-model-connect", "git"],
   ["mako:utility-model-disconnect", "git"],
   ["mako:utility-model-settings", "git"],
+  ["mako:variables-put", "workspaces"],
   ["mako:view-hints", "workspaces"],
   ["mako:watch-file", "workspaces"],
   ["mako:window-shown", "workspaces"],

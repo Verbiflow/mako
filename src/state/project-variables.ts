@@ -1,6 +1,6 @@
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite } from "@mako/host/contracts/project-variables"
+import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
@@ -23,6 +23,17 @@ interface ProjectVariablesState {
 export const projectVariablesStore = createStore<ProjectVariablesState>({ byFolder: {}, busy: {}, failed: {}, said: {} })
 export const useProjectVariables = createHook(projectVariablesStore)
 
+/** Writes one variable to the account: the desk's host (`mako:variables-put`), or a browser's own sign-in. */
+export type VariablesWriter = (put: VariablePut) => Promise<void>
+
+/** A browser's and the phone's writer (`setVariablesWriter`): the gateway, under their own sign-in. None on the desk. */
+let browserWriter: VariablesWriter | undefined
+
+/** The web app writes a card's values through the gateway itself, sealed in the account as a Mac's are. */
+export function setVariablesWriter(writer: VariablesWriter | undefined): void {
+  browserWriter = writer
+}
+
 function settled(folder: string, view: ProjectVariablesView | undefined, failure?: string) {
   projectVariablesStore.set((state) => {
     const busy = { ...state.busy }
@@ -41,7 +52,8 @@ function said(text: string): string {
 
 /** Reads the project's variables again; undefined where the host can't keep them. */
 export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
-  if (!hasBridge()) return undefined
+  // A browser has no Mac's folders to read; it writes a card's values through the gateway alone.
+  if (!hasBridge() || browserWriter) return undefined
   try {
     const view = await getMako().projectVariables(folder)
     settled(folder, view)
@@ -123,13 +135,44 @@ export function projectThreads(root: string): Array<{ id: string; title: string 
   return [...seen].map(([id, title]) => ({ id, title })).sort((left, right) => left.title.localeCompare(right.title))
 }
 
+/** Where an ask's values go in the account: its repository, or its Thread; undefined for an ask from an older host. */
+function putTarget(provide: VariablesProvide): Pick<VariablePut, "repository" | "thread"> | undefined {
+  if (provide.scope === "thread") return provide.thread ? { thread: provide.thread } : undefined
+  return provide.repository ? { repository: provide.repository } : undefined
+}
+
+/** Whether a card here can take the ask's values: an MCP server's stay on the Mac that runs it, and a browser needs the ask's repository. */
+export function canProvideHere(provide: VariablesProvide): boolean {
+  if (provide.server) return hasBridge() && !browserWriter
+  return Boolean(browserWriter ? putTarget(provide) : hasBridge())
+}
+
 /**
- * Values an agent asked for (`variables` ask), typed on its card: each written as Settings writes one, then this Mac's
- * Threads of the project turned on to them if they weren't, so the agent's next app has them. True once every one landed;
- * the card answers the ask only then. A value isn't kept past its call.
+ * Values an agent asked for (`variables` ask), typed on its card: each written to the account by the repository or
+ * Thread the ask names, sealed there as Settings' are, then, on a Mac, its Threads of the project turned on to them if
+ * they weren't (the host does it too as it allows, for a card answered elsewhere). True once every one landed; the card
+ * answers the ask only then. A value isn't kept past its call.
  */
 export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
   if (provide.server) return provideServerValues(provide.server, provide, values)
+  const target = putTarget(provide)
+  const writer = browserWriter ?? (target && hasBridge() ? (put: VariablePut) => getMako().variablesPut(put) : undefined)
+  if (target && writer) {
+    try {
+      for (const name of provide.names) {
+        const value = values[name]
+        if (!value) return false
+        await writer({ name, scope: provide.scope, value, ...target })
+      }
+    } catch (error) {
+      toast.error("Mako couldn't save that", { description: said(error instanceof Error ? error.message : "The account didn't take it. Try again.") })
+      return false
+    }
+    if (browserWriter || provide.machine) return true
+    const view = await readProjectVariables(provide.cwd)
+    if (view?.here === false && !(await setProjectVariablesHere(provide.cwd, true))) return failedToast(provide.cwd)
+    return true
+  }
   const folder = provide.cwd
   for (const name of provide.names) {
     const value = values[name]

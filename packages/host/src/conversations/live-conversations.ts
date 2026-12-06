@@ -950,6 +950,15 @@ export class LiveConversations {
     return this.relocations.relocationWithin(id, ms)
   }
 
+  /**
+   * The person gave this conversation's Thread new variables: its provider starts again on them before its next message
+   * (`LiveDispatch.refreshEnvironment`). A conversation not loaded here reads them at its next start anyway.
+   */
+  refreshEnvironment(id: string): "next-message" | "next-start" {
+    const resident = this.records.get(id)
+    return resident ? this.dispatch.refreshEnvironment(resident) : "next-message"
+  }
+
   hibernateIfIdle(id: string, reason?: string): boolean {
     return this.hibernation.hibernateIfIdle(id, reason)
   }

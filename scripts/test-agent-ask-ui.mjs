@@ -252,6 +252,9 @@ async function check() {
   assert.equal(await evaluate("document.querySelector('[data-agent-ask=variables] [data-ask-send]').disabled"), true, "and for the second")
   await type("[data-variable=STRIPE_WEBHOOK_SECRET]", "whsec_mock_value_2")
   await shoot("variables-desk", "[data-agent-ask=variables]")
+  await evaluate("document.documentElement.classList.add('light'); true")
+  await shoot("variables-desk-light", "[data-agent-ask=variables]")
+  await evaluate("document.documentElement.classList.remove('light'); true")
   await evaluate("document.querySelector('[data-agent-ask=variables] [data-ask-send]').click(); true")
   await until("!document.querySelector('[data-agent-ask=variables]')", "the provided card leaving the desk")
   assert.deepEqual((await answers()).at(-1), { conversationId: (await answers()).at(-1).conversationId, ask: "1ead1ead-7000-4000-8000-0000000000a9", allow: true })
@@ -307,6 +310,37 @@ async function check() {
   assert.ok((await written()).includes("SPEECH_API_KEY"), "the value was written once, before the allows")
   console.log("PASS: two Fins waiting on one value are one Inbox row, answered once")
 
+  // The phone: the same secure fields; Provide writes each to the account under the phone's own sign-in, then allows.
+  window.setContentSize(390, 844)
+  for (const theme of ["dark", "light"]) {
+    await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=variables&theme=${theme}&open=${APEX_THREAD}`)
+    await until("document.querySelectorAll('[data-ask=agent] input[type=password]').length === 2", "the phone's variables card, a secure field each")
+    const phoneAsked = await evaluate("document.querySelector('[data-ask=agent]').innerText.replace(/\\s+/g, ' ')")
+    assert.ok(phoneAsked.includes("checkout tests") && phoneAsked.includes("hears only") && !phoneAsked.includes("on your Mac"), phoneAsked)
+    assert.equal(await evaluate("document.querySelector('[data-ask=agent] [data-agent-answer=allow]').disabled"), true, "Provide waits for every value")
+    await type("[data-ask=agent] [data-variable=STRIPE_KEY]", "sk_test_mock_value_6")
+    await type("[data-ask=agent] [data-variable=STRIPE_WEBHOOK_SECRET]", "whsec_mock_value_7")
+    await shoot(`variables-phone-${theme}`, "[data-ask=agent]")
+  }
+  await evaluate("document.querySelector('[data-ask=agent] [data-agent-answer=allow]').click(); true")
+  await until("!document.querySelector('[data-ask=agent]')", "the provided card leaving the phone")
+  assert.equal((await answers()).at(-1).allow, true)
+  assert.deepEqual(await evaluate("[...globalThis.mockWebVariables]"), ["project:https://github.com/acme/mako:STRIPE_KEY", "project:https://github.com/acme/mako:STRIPE_WEBHOOK_SECRET"], "each value went to the account by the ask's repository")
+  assert.ok(!(await evaluate("document.body.innerText")).includes("sk_test_mock_value_6"), "no value is drawn anywhere")
+  console.log("PASS: the phone's variables card writes each value to the account, then allows")
+
+  // A Fin's ask on the phone's Inbox: the field in its row, its allow through its Apex once the value is written.
+  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=fin-variables&screen=inbox`)
+  await until("Boolean(document.querySelector('[data-ask=fin] [data-variable=SPEECH_API_KEY]'))", "the Fin's field on the phone")
+  await type("[data-ask=fin] [data-variable=SPEECH_API_KEY]", "speech_mock_value_8")
+  await shoot("variables-phone-fin", "[data-ask=fin]")
+  const phoneResponded = (await evaluate("window.apexScene.responds()")).length
+  await evaluate("document.querySelector('[data-ask=fin] [data-agent-answer=allow]').click(); true")
+  await until(`window.apexScene.responds().length > ${phoneResponded}`, "the Fin's allow from the phone, through its Apex")
+  assert.ok((await evaluate("[...globalThis.mockWebVariables]")).includes("project:https://github.com/acme/mako:SPEECH_API_KEY"), "the Fin's value was written first")
+  console.log("PASS: a Fin's ask for values is answered on the phone, the value written before its allow")
+  window.setContentSize(1440, 900)
+
   // An MCP server's values ask on the same card: kept for that server alone, never the project's variables.
   await window.loadURL(`${base}?mock&app=apex&ask=server-values`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
@@ -354,14 +388,6 @@ async function check() {
   assert.deepEqual(await evaluate("[...globalThis.mockMcpSecrets]"), ["linear/Authorization"], "the value was written once, for the server")
   console.log("PASS: two Fins waiting on one server's value are one Inbox row, answered once")
 
-  // The phone can't take a value: it says where to, and Not now still declines.
-  window.setContentSize(390, 844)
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=variables&open=${APEX_THREAD}`)
-  await until("Boolean(document.querySelector('[data-ask=agent]'))", "the phone's card")
-  const phoneVariables = await evaluate("document.querySelector('[data-ask=agent]').innerText.replace(/\\s+/g, ' ')")
-  assert.ok(phoneVariables.includes("Type the values on your Mac") && phoneVariables.includes("Not now") && !phoneVariables.includes("Provide"), phoneVariables)
-  await shoot("variables-phone", "[data-ask=agent]")
-  console.log("PASS: the phone says where values are typed, and offers Not now")
 
   assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [])
   console.log("Agent ask UI: passed")

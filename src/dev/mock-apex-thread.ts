@@ -121,7 +121,7 @@ const FIN_MOVE_ASK: ChildState = {
  * `&ask=variables`: the Apex's own agent asks for two variables of its project; `&ask=fin-variables`: its Fin "Dictation
  * fallback" asks for one, which is the person's alone (`VariablesAsk`, `test-agent-ask-ui.mjs`).
  */
-const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD }
+const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD, repository: "https://github.com/acme/mako" }
 /** `&ask=server-values`: the Apex's own agent added the MCP server linear, whose value it asks for on the same card. */
 const SERVER_WANT = { kind: "variables" as const, names: ["Authorization"], why: "For the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear" }
 /** `&ask=server-sign-in`: the same agent's server signs in with OAuth; the card's one button opens the person's browser. */
@@ -140,7 +140,7 @@ const finVariablesAsk = (id: string): ChildState => SERVER_CAUSE ? {
   kind: "blocked",
   on: "approval",
   question: "Wants SPEECH_API_KEY for this project (yours to answer)",
-  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD } },
+  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD, repository: "https://github.com/acme/mako" } },
 }
 const FIN_VARIABLES_ASK = finVariablesAsk("1ead1ead-7000-4000-8000-0000000000c5")
 

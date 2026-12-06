@@ -245,10 +245,15 @@ the cross-harness proof.
 
 ### 7. Agent-requested environment variables
 
-`environment_variables` gains `request {names, why, scope: thread | project}`. It raises a `variables` ask (person-only)
-whose card has one secure field per name; the values go through `mako:project-variables-write` as Settings' do, which
-already hides each value from then on (`VariableValues.saw`). The agent hears "Provided STRIPE_KEY" through Mako's
-note; an app started after that has it. Values are hidden everywhere `HeldRedaction` reads. An Apex can't answer it.
+`environment_variables` gains `request {names, why, scope: thread | project}`. Its words send the agent to find a
+secret itself first (its environment, config and `.env` files, signed-in CLIs, the keychain) and to ask only when none
+has it. It raises a `variables` ask (person-only) naming the project's repository, whose card has one secure field per
+name on the desk, in a browser and on the phone; each value goes straight to the account by that repository or Thread
+(`mako:variables-put` on the desk, the gateway under the browser's own sign-in elsewhere), sealed as Settings' are, and
+hidden from then on (`VariableValues.saw`). The agent hears "Provided STRIPE_KEY" through Mako's note, after its
+provider starts again on the Thread's values, so its shell has it from that message on. A cloud machine's agent asks
+the same way, and its allow waits until the account placed the value on the machine. Values are hidden everywhere
+`HeldRedaction` reads, and masked in the streams, unknown records and host log the host writes. An Apex can't answer it.
 
 ### 8. Inline diff comments both ways
 
