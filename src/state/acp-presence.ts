@@ -1,3 +1,4 @@
+import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { conversationWork, railDerived, threadChildren, type AcpConversation, type AcpState } from "@/state/acp-state"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { agentAskOf } from "@/state/agent-asks"
@@ -38,6 +39,8 @@ export interface AcpPresence {
   threadTitle?: string
   /** When the device it runs on was last heard from, while the account can't hear it. */
   quietSince?: number
+  /** Why that device went quiet, where it said (`QuietDevice.why`): its row's tip names it. */
+  quietWhy?: QuietWhy
   /** When it last moved, for a conversation listed from another device (`LiveSummary.movedAt`). */
   movedAt?: number
   /** The project folder its owner's rail files it under, for one listed from another device (`ListedRail.project`). */
@@ -119,6 +122,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (conversation.waitingOn) presence.waitingOn = conversation.waitingOn
   if (conversation.threadTitle) presence.threadTitle = conversation.threadTitle
   if (conversation.quietSince !== undefined) presence.quietSince = conversation.quietSince
+  if (conversation.quietWhy !== undefined) presence.quietWhy = conversation.quietWhy
   if (conversation.movedAt !== undefined) presence.movedAt = conversation.movedAt
   const rail = conversation.rail
   if (rail?.project) presence.workspace = rail.project.folder
@@ -179,6 +183,7 @@ function samePresence(presence: AcpPresence, candidate: AcpPresence): boolean {
     candidate.waitingOn === presence.waitingOn &&
     candidate.threadTitle === presence.threadTitle &&
     candidate.quietSince === presence.quietSince &&
+    candidate.quietWhy === presence.quietWhy &&
     candidate.movedAt === presence.movedAt &&
     candidate.workspace === presence.workspace &&
     candidate.worktreeBranch === presence.worktreeBranch &&

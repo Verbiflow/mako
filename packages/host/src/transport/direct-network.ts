@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { PING, PONG, subprotocols, type Operation, type Reply } from "@mako/protocol"
-import { CONNECTION_KEYS_PATH, ConnectionKeysSchema, ConnectionTokenError, connectionTokenClaims, verifyConnectionToken, type ConnectionKey, type ConnectionPrincipal } from "@mako/protocol/connection-token"
+import { CONNECTION_KEYS_PATH, CONNECTION_TOKEN_LONGEST_MS, ConnectionKeysSchema, ConnectionTokenError, connectionTokenClaims, verifyConnectionToken, type ConnectionKey, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import type { DirectRoute, DirectRoutes } from "@mako/protocol/direct-routes"
 import { errorMessage } from "../base/error-message.js"
 import { hostExecFile } from "../base/host-command.js"
@@ -46,8 +46,13 @@ const SELF_PROBE_MS = 4_000
 const KEYS_STALE_MS = 60_000
 /** And at least this often regardless, so a retired key stops counting. */
 const KEYS_KEPT_MS = 60 * 60_000
-/** The most removed devices held refused: far more than an account removes while a host runs. */
+/** The most removed devices held refused: far more than an account removes in a token's life. */
 const REMOVED_KEPT = 1_024
+/**
+ * How long a removed device stays refused: past the last token it could hold running out, with room for this device's
+ * clock to be behind the cloud's. After that every token it was given has run out, and the gateway gives it no more.
+ */
+export const REMOVED_HELD_MS = CONNECTION_TOKEN_LONGEST_MS + 15 * 60_000
 
 /** Interfaces that aren't the device's own network: tunnels, VPNs, VM and container bridges, Apple's peer links. */
 const NOT_LOCAL_NETWORK = /^(?:lo|bridge|utun|ipsec|ppp|tun|tap|wg|zt|tailscale|vmenet|vmnet|vboxnet|veth|docker|br-|virbr|podman|cni|cali|flannel|lxc|lxd|incus|awdl|llw|anpi|ap\d|gif|stf|vEthernet)/i
@@ -153,6 +158,8 @@ function exitCode(code: string | number | null | undefined): number {
   return Number.isInteger(code) ? Number(code) : 1
 }
 
+/** The removed devices held refused, each until when (ms since 1970): kept in the data folder across restarts. */
+const RemovedSchema = z.object({ removed: z.array(z.object({ device: z.string().min(1).max(200), until: z.number() })).max(REMOVED_KEPT) })
 const PortsSchema = z.object({ lan: z.number().int().optional(), loopback: z.number().int().optional(), served: z.number().int().optional() })
 type Ports = z.infer<typeof PortsSchema>
 
@@ -236,10 +243,13 @@ export class DirectRoutesHost {
   #timer: ReturnType<typeof setInterval> | undefined
   #checking: Promise<void> | undefined
   /**
-   * Devices removed from the account while this host ran, refused for good: a removed device's tokens stay good for
-   * minutes, and signing in again makes a new device, never this one back.
+   * Devices removed from the account, each refused until when (`REMOVED_HELD_MS`): a removed device's tokens stay good
+   * for minutes, and signing in again makes a new device, never this one back. Kept on disk (`removed.json`), so a host
+   * that restarts within a token's life still refuses it; read before the listener starts.
    */
-  readonly #removed = new Set<string>()
+  readonly #removed = new Map<string, number>()
+  #removedRead: Promise<void> | undefined
+  #removedWrite: Promise<void> = Promise.resolve()
 
   constructor(options: DirectRoutesHostOptions) {
     this.#options = options
@@ -253,6 +263,7 @@ export class DirectRoutesHost {
     if (this.#identity) await this.stop("another identity")
     this.#identity = identity
     this.#ports = await this.#readPorts()
+    await this.#readRemoved()
     this.#cert = await this.#certificate(identity.runtimeId)
     const { WebSocketServer } = await this.#options.webSockets()
     const server = new DirectServer({
@@ -260,7 +271,7 @@ export class DirectRoutesHost {
       runtimeId: identity.runtimeId,
       account: () => this.#identity?.account,
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
-      removed: (deviceId) => this.#removed.has(deviceId),
+      removed: (deviceId) => (this.#removed.get(deviceId) ?? 0) > Date.now(),
       handle: (operation) => this.#options.handle(operation),
     })
     this.#server = server
@@ -292,14 +303,50 @@ export class DirectRoutesHost {
 
   /**
    * Another device was removed from the account or signed out (`device-removed` on the account's stream): its direct
-   * connections here end now, not when its token runs out, and it's refused from then on.
+   * connections here end now, not when its token runs out, and it's refused from then on, across a restart too, until
+   * every token it could hold has run out (`REMOVED_HELD_MS`).
    */
   revoke(deviceId: string): void {
-    this.#removed.delete(deviceId)
-    this.#removed.add(deviceId)
-    if (this.#removed.size > REMOVED_KEPT) this.#removed.delete(this.#removed.values().next().value!)
+    this.#hold(deviceId, Date.now() + REMOVED_HELD_MS)
     const ended = this.#server?.revoke(deviceId) ?? 0
     hostLog("direct", "a removed device is refused", { device: deviceId, ended })
+    void this.#keepRemoved()
+  }
+
+  /** Refuses a device until `until`, or later where it's held longer already; the oldest go past `REMOVED_KEPT`. */
+  #hold(deviceId: string, until: number): void {
+    const held = Math.max(until, this.#removed.get(deviceId) ?? 0)
+    this.#removed.delete(deviceId)
+    this.#removed.set(deviceId, held)
+    if (this.#removed.size > REMOVED_KEPT) this.#removed.delete(this.#removed.keys().next().value!)
+  }
+
+  /** The removed devices kept on disk, read once, those still held joined to the ones heard since. */
+  #readRemoved(): Promise<void> {
+    this.#removedRead ??= readFile(join(this.#folder(), "removed.json"), "utf8")
+      .then((text) => {
+        const now = Date.now()
+        for (const { device, until } of RemovedSchema.parse(JSON.parse(text)).removed) if (until > now) this.#hold(device, until)
+      })
+      .catch((error) => {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) hostWarn("direct", "the removed devices weren't read", { error: errorMessage({ error }) })
+      })
+    return this.#removedRead
+  }
+
+  /**
+   * Writes the removed devices still held, one write after another so the last says the latest; those whose hold ran
+   * out are left out. Read first, so a removal heard before the listener started doesn't write over the ones on disk.
+   */
+  #keepRemoved(): Promise<void> {
+    this.#removedWrite = this.#removedWrite.then(async () => {
+      await this.#readRemoved()
+      const now = Date.now()
+      for (const [device, until] of this.#removed) if (until <= now) this.#removed.delete(device)
+      const removed = [...this.#removed].map(([device, until]) => ({ device, until }))
+      await this.#write(join(this.#folder(), "removed.json"), JSON.stringify({ removed }))
+    }).catch((error) => hostWarn("direct", "the removed devices weren't kept", { error: errorMessage({ error }) }))
+    return this.#removedWrite
   }
 
   /** The routes this device says it's reached by, now. */

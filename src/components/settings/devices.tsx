@@ -1,6 +1,8 @@
 import { localWords } from "@mako/protocol/computer-words"
 import { Fragment, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
+import { quietFix } from "@/lib/quiet-device"
+import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { ArrowUpRightIcon, CheckIcon, CopyIcon, GlobeIcon, LaptopIcon, MonitorSmartphoneIcon, PlusIcon, ServerIcon, TerminalIcon } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -51,6 +53,8 @@ export interface DevicesProps {
   currentReach?: string | undefined
   /** When the cloud last heard from each quiet device (its `device-quiet`), where this window hears it. */
   quiet?: ReadonlyMap<string, string>
+  /** Why each quiet device went, where it said as it went (`QuietDevice.why`): its row names the stage and its fix. */
+  quietWhy?: ReadonlyMap<string, QuietWhy>
   /**
    * The devices this window knows are there now by more than their records: each lists work, and the account doesn't
    * call it quiet. A record's `lastSeenAt` is only as new as its last read, so this wins over it.
@@ -148,6 +152,7 @@ export function Devices(props: DevicesProps) {
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
       health={deviceHealth(device, { current: device.id === current, quietSince: quiet?.get(device.id), heard: props.heard?.has(device.id) ?? false, now })}
+      why={quiet?.has(device.id) ? props.quietWhy?.get(device.id) : undefined}
       now={now}
       runs={runs.get(device.id)}
       confirming={confirming === device.id}
@@ -296,6 +301,7 @@ function DeviceRow({
   currentLabel,
   reach,
   health,
+  why,
   now,
   runs,
   confirming,
@@ -314,6 +320,7 @@ function DeviceRow({
   currentLabel: string
   reach: string | undefined
   health: DeviceHealth
+  why: QuietWhy | undefined
   now: number
   runs: DeviceRuns | undefined
   confirming: boolean
@@ -331,7 +338,9 @@ function DeviceRow({
   const behind = needsMakoUpdate(device.appVersion)
   const joined = joinedLine(device)
   const facts = deviceFacts(device)
-  const standing = [healthWords(health, now), reach, runsWords(runs)].filter(Boolean).join(" · ")
+  const standing = [healthWords(health, now, why), reach, runsWords(runs)].filter(Boolean).join(" · ")
+  // Quiet, the one thing that brings it back, done there: nothing on this device can wake it or open Mako on it.
+  const fix = health.state === "quiet" ? quietFix(device.name, why) : undefined
   const touch = form === "touch"
   const body = (
     <div className="min-w-0 flex-1">
@@ -369,6 +378,11 @@ function DeviceRow({
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", touch && "mt-[5px]", HEALTH_DOTS[health.state])} />
             <span className={touch ? "min-w-0 text-pretty" : "truncate"}>{standing}</span>
           </p>
+          {fix ? (
+            <p data-device-fix className={cn("text-label text-muted-foreground", touch ? "pl-3 text-pretty" : "truncate pl-3")} title={fix}>
+              {fix}
+            </p>
+          ) : null}
           {holds?.length ? (
             <p data-device-holds className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label text-faint">
               <span>{localWords("Signed in to")}</span>

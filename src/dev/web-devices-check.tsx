@@ -1,6 +1,6 @@
 // Explicit isolated fixture for the web app's Settings › Account › Devices; never imported by the application entry point.
 import { createRoot } from "react-dom/client"
-import type { ListedSession } from "@mako/protocol/thread-listing"
+import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
 import { advanceFixtureClock } from "./fixture-clock"
 import { Toaster } from "@/components/ui/sonner"
@@ -55,6 +55,7 @@ function row(index: number, deviceId: string, title: string): ListedSession {
 }
 
 const listed = search.get("devices") === "none" ? [] : search.get("devices") === "one" ? devices.slice(0, 1) : devices
+const QUIET_WHY = QuietWhySchema.parse(search.get("why") ?? undefined)
 accountListStore.set({
   phase: "live",
   asOf: Date.now(),
@@ -62,6 +63,8 @@ accountListStore.set({
   devices: new Map(listed.map((device) => [device.id, device])),
   // The account's own word on the machine it stopped hearing from, as its stream says it.
   quiet: new Map([[QUIET, minutesAgo(60 * 3)]]),
+  // `?why=sleep|quit|sign-out`: what it said as it went, as the account's stream carries it.
+  quietWhy: new Map(QUIET_WHY ? [[QUIET, QUIET_WHY]] : []),
 })
 
 let removalsFail = false

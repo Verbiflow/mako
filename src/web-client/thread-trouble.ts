@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { needsMakoUpdate } from "@mako/host/contracts/account-devices"
 import type { CopyRead } from "@mako/sessions/copy-reader"
 import { formatBytes } from "@/lib/format"
+import { quietLine, type QuietLine } from "@/lib/quiet-device"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { useAccountList } from "./account-list"
 import { useWebClient, type WebClient } from "./client"
@@ -93,4 +94,12 @@ export async function checkReach(client: WebClient, mac: string | undefined): Pr
     const answer = await within(macCall<unknown>(client.gateway, client.deviceId, mac, "mako:harness-order-saved", []).then(() => true, () => false), MAC_ANSWER_MS)
     if (!answer) unanswered(macPlace(mac), { outcome: "timeout", message: `It didn't answer within ${MAC_ANSWER_MS / 1000} seconds.` })
   }
+}
+
+/** A Session's device quiet, with no copy of it on screen: its line, from the account's list. Undefined while it's there. */
+export function useSessionQuietLine(session: WebSession): QuietLine | undefined {
+  const now = useNow()
+  if (!session.quietSince) return undefined
+  const seenAt = Date.parse(session.quietSince)
+  return quietLine({ name: session.where, ...(session.summary.quietWhy && { why: session.summary.quietWhy }), ...(Number.isFinite(seenAt) && { seenAt }), now })
 }

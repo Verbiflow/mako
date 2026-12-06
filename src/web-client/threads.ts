@@ -1,5 +1,5 @@
 import { STARTED_IT } from "@mako/host/contracts/agents"
-import type { ArchivedThread, ListedSession, ListedState } from "@mako/protocol/thread-listing"
+import type { ArchivedThread, ListedSession, ListedState, QuietWhy } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
@@ -64,6 +64,8 @@ export interface WebThread {
   /** Its newest activity, in ms since the epoch. */
   activityAt: number
   quietSince?: string
+  /** Why its device went quiet, where it said (`QuietDevice.why`). */
+  quietWhy?: QuietWhy
   /** Messages waiting in the account for a Session of it whose device is off. */
   waitingMessages: number
   archived?: { move: string; archivedAt: string }
@@ -210,7 +212,11 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
   if (marked.markedUnread) thread.markedUnread = true
   if (sessions.every((session) => session.machine)) thread.machine = true
   const quietSince = sessions.find((session) => session.quietSince)?.quietSince
-  if (quietSince && sessions.every((session) => session.quietSince)) thread.quietSince = quietSince
+  if (quietSince && sessions.every((session) => session.quietSince)) {
+    thread.quietSince = quietSince
+    const why = sessions.find((session) => session.summary.quietWhy)?.summary.quietWhy
+    if (why) thread.quietWhy = why
+  }
   if (archived) thread.archived = { move: archived.move, archivedAt: archived.archivedAt }
   return thread
 }

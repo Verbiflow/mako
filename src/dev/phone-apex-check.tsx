@@ -5,13 +5,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { applyLiveBatch, applyLiveSnapshot, hydrateLive, unloadLive } from "@/state/live-recovery"
 import { getMako } from "@/lib/bridge"
 import { acp } from "@/state/acp"
-import { acpStore } from "@/state/acp-state"
+import { acpStore, updateAcpConversation } from "@/state/acp-state"
 import { threadsStore } from "@/state/thread-store"
 import { setVariablesWriter } from "@/state/project-variables"
-import type { ListedSession } from "@mako/protocol/thread-listing"
+import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { accountListStore } from "@/web-client/account-list"
 import { syncingStore } from "@/web-client/syncing"
+import { copyMissingStore } from "@/web-client/copies"
 import { webApexesStore } from "@/web-client/apexes"
 import { applyTheme } from "@/web-client/theme"
 import { chooseListView, type ListView } from "@/web-client/list-view"
@@ -75,20 +76,29 @@ if (QUIET_APEX) {
 }
 // `?listed=off`: a page opened while the Apex's Mac is off, which has read nothing from it: its digest is the one the
 // account lists on its row (`apex`, with its Fins), as last known; `phoneApex.back()` brings the Mac back, its row
-// saying the plan a line on.
+// saying the plan a line on. `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries
+// it. `&copy=none`: the account holds no copy of its Threads' conversations, so only their waiting messages show.
 const LISTED = search.get("listed")
+const QUIET_WHY = QuietWhySchema.parse(search.get("why") ?? undefined)
+const NO_COPY = search.get("copy") === "none"
+const QUIET_SINCE = Date.now() - 25 * 60_000
 const [sceneApexes, scenePlan] = await Promise.all([getMako().apexes(), getMako().apexPlan(APEX_THREAD)])
 const sceneApex = sceneApexes.find((apex) => apex.thread === APEX_THREAD)
 if (LISTED && sceneApex) {
   apexRow.apex = listedApex(sceneApex, scenePlan.text, Date.now() - 30 * 60_000)
   apexRow.fins = listedFins(apexFins())
   // As the browser holds a conversation whose Mac is quiet: read from the copy it keeps in the account.
-  if (LISTED === "off") applyLiveSnapshot(apexCopySnapshot("Studio", Date.now() - 26 * 60_000))
+  if (LISTED === "off" && !NO_COPY) {
+    applyLiveSnapshot(apexCopySnapshot("Studio", Date.now() - 26 * 60_000))
+    // As the phone's open says the listed Session's word on its Mac (`listLive`): where it runs, quiet since when, and why.
+    updateAcpConversation(APEX_CONVERSATION, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: "Studio", quietSince: QUIET_SINCE, ...(QUIET_WHY && { quietWhy: QUIET_WHY }) } : conversation))
+  }
 }
 const placedRow: ListedSession = { ...row(PLACED_SESSION, PLACED_THREAD, PLACED_CONVERSATION, PLACED_TITLE, "opencode", "waiting", 3), folder: "/home/you/.mako/projects/mako/.mako/worktrees/docs-sweep", runsOn: { kind: "device", deviceId: PLACED_DEVICE }, waitingOn: PLACED_ASKS, waitingFor: "approval" }
 accountListStore.set({
   phase: "live",
-  ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[DEVICE, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
+  ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[DEVICE, new Date(QUIET_SINCE).toISOString()]]) }),
+  ...(QUIET_WHY && { quietWhy: new Map([[DEVICE, QUIET_WHY]]) }),
   rows: [
     apexRow,
     ...quietRows,
@@ -110,6 +120,9 @@ accountListStore.set({
         [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: { up: true, at: new Date().toISOString(), quiet: false } }],
       ]),
 })
+
+// No copy in the account (`&copy=none`): none of its Threads can be read while their Mac is off.
+if (LISTED === "off" && NO_COPY) copyMissingStore.set({ missing: new Map(accountListStore.get().rows.map((listed) => [listed.conversation, "none"])) })
 
 // A stand-in for the started client, without its constructor's gateway: its conversations are in the store already,
 // and opening one shows it.

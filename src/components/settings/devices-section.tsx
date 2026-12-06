@@ -84,7 +84,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
   const counts = usePlaceCounts()
   const list = useMemo<CloudDevice[]>(() => devices?.list ?? [current], [devices, current])
   // The account's word on each device counts only while this Mac's link to the account is up (`deviceEvidence`).
-  const { runs, quiet, heard } = useMemo(() => deviceEvidence(counts, list, current.id, connection === "connected"), [counts, list, current.id, connection])
+  const { runs, quiet, why, heard } = useMemo(() => deviceEvidence(counts, list, current.id, connection === "connected"), [counts, list, current.id, connection])
   return (
     <Devices
       form="desk"
@@ -94,6 +94,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       currentReach={state.runtime ? REACH_WORDS[state.runtime] : undefined}
       runs={runs}
       quiet={quiet}
+      quietWhy={why}
       heard={heard}
       removing={busy?.startsWith("remove:") ? busy.slice("remove:".length) : undefined}
       busy={Boolean(busy)}

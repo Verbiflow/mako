@@ -26,6 +26,7 @@ export function WebDevices() {
   const devices = useAccountList((state) => state.devices)
   const rows = useAccountList((state) => state.rows)
   const quiet = useAccountList((state) => state.quiet)
+  const quietWhy = useAccountList((state) => state.quietWhy)
   const phase = useAccountList((state) => state.phase)
   const joined = useAccountList((state) => state.joined)
   const [removing, setRemoving] = useState<string>()
@@ -95,6 +96,7 @@ export function WebDevices() {
       current={client.deviceId}
       currentLabel="This browser"
       quiet={readings.quiet}
+      quietWhy={quietWhy}
       heard={readings.heard}
       runs={readings.runs}
       removing={removing}

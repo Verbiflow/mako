@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { existsSync, readFileSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import type { AddressInfo } from "node:net"
@@ -34,7 +35,7 @@ import { DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRout
 import { readStreamNotice } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
-import { DIRECT_TAILNET_PORT, DirectRoutesHost, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
+import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { CarriedOperations } from "@mako/host/transport/gateway"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 
@@ -83,7 +84,7 @@ let tailscale: TailscaleRun = async (args) => {
   tailscaleSaid.push(args)
   return { code: 127, stdout: "" }
 }
-const host = new DirectRoutesHost({
+const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   dataRoot,
   cloud: () => cloudUrl,
   ownToken: async () => token(mac),
@@ -92,7 +93,8 @@ const host = new DirectRoutesHost({
   tailscale: (args) => tailscale(args),
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
-})
+}
+const host = new DirectRoutesHost(hostOptions)
 after(async () => {
   await host.stop("the test ended")
   cloud.close()
@@ -390,6 +392,44 @@ test("a device removed from the account is cut off at once, its token refused fr
   stays.send(PING)
   assert.equal(await keptHeard.next(2_000), PONG, "another device's connection carries on")
   stays.close()
+})
+
+test("a removed device's still-good token is refused by the device's host started again, until every token it holds has run out", async () => {
+  const removed = randomUUID()
+  const lapsed = randomUUID()
+  const file = join(dataRoot, "direct", "removed.json")
+  // SAFETY: the host writes this file itself, as `{ removed: [{ device, until }] }` (`RemovedSchema`).
+  const kept = () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { removed: Array<{ device: string; until: number }> }).removed : [])
+  const heardAt = Date.now()
+  host.revoke(removed)
+  await until(() => kept().some((each) => each.device === removed), "the removal kept on disk")
+  const held = kept().find((each) => each.device === removed)!.until
+  assert.ok(held >= heardAt + REMOVED_HELD_MS && held > heardAt + 5 * 60_000, "held past the longest a token lives")
+  // The host stops within the removed device's token's life; meanwhile another removal's hold ran out, as its tokens did.
+  await host.stop("restarting")
+  await writeFile(file, JSON.stringify({ removed: [...kept(), { device: lapsed, until: Date.now() - 1 }] }))
+  const again = new DirectRoutesHost(hostOptions)
+  await again.start({ runtimeId, account })
+  try {
+    const route = again.routes().routes.find((each) => each.kind === "lan")
+    assert.ok(route, "the host started again says its local-network route")
+    assert.equal(await outcome(connect(route, clientsPath, token(removed))), 403, "the removed device's still-good token opens nothing after the restart")
+    const lapsedSocket = connect(route, clientsPath, token(lapsed))
+    assert.equal(await outcome(lapsedSocket), "open", "a hold that ran out refuses nothing")
+    lapsedSocket.close()
+    const another = connect(route, clientsPath, token(randomUUID()))
+    assert.equal(await outcome(another), "open", "another device connects as before")
+    another.close()
+    // A removal heard after it started keeps the ones read at the start, and drops the one that ran out.
+    const later = randomUUID()
+    again.revoke(later)
+    await until(() => kept().some((each) => each.device === later), "the later removal kept")
+    const devices = kept().map((each) => each.device)
+    assert.ok(devices.includes(removed) && devices.includes(later) && !devices.includes(lapsed), `kept: ${devices.join(", ")}`)
+  } finally {
+    await again.stop("the test ended")
+    await host.start({ runtimeId, account })
+  }
 })
 
 test("a client's direct connection to a removed device ends at once, and it's never reached directly again", async () => {
