@@ -5,10 +5,6 @@ import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 export const DIGEST_EVERY_MS = 10 * 60_000
 /** How long after a spend the digest waits, so a run of turns sends once. */
 export const DIGEST_SETTLE_MS = 60_000
-/** While another device shows the account's usage: how long a change waits, so a round of readings sends once. */
-export const LOOKED_SETTLE_MS = 3_000
-/** And how often it's said then at most: about each round of the host's minute of readings. */
-export const LOOKED_EVERY_MS = 30_000
 
 export interface UsageDigestDeps {
   /** This place's usage summary, from the worker's ledger (`mako:usage`'s reader). */
@@ -31,8 +27,6 @@ export interface UsageDigestDeps {
 export class UsageDigestUpload {
   readonly #deps: UsageDigestDeps
   #timer: ReturnType<typeof setTimeout> | undefined
-  /** When the pending send is due. */
-  #due = 0
   #sentAt = 0
   #unservedAt = -Infinity
   #sending: Promise<void> | undefined
@@ -48,26 +42,6 @@ export class UsageDigestUpload {
     const now = this.#now()
     if (now - this.#unservedAt < 60 * 60_000) return
     const wait = Math.max(DIGEST_SETTLE_MS, this.#sentAt + DIGEST_EVERY_MS - now)
-    this.#due = now + wait
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined
-      void this.sendNow()
-    }, wait)
-    this.#timer.unref?.()
-  }
-
-  /**
-   * Another device shows the account's usage (`UsageViewers.remote`): its limits, read again each minute while it
-   * looks, reach the account within seconds, not at the next spend's ten minutes.
-   */
-  soon(): void {
-    if (this.#closed) return
-    const now = this.#now()
-    if (now - this.#unservedAt < 60 * 60_000) return
-    const wait = Math.max(LOOKED_SETTLE_MS, this.#sentAt + LOOKED_EVERY_MS - now)
-    if (this.#timer && this.#due <= now + wait) return
-    clearTimeout(this.#timer)
-    this.#due = now + wait
     this.#timer = setTimeout(() => {
       this.#timer = undefined
       void this.sendNow()

@@ -3441,9 +3441,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("usage", message, fields),
   })
   late.usageDigest = usageDigest
-  // While another device shows the account's usage, what this host reads reaches the account within seconds.
-  providerHost.accounts.usage.onChange(() => harnesses.usageViewers.remote() ? usageDigest.soon() : usageDigest.spent())
-  harnesses.usageViewers.onRemoteLook(() => usageDigest.soon())
+  providerHost.accounts.usage.onChange(() => usageDigest.spent())
   // The cold tier's records, on a device with the cloud plan: Mako's own copy of a quiet Thread's Sessions goes once the
   // account holds it whole, its harness keeping its own files (`ColdRecords`). A cloud machine or fixture desk keeps all.
   const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({

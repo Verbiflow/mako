@@ -11,8 +11,6 @@ import {
   type UsageLimitReading,
 } from "@mako/protocol/account-usage"
 import { errorMessage } from "@mako/host/contracts/error-message"
-import { USAGE_SHOWN_MS } from "@mako/host/contracts/account-usage"
-import { everyWhileShown, onWindowShown } from "@/lib/window-shown"
 import { formatTokens, formatUsd } from "@/lib/format"
 import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 import { poolWindows, shortLabel, type PoolAccount } from "@/lib/usage-pool"
@@ -23,66 +21,30 @@ import { UsageChart } from "@/components/settings/usage-chart"
 import type { UsageSeries } from "@/components/settings/usage-figures"
 import { GatewayError } from "./gateway"
 import { useWebClient } from "./client"
-import { useAccountList } from "./account-list"
-import { macCall } from "./start"
 import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Group, Row } from "./settings-rows"
 
 export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number } | { kind: "none"; at: number } | { kind: "failed"; why: string }
 
-/** How long after telling the account's hosts it looks the screen reads the account again: their round and upload. */
-const LOOKED_READ_MS = 6_000
-
 /**
  * Settings › Usage on the phone and in the browser, from the account itself with every Mac asleep: each harness's plan
  * windows as the desk's Settings › Usage draws them (`PoolMeter`), from each account's latest reading by any place
  * (`latestLimits`), then what every place spent over the chosen span, as a chart and a row a place (`placeTotals`).
- *
- * While it shows, it says so to every Mac of the account that's up, as a desk's window says so to its own host
- * (`mako:usage-shown` through the gateway, `UsageViewers`, the same minute and 150 s lapse): each reads the accounts
- * it uses again each minute and tells the account within seconds (`UsageDigestUpload.soon`), and this screen reads the
- * account again a few seconds after each word. Hidden or closed, it says it stopped.
  */
 export function UsageSettings() {
   const client = useWebClient()
   const [read, setRead] = useState<UsageRead>({ kind: "asking" })
-  const devices = useAccountList((state) => state.devices)
-  const hosts = useMemo(() => [...devices.values()].filter((device) => device.id !== client.deviceId && device.link?.up === true && !device.link.quiet).map((device) => device.id).sort().join(" "), [devices, client.deviceId])
   useEffect(() => {
     let current = true
-    const load = () =>
-      client.gateway.rest("GET", ACCOUNT_USAGE_PATH).then(
-        (body) => current && setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now() }),
-        // A read again that fails keeps what the screen shows; only the first says so.
-        (error) => current && setRead((shown) => shown.kind === "read" ? shown : error instanceof GatewayError && error.status === 404 ? { kind: "none", at: Date.now() } : { kind: "failed", why: errorMessage({ error }) })
-      )
-    const macs = hosts ? hosts.split(" ") : []
-    let later: ReturnType<typeof setTimeout> | undefined
-    const tell = (shown: boolean) => {
-      // A look wakes nothing: a Mac asleep or gone says nothing, and the screen reads what the account holds.
-      for (const mac of macs) void macCall(client.gateway, client.deviceId, mac, "mako:usage-shown", [shown], { passive: true }).catch(() => undefined)
-    }
-    const look = () => {
-      tell(true)
-      clearTimeout(later)
-      later = setTimeout(() => void load(), macs.length ? LOOKED_READ_MS : 0)
-    }
-    void load()
-    tell(true)
-    if (macs.length) later = setTimeout(() => void load(), LOOKED_READ_MS)
-    const stopLooking = everyWhileShown(USAGE_SHOWN_MS, look)
-    const unheard = onWindowShown((shown) => {
-      if (!shown) tell(false)
-    })
+    client.gateway.rest("GET", ACCOUNT_USAGE_PATH).then(
+      (body) => current && setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now() }),
+      (error) => current && setRead(error instanceof GatewayError && error.status === 404 ? { kind: "none", at: Date.now() } : { kind: "failed", why: errorMessage({ error }) })
+    )
     return () => {
       current = false
-      clearTimeout(later)
-      stopLooking()
-      unheard()
-      tell(false)
     }
-  }, [client, hosts])
+  }, [client])
   return <UsageScreen read={read} />
 }
 
