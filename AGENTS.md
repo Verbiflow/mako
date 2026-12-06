@@ -332,9 +332,13 @@ conversations?.live`) rather than a domain importing another's files.
   thread first, since closing the last connection checkpoints it on the
   closing thread. `test-journal-dormancy.ts` and `test-live-retention.ts` hold
   a journal at rest to no descriptors.
-  A worker that parses much (a journal reader, the catalog's) has its young
-  generation held to 32 MB (`maxYoungGenerationSizeMb`): V8 grew each to 76
-  to 122 MB while it read and kept it at rest with a few MB in use.
+  The host's young generation is held to 32 MB (`HOST_YOUNG_GENERATION`,
+  `--max-semi-space-size=16`, in `HOST_NODE_OPTIONS` and `mako-host`'s first
+  line): left to itself V8 grew it to 128 MB, which a host at rest kept with
+  4 MB in it. The flag holds every worker's too, and V8 takes it over a
+  worker's own `maxYoungGenerationSizeMb`, so in the host no worker's young
+  generation is set lower than 32 MB; the per-worker limits apply where the
+  host runs without the flag.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).
