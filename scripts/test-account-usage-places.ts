@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
-import { AccountUsageAnswerSchema, latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { usageSummary } from "@mako/host/usage/summary"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, UsageDigestUpload } from "@mako/host/usage/account-digest"
@@ -51,6 +51,18 @@ try {
   assert.equal(rows[0]!.estimated, 0.75)
   assert.deepEqual(latestLimits(answer).map((reading) => reading.windows[0]!.usedPercent), [47], "each account's latest reading, wherever it was read")
   assert.deepEqual(placeTotals(answer, NOW - HOUR / 2, NOW + 1), [], "a span with nothing spent has no rows")
+  // The phone's chart of the same hours: every period of the span, oldest first, whole and by source, summing to the rows.
+  const day = placePeriods(answer, "day", NOW)
+  assert.deepEqual([day.id, day.resolution, day.periods.length], ["day", "hour", 24], "the last 24 hours by the hour, the empty ones included")
+  assert.equal(day.periods[0]!.start, usageWindowSince("day", NOW))
+  const summed = day.periods.reduce((sum, period) => sum + period.total.tokens, 0)
+  assert.equal(summed, rows.reduce((sum, row) => sum + row.tokens, 0), "the chart and the rows read the same hours")
+  const last = day.periods.find((period) => period.start === (hour - 1) * HOUR)!
+  assert.deepEqual(Object.keys(last.sources).sort(), ["Claude Code", "Mako"], "each source's part of an hour")
+  assert.equal(last.total.estimatedCost, 0.75, "an estimate stays one, so the chart's readout marks it")
+  const month = placePeriods(answer, "month", NOW)
+  assert.deepEqual([month.resolution, month.periods.length], ["day", 30], "the last 30 days by the viewer's days")
+  assert.equal(month.periods.reduce((sum, period) => sum + period.total.tokens, 0), summed, "every hour in one of the month's days")
 
   // Sending: once a spend settles, at most every ten minutes, and nothing to a cloud without the route for an hour.
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })

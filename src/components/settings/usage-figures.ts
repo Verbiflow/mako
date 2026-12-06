@@ -64,7 +64,7 @@ const HOUR = new Intl.DateTimeFormat(undefined, { hour: "numeric" })
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" })
 
-export function axisLabel(start: number, window: UsageWindow): string {
+export function axisLabel(start: number, window: Pick<UsageWindow, "resolution">): string {
   return window.resolution === "hour" ? HOUR.format(start) : DAY.format(start)
 }
 

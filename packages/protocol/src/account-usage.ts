@@ -145,3 +145,64 @@ export function usageWindowSince(window: AccountUsageWindow, now: number): numbe
   at.setDate(at.getDate() - ((window === "week" ? 7 : 30) - 1))
   return at.getTime()
 }
+
+/** What a period of a viewer's chart spent, whole and by source, as the desk's own chart reads its periods. */
+export interface PlaceAmount {
+  cost: number
+  estimatedCost: number
+  tokens: number
+}
+
+export interface PlacePeriod {
+  /** An hour, or midnight of a day on the viewer's clock. */
+  start: number
+  total: PlaceAmount
+  sources: Record<string, PlaceAmount>
+}
+
+/** A viewer's chart of a window: its periods, each an hour or a day. */
+export interface PlaceChart {
+  id: AccountUsageWindow
+  resolution: "hour" | "day"
+  periods: PlacePeriod[]
+}
+
+/**
+ * Every place's spend over a window, period by period and by source, oldest first and the empty periods included: the
+ * last 24 hours by the hour, the last 7 or 30 days by the viewer's own days (`usageWindowSince`). The phone draws its
+ * chart from it with every Mac asleep.
+ */
+export function placePeriods(answer: AccountUsageAnswer, window: AccountUsageWindow, now: number): PlaceChart {
+  const since = usageWindowSince(window, now)
+  const resolution = window === "day" ? "hour" : "day"
+  const starts: number[] = []
+  for (let at = since, index = 0; at <= now; index++) {
+    starts.push(at)
+    if (resolution === "hour") at += HOUR_MS
+    else {
+      // A day is the viewer's, so a change of clocks makes one 23 or 25 hours long.
+      const next = new Date(since)
+      next.setDate(next.getDate() + index + 1)
+      at = next.getTime()
+    }
+  }
+  const periods: PlacePeriod[] = starts.map((start) => ({ start, total: { cost: 0, estimatedCost: 0, tokens: 0 }, sources: {} }))
+  const add = (into: PlaceAmount, cost: number, estimated: number, tokens: number) => {
+    into.cost += cost
+    into.estimatedCost += estimated
+    into.tokens += tokens
+  }
+  for (const place of answer.places)
+    for (const [hour, index, tokens, cost, estimated] of place.digest.hours) {
+      const at = hour * HOUR_MS
+      if (at < since || at > now) continue
+      // The last period that started at or before the hour.
+      let slot = periods.length - 1
+      while (slot > 0 && periods[slot]!.start > at) slot--
+      const period = periods[slot]!
+      const source = place.digest.sources[index] ?? "Other"
+      add(period.total, cost, estimated, tokens)
+      add((period.sources[source] ??= { cost: 0, estimatedCost: 0, tokens: 0 }), cost, estimated, tokens)
+    }
+  return { id: window, resolution, periods }
+}

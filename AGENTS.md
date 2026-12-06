@@ -3141,6 +3141,16 @@ pool each account keeps its row with what isn't a window: in use, its plan,
 balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
 Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
 palette finds Usage by that command, its key beside it.
+
+The phone's and the browser's Settings › Usage (`web-client/usage-settings.tsx`)
+read only what the account keeps, so they work with every Mac asleep: each
+harness's windows pooled the same way (`PoolMeter form="phone"`, a row a
+finger's height for each account under its bar, each opening its card) from
+each account's latest reading by any place (`latestLimits`), the accounts with
+their plans and readings' ages, then what every place spent over 24 hours, 7
+or 30 days: a figure, the desk's own chart drawn from the digests' hours
+(`placePeriods`), and a row a place (`placeTotals`). `scripts/phone-usage.html`
+draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
 A reading is read on demand and kept a minute (`AccountUsageReadings`), and read

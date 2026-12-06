@@ -23,14 +23,14 @@ export function PoolMeter({
   pool,
   now,
   form = "desk",
-  named = false,
+  named,
   manage,
 }: {
   pool: PoolWindow
   now: number
   form?: Form
-  /** The harness has other accounts this window isn't read on (a model's own limit): say whose it is. */
-  named?: boolean
+  /** The harness has other accounts this window isn't read on (a model's own limit): whose it is, as its segments name it. */
+  named?: string
   manage?: () => void
 }) {
   const several = pool.segments.length > 1
@@ -47,30 +47,25 @@ export function PoolMeter({
     >
       <div className="flex min-w-0 flex-col">
         <span className="truncate text-label text-muted-foreground">{pool.name}</span>
-        <span
-          role="meter"
-          aria-label={several ? `${pool.name}, across ${pool.segments.length} accounts` : pool.name}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pool.left}
-          aria-valuetext={[pool.out ? "out" : `${pool.left}% left`, pace, refill && `${refill.replace(/^\+/, "")} back`].filter(Boolean).join(", ")}
-          className="mt-1 flex items-baseline gap-1.5"
-        >
-          <span data-pool-figure className={cn("text-figure font-medium tabular", pool.out ? "text-caution" : pool.tone === "caution" ? "text-caution" : "text-foreground")}>
-            {pool.out ? "Out" : `${pool.left}%`}
+        {/* On a phone the refill sits on the figure's line, at its end. */}
+        <span className={cn("mt-1 flex items-baseline", form === "phone" && "justify-between gap-3")}>
+          <span
+            role="meter"
+            aria-label={several ? `${pool.name}, across ${pool.segments.length} accounts` : pool.name}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pool.left}
+            aria-valuetext={[pool.out ? "out" : `${pool.left}% left`, pace, refill && `${refill} at the next reset`].filter(Boolean).join(", ")}
+            className="flex items-baseline gap-1.5"
+          >
+            <span data-pool-figure className={cn("text-figure font-medium tabular", pool.tone === "caution" ? "text-caution" : "text-foreground")}>
+              {pool.out ? "Out" : `${pool.left}%`}
+            </span>
+            {pool.out ? null : <span className="text-label text-faint">left</span>}
           </span>
-          {pool.out ? null : <span className="text-label text-faint">left</span>}
+          {form === "phone" ? <Refill pool={pool} now={now} /> : null}
         </span>
-        <span className="mt-1 flex min-h-4 items-center gap-1 text-label text-faint tabular" data-pool-refill>
-          {refill ? (
-            <>
-              <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
-              <span className="truncate">
-                <span className="text-muted-foreground">+{pool.next!.restores}%</span> in {spanWords(pool.next!.at - now)}
-              </span>
-            </>
-          ) : null}
-        </span>
+        {form === "desk" ? <Refill pool={pool} now={now} className="mt-1" /> : null}
         {several && pace ? <span className="mt-0.5 text-label text-faint first-letter:uppercase" data-pool-pace>{pace}</span> : null}
       </div>
       <div className={cn("min-w-0", form === "desk" && "pt-7.75")}>
@@ -80,11 +75,27 @@ export function PoolMeter({
   )
 }
 
+/** What the next reset gives back, and when: "↺ +20% in 2h". */
+function Refill({ pool, now, className }: { pool: PoolWindow; now: number; className?: string }) {
+  return (
+    <span className={cn("flex min-h-4 items-center gap-1 text-label text-faint tabular", className)} data-pool-refill>
+      {pool.next ? (
+        <>
+          <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">
+            <span className="text-muted-foreground">+{pool.next.restores}%</span> in {spanWords(pool.next.at - now)}
+          </span>
+        </>
+      ) : null}
+    </span>
+  )
+}
+
 /** One account's window: its bar, what its reset gives back hatched, then its pace in words and when it resets. */
-function Single({ segment, now, named }: { segment: PoolSegment; now: number; named: boolean }) {
+function Single({ segment, now, named }: { segment: PoolSegment; now: number; named?: string }) {
   const { reading } = segment
   const off = paceWords(reading)
-  const pace = named ? [segment.account.label, off].filter(Boolean).join(" · ") : off
+  const pace = named ? [named, off].filter(Boolean).join(" · ") : off
   const resets = segment.held ? `out until ${resetWhen(segment.restoresAt ?? now, now)}` : resetWords(reading, now)
   return (
     <div className="flex flex-col gap-2" data-pool-segment={segment.account.key}>
@@ -157,11 +168,11 @@ function Segments({ pool, now, form, manage }: { pool: PoolWindow; now: number; 
                     <span className={cn("min-w-0 flex-1 truncate", segment.account.active ? "text-foreground" : "text-muted-foreground")}>{segment.account.label}</span>
                     <span className={cn("shrink-0 tabular", TONE_TEXT[segment.reading.tone])}>{words.left}</span>
                     {words.when ? (
-                      <span className="flex w-24 shrink-0 items-center justify-end gap-1 text-label text-faint tabular">
+                      <span className="flex w-28 shrink-0 items-center justify-end gap-1 text-label text-faint tabular">
                         <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
                         <span className="truncate">{words.when}</span>
                       </span>
-                    ) : <span className="w-24 shrink-0" />}
+                    ) : <span className="w-28 shrink-0" />}
                   </span>
                 )}
               </SegmentCard>
@@ -233,7 +244,7 @@ function SegmentCard({
           }}
           className={cn(
             "group/segment pressable min-w-0 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            row ? "flex w-full -mx-1 px-1 hover:bg-fill-hover" : "flex-1 basis-0"
+            row ? "-mx-1 flex w-full px-1 text-left hover:bg-fill-hover" : "flex-1 basis-0 text-left"
           )}
           style={row ? undefined : { flexGrow: segment.share, minWidth: "3.5rem" }}
         >
