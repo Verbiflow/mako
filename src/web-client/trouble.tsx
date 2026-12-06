@@ -18,7 +18,7 @@ export function DiagnosisCard({ diagnosis, checking, onTryAgain, compact = false
   // Once it's reached again, the card leaves and what's under it comes up into its room (`exit.tsx`).
   const exit = useExit<HTMLElement>(`trouble:${className ?? "card"}`)
   return (
-    <section ref={exit} className={cn("web-trouble", compact && "web-trouble-compact", className)} data-diagnosis={diagnosis.at} aria-live="polite">
+    <section ref={exit} className={cn("web-trouble", compact && "web-trouble-compact", className)} data-diagnosis={diagnosis.at} data-stage={diagnosis.stage} aria-live="polite">
       <button type="button" className="web-trouble-head" onClick={() => setOpen((shown) => !shown)} aria-expanded={open} disabled={!compact}>
         {diagnosis.retrying ? <Spinner aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
         <span className="min-w-0 flex-1 text-left">
@@ -26,6 +26,11 @@ export function DiagnosisCard({ diagnosis, checking, onTryAgain, compact = false
             {diagnosis.headline}
           </span>
           {diagnosis.detail ? <span className="mt-0.5 block text-label text-muted-foreground">{diagnosis.detail}</span> : null}
+          {diagnosis.fix ? (
+            <span className="mt-0.5 block text-label text-foreground" data-diagnosis-fix>
+              {diagnosis.fix}
+            </span>
+          ) : null}
         </span>
         {compact && diagnosis.causes.length ? <span className="shrink-0 text-label text-faint">{open ? "Less" : "Details"}</span> : null}
       </button>

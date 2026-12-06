@@ -1,7 +1,7 @@
 import { AccountEventSchema, accountStream } from "@mako/protocol/account-events"
 import type { Preferences } from "@mako/protocol/preferences"
 import { AccountSessions, isAccountListEvent } from "@mako/protocol/account-sessions"
-import { quietDevice, SessionListingsSchema, type ArchivedThread, type ListedSession, type SessionListings } from "@mako/protocol/thread-listing"
+import { quietDevice, SessionListingsSchema, type ArchivedThread, type ListedSession, type QuietDevice, type QuietWhy, type SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import { followAgainInMs, type Subscription } from "@mako/protocol"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
@@ -61,6 +61,8 @@ export interface AccountListState {
   rows: readonly ListedSession[]
   waiting: ReadonlyMap<string, readonly WaitingMessage[]>
   quiet: ReadonlyMap<string, string>
+  /** Why each quiet device went quiet, where it said (`QuietDevice.why`): asleep, Mako quit, signed out. */
+  quietWhy: ReadonlyMap<string, QuietWhy>
   /** The quiet devices whose Mako takes a Thread continued in the cloud back (`QuietDevice.continues`). */
   continues: ReadonlySet<string>
   archived: readonly ArchivedThread[]
@@ -80,6 +82,7 @@ export const accountListStore = createStore<AccountListState>({
   rows: [],
   waiting: new Map(),
   quiet: new Map(),
+  quietWhy: new Map(),
   continues: new Set(),
   archived: [],
   devices: new Map(),
@@ -379,6 +382,7 @@ export class AccountList {
       rows: [...this.#list.sessions().values()],
       waiting,
       quiet,
+      quietWhy: quietReasons(this.#list.quiet()),
       continues: new Set(this.#list.quiet().flatMap((device) => (device.continues ? [device.deviceId] : []))),
       archived: [...this.#list.archived().values()].sort((left, right) => Date.parse(right.archivedAt) - Date.parse(left.archivedAt)),
       asOf: Date.now(),
@@ -406,7 +410,7 @@ export class AccountList {
     if (this.#forgotten || (state.phase !== "live" && state.phase !== "reconnecting")) return
     const cached: Cached = {
       at: state.asOf ?? Date.now(),
-      listings: { sessions: [...state.rows], seq: state.seq ?? 0, waiting: [...state.waiting.values()].flat(), quiet: [...state.quiet].map(([deviceId, since]) => quietDevice(deviceId, since, state.continues.has(deviceId))), archived: [...state.archived] },
+      listings: { sessions: [...state.rows], seq: state.seq ?? 0, waiting: [...state.waiting.values()].flat(), quiet: [...state.quiet].map(([deviceId, since]) => quietDevice(deviceId, since, state.continues.has(deviceId), state.quietWhy.get(deviceId))), archived: [...state.archived] },
       devices: [...state.devices.values()],
     }
     try {
@@ -435,10 +439,16 @@ export class AccountList {
       rows: [...list.sessions().values()],
       waiting: new Map(list.allWaiting()),
       quiet,
+      quietWhy: quietReasons(list.quiet()),
       continues: new Set(list.quiet().flatMap((device) => (device.continues ? [device.deviceId] : []))),
       archived: cached.listings.archived ?? [],
       devices: new Map(cached.devices.map((device) => [device.id, device])),
       asOf: cached.at,
     })
   }
+}
+
+/** Why each quiet device went quiet, by device, where it said. */
+function quietReasons(quiet: readonly QuietDevice[]): ReadonlyMap<string, QuietWhy> {
+  return new Map(quiet.flatMap((device) => (device.why ? [[device.deviceId, device.why] as const] : [])))
 }
