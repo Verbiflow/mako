@@ -13,8 +13,11 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
    * for a pinned model. A harness left out keeps its rows after these.
    */
   z.object({ name: z.literal("models"), value: z.array(z.string().min(1).max(330)).min(1).max(MODEL_ORDER_MAX) }),
-  /** Under it, when a model runs out: continue with the next, wait for the reset, or ask (`RunOut`). */
-  z.object({ name: z.literal("run-out"), value: RunOutSchema }),
+  /**
+   * Under it, when a model runs out: wait for the reset, or ask (`RunOutChoice`). Never `continue`: every move at a limit
+   * is the person's click, and the host keeps `continue` as ask.
+   */
+  z.object({ name: z.literal("run-out"), value: RunOutSchema.exclude(["continue"]) }),
   /** The harnesses alone, first to last: what `models` was before it, still taken from an agent that says it. */
   z.object({ name: z.literal("harness-order"), value: z.array(z.string().min(1).max(40)).min(1).max(16) }),
   z.object({ name: z.literal("commit-model"), value: z.string().min(1).max(400) }),
@@ -30,6 +33,9 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   /** Settings › Storage's days: Threads worked in within them stay whole here; a finished one quiet longer gives back its worktree. */
   z.object({ name: z.literal("hot-days"), value: z.enum(HOT_DAYS) }),
 ]))
+
+/** A `run-out` ask kept while agents could still ask for `continue`, read as the ask it now is. */
+const LegacyRunOutSchema = z.object({ name: z.literal("run-out"), value: z.literal("continue") }).transform(({ name }) => ({ name, value: "ask" as const }))
 
 /** The choices of hot days Settings › Storage offers, as the tool takes them. */
 export const HOT_DAYS = ["3", "7", "14", "30"] as const
@@ -92,7 +98,7 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
   z.object({ kind: z.literal("file"), op: z.string(), apex: z.string(), name: z.string() }),
   z.object({ kind: z.literal("unfile"), op: z.string() }),
   /** A change in Settings. */
-  z.object({ kind: z.literal("setting"), setting: SettingSchema }),
+  z.object({ kind: z.literal("setting"), setting: z.union([SettingSchema, LegacyRunOutSchema]) }),
   /** Install or Update in Settings › Harnesses: software on the person's machine. */
   z.object({ kind: z.literal("harness"), action: z.enum(["install", "update"]), harness: z.string() }),
   /** Run now, or the switch, on an automation. */
@@ -167,7 +173,7 @@ export function personOnlyAsk(want: AgentAskWant): boolean {
   return want.kind === "proposal" || want.kind === "variables"
 }
 
-const RUN_OUT_ASKS = { continue: "continue with the next", wait: "wait for the reset", ask: "ask you" } as const
+const RUN_OUT_ASKS = { wait: "wait for the reset", ask: "ask you" } as const
 
 function settingLine(setting: Setting): string {
   switch (setting.name) {

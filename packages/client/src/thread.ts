@@ -18,7 +18,7 @@ export const THREAD_HELP = localWords(`  mako thread move cloud|back [--conversa
   mako settings read | set <setting> <value>
                     What the settings tool reads and changes: hand-off-on-sleep, continue-after-restart, models
                     (top to bottom, comma-separated: claude for its default, claude:opus for an added model), run-out
-                    (continue, wait or ask), commit-model, keep-awake and keep-awake-lid-closed.
+                    (wait or ask), commit-model, keep-awake and keep-awake-lid-closed.
   mako harness read | install <harness> | update <harness>
                     Install and Update in Settings › Harnesses, as the harness tool does.
   mako automation list | get <id> | runs <id> | run_now <id> | disable <id> | enable <id> | delete <id>

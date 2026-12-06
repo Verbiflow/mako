@@ -11,9 +11,9 @@ export type { AccountContinuation } from "./several-accounts.js"
  * model connections the harness's declared routes take for the Fin's model
  * family; then their next harness in Settings › Models order, on the model
  * they use there. A step at its limit, unread, above the Fin's access, on a
- * connection turned off, or already run on in this turn is never taken.
- * Settings › Fins' switch off is today's rule: a Fin that named no harness
- * starts on the next harness, and nothing moves mid-run.
+ * connection turned off, or already run on in this turn is never offered.
+ * The order only offers: every step is the person's click (`FinMoves`), and
+ * Mako moves nothing by itself.
  */
 
 /** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents & accounts). */
@@ -59,7 +59,10 @@ export interface FallbackInput {
   from: { harness: string; account?: string; model?: string }
   /** At a Fin's start, or mid-run after its turn failed on the limit. */
   when: "start" | "mid-run"
-  /** Settings › Models: "When a model runs out, continue with the next". */
+  /**
+   * Offer the harness's other accounts and connections, not only the next harness at a start. `FinMoves` always
+   * passes true, since every order is read for the person's click; false is the order before those were offered.
+   */
   on: boolean
   /** `from.harness`'s accounts, in the person's order. */
   accounts: readonly FallbackAccount[]
@@ -208,15 +211,6 @@ export function waitedWords(until: number, since: number): WaitedWords {
 export function movedLine(move: FinMove, label: (harness: string) => string, now: number): string {
   const words = movedWords(move, label, now)
   return `${words.to}: ${words.why}`
-}
-
-/** "Out of accounts until 3:10 PM PST: personal and work": a Fin with no step left, stopped. Its time first, so a cut line keeps it. */
-export function outOfAccountsLine(from: { harness: string; account?: string }, spent: readonly FallbackStep[], label: (harness: string) => string, until: number | undefined, now: number): string {
-  const names = [from.account ?? label(from.harness), ...spent.map((step) => step.why === "account" ? (step.harness === from.harness ? step.label : `${label(step.harness)} (${step.label})`) : step.why === "connection" ? step.connectionName : label(step.harness))]
-  const unique = [...new Set(names)]
-  const listed = unique.length > 1 ? `${unique.slice(0, -1).join(", ")} and ${unique.at(-1)}` : unique[0]!
-  const reset = until === undefined ? "" : ` until ${resetWords(until, now)}`
-  return `Out of accounts${reset}: ${listed}`
 }
 
 /** What one notice says of a limit, for a whole tree: what ran out, until when, what moved where and what stopped or waits. */

@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { agentAskLine } from "@mako/host/contracts/agent-asks"
+import { AgentAskWantSchema, agentAskLine } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { AUTOMATION_TOOL, HARNESS_TOOL, MACHINE_TOOL, SETTINGS_TOOL, THREAD_ACT_TOOL, type ThreadActResult } from "@mako/host/contracts/thread-tools"
@@ -393,6 +393,14 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   assert.deepEqual(savedModels, [{ harness: "claude" }, { harness: "claude", model: "opus" }, { harness: "cursor" }, { harness: "codex" }], "the harness order keeps the pin")
   assert.ok("refused" in (await tool.call(agent("s-mine"), { action: "set", setting: "models", value: ["nobody"], clientKey: "kn" })))
   assert.ok("refused" in (await tool.call(agent("s-mine"), { action: "set", setting: "run-out", value: "later", clientKey: "ko" })))
+  // Mako moves nothing at a limit by itself, so an agent can't ask for `continue`; an ask kept from before reads as ask.
+  calls.length = 0
+  const keepGoing = await tool.call(agent("s-mine"), { action: "set", setting: "run-out", value: "continue", clientKey: "kc" })
+  assert.equal("refused" in keepGoing && keepGoing.refused, "bad-value")
+  assert.equal(calls.length, 0, "nothing was asked or set")
+  const keptContinue = AgentAskWantSchema.parse({ kind: "setting", setting: { name: "run-out", value: "continue" } })
+  assert.deepEqual(keptContinue, { kind: "setting", setting: { name: "run-out", value: "ask" } })
+  assert.equal(agentAskLine(keptContinue), "Wants Mako to ask you when a model runs out")
   // Keeping this Mac awake while agents work, and with its lid closed, as Settings sets them.
   assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting: "keep-awake", value: false, clientKey: "ka" }), { outcome: "set", setting: "keep-awake", value: false })
   assert.deepEqual(calls.at(-1), { channel: "mako:keep-awake-set", args: [{ on: false }] })
