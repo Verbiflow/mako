@@ -162,12 +162,6 @@ export type MoveArrivalDeps = {
    * arrival wait for rather than read again.
    */
   ahead?: Map<string, Promise<void>>
-  /**
-   * By folder, the launch settings read ahead as the machine got ready (`readyForMove`), which the arrival waits for
-   * before it writes a session's records into its harness's store: a harness's first launch makes that store, and a
-   * write beside it failed (OpenCode on a Linux machine that had never run it, 2026-12-06).
-   */
-  launching?: Map<string, Promise<void>>
 }
 
 export const MoveReadyInputSchema = z.lazy(() => z.object({
@@ -201,7 +195,7 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone" | "launching">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone">>,
   input: MoveReadyInput
 ): Promise<{ folder: string; carry?: true; promptActor: true; account: true }> {
   const settled = await deps.workspaceSettled()
@@ -223,12 +217,10 @@ export async function readyForMove(
   // 2026-10-23), and the arrival's session open joins a read still running rather than starting another.
   const launches: Array<{ harness: string; tuning?: SessionSettings }> = [...input.launches ?? [], ...[...new Set(input.harnesses ?? [])].filter((harness) => !input.launches?.some((launch) => launch.harness === harness)).map((harness) => ({ harness }))]
   const began = performance.now()
-  if (launches.length) {
-    const reading = Promise.all(launches.map((launch) => deps.warm(launch.harness, settled.path, launch.tuning).catch((error: Error) => {
+  if (launches.length)
+    void Promise.all(launches.map((launch) => deps.warm(launch.harness, settled.path, launch.tuning).catch((error: Error) => {
       hostWarn("moves", "a harness's launch settings weren't read ahead of a move", { harness: launch.harness, error: error.message })
     }))).then(() => hostLog("moves", "launch settings read ahead of a move", { harnesses: launches.map((launch) => launch.harness).join(","), ms: Math.round(performance.now() - began) }))
-    deps.launching?.set(settled.path, reading)
-  }
   pullAhead(deps, settled.path)
   // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's. `account`: a
   // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
@@ -261,22 +253,6 @@ async function remoteSessions(link: RecordsLink): Promise<ReceivingSession[]> {
   const response = await fetchWith(`${link.base}/sessions`, { headers: { authorization: link.authorization }, signal: stoppingSignal(AbortSignal.timeout(30_000)) })
   if (!response.ok) throw new Error(`The Thread's sessions couldn't be listed (GET /sessions answered ${response.status})`)
   return z.object({ sessions: RecordSessionSchema.array() }).parse(await response.json()).sessions.map(({ harness, nativeId }) => ({ harness, nativeId }))
-}
-
-/** The longest an arrival waits for its harnesses' first launches before it writes into their stores anyway. */
-const LAUNCH_WAIT_MS = 60_000
-
-/** Once the launch settings read ahead for `folder` are read (`launching`), or `LAUNCH_WAIT_MS` passed. */
-async function launchedAhead(deps: Pick<MoveArrivalDeps, "launching">, folder: string): Promise<void> {
-  const reading = deps.launching?.get(folder)
-  if (!reading) return
-  const began = performance.now()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([reading, new Promise<void>((done) => { timer = setTimeout(done, LAUNCH_WAIT_MS) })])
-  clearTimeout(timer)
-  deps.launching?.delete(folder)
-  const ms = Math.round(performance.now() - began)
-  if (ms >= 50) hostLog("moves", "an arrival waited for its harnesses' launch settings before writing their stores", { ms })
 }
 
 /** Once what was pulled ahead for `folder` has landed: what's read now is only what came since. */
@@ -417,9 +393,8 @@ export async function openArrivedSessions(
   const carrying = timed("carried", async () => deps.refreshCarried?.().catch((error: Error) => hostWarn("moves", "the carried files weren't placed again as a move arrived", { error: error.message })))
   const installed: Record<string, InstalledReading | null> = {}
   for (const session of input.sessions) installed[session.harness] = deps.installed(session.harness)
-  // Under the machine's newest credential if the last one lapsed on the way, once each harness's first launch made its store.
+  // Under the machine's newest credential if the last one lapsed on the way.
   await pulledAhead(deps, input.folder)
-  await launchedAhead(deps, input.folder)
   const received = await timed("records", () => part("Its sessions' records couldn't be pulled here", () => withFreshLink(() => deps.records() ?? link, (current) => deps.receive(current, input.sessions, installed))))
   const sessions: MoveArrival["sessions"] = []
   for (const each of received) {

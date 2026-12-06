@@ -290,7 +290,7 @@ export class DeviceArrivals {
           // Claimed before it failed (a session that couldn't open after the store took it): the Thread is this device's.
           if (!(await this.#answerOf(handoff.move))) {
             threads.refuse({ operationId: namedUuid(`mako device move\0${handoff.move}\0refuse`), handoff, reason, actor: threads.person() })
-            hostWarn("moves", "a Thread from another device couldn't arrive here; refused", { move, error: reason, ...error instanceof Error && causes(error) && { cause: causes(error) } })
+            hostWarn("moves", "a Thread from another device couldn't arrive here; refused", { move, error: reason })
             return said({ phase: "refused", lastError: reason })
           }
         }
@@ -408,12 +408,4 @@ function mapStart(record: ArrivalRecord, args: unknown[]): unknown[] {
   const [harness, cwd, ...rest] = args
   const folder = FolderArgSchema.safeParse(cwd)
   return folder.success ? [harness, mapFolder(record, folder.data), ...rest] : args
-}
-
-/** What lies beneath a failure, for the log: each cause's words in turn, the person's reason being the first's alone. */
-function causes(error: Error): string | undefined {
-  const words: string[] = []
-  for (let cause = error.cause; cause !== undefined && words.length < 4; cause = cause instanceof Error ? cause.cause : undefined)
-    words.push(errorMessage({ error: cause }))
-  return words.length ? words.join(" ← ") : undefined
 }

@@ -343,11 +343,9 @@ export class LiveMoves {
     // A Fin that hasn't ended, wherever it runs and whether or not it's at work: a move's plan says so first, with how
     // many and what clears it (`treeCut`); this holds a release for one started since. Read from their engine as they
     // stand now, never from the roster this conversation holds: only its Thread's newest Session hears its Fins move
-    // (`finReaders`), so an older tab's copy keeps a Fin long ended at work, and held the Thread here for good. One the
-    // move carries (`Agents.carried`: it reports through the account) goes with it, at work or not.
-    const engine = this.access.dependencies.agents?.()
-    const fins = engine?.roster(snapshot.session.id) ?? snapshot.nativeAgents?.agents ?? []
-    if (scope === "thread" && fins.some((agent) => agent.child && isBusyNativeAgent(agent) && !engine?.carried?.(agent.child.thread))) return "leads Fins that haven't ended, which a move would leave behind"
+    // (`finReaders`), so an older tab's copy keeps a Fin long ended at work, and held the Thread here for good.
+    const fins = this.access.dependencies.agents?.()?.roster(snapshot.session.id) ?? snapshot.nativeAgents?.agents ?? []
+    if (scope === "thread" && fins.some((agent) => agent.child && isBusyNativeAgent(agent))) return "leads Fins that haven't ended, which a move would leave behind"
     if (resident.driver && !resident.hibernating && !this.access.canHibernate(resident)) {
       // A session opens again from its record: one that never finished a turn (its first failed) has none yet.
       const binding = snapshot.control?.bindings.find((each) => each.id === snapshot.control?.activeBindingId)

@@ -37,11 +37,7 @@ interface CloudMovesState {
   checkoutStayed: Record<string, { paths: string[]; unpushed: number }>
   /** Confirmed refusals stay with the conversation until dismissed or another move starts. */
   /** `access`: kept because a cloud machine couldn't clone one of its repositories; it moves by itself once it can. */
-  /**
-   * `fix`: for a move to another device that kept it here for want of its harness there, installing it there, read
-   * from that device's own harnesses (`placeHarnessBlock`, as a new Thread's start there weighs them).
-   */
-  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess; to?: MoveTo; fix?: DeviceMoveFix }>
+  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess; to?: MoveTo }>
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
@@ -99,47 +95,6 @@ export async function moveToCloud(conversationId: string, handOff = false, to?: 
     failedMoves: without(state.failedMoves, conversationId),
   }))
   return askMove(conversationId, move, handOff, to)
-}
-
-/**
- * What fixes a move to a device that lacks the Thread's harness: installing it there, by its action's words
- * (`placeHarnessWords`); `installing` while that install runs.
- */
-export type DeviceMoveFix = { harness: string; action: string; installing?: true }
-
-/**
- * Reads the device a move was refused by for the Thread's harnesses, and keeps the install of the first one it lacks
- * and can install on the refusal, so its notice offers that rather than a Retry the device would refuse the same way.
- * A device that can't be asked, or has each harness, leaves the refusal as it is.
- */
-async function weighDeviceFix(conversationId: string, move: string, to: MoveTo): Promise<void> {
-  const harnesses = [...new Set(knownMoveMembers(conversationId).flatMap((key) => {
-    const conversation = acpStore.get().conversations[key]
-    return conversation?.kind === "live" ? [conversation.session.harness] : []
-  }))]
-  // Read with the start-elsewhere code as a device's refusal is read: none of it is the desk's first paint.
-  const { deviceMoveFix } = await import("@/components/composer/start-elsewhere-code")
-  const fix = await deviceMoveFix(to.device, to.name ?? "that device", harnesses)
-  if (fix) setFix(conversationId, move, fix)
-}
-
-function setFix(conversationId: string, move: string, fix: DeviceMoveFix): void {
-  cloudMovesStore.set((state) => {
-    const failed = state.failedMoves[conversationId]
-    return failed?.move === move ? { ...state, failedMoves: { ...state.failedMoves, [conversationId]: { ...failed, fix } } } : state
-  })
-}
-
-/** A refused move's fix, taken: the harness installed on the device, then the move asked again. */
-export async function fixFailedMove(conversationId: string, move: string): Promise<void> {
-  const failed = cloudMovesStore.get().failedMoves[conversationId]
-  const { fix, to } = failed?.move === move ? failed : {}
-  if (!fix || !to || fix.installing) return
-  setFix(conversationId, move, { ...fix, installing: true })
-  const { installForMove } = await import("@/components/composer/start-elsewhere-code")
-  // Installed there, the move goes on; an install that failed said so with its own Try again, and the refusal stays.
-  if (await installForMove(to.device, to.name ?? "that device", fix.harness)) await retryFailedMove(conversationId, move)
-  else setFix(conversationId, move, { harness: fix.harness, action: fix.action })
 }
 
 /** A deliberate retry is a new move, retaining whether the failed attempt carried a running turn. */
@@ -318,9 +273,6 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
     }))
     // Asked again until the cloud can clone it, from a chunk of its own: only such a move needs it.
     if (step.access) void import("@/state/move-access-watch").then(({ watchAccess }) => watchAccess(conversationId, move, step.access!))
-    // A device that lacks the Thread's harness: its one fix, installing it there, read from that device.
-    const to = cloudMovesStore.get().failedMoves[conversationId]?.to
-    if (!kept && !step.access && to) void weighDeviceFix(conversationId, move, to)
     toast.message(localWords("It stayed on this Mac"), { id: `move:${move}`, description: step.continued ? `${step.reason} Its turn goes on here.` : step.reason })
     return
   }

@@ -50,9 +50,6 @@ class HeldSnapshots extends WorkspaceSnapshots {
   }
 }
 
-/** The Fins a move of their Apex carries (`Agents.carried`): they report through the account, so they go with it. */
-const carriedFins = new Set<string>()
-
 function fixture(provider: string, elsewhere: boolean, refuses?: string, projectFolderOfRemoved?: (cwd: string) => string | undefined, workspaceSnapshots?: WorkspaceSnapshots, hooks: { children?: () => readonly NativeAgent[]; settled?: (id: string) => void; threads?: ThreadStore; backgroundStop?: ProviderLiveDriver["backgroundStop"] } = {}) {
   const settled: string[] = []
   const starts: { cwd: string; options: ProviderStartOptions }[] = []
@@ -95,7 +92,7 @@ function fixture(provider: string, elsewhere: boolean, refuses?: string, project
     projectFolderOfRemoved, workspaceSnapshots,
     threads: hooks.threads,
     agents: hooks.children ? () => ({
-      roster: hooks.children!, stopChild: async () => false, settled() {}, leadsFins: () => true, carried: (child: string) => carriedFins.has(child),
+      roster: hooks.children!, stopChild: async () => false, settled() {}, leadsFins: () => true,
       frontDoor: () => [], ruleLines: () => ({}),
     }) : undefined,
     settled: (id) => { settled.push(id); hooks.settled?.(id) },
@@ -234,13 +231,6 @@ try {
     assert.deepEqual(withFins.owner.moves.blockers(thread), [], "the Fin ended, as its engine says: nothing holds the Thread")
     children = [{ ...child, state: { kind: "waiting" } }]
     assert.match(withFins.owner.moves.blockers(thread).join("; "), /leads Fins that haven't ended/)
-    // A Fin whose reports reach its Apex through the account goes with the move (`carriedTree`), at work or not: it
-    // holds nothing. Before, the plan let such an Apex go and this barrier kept it all the same.
-    children = [{ ...child, state: { kind: "working" } }]
-    carriedFins.add(child.child!.thread)
-    assert.deepEqual(withFins.owner.moves.blockers(thread), [], "a Fin the move carries, at work, holds nothing")
-    carriedFins.clear()
-    assert.match(withFins.owner.moves.blockers(thread).join("; "), /leads Fins that haven't ended/, "one it doesn't carry still holds the Thread")
     console.log("Conversation relocate: independent working/waiting Fins survive one approved after-turn local move; genuine provider subagents still hold it, and cloud release still waits")
   } finally {
     await withFins.owner.stop()

@@ -146,19 +146,6 @@ Not yet: a Thread of several repositories, the carry's home files, and the weigh
 release: a harness that won't start there fails the arrival, which hands the Thread back, but one that starts and
 isn't signed in shows only at its next turn there.
 
-PR 7, the live proof (`scripts/prove-device-moves.ts`; `prove-device-moves-linux.ts` with a container of the Linux
-device image; the cloud's proof driver, `linux-device-proof.ts --proof moves`, runs either on a throwaway staging account): two real
-hosts joined to one account move a Thread with an uncommitted change, an untracked file and an unpushed commit there
-and back, a turn on each side hearing every earlier one. It found the hand-over refused by the device it went to: the
-Thread's record names its unset fields as undefined, which the destination's JSON read of a host call's arguments
-refused, so every move ended unsettled. Arguments to another device are now read as the wire carries them
-(`deviceCallArgs`, which `test-device-moves.ts` uses too). An Apex whose Fins report through the account goes with
-them at work (`Agents.carried`; the release held it before, though the plan let it go), and one that moves to the
-device its Fin runs on makes that Fin the device's own again (`keepReunited`), so its reports wake it there. On a
-Linux machine that had never run OpenCode, the first move there failed now and then: its records were written into
-OpenCode's store while OpenCode's first launch, read ahead as the device got ready, was still making it. The arrival
-now waits for that read first (`MoveArrivalDeps.launching`, at most a minute).
-
 ## 3. Starting anywhere
 
 **Today.** The desk's composer chooses Local or Cloud. The phone and the laptop browser choose a Mac or the cloud.
@@ -240,11 +227,6 @@ the refresh token copied to it, which the harnesses' own sign-ins don't allow (a
 under the other), or the gateway serving access to devices continuously. A device signs in with its own login, from
 here.
 
-PR 7, for a move: a move the device refuses for a harness it lacks keeps its notice above the composer with
-**Install on build-box** in place of Retry, read from that device's harnesses as a start's line is (`weighDeviceFix`);
-installed there, the move is asked again (`fixFailedMove`). A harness there that isn't signed in still says so with
-Retry.
-
 ## 5. The place picker
 
 **Today.** The desk's chip is Local/Cloud for a new Thread, "Where this thread runs" with Move to the cloud and the
@@ -312,5 +294,3 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 6. Each quiet device read as its reason (the cloud's `why` on `/v1/devices`), and each picker row's action:
    Update, Start Mako or Sign in again for a machine this Mac set up, Update for a Mac over the account, a Wake slot,
    else what to do on the device (`placeRowFix`).
-7. The live proof between two hosts on staging, the hand-over's arguments read as the wire carries them, an Apex
-   moving with its Fins at work and joining one where it arrives, and Install there on a refused move.

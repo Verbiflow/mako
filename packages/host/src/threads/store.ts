@@ -1691,22 +1691,6 @@ export class ThreadStore {
   }
 
   /**
-   * A Fin here whose Apex on another device moved here (`Agents.adoptTree`): its edge is this device's own from now,
-   * as one started here, with no device of its Apex's to name (`remote` dropped). Undefined when it has no such edge.
-   */
-  keepReunited(child: string, op: string, parent: string): ThreadParent | undefined {
-    return this.write(() => {
-      const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
-      if (!kept) return undefined
-      const previous = ThreadParentSchema.parse(JSON.parse(RecordRowSchema.parse(kept).record))
-      if (!previous.remote || previous.op !== op || previous.parent !== parent) return undefined
-      const next: ThreadParent = { ...previous, remote: undefined }
-      this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), child)
-      return ThreadParentSchema.parse(next)
-    })
-  }
-
-  /**
    * A start for an Apex on another device that its Apex stopped (`mako:agents-cancel`), kept by its op in a table of
    * its own: the start is refused here whenever it arrives, after a restart too.
    */

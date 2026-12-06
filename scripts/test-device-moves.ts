@@ -11,7 +11,6 @@ import { Git } from "@mako/git"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
-import { deviceCallArgs } from "@mako/host/conversations/place-link"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -140,15 +139,12 @@ const device = (name: string): Device => {
 /** What a device's host answers, as the wire carries it. */
 const AnswerSchema = z.json()
 
-/**
- * The account between devices: a host call to another device, its arguments read as the sending host reads them before
- * they go (`deviceCallArgs`), then as that host's wire reads them.
- */
+/** The account between devices: a host call to another device, its arguments read as that host's wire reads them. */
 const call = async (to: string, channel: string, args: readonly unknown[]): Promise<JsonValue> => {
   const target = devices.get(to)
   if (!target) throw new Error("That device isn't connected.")
   target.took.push(channel)
-  const sent = deviceCallArgs(args)
+  const sent = JSON.parse(JSON.stringify(args))
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...!target.old && { moves: 1 } }
     : channel === "mako:move-ready" ? (target.onReady?.(), await target.arrivals.ready(MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])))
     : channel === "mako:move-stage" ? await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0])

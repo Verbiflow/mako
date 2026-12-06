@@ -4,7 +4,7 @@ import { placeHarnessBlock, placeHarnessWords, type PlaceHarnessBlock } from "@m
 import { harnessLabel } from "@/lib/harness-label"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { cloudAccountStore } from "@/state/cloud-account"
-import { deviceHarnessesStore, installOnDevice, readDeviceHarnesses } from "@/state/device-harnesses"
+import { installOnDevice, readDeviceHarnesses } from "@/state/device-harnesses"
 import { signInOnDevice } from "@/state/device-sign-in"
 import { currentHarnessOrder } from "@/state/harness-order"
 import { chooseRunPlace } from "@/state/place-choice"
@@ -44,22 +44,4 @@ export async function heldForDevice(device: string, harness: string): Promise<bo
     action: { label: words.action, onClick: () => void placeHarnessFix(device, name, block) },
   })
   return true
-}
-
-/**
- * What fixes a move to the device that refused it for a harness it lacks: the install there of the first of the
- * Thread's `harnesses` it lacks and can install, in its action's words. Undefined when the device can't be asked or
- * has each of them, so the refusal keeps its Retry.
- */
-export async function deviceMoveFix(device: string, name: string, harnesses: readonly string[]): Promise<{ harness: string; action: string } | undefined> {
-  const catalog = await readDeviceHarnesses(device)
-  if (!catalog) return undefined
-  const block = harnesses.map((harness) => placeHarnessBlock(catalog, harness, [], harnessLabel, name)).find((each) => each?.kind === "install")
-  return block?.kind === "install" ? { harness: block.harness, action: placeHarnessWords(block, harnessLabel, name).action } : undefined
-}
-
-/** Installs `harness` on the device for a refused move; whether the device then lists it installed. */
-export async function installForMove(device: string, name: string, harness: string): Promise<boolean> {
-  await installOnDevice(device, name, harness)
-  return deviceHarnessesStore.get().byDevice[device]?.harnesses.some((each) => each.harness === harness && each.installed) === true
 }
