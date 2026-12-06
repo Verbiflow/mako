@@ -128,6 +128,9 @@ export function AppControl({ cwd, focused }: { cwd: string | undefined; focused:
   if (!cwd) return null
   if (!view) return mark ? <span data-app-control="pending" className="mr-0.5 flex h-6 shrink-0 items-center px-2"><AppMarkIcon checkout={cwd} /></span> : null
   if (hidden) return null
+  // A committed recipe waiting for approval has its one card over the composer (`RecipeApprovalCard`): setting up
+  // another here would only stand in its place.
+  if (view.kind === "none" && view.approval) return null
   if (view.kind === "asleep") return <AsleepControl cwd={cwd} view={view} />
   const state = view.kind === "ready" ? view.phase : view.kind
   const project = view.kind === "ready" ? cwd : view.root

@@ -692,6 +692,14 @@ export function isApproved(local: Pick<AutomationLocal, "approved" | "approvedDe
 
 const JsonSchema = z.json()
 
+/**
+ * `value` written as JSON with every object's keys in order, so the same content always writes the same text: what a
+ * fingerprint of a definition the person approves rests on (an automation's, a committed recipe's).
+ */
+export function stableJsonText<Value>(value: Value): string {
+  return stableJson(JsonSchema.parse(JSON.parse(JSON.stringify(value))))
+}
+
 function stableJson(value: JsonValue): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`
   const object = JsonRecordSchema.safeParse(value).data

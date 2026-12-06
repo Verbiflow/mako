@@ -16,7 +16,9 @@ import { folderApp, portListening } from "@mako/host/workspaces/thread-environme
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import type { ContainerLook } from "@mako/host/workspaces/container-runtime"
-import { inputsDigest, projectRecipe, RecipeSchema, RECIPE_PATH } from "@mako/host/workspaces/thread-recipe"
+import { inputsDigest, projectRecipe, readProjectRecipe, RecipeSchema, RECIPE_PATH } from "@mako/host/workspaces/thread-recipe"
+import { RecipeApprovals } from "@mako/host/workspaces/recipe-approvals"
+import type { RecipeApproved } from "@mako/host/contracts/preferences"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import type { CheckoutSetup } from "@mako/host/workspaces/worktree-carry"
@@ -344,7 +346,36 @@ try {
   await processes.stop(boxedApp)
   runtime = undefined
 
-  console.log(`app capacity: spares run their install in the background and hand the record over on claim (no second install; a claim mid-install hands the run over, the start waits for it, the Room names its Thread); memory peaks kept per project across runs and hosts, "about N at once" only after ${FIT_RUNS} settled runs, a start that won't fit in free memory stops quiet apps first, containers unread never estimated and read ones counted in memory, peaks and fits; the Room lists apps with project, Thread, memory, up and used times, and stops them`)
+  // A committed recipe nobody approved installs nothing, in a spare or anywhere: its commands run once a person saw them.
+  const gatedRuns = join(root, "gated-runs")
+  const gated = repository("gated")
+  writeFileSync(join(gated, RECIPE_PATH), JSON.stringify({ prepare: [{ command: `echo "$PWD" >> '${gatedRuns}' && mkdir -p vendor`, inputs: ["package-lock.json"], outputs: ["vendor"] }] }))
+  git(gated, "commit", "-qam", "a recipe someone else wrote")
+  let gatedApproved: RecipeApproved = {}
+  const gatedApprovals = new RecipeApprovals(gitRunner, { read: () => gatedApproved, write: async (next) => { gatedApproved = next } })
+  const gatedRecipe = (checkout: string) => projectRecipe(gitRunner, checkout, undefined, gatedApprovals)
+  const gatedInstall = spareInstaller({ git: gitRunner, processes, recipe: gatedRecipe, env: (values) => ({ ...commandEnvironment(), ...values }), pressure: async () => "normal" })
+  const gatedWorktrees = new ThreadWorktreeService(gitRunner, join(root, "gated-worktrees"), threads, async () => [], async () => [], undefined, { ...setup, recipe: gatedRecipe, spareInstall: gatedInstall })
+  await gatedWorktrees.prepare(randomUUID(), gated, "Gated first")
+  await gatedWorktrees.settled()
+  // SAFETY: the worktree service above writes every record here, with at least these fields.
+  const gatedSpares = readdirSync(join(root, "gated-worktrees", "spares")).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(root, "gated-worktrees", "spares", name), "utf8")) as { path: string; state: string; install?: unknown })
+  assert.ok(gatedSpares.length > 0 && gatedSpares.every((spare) => spare.state === "ready" && spare.install === undefined), "spares are made, and none installs")
+  assert.equal(existsSync(gatedRuns), false, "nothing of the recipe ran")
+  const gatedRead = await readProjectRecipe(gitRunner, gated, undefined, gatedApprovals)
+  assert.ok(gatedRead.kind === "absent" && gatedRead.unapproved)
+  await gatedApprovals.approve(gatedRead.unapproved.project, gatedRead.unapproved.fingerprint)
+  const gatedApp = AppKeySchema.parse(randomUUID())
+  owned.push(gatedApp)
+  const gatedSpare = gatedSpares[0]!.path
+  const begun = await gatedInstall.start(gatedApp, gatedSpare)
+  assert.ok(begun && begun !== "wait" && begun.command.includes("gated-runs"), "approved, a spare installs it")
+  await until("the approved install ran", () => existsSync(gatedRuns) || undefined)
+  assert.deepEqual(readFileSync(gatedRuns, "utf8").trim().split("\n").map((path) => realpathSync(path)), [realpathSync(gatedSpare)])
+  await until("the spare's install settled", async () => (await gatedInstall.settle(gatedSpare)) === "passed" || undefined)
+  await gatedWorktrees.settled()
+
+  console.log(`app capacity: a committed recipe nobody approved installs nothing in spares until approved; spares run their install in the background and hand the record over on claim (no second install; a claim mid-install hands the run over, the start waits for it, the Room names its Thread); memory peaks kept per project across runs and hosts, "about N at once" only after ${FIT_RUNS} settled runs, a start that won't fit in free memory stops quiet apps first, containers unread never estimated and read ones counted in memory, peaks and fits; the Room lists apps with project, Thread, memory, up and used times, and stops them`)
 } finally {
   rmSync(hold, { force: true })
   const started = readdirSync(records).flatMap((name) => AppKeySchema.safeParse(name).data ?? [])

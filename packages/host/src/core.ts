@@ -56,7 +56,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
@@ -723,12 +723,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
       })
   if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
+  // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
+  // machine reads them to run a committed recipe only as they approved it, and never writes them.
+  const recipeApprovals = new RecipeApprovals(git, {
+    read: () => preferences.value("recipes.approved"),
+    ...config.machineAgentFd === undefined
+      ? { write: async (next) => { await preferences.set("recipes.approved", next) } }
+      : { refresh: () => preferences.sync() },
+  })
   const workspaces = openWorkspaces({
     git,
     probes,
     ...(projectVariables && { variables: (checkout: string, thread: ThreadId) => projectVariables.prepare(checkout, thread) }),
     dataRoot: environment.dataRoot,
     recipes,
+    approvals: recipeApprovals,
     // A recipe runs as its place says: a cloud machine's host is started by the machine's agent.
     where: { place: config.machineAgentFd === undefined ? "local" : "cloud", platform: onMac() ? "mac" : hostPlatform() === "linux" ? "linux" : "other" },
     readOnly: fixtureDesk,
@@ -1507,9 +1516,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           return { id, store: cloud.carriedFiles }
         },
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
-        recipe: (checkout) => readProjectRecipe(git, checkout, workspaces.recipes),
+        recipe: (checkout) => readProjectRecipe(git, checkout, workspaces.recipes, recipeApprovals),
       })
   declareCarriedFilesMethods(methods, carriedFiles)
+  declareRecipeApprovalMethods(methods, recipeApprovals)
   // The person's own instruction files (each harness's for every project), for cloud machines: off until they say so,
   // once. Only a person's own Mac sends them; a machine writes what comes under its home.
   const globalInstructions = fixtureDesk || config.machineAgentFd !== undefined
@@ -1536,7 +1546,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     recipe: async (checkout) => {
       const root = workspaces.recipes
       if (root) await recipes.forRead(await recipePath(git, root, checkout), checkout).catch(() => undefined)
-      return projectRecipe(git, checkout, root)
+      return projectRecipe(git, checkout, root, recipeApprovals)
     },
     refresh: workspaces.refresh,
   })
@@ -3863,7 +3873,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Asked for (protocol 13), the setup's base steps, so every Thread started from the snapshot finds them done.
       if (!setup) return undefined
       const processes = workspaces.processes
-      const asked: Parameters<typeof runBaseSetup>[0] = { git, path, env: process.env }
+      const asked: Parameters<typeof runBaseSetup>[0] = { git, path, env: process.env, approvals: recipeApprovals }
       if (setup.version !== undefined && setup.recipe !== undefined) asked.given = { version: setup.version, recipe: setup.recipe }
       if (processes) asked.done = { read: async (checkout) => (await processes.prepared(checkout)).done, save: (checkout, done) => processes.savePrepared(checkout, { done }) }
       return runBaseSetup(asked)

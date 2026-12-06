@@ -100,6 +100,7 @@ import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
+import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
 import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
@@ -1281,6 +1282,7 @@ export function Composer() {
             <PlanDecisionBar key={planDecision.plan.id} decision={planDecision} />
           </div>
         ) : null}
+        <RecipeApprovalCard folder={cwd} />
         <ComposerNotices meta={meta} draftKey={draftKey} />
 
         <input

@@ -253,6 +253,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadAppRoom: () => invokeTrustedHost<RoomView>("mako:thread-app-room"),
     stopThreadApps: (apps: string[]) => invokeTrustedHost<void>("mako:thread-app-stop-apps", apps),
     projectAppSetup: (cwd: string) => invokeTrustedHost<ProjectAppSetup>("mako:project-app-setup", cwd),
+    /** Approves a project's committed recipe as its card showed it (`RecipeApprovalView`). */
+    approveRecipe: (project: string, fingerprint: string) => invokeTrustedHost<void>("mako:recipe-approve", project, fingerprint),
     chatFolders: (paths: string[]) => invokeTrustedHost<ChatFolders>("mako:chat-folders", paths),
     removeWorktree: (path: string) => invokeTrustedHost<ThreadWorktrees>("mako:worktree-remove", path),
     wantWorktree: (cwd: string) => invokeTrustedHost<void>("mako:worktree-want", cwd),

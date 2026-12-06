@@ -18,7 +18,7 @@ import {
   type ThreadRecipeProcess,
 } from "../contracts/thread-environments.js"
 import type { ThreadStore } from "../threads/index.js"
-import { checkoutOf, processPort, projectRoot, readRecipe, recipeValues } from "./thread-recipe.js"
+import { checkoutOf, processPort, projectRoot, readRecipe, recipeValues, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { linkedCarry, linkedEntries, missingEntries, missingText } from "./worktree-carry.js"
 import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -119,6 +119,7 @@ function missingInstructions(environment: ThreadEnvironment): string | undefined
 function recipeInstructions(environment: ThreadEnvironment): string | undefined {
   const recipe = environment.recipe
   if (!recipe) return undefined
+  if (recipe.kind === "none" && recipe.unapproved) return `The project commits a recipe (.mako/recipe.json) that waits for the person's approval, so none of it runs yet: its values aren't in your shell and app_start can't start it. app_status shows its commands; don't set up another recipe in its place.`
   // No recipe yet: the primer's app line names recipe_guide (`PrimerThread.noRecipe`).
   if (recipe.kind === "none") return undefined
   if (recipe.kind === "invalid") return `The project's recipe is broken, so its values aren't set and its processes can't start: ${recipe.message}. Tell the user; recipe_guide says how to repair it.`
@@ -148,6 +149,8 @@ export interface ThreadEnvironmentDependencies {
   where?: RecipeWhere
   /** The account's authority for projects it keeps the recipes of. */
   recipes?: RecipeAccounts
+  /** The person's approvals of committed recipes; without them (a test) a committed recipe runs as written. */
+  approvals?: RecipeApprovalCheck
   /** Whether anything accepts connections on a local port. */
   listening?: (port: number) => Promise<boolean>
   now?: () => number
@@ -232,13 +235,13 @@ export class ThreadEnvironments {
     if (variables && Object.keys(variables).length) environment.variables = variables
     let read: Awaited<ReturnType<typeof readRecipe>>
     try {
-      read = await readRecipe(this.git, checkout, environment, this.dependencies.recipesRoot, this.dependencies.where, this.dependencies.recipes)
+      read = await readRecipe(this.git, checkout, environment, this.dependencies.recipesRoot, this.dependencies.where, this.dependencies.recipes, this.dependencies.approvals)
     } catch (error) {
       return { ...environment, recipe: { kind: "invalid", message: `the recipe couldn't be read: ${error instanceof Error ? error.message : String(error)}` } }
     }
     const lacking = await this.missingIn(checkout, read.kind === "ready" ? read.recipe : undefined)
     if (lacking) environment.missing = lacking
-    if (read.kind === "none") return { ...environment, recipe: { kind: "none" } }
+    if (read.kind === "none") return { ...environment, recipe: read.unapproved ? { kind: "none", unapproved: true } : { kind: "none" } }
     if (read.kind === "invalid") return { ...environment, recipe: { kind: "invalid", message: read.message } }
     const [linked, shared] = await Promise.all([
       linkedEntries(this.git, checkout, read.recipe.prepare).catch((): string[] => []),

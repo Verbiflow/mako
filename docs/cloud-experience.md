@@ -340,6 +340,11 @@ hundred MB. And what is per Thread is its **checkpoint**: only its delta against
 - **Rebuilt** when the published recipe changes, when the machine image changes and the project was used in the last
   week, and when a used snapshot is a day old (its fetch grows as the repository moves).
 - **Expired** after 14 days unused; a later start clones as a first start does and makes it again.
+- **A committed recipe only as approved.** With no published recipe, a machine falls back to the clone's
+  `.mako/recipe.json` only where the person approved that text (the account's `recipes.approved`, which machines read
+  and never write). Until then the snapshot is built as if the project had no recipe, and the machine's Threads run
+  nothing of it; the card above the Thread's composer on the person's Mac approves it, and the machine reads the
+  approval within seconds.
 - **Bounded**: at most 25 per account, the least recently used going first.
 
 So a person with 100 projects who used the cloud on 6 of them in the last two weeks has 6 snapshots, whatever they

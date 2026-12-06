@@ -262,7 +262,8 @@ export function callThreadOf(store: Pick<ThreadStore, "journalPlacement" | "work
     folder: cwd,
     ...found && checkout && { worktree: checkout, main: checkout === found.worktree.path ? found.worktree.repoRoot : found.worktree.project },
     ...recipe?.kind === "ready" && { recipe: { kind: "ready" as const, processes: recipe.processes.map((process) => process.name) } },
-    ...recipe?.kind === "none" && { recipe: { kind: "none" as const } },
+    // A committed recipe waiting for approval isn't "no recipe": setting up another would only stand in its place.
+    ...recipe?.kind === "none" && !recipe.unapproved && { recipe: { kind: "none" as const } },
     computer: true,
     ...builds && { builds },
     ...startRetries?.length && { startRetries },

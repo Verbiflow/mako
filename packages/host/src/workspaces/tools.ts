@@ -9,7 +9,7 @@ import { toolText } from "../base/tool-text.js"
 import type { WorkspaceMoves } from "./moves.js"
 import type { WorktreeLeaves } from "./worktree-leaves.js"
 import type { Git } from "@mako/git"
-import { checkoutPattern, projectRoot, projectRecipe } from "./thread-recipe.js"
+import { checkoutPattern, projectRoot, projectRecipe, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { ignoredEntries, missingEntries, type BringEntry } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { gitActionPrompt } from "../contracts/git-actions.js"
@@ -32,6 +32,8 @@ interface Deps {
   /** A repository's recent pull requests, for the worktree's own. */
   pullsOf?: (repoRoot: string) => Promise<WorktreeBranchPull[] | null>
   recipesRoot?: string
+  /** The person's approvals of committed recipes: an unapproved one carries nothing. */
+  approvals?: RecipeApprovalCheck
 }
 
 interface BranchState {
@@ -291,7 +293,7 @@ export async function moveablePlace(git: Git, worktrees: Worktrees | null, conve
  * folders `checkout` lacks (or, from the main checkout, that a new worktree
  * wouldn't get).
  */
-export async function ignoredInMain(git: Git, main: string, checkout: string | undefined, all: boolean, recipesRoot?: string): Promise<IgnoredInMain | undefined> {
+export async function ignoredInMain(git: Git, main: string, checkout: string | undefined, all: boolean, recipesRoot?: string, approvals?: RecipeApprovalCheck): Promise<IgnoredInMain | undefined> {
   const entries = await ignoredEntries(git, main).catch((): string[] => [])
   if (!entries.length) return undefined
   const report: IgnoredInMain = { folder: main, count: entries.length }
@@ -301,7 +303,7 @@ export async function ignoredInMain(git: Git, main: string, checkout: string | u
     if (folded.length > IGNORED_LISTED) report.omitted = folded.length - IGNORED_LISTED
     return report
   }
-  const recipe = await projectRecipe(git, checkout ?? main, recipesRoot).catch(() => undefined)
+  const recipe = await projectRecipe(git, checkout ?? main, recipesRoot, approvals).catch(() => undefined)
   const patterns = (recipe?.carry ?? []).map((entry) => entry.path)
   const named = (entry: string) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`) || matchesGlob(entry, pattern))
   // A carry entry inside an ignored folder is named as the recipe names it.
@@ -414,7 +416,7 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
       if (branch) status.branch = branch
       const main = onIt && current ? current.project : project ? checkout?.linked?.repoRoot ?? project : projectFolder
       if (main) {
-        const ignored = await ignoredInMain(git, main, onIt && current ? current.path : undefined, options.ignored === true, deps.recipesRoot)
+        const ignored = await ignoredInMain(git, main, onIt && current ? current.path : undefined, options.ignored === true, deps.recipesRoot, deps.approvals)
         if (ignored) status.ignoredInMain = ignored
       }
       if (changed !== undefined) status.uncommittedFiles = changed
@@ -466,7 +468,7 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
       const fromMove = moving.length ? await adjust(conversationId, moving.map((entry) => entry.path)) : undefined
       if (fromMove && !ignored?.length) return toolText(fromMove)
       const main = await projectRoot(git, checkout)
-      const recipe = await projectRecipe(git, checkout, deps.recipesRoot)
+      const recipe = await projectRecipe(git, checkout, deps.recipesRoot, deps.approvals)
       const wanted = ignored ?? recipe?.carry ?? []
       const result = await borrowing.bring(conversationId, main, checkout, wanted)
       return toolText({ ...fromMove, mainCheckout: main, worktree: checkout, ...result })

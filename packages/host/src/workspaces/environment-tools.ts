@@ -30,6 +30,8 @@ import { errorMessage } from "../base/error-message.js"
 import { installCommand, installedDigests, installsDue, movableInstalls } from "./checkout-install.js"
 import { failedWords, type RecipeRefresh } from "./setup-runs.js"
 import { installStatus, settleHanded } from "./spare-install.js"
+import { recipeApprovalView, unapprovedWords, type RecipeApprovals } from "./recipe-approvals.js"
+import type { AccessTier } from "../contracts/access.js"
 import {
   checkoutOf,
   cleanupValues,
@@ -165,6 +167,13 @@ interface Deps {
   where?: RecipeWhere
   /** The account's authority for projects it keeps the recipes of, and each store's mirror of it. */
   recipes?: RecipeAccounts
+  /**
+   * The person's approvals of committed recipes: without them a committed recipe runs as written, which only a test
+   * does. Every host passes its own (`RecipeApprovals`).
+   */
+  approvals?: RecipeApprovals
+  /** The access the conversation's agent runs at now, which decides whether recipe_approve may approve. */
+  tier?(conversationId: string): AccessTier | undefined
   /** Whether a named secret has a value here: the host's environment, or a carried file the account's store gave a cloud machine. */
 /** Each checkout's recipe refresh, run before its app starts (`RecipeRefresh`). */
   refresh?: RecipeRefresh
@@ -246,6 +255,8 @@ export interface EnvironmentTools {
   look(): Promise<AppsLook>
   /** How to set up the recipe; the project shows as being set up by this conversation until its checks pass or its turn ends with one saved. */
   guide(conversationId: string, section?: GuideSection | "all"): Promise<string>
+  /** Approves the project's committed recipe as it's written now, for an agent on full access; below it, says who approves it. */
+  approve(conversationId: string): Promise<string>
   /** The same app, for a person at the desk, by folder. */
   desk: DeskApp
 }
@@ -456,7 +467,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
    * published while the app runs reaches it at its next start.
    */
   const readFor = async (checkout: string, environment: ThreadEnvironment): Promise<Read> => {
-    const read = await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes)
+    const read = await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals)
     if (read.kind !== "ready" || read.draft || read.version === undefined || !read.saved) return read
     const pinned = await runningVersion(read.saved, environment.app)
     if (pinned === undefined || pinned === read.version) return read
@@ -485,8 +496,10 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     await deps.processes.touch(environment.app, found.checkout)
     return { environment, checkout: found.checkout, read: await readFor(found.checkout, environment) }
   }
-  const withRecipe = async (conversationId: string): Promise<Ready> => ready(await context(conversationId))
-  const ready = ({ read, ...rest }: Context & { read: Read }): Ready => {
+  const withRecipe = async (conversationId: string): Promise<Ready> => ready(await context(conversationId), deps.tier?.(conversationId) === "full")
+  /** `fullAccess`: the agent asking may approve a committed recipe that waits for approval (`recipe_approve`). */
+  const ready = ({ read, ...rest }: Context & { read: Read }, fullAccess = false): Ready => {
+    if (read.kind === "none" && read.unapproved) throw new Error(unapprovedWords(read.unapproved, fullAccess))
     if (read.kind === "none")
       throw new Error("This project has no recipe yet, so Mako has nothing to start or check. Run what you need yourself on this Thread's ports. recipe_guide says how to set one up, which gives every Thread this; do that when the user asks.")
     if (read.kind === "invalid") throw new Error(`The project's recipe is broken, so nothing can start: ${read.message}`)
@@ -1227,7 +1240,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const setupProgress = async (setup: Setup): Promise<SetupProgress> => {
     const cwd = deps.cwd(setup.conversation)
     const environment = cwd ? await deps.environment(setup.conversation, cwd) : undefined
-    const read = cwd && environment ? await readRecipe(git, await checkoutOf(git, cwd), environment, deps.recipesRoot, deps.where, deps.recipes).catch(() => undefined) : undefined
+    const read = cwd && environment ? await readRecipe(git, await checkoutOf(git, cwd), environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals).catch(() => undefined) : undefined
     if (!environment || read?.kind !== "ready") return { recipe: "running", app: "waiting", checks: "waiting" }
     const runs = (await deps.processes.status(environment.app)).filter((entry) => (entry.startedAt ?? 0) >= setup.since)
     const failed = (entry: RunStatus) => entry.state.kind === "ended" || (entry.state.kind === "exited" && entry.state.code !== 0)
@@ -1260,7 +1273,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const environment = found.environment ?? placeholder(found.app)
     let read: Read
     try {
-      read = await readRecipe(git, found.checkout, environment, deps.recipesRoot, deps.where, deps.recipes)
+      read = await readRecipe(git, found.checkout, environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals)
     } catch (error) {
       read = { kind: "invalid", checkout: found.checkout, message: `the recipe couldn't be read: ${error instanceof Error ? error.message : String(error)}` }
     }
@@ -1283,6 +1296,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         const left = stoppedSetups.get(found.root)
         const leftThread = left && deps.conversation?.(left)
         const none: Extract<ThreadAppView, { kind: "none" }> = { kind: "none", project: found.project, root: found.root }
+        if (read.unapproved) none.approval = recipeApprovalView(read.unapproved)
         if (left && leftThread) none.stopped = { title: leftThread.title, conversation: left }
         else if (left) stoppedSetups.delete(found.root)
         return none
@@ -1447,7 +1461,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const setupView = async (cwd: string): Promise<{ view: ProjectAppSetup; read: Read; checkout: string }> => {
     if (!deps.folder) throw new Error("This Mako can't run apps from the desk.")
     const found = await deps.folder(cwd, false)
-    const read = await readRecipe(git, found.checkout, found.environment ?? placeholder(found.app), deps.recipesRoot, deps.where, deps.recipes)
+    const read = await readRecipe(git, found.checkout, found.environment ?? placeholder(found.app), deps.recipesRoot, deps.where, deps.recipes, deps.approvals)
     const view: ProjectAppSetup = { project: found.project, root: found.root, recipe: await recipeState(read, found.app, await accountState(read)) }
     return { view, read, checkout: found.checkout }
   }
@@ -1496,7 +1510,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const named = recipe.cleanup || !worktrees ? [] : perThreadValues(recipe)
     const authority = await deps.recipes?.forWrite(await recipePath(git, deps.recipesRoot, checkout), checkout)
     const saved = await saveDraft(git, deps.recipesRoot, checkout, recipe, environment, { by: whoIs(conversationId), reason }, (deps.now ?? Date.now)(), authority)
-    const after = await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes)
+    const after = await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals)
     if (after.kind !== "ready") throw new Error(`Saved, but it doesn't read back as ready: ${after.kind === "invalid" ? after.message : "no recipe"}`)
     const running = await appUp(environment.app)
     const changes = read.kind === "ready" ? recipeChanges(read.recipe, after.recipe) : []
@@ -1891,6 +1905,16 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     desk,
     traceApps,
     look,
+    async approve(conversationId) {
+      const { read } = await context(conversationId)
+      const waiting = read.kind === "none" ? read.unapproved : undefined
+      if (!waiting) return read.kind === "none" ? "This project has no committed recipe waiting for approval." : "Nothing waits for approval: this Thread's recipe runs as it is."
+      // Below full access the agent's own commands wait for the person; approving would run these past them.
+      if (deps.tier?.(conversationId) !== "full") throw new Error(unapprovedWords(waiting, false))
+      if (!deps.approvals?.writable) throw new Error("A cloud machine can't approve a recipe: the person approves it from their Mac or phone, on the card above this Thread's composer.")
+      await deps.approvals.approve(waiting.project, waiting.fingerprint)
+      return `Approved ${RECIPE_PATH} as it's written now: its setup, processes and checks run for every Thread of the project, and spares install it. An edit to it asks again.`
+    },
     async guide(conversationId, section) {
       const cwd = deps.cwd(conversationId)
       const environment = cwd ? await deps.environment(conversationId, cwd).catch(() => undefined) : undefined
@@ -1898,7 +1922,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         const checkout = await checkoutOf(git, cwd)
         const root = await projectRoot(git, checkout)
         // Changing a recipe that works leaves every Thread seeing its app as it is.
-        const working = (await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes).catch(() => undefined))?.kind === "ready"
+        const working = (await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals).catch(() => undefined))?.kind === "ready"
         if (!working && setups.get(root)?.conversation !== conversationId)
           setups.set(root, { conversation: conversationId, since: (deps.now ?? Date.now)(), appStarted: false })
         if (!working) stoppedSetups.delete(root)
@@ -1928,7 +1952,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         app: read.kind === "ready" ? appAddress(read.recipe, environment, runs) : `http://${environment.host}:${environment.port}`,
         ports: `${environment.port}-${environment.port + environment.ports - 1}`,
         dataFolder: environment.dataDir,
-        recipe: recipeSummary(read, read.saved ? await versionHistory(read.saved, environment.app, HISTORY_LISTED) : undefined, now, options.versions === true, options.recipe === true),
+        recipe: recipeSummary(read, read.saved ? await versionHistory(read.saved, environment.app, HISTORY_LISTED) : undefined, now, options.versions === true, options.recipe === true, deps.tier?.(conversationId) === "full"),
         values: Object.keys(values).length ? values : undefined,
         yourShell: launched === undefined
           ? "Mako didn't start this agent process with this Thread's values."
@@ -2195,7 +2219,8 @@ interface RecipeSummary {
   contents?: WrittenRecipe | string
 }
 
-function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean): RecipeSummary | string {
+function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean, fullAccess: boolean): RecipeSummary | string {
+  if (read.kind === "none" && read.unapproved) return `waiting for approval: ${unapprovedWords(read.unapproved, fullAccess)}`
   if (read.kind === "none") return "none: agents run things themselves on this Thread's ports; recipe_guide says how to set one up"
   const summary: RecipeSummary = {}
   if (read.kind === "invalid") summary.broken = read.message
@@ -2738,6 +2763,16 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
         defaulted.length ? `${defaulted.join(", ")} didn't say whether to link ${defaulted.length === 1 ? "its" : "their"} outputs, so ${defaulted.length === 1 ? "it links them" : "they link them"}, Mako's default, and the saved version says "link": true.` : undefined,
       ].filter(Boolean).join("\n")
     })
+  )
+  server.registerTool(
+    "recipe_approve",
+    {
+      description:
+        "Call when app_status says the project's committed recipe waits for approval and this Thread is on full access, after reading its commands: approves .mako/recipe.json as written. Below full access only the person approves it.",
+      inputSchema: z.object({}).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    () => reply(() => tools.approve(conversationId()))
   )
   server.registerTool(
     "recipe_publish",

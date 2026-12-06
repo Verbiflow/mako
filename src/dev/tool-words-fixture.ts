@@ -41,6 +41,7 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "worktree_remove", args: {}, output: "removed: true" },
   { tool: "recipe_guide", args: {}, output: "How to write a recipe." },
   { tool: "recipe_save", args: { reason: "Run the API on its own port" }, output: "saved: draft 4" },
+  { tool: "recipe_approve", args: {}, output: "Approved .mako/recipe.json as it's written now" },
   { tool: "recipe_publish", args: { checked: [{ passed: true, how: "Opened the inbox" }] }, output: "published: 4" },
   { tool: "app_status", args: {}, output: "web: running" },
   { tool: "app_start", args: { processes: ["api"] }, output: "api exited with code 1 before it listened on its port.", failed: true },

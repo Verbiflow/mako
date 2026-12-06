@@ -153,6 +153,10 @@ export function installHostThreadApp(): void {
       }
     },
     probe: (cwd) => mako.probeThreadApp(cwd),
+    approveRecipe: async (cwd, approval) => {
+      try { await mako.approveRecipe(approval.project, approval.fingerprint) }
+      finally { refresh(cwd) }
+    },
     setup: (root) => mako.projectAppSetup(root),
     watchMarks: () => watchLooks(false),
     watchRoom: () => watchLooks(true),

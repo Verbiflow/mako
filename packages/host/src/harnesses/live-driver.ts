@@ -425,9 +425,11 @@ type LaunchWording = Pick<ProviderStartOptions, "conversationTools" | "primer" |
 export function launchBlocks(options: LaunchWording): InstructionBlock[] {
   if (!options.conversationTools?.makoUrl) return []
   if (options.primer === false) return [{ id: "show-media", text: SHOW_MEDIA_LINE }]
+  const recipe = options.threadEnvironment?.recipe ?? options.nativeCalls?.().recipe
   return primerBlocks({
     role: options.nativeRouting?.().role ?? "thread",
-    noRecipe: (options.threadEnvironment?.recipe ?? options.nativeCalls?.().recipe)?.kind === "none",
+    // A committed recipe waiting for approval isn't "no recipe": the guide would only set up another in its place.
+    noRecipe: recipe?.kind === "none" && !("unapproved" in recipe && recipe.unapproved),
     computer: true,
   })
 }

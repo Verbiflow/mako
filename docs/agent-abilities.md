@@ -176,6 +176,10 @@ diff as today, a text diff for skills and rules, the definition for a server.
   with the switch off **and** a recipe the person already published, so a project's first recipe still lands without
   a card. That keeps today's flow for new projects; the person can tighten it later. Not built yet: a recipe's
   versions say who saved them only in words (`by`), so "the person published it" needs a field of its own first.
+  A recipe committed with the project (`.mako/recipe.json`) is a different thing: someone else wrote it, so nothing of
+  it runs until the person approves it as written, on the card above the Thread's composer. An agent approves one
+  (`recipe_approve`) only on full access, where it can run any command unasked anyway; below that, approving would run
+  its commands past the harness's own asking, so only the person does.
 
 ### 5. Rules and memory follow the account
 

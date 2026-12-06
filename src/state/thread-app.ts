@@ -6,7 +6,7 @@ import { actions } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { stage } from "@/state/stage"
 import { causeText } from "@/lib/mend"
-import type { AppCheckStepView, AppCheckView, AppMark, AppOutputKey, AppPrepareView, AppProbeView, AppProcessView, RoomView, ThreadAppView } from "@mako/host/contracts/thread-app"
+import type { AppCheckStepView, AppCheckView, AppMark, AppOutputKey, AppPrepareView, AppProbeView, AppProcessView, RecipeApprovalView, RoomView, ThreadAppView } from "@mako/host/contracts/thread-app"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 
 /**
@@ -24,6 +24,7 @@ export type {
   AppPrepareView,
   AppProbeView,
   AppProcessView,
+  RecipeApprovalView,
   RoomApp,
   RoomFit,
   RoomView,
@@ -57,6 +58,8 @@ export interface ThreadAppDriver {
   setup?(root: string): Promise<ProjectAppSetup>
   /** What the app touches outside its checkout and ports, as an agent's app_probe sees it. */
   probe?(cwd: string): Promise<AppProbeView>
+  /** The person's Approve on a committed recipe's card: records the text the card showed, then reads the app again. */
+  approveRecipe?(cwd: string, approval: RecipeApprovalView): Promise<void>
 }
 
 /** A folder's last look outside its checkout, kept while another look is under way. */

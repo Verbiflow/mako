@@ -64,7 +64,7 @@ export function makoNote(sources: MakoNoteSources) {
     const ownSlot = sources.ownSlot(conversationId)
     const [projectFiles, skills] = await Promise.all([ownSlot === false ? sources.projectFiles?.(conversationId) : undefined, sources.skills?.(conversationId)])
     const blocks = [
-      ...ownSlot === false ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none", computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []] : [],
+      ...ownSlot === false ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none" && !launched.recipe.unapproved, computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []] : [],
       ...skills ? [skills] : [],
     ]
     return {

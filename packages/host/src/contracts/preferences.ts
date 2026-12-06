@@ -18,6 +18,16 @@ const AccountMcpServerSchema = z.object({
   headerNames: z.array(z.string().max(128)).max(64),
 })
 export type AccountMcpServer = z.infer<typeof AccountMcpServerSchema>
+/** How many texts of one project's committed recipe stay approved: a branch or two that differ from the main one. */
+export const RECIPE_APPROVED_TEXTS = 4
+/** How many projects' approvals the account keeps; the one approved longest ago gives way. */
+export const RECIPE_APPROVED_PROJECTS = 60
+const RecipeApprovedSchema = z.record(z.string().min(1).max(160), z.object({
+  prints: z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(RECIPE_APPROVED_TEXTS),
+  at: z.number().int().nonnegative(),
+})).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS)
+export type RecipeApproved = z.infer<typeof RecipeApprovedSchema>
+
 /** Mako's own MCP list as the account keeps it (`mcp.list`). */
 export type AccountMcpList = Record<string, { server: McpListServer | null; at: number }>
 
@@ -93,6 +103,12 @@ export const PREFERENCE_SCHEMAS = {
   "mcp.list": z.record(z.string().min(1).max(64), z.object({ server: McpListServerSchema.nullable(), at: z.number() })).refine((map) => Object.keys(map).length <= 64),
   /** Settings › Models: the defaults a new conversation on each harness starts with, by harness. */
   "models.defaults": z.record(z.string().min(1).max(64), SettingsPreferenceSchema).refine((map) => Object.keys(map).length <= 32),
+  /**
+   * The committed recipes the person approved, by project (`recipeProjectKey`): each text's fingerprint
+   * (`recipeFingerprint`), newest last, and when they last approved one. Kept with the account so a cloud machine runs a
+   * committed recipe only as the person approved it, and their other Macs don't ask again (`RecipeApprovals`).
+   */
+  "recipes.approved": RecipeApprovedSchema,
 } as const
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS
