@@ -41,9 +41,13 @@ const REPORT_EVERY = 5
  * (`reference`). A fixed 5 ms failed main twice, at 5.46 ms, with no regression; the walk per Fin that the person's host
  * held seconds on costs several times this. The busiest gap's CPU is held to 1,500 times that work's median, about
  * 50 ms on a Mac and 100 on a runner, where the fixed 100 ms stood: over 40 runs on two cores, half of them beside three
- * busy processes, it was 148 to 425 times (5 to 15 ms), and a hold of 150 ms is over 4,000.
+ * busy processes, it was 148 to 425 times (5 to 15 ms), and a hold of 150 ms is over 4,000. From 2026-11-23 it read
+ * 520 to 1,340 times on runners and failed at 1,910: its window opened on the tail of the Fins' finishing
+ * (`SETUP_QUIET_MS`), not on a batch. Waited out, a Mac reads 140 to 150 again.
  */
 const BUDGET = { askToReference: 40, holdToReference: 1_500, holdWallMs: 3_000 }
+/** How long no prompt goes to any conversation before the window opens: past the digest window (`RESULT_COALESCE_MS`, 250 ms). */
+const SETUP_QUIET_MS = 500
 
 /** A fixed piece of work, long enough to time to a few percent (about a third of a millisecond on a Mac): objects made, read and dropped, as an ask does. */
 function reference(): number {
@@ -95,6 +99,16 @@ try {
   for (const deadline = Date.now() + 120_000; !finished(); ) {
     if (Date.now() > deadline) throw new Error("The Fins didn't finish in two minutes")
     await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  // And once what their finishing set off has gone: the Apexes' digests and the turns they wake, which go after the
+  // roster reads ended. Measured from the moment the roster read so, the window's first gap held that tail: 16 to 23 ms
+  // of the loop's CPU on a Mac, the busiest gap of every run, where runners read 25 to 52 ms and PR #1934's failed at
+  // 48.66 (2026-12-06). Waited out, the busiest gap is a batch's own, 5 ms on a Mac.
+  let prompts = world.prompts.length
+  for (let since = Date.now(), deadline = since + 30_000; Date.now() - since < SETUP_QUIET_MS; ) {
+    if (Date.now() > deadline) throw new Error(`The Apexes were still being prompted after 30 s: ${world.prompts.length} prompts`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    if (world.prompts.length !== prompts) [prompts, since] = [world.prompts.length, Date.now()]
   }
   const fins = apexes.reduce((count, apex) => count + world.agents.roster(apex.conversation).length, 0)
   assert.equal(fins, APEXES * EACH)
