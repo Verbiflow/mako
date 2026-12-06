@@ -73,6 +73,8 @@ const SUITES = [
   [16, "test:fin-counts-ui", LINUX],
   [14, "test:authoring-ui", LINUX],
   // Under 20 s, or too new to have a record, so they stay at review.
+  // The desk's render, wake and restyle counts against their budgets (`audit-desk-performance.mjs --check`).
+  [90, "test:desk-performance", MAC],
   [30, "test:queued-edit-ui", MAC],
   [20, "test:background-work-ui", MAC],
   [25, "test:search-keys-ui", MAC],

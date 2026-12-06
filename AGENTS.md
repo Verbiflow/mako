@@ -4719,6 +4719,25 @@ renderer's libraries (bundled by Vite), the CSS toolchain and the test tooling
 belong in `devDependencies`. React, `react-dom` and `esbuild` stay runtime
 dependencies because Cursor canvas previews bundle a canvas in the host.
 
+What the desk costs once loaded is `npm run audit:desk`
+(`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge
+(`scripts/desk-performance.html`), built for production, in a hidden Electron
+window driven through the DevTools protocol. It times start, a Thread switch,
+a key in a long draft, the palette, a streamed answer, a scroll through 300
+turns, the terminal and Changes, and the code highlighter; with `--phases
+gpu`, what a shown, covered, hidden and unattended window costs the GPU
+process and the renderer, in a window on screen; counts React's
+commits and rendered components from a commit hook; and reads idle cost shown
+and hidden, the heap over five rounds of switching, and (`--phases bundle`)
+where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
+Mac CI suite) holds counts, never times, to the budgets at the top of the
+script: components per streamed batch, per key and per switch, a hidden
+window's wakes, and the restyles of a working Apex. Raise a budget only with
+the measured reason in its comment. The December 2026 numbers and what each
+fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
+nodes are read once, at the end: DevTools keeps every node it is handed, so
+asking each round looked like a leak.
+
 ## Hosted service boundary
 
 Mako's hosted service is developed in a separate private repository, checked out beside this one as `../mako-backend`. The dependency runs one way: that repository consumes this one's packages as pinned artifacts, and nothing here imports from it, even behind a flag. Clients and the runtime reach hosted features only over the network, through open protocol packages and their tests. Everything committed here is public, so hosted design, pricing and planning notes don't belong in this repository's files, commit messages or pull requests. Neither does a machine's identity: a test, fixture or audit names a placeholder home (`/Users/someone`), a path from its own temporary folder or the repository root, and an `example.com` address. The Public text workflow fails a pull request whose added lines, new file names, commit messages, title or body hold a home folder, macOS's per-user temporary folder, a personal address or a name in `scripts/public-text-denylist.txt`; `npm run check:public-text` runs it locally.
