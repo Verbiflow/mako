@@ -145,6 +145,12 @@ const SUITES = [
   [37, "test:phone-rail-ui", MAC],
   [20, "test:project-settings-ui", MAC],
   [19, "test:prompt-suggestions-ui", MAC],
+  // Rotted unseen until 2026-12-06: a folded Apex hangs no Fins since #1444, and needs-you never unfolded it; a stopped
+  // turn's words fold behind its stopped line since #1024, and its fixture's entries were the shape from before Entry
+  // (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's parent's turns above it, out of view.
+  [10, "test:needs-you-ui", MAC],
+  [20, "test:stopped-turn-ui", MAC],
+  [12, "test:fork-opening-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
