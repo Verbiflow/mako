@@ -1,4 +1,4 @@
-// A month of usage for the fixture pages and the mock bridge, in the shape the
+// Ninety days of usage for the fixture pages and the mock bridge, in the shape the
 // host's summary has: every window's periods, sources, models and projects
 // summed from one set of hourly amounts, so the chart, the lists and the
 // totals agree as they do on a real host. Deterministic for a given `now`.
@@ -39,6 +39,7 @@ const PROJECTS: Array<[cwd: string, share: number]> = [
 ]
 
 const HOUR = 3_600_000
+const DAYS = { week: 7, month: 30, quarter: 90 } as const
 
 /** A small seeded generator, so every screenshot draws the same month. */
 function random(seed: number): () => number {
@@ -57,7 +58,7 @@ export function fixtureUsageSummary(now = Date.now()): UsageSummary {
   top.setMinutes(0, 0, 0)
   const first = new Date(now)
   first.setHours(0, 0, 0, 0)
-  first.setDate(first.getDate() - 29)
+  first.setDate(first.getDate() - (DAYS.quarter - 1))
   const next = random(20_261_026)
   // Tokens each source spent in each hour of the month: busy in working hours, quiet at night and at weekends.
   const hours: Array<{ start: number; tokens: number[] }> = []
@@ -70,10 +71,10 @@ export function fixtureUsageSummary(now = Date.now()): UsageSummary {
   }
 
   const windows = USAGE_WINDOWS.map((id): UsageWindow => {
-    const since = id === "day" ? top.getTime() - 23 * HOUR : localDays(now, id === "week" ? 7 : 30)
+    const since = id === "day" ? top.getTime() - 23 * HOUR : localDays(now, DAYS[id])
     const starts = id === "day"
       ? Array.from({ length: 24 }, (_, index) => since + index * HOUR)
-      : Array.from({ length: id === "week" ? 7 : 30 }, (_, index) => {
+      : Array.from({ length: DAYS[id] }, (_, index) => {
           const day = new Date(since)
           day.setDate(day.getDate() + index)
           return day.getTime()

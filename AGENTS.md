@@ -3123,6 +3123,17 @@ reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real
 records to totals worked out by hand.
 
+Settings › Usage › Spend reads 24 hours, 7, 30 and 90 days (`USAGE_WINDOWS`;
+`heldUsageWindow` falls back for an older host that sends three). The ledger
+keeps the longest window's events (`scan.ts` `DAYS`, 90). A ledger that held
+fewer days re-reads every file once to recover what it pruned, without a
+version bump, because an older build drops a ledger of any other version. The
+`kept` row says how many days it holds, and a trigger zeroes it when an older
+build cuts a recent event (`UsageLedger.keepDays`). The account's digest says
+the last `USAGE_DIGEST_HOURS` by the hour and up to `USAGE_DIGEST_DAYS` (92)
+as one row per source per day at its local midnight, in the same `hours`
+tuples, so an older viewer reads the rows as hours and nothing changes shape.
+
 The model picker says, beside each model, how much of its plan's limit is left
 for it and how dear it is, from readings Mako already holds: the active
 account's usage windows (the fullest that applies, a scoped one only for the

@@ -15,8 +15,16 @@ export const ACCOUNT_USAGE_PATH = "/v1/usage"
 /** Where a cloud machine sends its digest, on its credential. */
 export const machineUsagePath = (machine: string): string => `/v1/machines/${encodeURIComponent(machine)}/usage`
 
-/** The hours a digest covers back from its `at`: the longest window a viewer shows, a day to spare. */
+/**
+ * How far back a digest says what was spent by the hour: the 30-day window a viewer shows, a day to spare. Before
+ * that, back to `USAGE_DIGEST_DAYS`, a day's hours of one source are one row at the first hour of the place's own day
+ * (its local midnight), so the 90-day window costs a row a source a day, not twenty-four. A viewer counts a row where
+ * it begins, so a day row falls in the viewer's day as an hour row does; a build from before day rows reads them as
+ * hours, and its windows of 30 days and less never reach them.
+ */
 export const USAGE_DIGEST_HOURS = 31 * 24
+/** The days a digest covers back from its `at`: the 90-day window, two days to spare for zones and the day begun. */
+export const USAGE_DIGEST_DAYS = 92
 export const USAGE_DIGEST_ROWS = 4_000
 const HOUR_MS = 3_600_000
 
@@ -128,12 +136,15 @@ export function usageHour(at: number): number {
 }
 
 /** The windows a viewer shows, shortest first. */
-export const ACCOUNT_USAGE_WINDOWS = ["day", "week", "month"] as const
+export const ACCOUNT_USAGE_WINDOWS = ["day", "week", "month", "quarter"] as const
 export type AccountUsageWindow = (typeof ACCOUNT_USAGE_WINDOWS)[number]
+
+/** The days each window of days covers. */
+export const ACCOUNT_WINDOW_DAYS = { week: 7, month: 30, quarter: 90 } as const satisfies Record<Exclude<AccountUsageWindow, "day">, number>
 
 /**
  * Where a window starts on this viewer's clock, as Settings › Usage starts its own: the last 24 hours from the top of
- * the hour, and the last 7 or 30 days from local midnight.
+ * the hour, and the last 7, 30 or 90 days from local midnight.
  */
 export function usageWindowSince(window: AccountUsageWindow, now: number): number {
   const at = new Date(now)
@@ -142,7 +153,7 @@ export function usageWindowSince(window: AccountUsageWindow, now: number): numbe
     return at.getTime() - 23 * HOUR_MS
   }
   at.setHours(0, 0, 0, 0)
-  at.setDate(at.getDate() - ((window === "week" ? 7 : 30) - 1))
+  at.setDate(at.getDate() - (ACCOUNT_WINDOW_DAYS[window] - 1))
   return at.getTime()
 }
 

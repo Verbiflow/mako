@@ -86,8 +86,9 @@ export type UsagePeriod = z.infer<typeof UsagePeriodSchema>
 /**
  * Local usage over one window, every figure summed by the host in one pass
  * over the ledger, so no view adds up a total of its own. `day` is the last
- * 24 hours by the hour; `week` and `month` are the last 7 and 30 days by the
- * day, from midnight on this machine's clock.
+ * 24 hours by the hour; `week`, `month` and `quarter` are the last 7, 30 and
+ * 90 days by the day, from midnight on this machine's clock. A host from
+ * before `quarter` answers without it (`usageWindows`).
  */
 export const UsageWindowSchema = z.lazy(() => z.object({
   id: z.enum(USAGE_WINDOWS),
@@ -115,7 +116,7 @@ export type UsageWindow = z.infer<typeof UsageWindowSchema>
 
 /** Local usage from every supported session format on this machine, over each of `USAGE_WINDOWS`. */
 export const UsageSummarySchema = z.lazy(() => z.object({
-  /** One per `USAGE_WINDOWS` entry, in that order. */
+  /** One per `USAGE_WINDOWS` entry, in that order; a host from before `quarter` sends the first three. */
   windows: z.array(UsageWindowSchema),
   /** True when some records in the window could not be read, so the totals may be low; the host log names them. */
   truncated: z.boolean(),
@@ -127,6 +128,14 @@ export function usageWindow(summary: UsageSummary, id: UsageWindowId): UsageWind
   const window = summary.windows.find((candidate) => candidate.id === id)
   if (!window) throw new Error(`The usage summary has no ${id} window`)
   return window
+}
+
+/**
+ * The window a view asked for, or the longest the summary holds when it has none such: a host from before `quarter`
+ * keeps 30 days, and its summary is read as it is rather than refused.
+ */
+export function heldUsageWindow(summary: UsageSummary, id: UsageWindowId): UsageWindow | undefined {
+  return summary.windows.find((candidate) => candidate.id === id) ?? summary.windows.at(-1)
 }
 
 export { USAGE_WINDOWS, type UsageWindowId }

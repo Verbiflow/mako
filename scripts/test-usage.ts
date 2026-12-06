@@ -9,6 +9,8 @@ import { usageWindow, type UsageSummary, type UsageWindow } from "@mako/host/con
 import { usageSummary, type UsageHarness } from "@mako/host/usage/summary"
 import { usageHarnesses } from "@mako/host/harnesses/usage-harnesses"
 import { UsageLedger } from "@mako/host/usage/ledger"
+import { digestOf } from "@mako/host/usage/account-digest"
+import { placeTotals, usageWindowSince } from "@mako/protocol/account-usage"
 import { discover, readAppended } from "@mako/host/usage/scan"
 import { estimateUsageCost } from "@mako/host/usage/pricing"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -255,6 +257,7 @@ try {
   await antigravityUsage(join(root, "antigravity-home"))
 
   await keptLedger(join(root, "ledger"))
+  await ninetyDays(join(root, "ninety-days"))
   await invalidLedgerState(join(root, "invalid-ledger"))
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -444,8 +447,8 @@ function month(summary: UsageSummary): UsageWindow {
 
 /**
  * Summaries over one kept ledger: each rollout is read from where its last
- * read stopped, wherever it has moved; the window is exactly the 30 days
- * charted; and anything in it left unread is said, every time.
+ * read stopped, wherever it has moved; each window is exactly the days it
+ * charts; and anything in it left unread is said, every time.
  */
 async function keptLedger(root: string): Promise<void> {
   const home = join(root, "home")
@@ -520,7 +523,8 @@ async function keptLedger(root: string): Promise<void> {
       assert.equal(sum(window), total, `the ${window.id} chart adds up to its total`)
       assert.equal(window.sources.reduce((count, source) => count + source.sessions, 0), window.sessions, `the ${window.id} sessions by source add up`)
     }
-    assert.deepEqual(summary.windows.map((window) => [window.id, window.resolution, window.periods.length]), [["day", "hour", 24], ["week", "day", 7], ["month", "day", 30]])
+    assert.deepEqual(summary.windows.map((window) => [window.id, window.resolution, window.periods.length]), [["day", "hour", 24], ["week", "day", 7], ["month", "day", 30], ["quarter", "day", 90]])
+    assert.equal(usageWindow(summary, "quarter").sources.find((source) => source.source === "Codex")?.messages, 6, "the 90 days keep the call the month leaves out")
 
     // A rollout Codex archives is the same calls, and keeps its reader's state when it grows there.
     const archived = join(home, ".codex", "archived_sessions")
@@ -625,6 +629,97 @@ async function keptLedger(root: string): Promise<void> {
   } finally {
     ledger.close()
   }
+}
+
+/**
+ * The ledger keeps 90 days. One that kept 30 (written before, or cut back by a build from before since) keeps its
+ * events, a deleted file's among them, and reads every file again once, getting back the calls its window dropped. The
+ * account's digest says the last 31 days by the hour and the 61 before by the day, each at the place's local midnight.
+ */
+async function ninetyDays(root: string): Promise<void> {
+  const home = join(root, "home")
+  const now = Date.now()
+  const midnight = (daysBack: number) => {
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    day.setDate(day.getDate() - daysBack)
+    return day.getTime()
+  }
+  const at = (ms: number) => new Date(ms).toISOString()
+  const sessions = join(home, ".codex", "sessions")
+  await mkdir(sessions, { recursive: true })
+  const path = join(root, "ledger.sqlite")
+  const summarize = (ledger: UsageLedger) => usageSummary(usageHarnesses(providerHost), join(root, "no-mako-user"), home, undefined, { now, ledger, env: {} })
+  const codex = (summary: UsageSummary, id: "month" | "quarter") => usageWindow(summary, id).sources.find((source) => source.source === "Codex")?.messages ?? 0
+  const prefix = (id: string) => [
+    JSON.stringify({ type: "session_meta", payload: { id, cwd: "/work/ninety" } }),
+    JSON.stringify({ type: "turn_context", payload: { cwd: "/work/ninety", model: "gpt-6.1-sol" } }),
+  ]
+  // One rollout with a call today and two of 60 and 80 days ago; one written today, then deleted, with a call 45 days ago.
+  await putJsonl(join(sessions, "rollout-long.jsonl"), [
+    ...prefix("long"),
+    codexUsage(at(midnight(80) + 3_600_000), rawCodex(100, 0, 0, 10), rawCodex(100, 0, 0, 10)),
+    codexUsage(at(midnight(60) + 7_200_000), rawCodex(300, 0, 0, 30), rawCodex(200, 0, 0, 20)),
+    codexUsage(at(now - 60_000), rawCodex(600, 0, 0, 60), rawCodex(300, 0, 0, 30)),
+  ])
+  await putJsonl(join(sessions, "rollout-gone.jsonl"), [...prefix("gone"), codexUsage(at(midnight(45) + 3_600_000), rawCodex(40, 0, 0, 4), rawCodex(40, 0, 0, 4))])
+
+  let ledger = new UsageLedger(path)
+  let summary = await summarize(ledger)
+  assert.deepEqual([codex(summary, "month"), codex(summary, "quarter")], [1, 4], "the month has today's call, the 90 days all four")
+  const quarter = usageWindow(summary, "quarter")
+  assert.equal(quarter.periods.length, 90)
+  assert.equal(quarter.periods[0]?.start, midnight(89), "the 90 days start at midnight 89 days before today's")
+  assert.equal(quarter.periods.find((period) => period.start === midnight(80))?.sources.Codex?.tokens, 110)
+
+  // The digest: the call today by its hour, the older ones each as its day's row at the place's midnight.
+  const digest = digestOf(summary, [], "Studio Mac", now)
+  const rows = digest.hours.map(([hour, , tokens]) => [hour, tokens])
+  assert.deepEqual(rows, [[midnight(80) / 3_600_000, 110], [midnight(60) / 3_600_000, 220], [midnight(45) / 3_600_000, 44], [Math.floor((now - 60_000) / 3_600_000), 330]])
+  const answer = { places: [{ id: "studio", kind: "device" as const, digest }] }
+  assert.equal(placeTotals(answer, usageWindowSince("quarter", now), now + 1)[0]?.calls, 4, "the account's 90 days count the day rows")
+  assert.equal(placeTotals(answer, usageWindowSince("month", now), now + 1)[0]?.calls, 1, "its 30 days leave them out")
+  ledger.close()
+
+  // A build from before keeps 30 days and drops the rest when it summarizes: the trigger left in the ledger notes it.
+  await rm(join(sessions, "rollout-gone.jsonl"))
+  const older = new DatabaseSync(path)
+  older.prepare("DELETE FROM events WHERE at < ?").run(midnight(29))
+  assert.equal(Number(older.prepare("SELECT days FROM kept").get()?.days), 0, "the cut is noted")
+  older.close()
+  ledger = new UsageLedger(path)
+  summary = await summarize(ledger)
+  assert.equal(codex(summary, "quarter"), 3, "the calls of the file still there come back; the deleted file's call went with the older build's cut")
+  ledger.close()
+
+  // A ledger from before the 90 days has no table of them: its events stay, a deleted file's too, and every file is read again.
+  await putJsonl(join(sessions, "rollout-gone.jsonl"), [...prefix("gone"), codexUsage(at(midnight(45) + 3_600_000), rawCodex(40, 0, 0, 4), rawCodex(40, 0, 0, 4))])
+  ledger = new UsageLedger(path)
+  assert.equal(codex(await summarize(ledger), "quarter"), 4)
+  ledger.close()
+  await rm(join(sessions, "rollout-gone.jsonl"))
+  const before = new DatabaseSync(path)
+  before.exec("DROP TRIGGER kept_cut; DROP TABLE kept")
+  const cursors = Number(before.prepare("SELECT count(*) AS count FROM files").get()?.count)
+  assert.ok(cursors > 0)
+  before.close()
+  ledger = new UsageLedger(path)
+  const reopened = new DatabaseSync(path)
+  assert.equal(Number(reopened.prepare("SELECT count(*) AS count FROM files").get()?.count), 0, "every file is read again")
+  assert.equal(Number(reopened.prepare("SELECT days FROM kept").get()?.days), 90, "once")
+  reopened.close()
+  summary = await summarize(ledger)
+  assert.equal(codex(summary, "quarter"), 4, "nothing counted twice, and the deleted file's call kept")
+  const settled = new DatabaseSync(path)
+  const read = Number(settled.prepare("SELECT count(*) AS count FROM files").get()?.count)
+  settled.close()
+  ledger.close()
+  ledger = new UsageLedger(path)
+  const again = new DatabaseSync(path)
+  assert.equal(Number(again.prepare("SELECT count(*) AS count FROM files").get()?.count), read, "a ledger that holds 90 days keeps its cursors")
+  again.close()
+  ledger.close()
+  console.log("Ninety days: the ledger keeps them, one from before reads its files again once and keeps its events, an older build's cut is noted and mended, and the digest says days past the month")
 }
 
 async function putOpenCodeDatabases(homeRoot: string): Promise<void> {

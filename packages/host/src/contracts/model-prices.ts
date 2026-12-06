@@ -128,7 +128,11 @@ const GOOGLE_PRICES = new Map<string, ModelPrice>([
 
 /** The list price of `model` as of `at` (epoch ms), from `CURRENT_PRICE_TABLE`; `null` for a model the table doesn't list. */
 export function listPrice(model: string | undefined, at = Date.now()): ModelPrice | null {
-  const key = pricingKey(model)
+  return listedPrice(pricingKey(model), at)
+}
+
+/** `listPrice` by the table's key (`pricingKey`), for a caller that works each model's key out once. */
+export function listedPrice(key: string | null, at = Date.now()): ModelPrice | null {
   if (key === null) return null
   const listed = CLAUDE_PRICES.get(key) ?? OPENAI_PRICES.get(key) ?? GOOGLE_PRICES.get(key)
   if (!listed) return null

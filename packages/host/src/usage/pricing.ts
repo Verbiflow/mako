@@ -1,5 +1,5 @@
 import { CURRENT_PRICE_TABLE, type CostEstimate } from "../contracts/usage-ledger.js"
-import { fastModel, listPrice, type Rates } from "../contracts/model-prices.js"
+import { fastModel, listedPrice, pricingKey, type ModelPrice, type Rates } from "../contracts/model-prices.js"
 
 export interface UsageTokenCounts {
   input: number
@@ -16,8 +16,7 @@ export interface UsageTokenCounts {
 
 /** Mako's price for a call or turn from the current table, as of `at` (epoch ms), naming it; `null` for a model the table doesn't list. */
 export function priceEstimate(model: string | undefined, usage: UsageTokenCounts, at = Date.now()): CostEstimate | null {
-  const amount = estimateUsageCost(model, usage, at)
-  return amount === null ? null : { amount, currency: "USD", table: CURRENT_PRICE_TABLE.id }
+  return estimateAt(listedPrice(pricingKey(model), at), model, usage)
 }
 
 export function estimateUsageCost(
@@ -25,16 +24,16 @@ export function estimateUsageCost(
   usage: UsageTokenCounts,
   at = Date.now()
 ): number | null {
-  const price = listPrice(model, at)
-  if (!price) return null
+  const price = listedPrice(pricingKey(model), at)
+  return price ? costOf(price, model, usage) : null
+}
+
+/** What `usage` costs at `price`, in USD: long context past its line, a one-hour cache write, fast mode; `null` for a fast call with no fast price. */
+function costOf(price: ModelPrice, model: string | undefined, usage: UsageTokenCounts): number | null {
   const fast = usage.fast || fastModel(model)
   if (fast && !price.fast) return null
-
   const contextTokens = usage.input + usage.cacheRead + usage.cacheWrite
-  const active: Rates =
-    price.longContext && !usage.summed && contextTokens > price.longContext.threshold
-      ? price.longContext
-      : price
+  const active: Rates = price.longContext && !usage.summed && contextTokens > price.longContext.threshold ? price.longContext : price
   const hour = Math.min(usage.cacheWrite1h ?? 0, usage.cacheWrite)
   const cost =
     (usage.input * active.input +
@@ -46,3 +45,30 @@ export function estimateUsageCost(
   return fast ? cost * (price.fast ?? 1) : cost
 }
 
+function estimateAt(price: ModelPrice | null, model: string | undefined, usage: UsageTokenCounts): CostEstimate | null {
+  const amount = price ? costOf(price, model, usage) : null
+  return amount !== null ? { amount, currency: "USD", table: CURRENT_PRICE_TABLE.id } : null
+}
+
+/**
+ * Prices one read's calls, as `priceEstimate` does: a summary prices every call in the ledger, tens of
+ * thousands over 90 days, by a few dozen models, and working a model's table key out is a run of string tests, so
+ * each model's is worked out once. Made for one read and kept by nothing after it.
+ */
+export class CallPricer {
+  readonly #keys = new Map<string, string | null>()
+
+  estimate(model: string | undefined, usage: UsageTokenCounts, at: number): CostEstimate | null {
+    return estimateAt(this.#price(model, at), model, usage)
+  }
+
+  #price(model: string | undefined, at: number): ModelPrice | null {
+    if (!model) return null
+    let key = this.#keys.get(model)
+    if (key === undefined) {
+      key = pricingKey(model)
+      this.#keys.set(model, key)
+    }
+    return listedPrice(key, at)
+  }
+}

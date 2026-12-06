@@ -2,9 +2,10 @@ import { z } from "zod"
 import { UsageSummarySchema } from "../contracts/automations-usage-updates.js"
 
 /**
- * A summary as the worker answers it, with the longest window by the hour and source, as this place's digest to the
- * account says it (`@mako/protocol/account-usage`): `[hour, index in hourSources, tokens, cost, estimated part, calls]`.
- * The host's own; a window reads the summary without them.
+ * A summary as the worker answers it, with the longest window by the hour and source (by the day past
+ * `USAGE_DIGEST_HOURS`), as this place's digest to the account says it (`@mako/protocol/account-usage`):
+ * `[hour, index in hourSources, tokens, cost, estimated part, calls]`. The host's own; a window reads the summary
+ * without them.
  */
 export const HostUsageSummarySchema = z.lazy(() => UsageSummarySchema.and(z.object({
   hours: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).optional(),
