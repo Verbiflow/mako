@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { app, BrowserWindow, crashReporter } from "electron"
 import { CrashReports } from "@mako/host/base/crash"
+import type { CrashReport } from "@mako/host/contracts/crash-report"
 import { watchRendererHealth } from "../electron/renderer-health.js"
 import { z } from "zod"
 import "../electron/client-main.js"
@@ -21,7 +22,8 @@ async function check() {
   const root = app.getAppPath()
   const dataRoot = join(root, "profile")
   const crashes = new CrashReports({ directory: join(dataRoot, "crashes"), version: app.getVersion() })
-  const listCrashes = () => crashes.list()
+  /** Whether a kept report matches, read as main's own reader reads them. */
+  const reported = async (match: (report: CrashReport) => boolean) => (await crashes.list()).some(match)
   const control = async (path: string) => {
     const response = await fetch(`${process.env.VITE_DEV_SERVER_URL}${path}`, { method: "POST" })
     assert.equal(response.status, 200)
@@ -42,7 +44,7 @@ async function check() {
     await window.webContents.executeJavaScript(`localStorage.setItem('draft', 'unsent fixture draft')`)
     const beforePid = window.webContents.getOSProcessId()
     window.webContents.forcefullyCrashRenderer()
-    await until(() => listCrashes().some((report) => report.kind === "renderer-gone"), "real renderer termination must leave a report")
+    await until(() => reported((report) => report.kind === "renderer-gone"), "real renderer termination must leave a report")
     await until(() => window.webContents.getOSProcessId() > 0 && window.webContents.getOSProcessId() !== beforePid && !window.webContents.isCrashed() && window.getTitle() === "Ready" && !window.webContents.isLoading(), "the desktop must recover its renderer")
     assert.equal(await window.webContents.executeJavaScript("localStorage.getItem('draft')"), "unsent fixture draft")
     assert.deepEqual((await status()).clients, clientIds, "renderer recovery must retain the host attachment")
@@ -54,13 +56,16 @@ async function check() {
     await window.webContents.executeJavaScript(`window.mako.reportCrash('renderer-error', {message:'fixture while host unavailable', source:'fixture'})`)
     const reports = z.array(z.object({ message: z.string() })).parse(await window.webContents.executeJavaScript("window.mako.crashes()"))
     assert.ok(reports.some((report) => report.message === "fixture while host unavailable"))
+    // Clearing them works offline too.
+    await window.webContents.executeJavaScript("window.mako.clearCrashes()")
+    assert.deepEqual(await window.webContents.executeJavaScript("window.mako.crashes()"), [], "the cleared reports are gone")
     const { forwarded } = await status()
-    assert.ok(!forwarded.includes("mako:report-crash") && !forwarded.includes("mako:crashes"))
+    assert.ok(!forwarded.some((channel) => ["mako:report-crash", "mako:crashes", "mako:clear-crashes"].includes(channel)), "main answers the crash calls itself")
     // Restore the fixture before the normal client's reconnect timer can launch a host.
     await control("/online")
     setTimeout(() => { throw new Error("fixture uncaught main error") }, 0)
     void Promise.reject(new Error("fixture unhandled main rejection"))
-    await until(() => listCrashes().some((report) => report.message === "fixture uncaught main error") && listCrashes().some((report) => report.message === "fixture unhandled main rejection"), "main failures must be recorded")
+    await until(async () => await reported((report) => report.message === "fixture uncaught main error") && await reported((report) => report.message === "fixture unhandled main rejection"), "main failures must be recorded")
 
     // Exercise the same watcher with a controlled native dialog decision.
     const repeated = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
@@ -88,9 +93,9 @@ async function check() {
     const brokenLoad = new BrowserWindow({ show: false, webPreferences: { sandbox: true, preload: join(root, "missing-preload.cjs") } })
     watchRendererHealth(brokenLoad, crashes, { closing: () => false })
     await brokenLoad.loadURL("data:text/html,<title>Missing preload</title>")
-    await until(() => listCrashes().some((report) => report.source?.endsWith("preload") === true), "preload failure must be recorded")
+    await until(() => reported((report) => report.source?.endsWith("preload") === true), "preload failure must be recorded")
     await assert.rejects(brokenLoad.loadFile(join(root, "missing.html")))
-    await until(() => listCrashes().some((report) => report.message.startsWith("Page load failed:")), "failed main-frame navigation must be recorded")
+    await until(() => reported((report) => report.message.startsWith("Page load failed:")), "failed main-frame navigation must be recorded")
     brokenLoad.destroy()
     const desktopLog = join(`${dataRoot}-ui-crash-test`, "logs", "desktop.log")
     await until(async () => {

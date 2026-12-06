@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { hostError, hostLogKept } from "./host-log.js"
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { nodePlatform, systemVersion } from "./platform.js"
 import type { CrashApp, CrashKind, CrashOs, CrashReport } from "../contracts/crash-report.js"
@@ -243,42 +244,47 @@ export class CrashReports {
     return report
   }
 
-  list(): CrashReport[] {
+  /**
+   * The reports kept, newest first. Read off the thread (`fs/promises`): the desktop's main process answers this for
+   * Settings › Diagnostics, up to `KEEP` files, and the host for its web clients, and neither should hold its loop for
+   * a folder of files. Writing stays synchronous, since a report is written as its process may be going down.
+   */
+  async list(): Promise<CrashReport[]> {
     try {
-      mkdirSync(this.directory, { recursive: true })
-      return this.#read(readdirSync(this.directory).filter((name) => name.endsWith(".json")).sort().reverse())
+      await mkdir(this.directory, { recursive: true })
+      return await this.#read((await readdir(this.directory)).filter((name) => name.endsWith(".json")).sort().reverse())
     } catch {
       return []
     }
   }
 
   /** Reports newer than `id`, oldest first; only those files are read. */
-  after(id: string): CrashReport[] {
+  async after(id: string): Promise<CrashReport[]> {
     try {
-      return this.#read(readdirSync(this.directory).filter((name) => name.endsWith(".json") && name.slice(0, -".json".length) > id).sort())
+      return await this.#read((await readdir(this.directory)).filter((name) => name.endsWith(".json") && name.slice(0, -".json".length) > id).sort())
     } catch {
       return []
     }
   }
 
-  clear(): void {
+  async clear(): Promise<void> {
     try {
-      rmSync(this.directory, { recursive: true, force: true })
+      await rm(this.directory, { recursive: true, force: true })
     } catch {
       // Same as writing: this is best effort by design.
     }
   }
 
-  #read(names: string[]): CrashReport[] {
-    return names
-      .map((name) => {
-        try {
-          return parseCrashReport(readFileSync(join(this.directory, name), "utf8"))
-        } catch {
-          return null
-        }
-      })
-      .filter((report): report is CrashReport => report !== null)
+  /** Each file read on its own, all at once; one that's gone or unreadable since the listing is left out. */
+  async #read(names: string[]): Promise<CrashReport[]> {
+    const reports = await Promise.all(names.map(async (name) => {
+      try {
+        return parseCrashReport(await readFile(join(this.directory, name), "utf8"))
+      } catch {
+        return null
+      }
+    }))
+    return reports.filter((report): report is CrashReport => report !== null)
   }
 
   #write(report: CrashReport): void {

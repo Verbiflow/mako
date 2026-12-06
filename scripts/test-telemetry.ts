@@ -319,7 +319,7 @@ function subagent(nativeId: string, requestId: string): NativeAgent {
 function host(telemetry: Telemetry, time: { now: () => number }, overrides: Partial<HostTelemetrySources> = {}) {
   let crashes: CrashReport[] = []
   const sources: HostTelemetrySources = {
-    crashesAfter: (id) => crashes.filter((crash) => crash.id > id),
+    crashesAfter: async (id) => crashes.filter((crash) => crash.id > id),
     crashIdAt: (at) => new Date(at).toISOString().replace(/[:.]/g, "-"),
     unknownKinds: () => [],
     mismatchKinds: () => [],

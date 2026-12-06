@@ -24,7 +24,7 @@ const MAX_CRASHES_PER_SWEEP = 10
 const MAX_TRACKED_TURNS = 1_000
 
 export interface HostTelemetrySources {
-  crashesAfter(id: string): CrashReport[]
+  crashesAfter(id: string): Promise<CrashReport[]>
   crashIdAt(at: number): string
   unknownKinds(): UnknownKind[]
   mismatchKinds(): StreamMismatchKindCount[]
@@ -165,7 +165,7 @@ export class HostTelemetry {
   async #crashes(): Promise<void> {
     const through = this.telemetry.crashesThrough()
     if (through === undefined) return
-    const fresh = this.#sources.crashesAfter(through)
+    const fresh = await this.#sources.crashesAfter(through)
     const newest = fresh.at(-1)
     if (!newest) return
     if (this.telemetry.collects("errors"))
