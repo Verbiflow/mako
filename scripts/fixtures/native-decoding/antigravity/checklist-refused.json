@@ -1,0 +1,195 @@
+{
+  "harness": "antigravity",
+  "source": "agy 1.5.22 acp in a scratch home against a scripted Gemini endpoint (2026-12-05, pair todos-refused): its model sent update_steps with two steps, then with none, which agy refused (\"steps must not be empty\").",
+  "native": {
+    "version": "1.5.22",
+    "origin": "captured"
+  },
+  "about": "A checklist draws once agy took it, from the update that completes its call; one agy refused draws nothing, and the checklist before it stands.",
+  "session": {
+    "settings": {
+      "model": null
+    }
+  },
+  "steps": [
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "b296130a-dd4c-4b52-a789-55728e3ff3b5",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "28b84395-8181-4aa2-9cd0-863381f96dd1",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "QA sign-off"
+                },
+                {
+                  "status": "pending",
+                  "title": "Ship the release"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "QA sign-off"
+                },
+                {
+                  "status": "pending",
+                  "title": "Ship the release"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "b296130a-dd4c-4b52-a789-55728e3ff3b5",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "28b84395-8181-4aa2-9cd0-863381f96dd1",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "QA sign-off"
+                },
+                {
+                  "status": "pending",
+                  "title": "Ship the release"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "QA sign-off"
+                },
+                {
+                  "status": "pending",
+                  "title": "Ship the release"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "plan",
+            "entries": [
+              {
+                "content": "QA sign-off",
+                "status": "in_progress"
+              },
+              {
+                "content": "Ship the release",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "b296130a-dd4c-4b52-a789-55728e3ff3b5",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "ed2732e9-a364-4def-8dd9-5f9ac8adc0fd",
+            "name": "update_steps",
+            "args": {
+              "steps": []
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": []
+            }
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "b296130a-dd4c-4b52-a789-55728e3ff3b5",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "ed2732e9-a364-4def-8dd9-5f9ac8adc0fd",
+            "name": "update_steps",
+            "args": {
+              "steps": []
+            },
+            "status": "failed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": []
+            },
+            "rawOutput": "steps must not be empty",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "steps must not be empty"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "decoded": []
+    },
+    {
+      "message": {
+        "method": "session/update",
+        "params": {
+          "sessionId": "b296130a-dd4c-4b52-a789-55728e3ff3b5",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "The "
+            }
+          }
+        }
+      },
+      "decoded": [
+        {
+          "kind": "update",
+          "update": {
+            "kind": "text",
+            "text": "The "
+          }
+        }
+      ]
+    }
+  ]
+}

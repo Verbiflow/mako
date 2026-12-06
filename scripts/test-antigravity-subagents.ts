@@ -13,8 +13,8 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { AcpToolUpdate } from "@mako/sessions/acp-tool-details"
 import type { SessionUpdate } from "@agentclientprotocol/sdk"
 import type { JsonObject } from "@mako/host/contracts/json"
-import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName } from "@mako/sessions/harnesses"
-import { AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
+import { ANTIGRAVITY_ACP_HOOKS, agyArtifact, agyMcpName, agyProxiedCall } from "@mako/sessions/harnesses"
+import { agyChildUpdate, AntigravityAgents } from "@mako/host/harnesses/antigravity/agents"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { readFileSync } from "node:fs"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
@@ -115,8 +115,11 @@ try {
     for (const end = Date.now() + 5000; !check(); await delay(20)) assert.ok(Date.now() < end, what)
   }
   try {
-    observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: CALL, title: "Run invoke_subagent", status: "in_progress",
-      rawInput: { Prompt: "CHILD-TASK: read hello.py and say what it prints.", Role: "Codebase Researcher", TypeName: "research" }, name: "invoke_subagent" }) })
+    assert.equal(observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: CALL, title: "Run invoke_subagent", status: "in_progress",
+      rawInput: { Prompt: "CHILD-TASK: read hello.py and say what it prints.", Role: "Codebase Researcher", TypeName: "research" }, name: "invoke_subagent" }) }), undefined)
+    // The subagent's own call, forwarded onto the parent's session with its permission request, is the child's.
+    assert.equal(observer.observe({ sessionId: PARENT, update: sent({ sessionUpdate: "tool_call", toolCallId: "be80fdce-1cc4-4307-9200-567dd9c51503:call_1", title: "echo hi",
+      status: "pending", kind: "execute", rawInput: { CommandLine: "echo hi" }, name: "run_command" }) }), "child")
     await until(() => seen.at(-1)?.state.kind === "working", "the running subagent is observed")
     const working = seen.at(-1)!
     assert.equal(working.toolId, CALL)
@@ -203,14 +206,33 @@ try {
   assert.equal(agyMcpName("mcp_mako-computer_js"), "mcp__mako-computer__js")
   assert.equal(agyMcpName("mcp_github_create_issue"), "mcp__github__create_issue")
   assert.equal(agyMcpName("read_file"), "read_file")
-  // Its checklist is a plan; the call's result draws nothing.
-  const plan = ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "in_progress",
-    rawInput: { steps: [{ title: "One", status: "done" }, { title: "Two", status: "skipped" }, { title: "Three", status: "in_progress" }] } }))
+  // Its checklist is a plan once agy took it: the update that completes the call draws it, from the input it repeats.
+  // Before then, and when agy refused it ("steps must not be empty"), the call draws nothing and the plan before stands.
+  const steps = { steps: [{ title: "One", status: "done" }, { title: "Two", status: "skipped" }, { title: "Three", status: "in_progress" }] }
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "in_progress", rawInput: steps })), null)
+  const plan = ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call_update", toolCallId: "s", title: "Run update_steps", name: "update_steps", status: "completed", rawInput: steps }))
   assert.deepEqual(plan, { sessionUpdate: "plan", entries: [
     { content: "One", status: "completed", priority: "medium" }, { content: "Two (skipped)", status: "completed", priority: "medium" }, { content: "Three", status: "in_progress", priority: "medium" },
   ] })
-  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call_update", toolCallId: "s", name: "update_steps", status: "completed" })), null)
+  // A replay sends the call once, completed: it draws the plan too.
+  assert.deepEqual(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "s", name: "update_steps", status: "completed", rawInput: steps })), plan)
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call_update", toolCallId: "e", name: "update_steps", status: "failed", rawInput: { steps: [] } })), null)
   assert.equal(ANTIGRAVITY_ACP_HOOKS.restated(sent({ sessionUpdate: "tool_call", toolCallId: "r", name: "read_file", status: "in_progress" })), undefined)
+  // A server's tool reached through call_mcp_tool is that tool, its arguments its input, whether sent as an object or as JSON text.
+  const proxied = { ServerName: "chrome-devtools", ToolName: "navigate_page", Arguments: { url: "https://example.com" } }
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolName(opened({ sessionUpdate: "tool_call", toolCallId: "m", title: "MCP Tool navigate_page", name: "call_mcp_tool", rawInput: proxied })), "mcp__chrome-devtools__navigate_page")
+  assert.deepEqual(ANTIGRAVITY_ACP_HOOKS.toolReading.input?.(sent({ sessionUpdate: "tool_call", toolCallId: "m", name: "call_mcp_tool", rawInput: proxied })), { url: "https://example.com" })
+  assert.deepEqual(agyProxiedCall(sent({ sessionUpdate: "tool_call", toolCallId: "m", name: "call_mcp_tool", rawInput: { ...proxied, Arguments: "{\"url\":\"https://example.com\"}" } })), { name: "mcp__chrome-devtools__navigate_page", input: { url: "https://example.com" } })
+  assert.equal(agyProxiedCall(sent({ sessionUpdate: "tool_call", toolCallId: "m", name: "call_mcp_tool", rawInput: { ToolName: "navigate_page" } })), undefined, "a call that names no server stays call_mcp_tool")
+  assert.equal(ANTIGRAVITY_ACP_HOOKS.toolReading.input?.(sent({ sessionUpdate: "tool_call", toolCallId: "r", name: "read_file", rawInput: { Path: "/x" } })), undefined)
+  // A subagent's call agy forwards onto its parent's session (`<childConversationId>:<toolCallId>`) is the child's.
+  const parentId = "be66aa79-0408-43fb-b6ed-64c1f4cf14f4"
+  const forwarded = (toolCallId: string) => ({ sessionId: parentId, update: { sessionUpdate: "tool_call" as const, toolCallId, title: "echo marker-9" } })
+  assert.equal(agyChildUpdate(forwarded("be80fdce-1cc4-4307-9200-567dd9c51503:0322674e-e0e4-49af-9862-ef5cd7a7f487")), true)
+  assert.equal(agyChildUpdate(forwarded("0322674e-e0e4-49af-9862-ef5cd7a7f487")), false, "the parent's own call")
+  assert.equal(agyChildUpdate(forwarded("call_13347576314095519317")), false, "the parent's own call")
+  assert.equal(agyChildUpdate(forwarded(`${parentId}:0322674e-e0e4-49af-9862-ef5cd7a7f487`)), false, "a call on its own conversation")
+  assert.equal(agyChildUpdate({ sessionId: parentId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "be80fdce-1cc4-4307-9200-567dd9c51503:x" } } }), false)
   // A document it made for the person is drawn as one; a plan that asks to be built is the proposed plan instead.
   const walkthrough = "/x/brain/s/walkthrough.md"
   const made = agyArtifact(sent({ sessionUpdate: "tool_call_update", toolCallId: "w", status: "completed",

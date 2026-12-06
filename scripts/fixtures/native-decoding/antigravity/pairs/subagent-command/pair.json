@@ -1,0 +1,25 @@
+{
+  "harness": "antigravity",
+  "native": {
+    "version": "1.5.24"
+  },
+  "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
+  "stores": [
+    {
+      "reader": "antigravity",
+      "path": ".gemini/mako-antigravity-key/conversations/b70385b1-190c-4270-b097-a502d7e10756.db",
+      "known": [
+        {
+          "side": "-",
+          "line": "text: Started one subagent; its report comes back when it finishes.\\n\\nThe subagent ran it: it printed marker-9.",
+          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+        },
+        {
+          "side": "+",
+          "line": "text: Started one subagent; its report comes back when it finishes.The subagent ran it: it printed marker-9.",
+          "reason": "agy 1.5.22 streams the answer it gives on its subagent's report as more of the turn's one message, opening with a blank line; its store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+        }
+      ]
+    }
+  ]
+}

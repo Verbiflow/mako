@@ -8,7 +8,7 @@ import { z } from "zod"
 import type { Entry, ThreadRef } from "../format.js"
 import { isReplyEntry, type TurnUsage } from "../entries.js"
 import type { AttachmentContent, ToolDetail } from "../content.js"
-import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
+import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, agyProxiedCall, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { compactionEvent, isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
@@ -437,10 +437,11 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
     // A task the call started (148: its id, 1), kept when it runs as a daemon, past its turn.
     const task = wordsAt(messageAt(step, 148), 1)
     if (task && parsedJson(DaemonCall, input)) (turn.daemons ??= new Set()).add(task)
-    // The live checklist draws as the plan it sends, as it did live (`ANTIGRAVITY_ACP_HOOKS`).
+    // The live checklist draws as the plan it sends once agy took it, as it did live (`ANTIGRAVITY_ACP_HOOKS`); one it
+    // refused, or hasn't run yet, draws nothing and leaves the plan before it.
     if (name === "update_steps") {
-      const steps = parsedJson(AgySteps, input)?.steps
-      if (steps) return [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }]
+      const steps = status === "completed" ? parsedJson(AgySteps, input)?.steps : undefined
+      return steps ? [{ type: "plan", id, entries: agyPlanEntries(steps).map(({ content, status }) => ({ content, status })) }] : []
     }
     const done = kind === AGY_STEP.generic ? messageAt(messageAt(step, 140), 2) : NO_FIELDS
     const result = wordsAt(done, 1)
@@ -456,9 +457,12 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
     // The file a read, a write or an edit works on, which agy names as the call's location (`locations`).
     const path = FILE_TOOLS.has(name) ? parsedJson(FileCall, input)?.Path : undefined
     const details: ToolDetail[] = [...diff ? [diff] : [], ...path ? [{ type: "location" as const, path }] : []]
+    // A server's tool reached through `call_mcp_tool` is that tool, its arguments its input, as it was live.
+    const proxied = agyProxiedCall({ name, rawInput: parsedJson(AnyJson, input) })
+    const shown = proxied?.input === undefined ? input : JSON.stringify(proxied.input)
     const tool: Entry = {
-      type: "tool", id: wordsAt(call, 1) || id, name: agyMcpName(name),
-      ...status && { status: exit && status === "completed" ? "failed" : status }, ...input && { input }, ...output && { output }, ...details.length && { details },
+      type: "tool", id: wordsAt(call, 1) || id, name: proxied?.name ?? agyMcpName(name),
+      ...status && { status: exit && status === "completed" ? "failed" : status }, ...shown && { input: shown }, ...output && { output }, ...details.length && { details },
       ...at && { at }, ...endedAt && status !== "pending" && { endedAt },
     }
     const written = name === "write_file" && status === "completed" ? parsedJson(WrittenFile, input) : undefined
@@ -475,6 +479,8 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
   }
 }
 
+/** A call's arguments as JSON, whatever their shape. */
+const AnyJson = z.json()
 const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
 /** How a command exited, in the words agy hands its model before its output. */
 const COMMAND_EXIT = /^(?:(?:Created|Completed) At: [^\n]*\n)*Command exited with code (-?\d+)\./

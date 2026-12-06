@@ -27,6 +27,27 @@ const NamedCall = z.object({ name: z.string() })
  * are subagents of the call that added them; read only on the next pass, a quick one had finished before it showed.
  */
 const AGENT_CALLS = new Set(["invoke_subagent", "manage_subagents", "send_message", "define_subagent", "run_workflow", "swarm"])
+/**
+ * A call agy forwards from a subagent's or workflow agent's own conversation onto its parent's session, with its
+ * permission request: the child's conversation id, then the call's own (`<childConversationId>:<toolCallId>`). agy
+ * 1.5.16 began forwarding them so the editor answers the child's requests; checked on 1.5.22 and 1.5.24 against the
+ * scripted model (pair `subagent-command`): a child's `run_command` arrives on the parent as one, and the parent's store
+ * keeps nothing of it.
+ */
+const FORWARDED_CALL = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):./i
+
+/**
+ * Whether an update on a session is a child's call agy forwarded there. It's the child's work, which its own row
+ * shows (`AntigravityAgents`), so the parent's reply never draws it, live or replayed: drawn there, it split the
+ * parent's streaming reply around a call its saved conversation doesn't have.
+ */
+export function agyChildUpdate(notification: SessionNotification): boolean {
+  const update = notification.update
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return false
+  const child = FORWARDED_CALL.exec(update.toolCallId)?.[1]
+  return child !== undefined && child.toLowerCase() !== notification.sessionId.toLowerCase()
+}
+
 /** How long before the observer started a conversation may have been made and still be one of this launch's workflow agents. */
 const WORKFLOW_SLACK_MS = 5_000
 const stores = { open: (path: string) => openReadOnly(path, { timeout: 150 }).database }
@@ -97,8 +118,10 @@ export class AntigravityAgents implements AcpAgentObserver {
     this.schedule(0)
   }
 
-  observe(notification: SessionNotification): void {
+  observe(notification: SessionNotification): "child" | void {
     if (this.disposed || notification.sessionId !== this.input.nativeId) return
+    // A child's own call, forwarded: its subagent's row and transcript are read from agy's record of it.
+    if (agyChildUpdate(notification)) return "child"
     const update = notification.update
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
     const name = NamedCall.safeParse(update).data?.name

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { PlanEntry, SessionUpdate } from "@agentclientprotocol/sdk"
 import type { AcpDecoderHooks } from "../acp-decoder.js"
-import type { AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
+import type { AcpContentValue, AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
 import type { LiveUpdate } from "../live-content.js"
 import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
@@ -121,6 +121,30 @@ export function agyMcpName(name: string): string {
   return server && rest.length > server.length + 1 ? `mcp__${server}__${rest.slice(server.length + 1)}` : name
 }
 
+/**
+ * `call_mcp_tool`'s call (agy 1.5.22's `callMcpToolArgs`: `ServerName`, `ToolName`, `Arguments`, the arguments as raw
+ * JSON): how its model reaches a server it lists by name only, one in the person's own `mcp_config.json`. It's that
+ * server's tool, so its row is the tool's and its input the arguments, as a call agy listed in full would be.
+ */
+// The model may send its arguments as JSON text rather than an object; drawn either way, as the object it meant.
+const Json = z.json()
+const ArgumentsText = z.string().transform((text) => {
+  try {
+    return Json.safeParse(JSON.parse(text)).data ?? text
+  } catch {
+    return text
+  }
+})
+const ProxiedCall = z.object({ rawInput: z.object({ ServerName: z.string().trim().min(1), ToolName: z.string().trim().min(1), Arguments: z.union([ArgumentsText, z.json()]).optional() }) })
+
+/** The tool and input of a call: the MCP tool a `call_mcp_tool` reached, or `undefined` for any other. */
+export function agyProxiedCall(update: AgyCall): { name: string; input?: AcpContentValue } | undefined {
+  if (agyToolName(update) !== "call_mcp_tool") return undefined
+  const call = ProxiedCall.safeParse(update).data?.rawInput
+  if (!call) return undefined
+  return { name: `mcp__${call.ServerName}__${call.ToolName}`, ...call.Arguments !== undefined && { input: call.Arguments } }
+}
+
 /** What `run_command` reports: the text the model reads (its times, its exit, then the output) and the exit apart. */
 const CommandResult = z.object({ output: z.string(), exit_code: z.number().int().optional() })
 const COMMAND_HEAD = /^(?:(?:Created|Completed) At: [^\n]*\n)*(?:Command exited with code -?\d+\.\n\n)?(?:Command output:\n)?/
@@ -135,6 +159,7 @@ export function agyCommandOutput(text: string): string {
 }
 
 export const ANTIGRAVITY_TOOL_READING: AcpToolReading = {
+  input: (update) => agyProxiedCall(update)?.input,
   output: (update) => {
     const result = CommandResult.safeParse(update.rawOutput).data
     return result && agyToolName(update) === "run_command" ? agyCommandOutput(result.output) : undefined
@@ -146,15 +171,17 @@ export const ANTIGRAVITY_ACP_HOOKS = {
   toolReading: ANTIGRAVITY_TOOL_READING,
   toolName: (tool) => {
     const name = agyToolName(tool)
-    return name && agyMcpName(name)
+    return name && (agyProxiedCall(tool)?.name ?? agyMcpName(name))
   },
   // agy replays its `/compact` as the command, whether it compacted or failed; Mako draws the compaction where it completed.
   replayedUser: (update) => update.content.type === "text" && update.content.text.trim() === "/compact" ? null : undefined,
+  // agy checks a checklist when it runs the call, after its `tool_call` shows it, and refuses one it can't take (an empty
+  // list: "steps must not be empty"), so a call draws its plan once it completed, from the input every update repeats
+  // (1.5.22 and 1.5.24, pair `todos-refused`), and a refused one leaves the plan before it. Until then, and after, the call draws nothing of its own.
   restated: (update) => {
     if (agyToolName(update) !== "update_steps" || (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")) return undefined
-    if (update.sessionUpdate === "tool_call_update") return null
-    const steps = AgySteps.safeParse(update.rawInput).data?.steps
-    return steps ? { sessionUpdate: "plan", entries: agyPlanEntries(steps) } : undefined
+    const steps = update.status === "completed" ? AgySteps.safeParse(update.rawInput).data?.steps : undefined
+    return steps ? { sessionUpdate: "plan", entries: agyPlanEntries(steps) } : null
   },
 } satisfies AcpDecoderHooks
 
