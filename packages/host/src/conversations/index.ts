@@ -1419,8 +1419,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   methods.handle("mako:provider-residency", () => live.residency())
   methods.handle("mako:agents-diagnostics", () => conversations.agents?.diagnostics() ?? null)
-  /** What a conversation's Thread and its Fins spent, for the composer meter's popover (`Agents.threadSpend`); null with no Fins. */
-  methods.handle("mako:agents-thread-spend", async (conversation: string) => (await conversations.agents?.threadSpend(conversation)) ?? null)
   /** The person moving a message their Apex passed on to another of its Fins (`Agents.redirect`). */
   methods.handle("mako:agents-redirect", (conversation: string, input: AgentsRedirectInput) =>
     conversations.agents?.redirect(conversation, input) ?? FINS_UNAVAILABLE)

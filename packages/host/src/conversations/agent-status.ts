@@ -1,6 +1,6 @@
 import { bindingWindow, resetWords, spentUntil, windowsAt, type BillingRoute, type HarnessStanding } from "../contracts/account-usage.js"
 import type { UsageWindow } from "../contracts/accounts.js"
-import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStatus, type SpendFigure, type StatusFin, type StatusHarness, type StatusModelSpend, type StatusRoleSpend, type StatusWait, type ThreadSpend } from "../contracts/agent-tools.js"
+import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStatus, type StatusFin, type StatusHarness, type StatusModelSpend, type StatusRoleSpend, type StatusWait } from "../contracts/agent-tools.js"
 import { queuedWords, reportWord, type ChildRole, type ChildState, type FinPullRequest } from "../contracts/agents.js"
 import { CHILD_GROUPS, childGroup, type ChildGroup, type Rollup } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
@@ -118,8 +118,6 @@ export interface SpendBucket {
   usd: number
   tokens: number
   unpriced: number
-  /** Turns priced by Mako's estimate where the harness said no cost. */
-  estimated?: number
   billed?: BilledUnits
 }
 
@@ -150,7 +148,6 @@ export function conversationBuckets(
     const usd = spend.cost ?? spend.estimate?.amount ?? (spend.tokens ? price?.(named, spend.tokens, spend.at) : undefined)
     if (usd !== undefined) bucket.usd += usd
     else if (spend.tokens) bucket.unpriced += 1
-    if (usd && spend.cost === undefined) bucket.estimated = (bucket.estimated ?? 0) + 1
     if (spend.tokens) bucket.tokens += contextOf(spend.tokens)
     if (spend.billed) bucket.billed = addBilled(bucket.billed, spend.billed)
     buckets.set(key, bucket)
@@ -189,72 +186,7 @@ export function spendOf(each: readonly (readonly SpendBucket[])[]): StatusModelS
     }
   return [...sums.values()]
     .sort((left, right) => right.usd - left.usd || right.tokens - left.tokens)
-    .map(({ model, harness, route, tokens, unpriced, usd, billed }) => ({ model, harness, route, tokens, usd: round(usd), ...(unpriced && { unpriced }), ...(billed && { billed: roundedUnits(billed) }) }))
-}
-
-/** One Thread of a Thread's tree and what memory holds of its spend (`conversationBuckets`), for `threadSpendOf`. */
-export interface TreeThreadSpend {
-  /** The Thread's own Fin it is or is under, by its Thread; none for the Thread itself. */
-  fin?: { thread: string; name: string }
-  /** A Fin under that Fin, not the Fin itself. */
-  under?: boolean
-  buckets: readonly SpendBucket[]
-  /** Whether that is all it spent: not for one placed elsewhere, or with a conversation memory holds no spend of. */
-  whole: boolean
-}
-
-/** Buckets as one figure: what any part of the composer meter's tree spend reads (`SpendFigure`). */
-function figureOf(buckets: readonly SpendBucket[]): SpendFigure {
-  let usd = 0
-  let tokens = 0
-  let unpriced = 0
-  let estimated = false
-  let billed: BilledUnits | undefined
-  for (const bucket of buckets) {
-    usd += bucket.usd
-    tokens += bucket.tokens
-    unpriced += bucket.unpriced
-    if (bucket.estimated) estimated = true
-    for (const unit of BILLING_UNITS) {
-      const amount = bucket.billed?.[unit]
-      if (amount) billed = addBilled(billed, { amount, unit })
-    }
-  }
-  return { usd: round(usd), tokens, ...(estimated && { estimated: true as const }), ...(unpriced && { unpriced }), ...(billed && { billed: roundedUnits(billed) }) }
-}
-
-/**
- * A Thread's spend with its Fins' (`ThreadSpend`): its own, each of its Fins with the Fins under it, and all of it by
- * model. A Fin whose spend memory doesn't hold is counted as unread, never read in; one that spent nothing yet is no row.
- */
-export function threadSpendOf(tree: readonly TreeThreadSpend[]): ThreadSpend {
-  const own: SpendBucket[] = []
-  const fins = new Map<string, { name: string; buckets: SpendBucket[]; under: number }>()
-  let unread = 0
-  for (const each of tree) {
-    if (!each.fin) {
-      own.push(...each.buckets)
-      continue
-    }
-    if (!each.whole) unread += 1
-    const fin = fins.get(each.fin.thread) ?? { name: each.fin.name, buckets: [], under: 0 }
-    fin.buckets.push(...each.buckets)
-    if (each.under && each.buckets.length) fin.under += 1
-    fins.set(each.fin.thread, fin)
-  }
-  const all = tree.flatMap((each) => each.buckets)
-  const key = (spend: Pick<SpendBucket, "harness" | "model" | "route">) => `${spend.harness}\u0000${spend.model}\u0000${spend.route}`
-  const estimated = new Set(all.filter((bucket) => bucket.estimated).map(key))
-  return {
-    ...figureOf(all),
-    own: figureOf(own),
-    fins: [...fins.values()]
-      .filter((fin) => fin.buckets.length)
-      .map((fin) => ({ name: fin.name, under: fin.under, ...figureOf(fin.buckets) }))
-      .sort((left, right) => right.usd - left.usd || right.tokens - left.tokens),
-    models: spendOf([all]).map((model) => (estimated.has(key(model)) ? { ...model, estimated: true as const } : model)),
-    unread,
-  }
+    .map(({ unpriced, usd, billed, ...rest }) => ({ ...rest, usd: round(usd), ...(unpriced && { unpriced }), ...(billed && { billed: roundedUnits(billed) }) }))
 }
 
 /** A window's length as a person says it: "5h", "7d", "30d", and its scope after it ("7d Opus"). */

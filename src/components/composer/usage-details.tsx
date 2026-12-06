@@ -21,11 +21,6 @@ import { PACE_WORDS, paceText, usagePace } from "@/lib/usage-pace"
 import { PaceTick } from "@/components/ui/pace-tick"
 import { windowsAt } from "@mako/host/contracts/account-usage"
 import { compactedFrom, fractionOf, reports, toneOf, useDeclaredUsage, type Tone } from "./usage-readings"
-import type { SpendFigure, ThreadSpend } from "@mako/host/contracts/agent-tools"
-import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
-import { HarnessIcon } from "@/components/ui/provider-icon"
-import { threadRollup } from "@/state/fin-rollup"
-import { useThreadSpend } from "@/state/thread-spend"
 
 /*
  * The context meter's popover (`context-meter.tsx`): what the context holds, what the conversation spent turn by turn,
@@ -55,8 +50,7 @@ export function ConversationUsageDetails(props: { usage: LiveSessionUsage; harne
   const running = useAcp((state) => scopedLiveAcp(state, scope)?.session.status === "running")
   const settled = useAcp((state) => settledTurns(scopedLiveAcp(state, scope)?.requests))
   const changes = useThreadChanges(thread, settled)
-  const hasFins = useAcp((state) => threadRollup(state, thread).total > 0)
-  return <UsageDetails {...props} requests={requests} outside={{ harnessTurns, spentThrough, running }} sideQuestions={sideQuestions} changes={changes} withFins={hasFins || undefined} />
+  return <UsageDetails {...props} requests={requests} outside={{ harnessTurns, spentThrough, running }} sideQuestions={sideQuestions} changes={changes} />
 }
 
 /**
@@ -72,7 +66,6 @@ export function UsageDetails({
   outside,
   sideQuestions = 0,
   changes,
-  withFins,
   onCompact,
 }: {
   usage: LiveSessionUsage
@@ -85,8 +78,6 @@ export function UsageDetails({
   sideQuestions?: number
   /** What the conversation's turns changed, once the attribution journal counts it; nothing is shown without it. */
   changes?: ChangeCounts
-  /** A Thread with Fins: what it and its Fins spent (`ThreadSpend`), read from its host, or handed in by a fixture. */
-  withFins?: true | ThreadSpend
   onCompact?: () => void
 }) {
   useHarnessIdentity()
@@ -129,7 +120,6 @@ export function UsageDetails({
         <AccountWindows harness={harness} />
         {breakdown && fraction !== undefined ? <Categories breakdown={breakdown} /> : null}
         {reports(declared.tokens) || reports(declared.cost) ? <Spent spend={spend} declared={declared} harness={harness} sideQuestions={sideQuestions} changes={changes} /> : null}
-        {withFins ? <WithFins conversationId={conversationId} spend={withFins === true ? undefined : withFins} /> : null}
         {usage.native ? <HarnessTotal native={usage.native} declared={declared} harness={harness} /> : null}
       </div>
       <div className="shrink-0 p-1">
@@ -413,66 +403,6 @@ function kindsTitle(kinds: NonNullable<ChangeCounts["kinds"]>): string {
   return [`${kinds.created} created`, `${kinds.changed} changed`, `${kinds.deleted} deleted`, `${kinds.renamed} renamed`].join(", ")
 }
 
-/** Fins named one by one before the rest are summed in a row: a Shiver can run dozens. */
-const FINS_NAMED = 6
-
-/**
- * What the Thread and every Fin under it spent (`ThreadSpend`): its own, each Fin with the Fins under it, the whole, and
- * the whole by model. From what the host holding them has in memory: a Fin it holds no spend of is counted as not yet
- * counted, never read in for this.
- */
-export function WithFins({ conversationId, spend: given }: { conversationId: string; spend?: ThreadSpend }) {
-  const read = useThreadSpend(conversationId, !given)
-  const spend = given ?? read
-  return spend ? <FinsSpend spend={spend} /> : null
-}
-
-function FinsSpend({ spend }: { spend: ThreadSpend }) {
-  const prices = usePrefs((prefs) => prefs.unitPrices)
-  const figure = (part: SpendFigure) => spendWords(part, billedWithDollars(part.billed, prices))
-  const named = spend.fins.slice(0, FINS_NAMED)
-  const rest = spend.fins.slice(FINS_NAMED)
-  const restFigure: SpendFigure = { usd: rest.reduce((sum, fin) => sum + fin.usd, 0), tokens: rest.reduce((sum, fin) => sum + fin.tokens, 0), ...(rest.some((fin) => fin.estimated) && { estimated: true }) }
-  return (
-    <section className="flex flex-col gap-1 px-3 py-2.5" data-thread-spend>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-label text-faint">With its {FIN_WORD}s</span>
-        <span className="text-label text-faint" title={SPEND_BASIS}>At API prices</span>
-      </div>
-      <Row label="This Thread" value={figure(spend.own)} />
-      {named.map((fin) => (
-        <Row key={fin.name} label={fin.name} detail={fin.under ? `and ${finsWord(fin.under)} under it` : undefined} value={figure(fin)} data-thread-spend-fin />
-      ))}
-      {rest.length ? <Row label={`${rest.length} more ${FIN_WORD}${rest.length === 1 ? "" : "s"}`} value={figure(restFigure)} faint /> : null}
-      <Row label="Total" value={figure(spend)} strong />
-      {spend.models.length > 1 ? (
-        <>
-          <span className="mt-1.5 text-label text-faint">By model</span>
-          {spend.models.map((model) => (
-            <Row key={`${model.harness}\u0000${model.model}\u0000${model.route}`} label={model.model} title={`${model.model} through ${harnessLabel(model.harness)}`} value={figure(model)} data-thread-spend-model>
-              <HarnessIcon harness={model.harness} className="size-3 shrink-0" />
-            </Row>
-          ))}
-        </>
-      ) : null}
-      {spend.unread ? (
-        <span className="mt-0.5 text-label text-faint" data-thread-spend-unread title="Placed on another device, or no longer in memory here with no total of their harness's.">
-          {finsWord(spend.unread)} not counted yet
-        </span>
-      ) : null}
-    </section>
-  )
-}
-
-/** What every figure of `WithFins` is, and isn't. */
-const SPEND_BASIS = "Each harness's own cost where it reports one, else Mako's estimate from API list prices, marked ≈. A subscription is billed by its plan, so none of this is a bill."
-
-/** A figure in one line: dollars at API prices, "≈" where Mako estimated, else its tokens; units a harness billed after. */
-function spendWords(part: Pick<SpendFigure, "usd" | "tokens" | "estimated">, billed: string): string {
-  const amount = part.usd > 0 ? `${part.estimated ? "≈ " : ""}${formatUsd(part.usd)}` : part.tokens ? `${formatTokens(part.tokens)} tokens` : ""
-  return [amount, billed].filter(Boolean).join(" · ") || "Nothing yet"
-}
-
 /** Where an estimate came from, in a sentence: the table's date and its sources. */
 function estimateTitle(tables: readonly string[]): string {
   const sources = PRICE_TABLES.filter((table) => tables.includes(table.id)).flatMap((table) => table.sources)
@@ -499,8 +429,6 @@ function Row({
   "data-cost-estimate"?: boolean
   "data-changes"?: boolean
   "data-billed-units"?: boolean
-  "data-thread-spend-fin"?: boolean
-  "data-thread-spend-model"?: boolean
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-label tabular-nums" title={title} {...data}>

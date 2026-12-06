@@ -163,7 +163,6 @@ import {
   type AgentsWaitInput,
   type AgentsWaitResult,
   type StartWaited,
-  type ThreadSpend,
   type WaitedReport,
   type FrontDoorChild,
   frontDoorNote,
@@ -175,7 +174,7 @@ import { KeyedAdmission } from "../base/keyed-admission.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
-import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type Price, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
+import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, type Price, type SpendBucket, type StatusFinFacts } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT, ASK_OPTIONS, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
@@ -3376,18 +3375,45 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
     }
     visit(apex.thread, 0)
-    const standing = this.standings()
-    const held = await this.heldSpend(threads, standing, now)
+    const conversations = threads.map((each) => ({ ...each, conversations: each.placed ? [] : this.conversationsOfThread(each.thread) }))
+    // Each harness's account as memory holds it, read once for each account a conversation here is pinned to.
+    const standings = new Map<string, Promise<HarnessStanding>>()
+    const standing = (harness: string, account?: string) => {
+      const key = `${harness}\u0000${account ?? ""}`
+      let found = standings.get(key)
+      if (!found) {
+        found = this.deps.standing?.(harness, account).catch((): HarnessStanding => ({ route: "unknown" })) ?? Promise.resolve({ route: "unknown" as const })
+        standings.set(key, found)
+      }
+      return found
+    }
+    const routes = new Map<string, BillingRoute>()
+    for (const { conversations: owned } of conversations)
+      for (const conversation of owned) {
+        const harness = live.session(conversation)?.harness
+        if (!harness) continue
+        const pinned = live.pinnedAccount(conversation, harness)
+        routes.set(`${conversation}\u0000${harness}`, (await standing(harness, pinned)).route)
+      }
+    const routeIn = (conversation: string) => (harness: string) => routes.get(`${conversation}\u0000${harness}`) ?? "unknown"
     const spent: SpendBucket[][] = []
     const roleBuckets: { role: ChildRole | "apex"; buckets: SpendBucket[] }[] = []
     let unread = 0
     let counted = 0
-    for (const [index, each] of threads.entries()) {
-      const { conversations: buckets, whole } = held[index]!
-      if (whole) counted += 1
-      else unread += 1
-      spent.push(...buckets)
-      const total = buckets.flat()
+    for (const each of conversations) {
+      if (each.placed) {
+        unread += 1
+        continue
+      }
+      const buckets = each.conversations.map((conversation) => {
+        const held = live.held(conversation)
+        return conversationBuckets(held, live.session(conversation), routeIn(conversation), this.deps.price, now, held && settingsIn(held)?.model)
+      })
+      if (!buckets.length || buckets.some((bucket) => bucket === undefined)) unread += 1
+      else counted += 1
+      const held = buckets.flatMap((bucket) => (bucket ? [bucket] : []))
+      spent.push(...held)
+      const total = held.flat()
       if (total.length) roleBuckets.push({ role: each.role, buckets: total })
       if (each.name !== undefined) {
         const fin = fins.find((candidate) => candidate.name === each.name)
@@ -3425,72 +3451,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
       ...(atWork && !asks && { next: AFTER_LIST }),
     }, input.detail === true, now)
-  }
-
-  /**
-   * What the Thread of `conversation` and every Fin under it spent, for the composer meter's popover: what `agents_status`
-   * sums for a Shiver, from what memory holds. Null for a Thread with no Fins, whose popover says its own spend alone.
-   */
-  async threadSpend(conversation: string): Promise<ThreadSpend | null> {
-    const store = this.store()
-    const thread = store?.journalPlacement(conversation)?.thread
-    if (!store || !thread || !store.edges().children(thread).length) return null
-    const threads: (Pick<TreeThreadSpend, "fin" | "under"> & { thread: string; placed: boolean })[] = [{ thread, placed: false }]
-    const seen = new Set<string>([thread])
-    const visit = (parent: string, fin: TreeThreadSpend["fin"], depth: number) => {
-      if (depth > 64) return
-      for (const edge of store.edges().children(parent)) {
-        if (seen.has(edge.child)) continue
-        seen.add(edge.child)
-        const own = fin ?? { thread: edge.child, name: edge.name }
-        threads.push({ thread: edge.child, placed: Boolean(edge.placed), fin: own, ...(fin && { under: true }) })
-        visit(edge.child, own, depth + 1)
-      }
-    }
-    visit(thread, undefined, 0)
-    const held = await this.heldSpend(threads, this.standings(), this.now())
-    return threadSpendOf(threads.map((each, index) => ({ ...(each.fin && { fin: each.fin }), ...(each.under && { under: true }), buckets: held[index]!.conversations.flat(), whole: held[index]!.whole })))
-  }
-
-  /** Each harness's account as memory holds it (`AgentsDeps.standing`), read once for each account a caller asks of. */
-  private standings(): (harness: string, account?: string) => Promise<HarnessStanding> {
-    const standings = new Map<string, Promise<HarnessStanding>>()
-    return (harness, account) => {
-      const key = `${harness}\u0000${account ?? ""}`
-      let found = standings.get(key)
-      if (!found) {
-        found = this.deps.standing?.(harness, account).catch((): HarnessStanding => ({ route: "unknown" })) ?? Promise.resolve({ route: "unknown" as const })
-        standings.set(key, found)
-      }
-      return found
-    }
-  }
-
-  /**
-   * What each Thread spent here, by the conversations it ran, from what memory holds (`conversationBuckets`): never a
-   * journal read in for it. `whole` is false for one placed on another device, with no conversation yet, or with one
-   * memory holds no spend of.
-   */
-  private async heldSpend(threads: readonly { thread: string; placed: boolean }[], standing: (harness: string, account?: string) => Promise<HarnessStanding>, now: number): Promise<{ conversations: SpendBucket[][]; whole: boolean }[]> {
-    const live = this.deps.live
-    const conversations = threads.map((each) => (each.placed ? [] : this.conversationsOfThread(each.thread)))
-    const routes = new Map<string, BillingRoute>()
-    for (const owned of conversations)
-      for (const conversation of owned) {
-        const harness = live.session(conversation)?.harness
-        if (!harness) continue
-        const pinned = live.pinnedAccount(conversation, harness)
-        routes.set(`${conversation}\u0000${harness}`, (await standing(harness, pinned)).route)
-      }
-    const routeIn = (conversation: string) => (harness: string) => routes.get(`${conversation}\u0000${harness}`) ?? "unknown"
-    return threads.map((each, index) => {
-      if (each.placed) return { conversations: [], whole: false }
-      const buckets = conversations[index]!.map((conversation) => {
-        const held = live.held(conversation)
-        return conversationBuckets(held, live.session(conversation), routeIn(conversation), this.deps.price, now, held && settingsIn(held)?.model)
-      })
-      return { conversations: buckets.flatMap((bucket) => (bucket ? [bucket] : [])), whole: buckets.length > 0 && buckets.every((bucket) => bucket !== undefined) }
-    })
   }
 
   /** What a working Fin waits on when its turn only waits out its harness's usage limit: nothing of it runs till the reset. */

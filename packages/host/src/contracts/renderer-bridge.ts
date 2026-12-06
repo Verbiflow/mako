@@ -138,7 +138,7 @@ import type { TerminalCreateOptions, TerminalEvent, TerminalSession, TerminalSna
 import type { CrashReport } from "./crash-report.js"
 import type { TranscriptDepth, TranscriptDocument, TranscriptSource } from "./transcript-document.js"
 import type { ProviderResidencySnapshot } from "./provider-residency.js"
-import type { AgentsAnswered, ThreadSpend } from "./agent-tools.js"
+import type { AgentsAnswered } from "./agent-tools.js"
 import type { AgentRefused, AgentsDiagnostics, AgentsDirected, AgentsDirectInput, AgentsRedirected, AgentsRedirectInput, AgentsRespondInput, ApexSentBack } from "./agents.js"
 import type { NativeRoutingReading } from "./native-routing.js"
 import type { ApexChange, ApexCreateInput, ApexCreateResult, ApexEntry, ApexGatherResult, ApexPlanReading, ApexReleaseResult, ApexProfileResult, BetweenRow, ApexRefused, ApexRulesReading, ApexSuggestions, Remembered, RuleLayer } from "./apexes.js"
@@ -1330,9 +1330,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The host's Fins and each tree's budgets; null without the Thread store. */
     agentsDiagnostics: () =>
       invokeTrustedHost<AgentsDiagnostics | null>("mako:agents-diagnostics"),
-    /** What a conversation's Thread and every Fin under it spent, as memory holds it; null for a Thread with no Fins. */
-    agentsThreadSpend: (conversation: string) =>
-      invokeTrustedHost<ThreadSpend | null>("mako:agents-thread-spend", conversation),
     /** Moves a message an Apex passed on to one of its Fins to another of them, as the person's own. */
     agentsRedirect: (conversation: string, input: AgentsRedirectInput) =>
       invokeTrustedHost<AgentsRedirected | AgentRefused>("mako:agents-redirect", conversation, input),

@@ -29,8 +29,6 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:agent-ask-answer",
   "mako:agents-next-place", "mako:agents-continue-next", "mako:agents-wait-until", "mako:agents-back-place", "mako:agents-go-back",
   "mako:agents-limit-places", "mako:agents-continue-at", "mako:agents-switch-account",
-  // What its Thread and its Fins spent is what the host holding them has in memory.
-  "mako:agents-thread-spend",
   // A conversation's wait is kept where it runs.
   "mako:live-wait-stop",
 ])

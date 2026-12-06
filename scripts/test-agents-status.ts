@@ -14,7 +14,7 @@ import type { AgentRefused, ChildState } from "@mako/host/contracts/agents"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts } from "@mako/host/conversations/agent-status"
+import { conversationBuckets, harnessRow, spendOf, statusAnswer, type StatusFinFacts } from "@mako/host/conversations/agent-status"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
@@ -123,37 +123,6 @@ function kept<T extends object>(value: T | AgentRefused): T {
   assert.equal(conversationBuckets(undefined, session("codex", { usage: { tokens: tokens(5, 5) } }), route, price, NOW), undefined, "out of memory and no totals: unread, never read in")
   assert.deepEqual(spendOf([buckets, native]).find((each) => each.model === "claude-model"), { model: "claude-model", harness: "claude", route: "subscription", usd: 3, tokens: 11_200, unpriced: 1 }, "two conversations' spend on one model, summed")
   console.log("spend: by model and route, from memory only")
-}
-
-// ── A Thread's spend with its Fins', for the composer meter's popover ──
-{
-  const bucket = (model: string, harness: string, usd: number, tokens: number, extra: Partial<SpendBucket> = {}): SpendBucket => ({ model, harness, route: "subscription", usd, tokens, unpriced: 0, ...extra })
-  const lead = { thread: "t-lead", name: "lead" }
-  const scout = { thread: "t-scout", name: "scout" }
-  const spend = threadSpendOf([
-    { buckets: [bucket("opus", "claude", 2, 1_000)], whole: true },
-    { fin: lead, buckets: [bucket("opus", "claude", 1, 500)], whole: true },
-    // Fins of Fins: two under the lead, one of them with nothing measured yet, and one out of memory.
-    { fin: lead, under: true, buckets: [bucket("gpt", "codex", 0.5, 2_000, { estimated: 1 })], whole: true },
-    { fin: lead, under: true, buckets: [], whole: true },
-    { fin: lead, under: true, buckets: [], whole: false },
-    { fin: scout, buckets: [bucket("gpt", "codex", 3, 4_000, { estimated: 2, billed: { credits: 1.5 } })], whole: true },
-    // Placed on another device: its spend isn't here.
-    { fin: { thread: "t-away", name: "away" }, buckets: [], whole: false },
-  ])
-  assert.deepEqual(spend.own, { usd: 2, tokens: 1_000 }, "the Thread's own conversations")
-  assert.deepEqual(spend.fins, [
-    { name: "scout", under: 0, usd: 3, tokens: 4_000, estimated: true, billed: { credits: 1.5 } },
-    { name: "lead", under: 1, usd: 1.5, tokens: 2_500, estimated: true },
-  ], "each Fin with the Fins under it, most spent first; one that spent nothing is no row")
-  assert.equal(spend.usd, 6.5)
-  assert.equal(spend.tokens, 7_500)
-  assert.equal(spend.estimated, true, "some of it is Mako's estimate")
-  assert.deepEqual(spend.billed, { credits: 1.5 })
-  assert.deepEqual(spend.models.map((model) => [model.model, model.usd, model.tokens, model.estimated]), [["gpt", 3.5, 6_000, true], ["opus", 3, 1_500, undefined]], "everything by model, Fins of Fins included, marked where Mako priced it")
-  assert.equal(spend.unread, 2, "the Fin out of memory and the one placed elsewhere, counted rather than read in")
-  assert.equal(threadSpendOf([{ buckets: [bucket("opus", "claude", 1, 10)], whole: true }]).estimated, undefined, "the harness's own cost alone is no estimate")
-  console.log("thread spend: its own, by Fin with Fins under them, by model, unread counted")
 }
 
 // ── A harness's room ──
@@ -317,18 +286,6 @@ try {
   assert.equal(claudeRoom.working, 0, "the one waiting out Claude's limit isn't at work")
   assert.deepEqual(status.context, { used: 50_000, size: 200_000, left: 75 }, "the Apex's own context")
   assert.ok(status.next, "Fins at work: their reports wake it")
-
-  // The composer meter's popover reads the same spend for the Apex's Thread: by model as agents_status sums it, by Fin.
-  const withFins = (await world.agents.threadSpend(apex.conversation))!
-  assert.ok(withFins, "a Thread with Fins has its spend with theirs")
-  const byModel = (models: readonly { harness: string; model: string; route: string; usd: number; tokens: number }[]) => models.map((model) => [model.harness, model.model, model.route, model.usd, model.tokens])
-  assert.deepEqual(byModel(withFins.models), byModel(status.spend.models), "by model, the Shiver's spend as agents_status says it")
-  assert.equal(withFins.usd, status.spend.usd)
-  assert.equal(withFins.unread, 0)
-  assert.ok(withFins.own.usd > 0 && withFins.fins.length >= 4, `the Apex's own turns and its Fins': ${withFins.fins.map((fin) => fin.name).join(", ")}`)
-  assert.equal(Math.round((withFins.own.usd + withFins.fins.reduce((sum, fin) => sum + fin.usd, 0)) * 10_000) / 10_000, withFins.usd, "its own and its Fins' add up to the total")
-  assert.equal(withFins.estimated, true, "Codex's turns are priced by Mako")
-  assert.equal(await world.agents.threadSpend(started.get("broke")!.conversation!), null, "a Fin with no Fins of its own: the popover says its own spend alone")
 
   const detail = await call({ detail: true })
   assert.equal(detail.door.list.length, 8)
