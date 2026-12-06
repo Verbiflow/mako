@@ -451,7 +451,7 @@ async function check() {
       }
     })()`)
     assert.equal(flatRows.height, 28, "28px rows")
-    assert.equal(flatRows.nameFont, "14px", "names at 14px")
+    assert.equal(flatRows.nameFont, "13px", "names at the dense rows' 13px (`text-row`, #1486)")
     assert.equal(flatRows.folderFont, "12px", "folders at 12px")
     assert.match(flatRows.struck, /line-through/, "a deleted file is struck through")
     assert.equal(flatRows.conflictLetter, true, "a conflict keeps its letter")
