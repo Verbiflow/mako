@@ -16,7 +16,8 @@ import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { placeLine } from "@mako/host/contracts/run-places"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -71,7 +72,7 @@ import type { ModelOption, SessionModel } from "@mako/sessions/settings"
 import { encodeChunkPack, type PackedChunk } from "@mako/protocol/records"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import { z } from "zod"
-import { AccountList, accountListStore } from "../src/web-client/account-list"
+import { AccountList, accountListStore, type WebDevice } from "../src/web-client/account-list"
 import { WebCopies } from "../src/web-client/copies"
 import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 // What the window's own code writes of a conversation goes through the door (`receiveLive`), or the suite fails.
@@ -281,18 +282,40 @@ test("a row says one fact under its title: what it waits on, that it failed or w
   assert.equal(said(115, true).text, subtitle(machine, machine.sessions[0]!), "the list's row and the Thread's bar say a machine's place in one order")
 })
 
-test("a Thread starts on a Mac that's on, the one last used first, else the cloud; a Mac that's off is listed, not chosen", () => {
+test("a Thread starts on a device that's on, the one last used first, else the cloud; one that's off or behind is listed, not chosen", () => {
   const LAPTOP = uuid(901)
-  const twoMacs = new Map([...devices, [LAPTOP, { id: LAPTOP, kind: "desktop", name: "Laptop", platform: "macOS" }], [uuid(902), { id: uuid(902), kind: "browser", name: "Safari", platform: "iOS" }]])
+  const BOX = uuid(903)
+  const NAS = uuid(904)
+  const up = { up: true, at: at(-60), quiet: false }
+  const twoMacs = new Map([
+    [STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "macOS", link: up }],
+    [LAPTOP, { id: LAPTOP, kind: "desktop", name: "Laptop", platform: "macOS", link: up }],
+    [uuid(902), { id: uuid(902), kind: "browser", name: "Safari", platform: "iOS" }],
+  ])
   const rows = [row(20, { runsOn: { kind: "device", deviceId: STUDIO }, activityAt: at(5) }), row(21, { runsOn: { kind: "device", deviceId: LAPTOP }, activityAt: at(9) })]
-  const listed = places({ rows, devices: twoMacs, quiet: new Map() }, true)
+  const now = Date.parse(at(10))
+  const listed = places({ rows, devices: twoMacs, quiet: new Map(), phase: "live" }, true, now)
   assert.deepEqual(listed.map((place) => placeKey(place)), [LAPTOP, STUDIO, CLOUD_PLACE], "browsers aren't places; the cloud comes last")
   assert.equal(placeKey(defaultPlace(listed, undefined)!), LAPTOP)
   assert.equal(placeKey(defaultPlace(listed, STUDIO)!), STUDIO, "the place last started from, while it can start one")
-  const laptopOff = places({ rows, devices: twoMacs, quiet: new Map([[LAPTOP, at(0)]]) }, true)
+  const laptopOff = places({ rows, devices: twoMacs, quiet: new Map([[LAPTOP, at(0)]]), phase: "live" }, true, now)
   assert.deepEqual(laptopOff.map((place) => placeKey(place)), [STUDIO, LAPTOP, CLOUD_PLACE], "a Mac that's off goes after the ones that are on")
   assert.equal(placeKey(defaultPlace(laptopOff, LAPTOP)!), STUDIO, "remembered but off: the next that can start one")
-  assert.equal(places({ rows, devices: twoMacs, quiet: new Map() }, false).some((place) => place.kind === "cloud"), false, "no cloud without the plan")
+  assert.equal(places({ rows, devices: twoMacs, quiet: new Map(), phase: "live" }, false, now).some((place) => place.kind === "cloud"), false, "no cloud without the plan")
+  // A Linux machine of the person's own is a place as a Mac is, under its server; one behind on Mako is listed and
+  // can't be chosen, and a machine whose link went quiet reads as asleep or off since then.
+  const withMachines = new Map<string, WebDevice>([
+    ...twoMacs,
+    [BOX, { id: BOX, kind: "runtime", name: "build-box", platform: "Linux x64", appVersion: "0.4.0", link: up }],
+    [NAS, { id: NAS, kind: "runtime", name: "nas", platform: "Linux arm64", appVersion: "0.1.37", link: up }],
+  ])
+  const all = places({ rows: [...rows, row(22, { runsOn: { kind: "device", deviceId: BOX }, activityAt: at(7) })], devices: withMachines, quiet: new Map(), phase: "live" }, true, now)
+  assert.deepEqual(all.map((place) => placeKey(place)), [LAPTOP, BOX, STUDIO, NAS, CLOUD_PLACE], "a machine among the Macs by when it was used; one behind after those that can start")
+  const box = all.find((place) => place.key === BOX)!
+  assert.deepEqual([box.mark, startable(box)], ["machine", true])
+  const nas = all.find((place) => place.key === NAS)!
+  assert.deepEqual([startable(nas), placeLine(nas, now)], [false, "Needs Mako's update"])
+  assert.deepEqual(awakeMacs({ rows, devices: withMachines, quiet: new Map(), phase: "live" }).map((place) => place.key), [LAPTOP, STUDIO], "what reads a Mac's settings asks a Mac, never a machine")
 })
 
 test("a Mac's projects are its Sessions' folders, a worktree's counted for its project, newest first", () => {
