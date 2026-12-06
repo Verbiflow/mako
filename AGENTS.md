@@ -44,7 +44,14 @@ source: tsx, Vite and the renderer's and scripts' typechecks, through the
 and Vite's alias, so a test or the desk sees an edit without a build.
 Compiled JavaScript (`dist-electron/`, the packaged app) reads its `dist/`
 through the package's `exports`, as `tsconfig.electron.json` does through its
-project reference. The renderer reaches only `@mako/host/contracts/*`. The
+project reference. The host's packages (`host`, `sessions`, `protocol`, `git`,
+`lazy`) compile without their comments (`removeComments`): every start of a
+host reads its modules whole and V8 keeps each one's source in the heap, at two
+bytes a character for a module with a single `…` or `→` in it. With comments,
+a headless host read 20.2 MB of JavaScript and kept 37 MB of strings; without,
+16.3 MB and 29 MB. Editors and the typechecks read the source, so no reader
+loses a comment; `control` and `control-runtime`, whose declarations outside
+consumers read, keep theirs. The renderer reaches only `@mako/host/contracts/*`. The
 package imports nothing from Electron, not even a type:
 `scripts/check-host-electron.mjs` and ESLint fail on it.
 
