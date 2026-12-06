@@ -112,10 +112,13 @@ export interface HarnessStanding {
   usage?: Extract<AccountUsage, { status: "ok" }>
 }
 
-/** "1:00 PM PST", or "Wed 1:00 PM PST" past today: when a limit resets, in this host's time zone. */
-export function resetWords(until: number, now: number): string {
+/**
+ * "1:00 PM PST", or "Wed 1:00 PM PST" past today: when a limit resets, in this host's time zone and the person's
+ * locale ("Mi., 13:00 MEZ" in German), or `locale`'s.
+ */
+export function resetWords(until: number, now: number, locale?: string): string {
   const day = (at: number) => new Date(at).toDateString()
-  return new Date(until).toLocaleString("en-US", {
+  return new Date(until).toLocaleString(locale, {
     ...(day(until) !== day(now) && { weekday: "short" }),
     hour: "numeric",
     minute: "2-digit",

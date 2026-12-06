@@ -20,7 +20,8 @@ import { usageHarnesses } from "@mako/host/harnesses/usage-harnesses"
 import { UsageLedger } from "@mako/host/usage/ledger"
 import { estimateUsageCost } from "@mako/host/usage/pricing"
 import { usageSummary } from "@mako/host/usage/summary"
-import { formatTokens, formatUsd } from "@mako/sessions/amounts"
+import { formatCount, formatPercent, formatShare, formatTokens, formatUsd, formatUsdRate } from "@mako/sessions/amounts"
+import { resetWords } from "@mako/host/contracts/account-usage"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "usage-truth")
@@ -302,7 +303,51 @@ try {
   ]
   for (const [amount, words] of dollars) assert.equal(formatUsd(amount), words, `$${amount}`)
 
-  console.log("Usage truth: each harness's real records, laid out with the copies its store makes, total and price as worked out by hand; a version 4 ledger drops the journals' copies of Cursor's runs and keeps deleted spend; prices as listed on 2026-11-04; tokens in K, M, B and T and dollars with cents below $10")
+  // ── The same figures in other locales: their separators, their compact units, the dollar where they put it ──
+  const nbsp = (text: string) => text.replace(/ /g, "\u00a0")
+  const narrow = (text: string) => text.replace(/ /g, "\u202f")
+  const locales: Record<string, { tokens: [number, string][]; usd: [number, string][]; shares: [number, number, string][]; count: string; rate: string; percent: string }> = {
+    "de-DE": {
+      tokens: [[940, "940"], [12_400, "12.400"], [124_000, "124.000"], [1_240_000, nbsp("1,24 Mio.")], [20_736_745_267, nbsp("20,7 Mrd.")]],
+      usd: [[0, nbsp("0,00 $")], [0.004, nbsp("<0,01 $")], [3.07, nbsp("3,07 $")], [1_294.32, nbsp("1.294 $")]],
+      shares: [[0, 1, nbsp("0 %")], [0.0004, 1, nbsp("<0,1 %")], [0.055, 1, nbsp("5,5 %")], [0.385, 1, nbsp("39 %")]],
+      count: "69.753",
+      rate: nbsp("0,67 $"),
+      percent: nbsp("42 %"),
+    },
+    "fr-FR": {
+      tokens: [[940, "940"], [1_240, nbsp("1,24 k")], [124_000, nbsp("124 k")], [1_240_000, nbsp("1,24 M")], [20_736_745_267, nbsp("20,7 Md")]],
+      usd: [[0.42, nbsp("0,42 $")], [1_294.32, narrow("1 294") + "\u00a0$"], [2_063_540, narrow("2 063 540") + "\u00a0$"]],
+      shares: [[0.055, 1, narrow("5,5 %")], [0.385, 1, narrow("39 %")]],
+      count: narrow("69 753"),
+      rate: nbsp("0,67 $"),
+      percent: narrow("42 %"),
+    },
+    "ja-JP": {
+      tokens: [[1_240, "1,240"], [12_400, "1.24万"], [1_240_000, "124万"], [20_736_745_267, "207億"]],
+      usd: [[0.004, "<$0.01"], [9.99, "$9.99"], [1_294.32, "$1,294"]],
+      shares: [[0.0004, 1, "<0.1%"], [0.385, 1, "39%"]],
+      count: "69,753",
+      rate: "$0.67",
+      percent: "42%",
+    },
+  }
+  for (const [locale, expect] of Object.entries(locales)) {
+    for (const [count, words] of expect.tokens) assert.equal(formatTokens(count, locale), words, `${count} tokens in ${locale}`)
+    for (const [amount, words] of expect.usd) assert.equal(formatUsd(amount, locale), words, `$${amount} in ${locale}`)
+    for (const [part, whole, words] of expect.shares) assert.equal(formatShare(part, whole, locale), words, `${part} of ${whole} in ${locale}`)
+    assert.equal(formatCount(69_753, locale), expect.count, `a count in ${locale}`)
+    assert.equal(formatUsdRate(0.67, locale), expect.rate, `a rate in ${locale}`)
+    assert.equal(formatPercent(42, locale), expect.percent, `a percent in ${locale}`)
+  }
+  assert.equal(formatUsdRate(0.025, "en-US"), "$0.025", "a rate under a dime keeps two figures")
+  assert.equal(formatShare(0.0997, 1, "en-US"), "10%", "a share that rounds to ten is whole")
+  const reset = Date.UTC(2026, 11, 9, 12)
+  assert.match(resetWords(reset, reset - 2 * 86_400_000, "de-DE"), /^[A-Z][a-z]\.?, \d{2}:\d{2}/, "a reset in German says its weekday and a 24-hour time")
+  assert.match(resetWords(reset, reset, "ja-JP"), /\d{1,2}:\d{2}/, "and in Japanese its time")
+  assert.match(resetWords(reset, reset, "en-US"), /^\d{1,2}:\d{2} [AP]M/, "and in English its time with AM or PM")
+
+  console.log("Usage truth: each harness's real records, laid out with the copies its store makes, total and price as worked out by hand; a version 4 ledger drops the journals' copies of Cursor's runs and keeps deleted spend; prices as listed on 2026-11-04; tokens in K, M, B and T and dollars with cents below $10, and every figure in German, French and Japanese")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
