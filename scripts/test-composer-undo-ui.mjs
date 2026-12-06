@@ -101,8 +101,7 @@ async function checkWindow() {
   const state = () => evaluate(`(() => {const input=document.querySelector(${JSON.stringify(field)}); return {value: input.value, start: input.selectionStart, end: input.selectionEnd}})()`)
   /** The field shows `value` with the selection at `start`..`end` (a caret when `end` is left out). */
   const holds = async (value, start, end = start, label = value) => {
-    const expected = typeof value === "string" ? `input.value === ${JSON.stringify(value)}` : `${value}.test(input.value)`
-    await until(`(() => {const input=document.querySelector(${JSON.stringify(field)}); return ${expected}})()`, label)
+    await until(`document.querySelector(${JSON.stringify(field)}).value === ${JSON.stringify(value)}`, label)
     await frames()
     const now = await state()
     assert.deepEqual({ start: now.start, end: now.end }, { start: start ?? now.value.length, end: end ?? now.value.length }, `${label}: the selection in ${JSON.stringify(now.value)}`)
