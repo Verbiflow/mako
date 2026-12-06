@@ -13,8 +13,7 @@ import { threadsStore } from "@/state/thread-store"
 import { setSetupSource } from "@/state/setup"
 import { openSetup } from "@/web-client/setup-open"
 import { openAgents } from "@/web-client/agents-open"
-import { accountListStore, type WebDevice } from "@/web-client/account-list"
-import { PlaceCheckoutInputSchema } from "@mako/host/contracts/place-checkout"
+import { accountListStore } from "@/web-client/account-list"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { WebApp } from "@/web-client/app"
 import type { WebRoute } from "@/web-client/route"
@@ -39,9 +38,7 @@ import "../web-client/style.css"
  * and opening one draws its conversation from the same fixtures. `test-web-desk-ui.mjs` drives it beside the desktop.
  * `?thread=busy` opens the busy Thread, `?thread=apex` the mock Apex (`&turns=260` for a long one), `?settings` the
  * Settings pane, and `?setup=<project>` that project's Setup in it, on an account broker with nothing to list;
- * `?theme=light` draws it light; `?machine` runs the Threads on a Linux machine of the person's own. `?places` adds the
- * account's other devices in each state New's place sheet lists: a Linux machine online, one asleep or off since 3
- * hours ago, and one whose Mako is behind.
+ * `?theme=light` draws it light; `?machine` runs the Threads on a Linux machine of the person's own.
  */
 
 const search = new URLSearchParams(location.search)
@@ -151,14 +148,6 @@ if (sceneApex) {
   apex.fins = listedFins(apexFins())
 }
 const placedRow = row({ session: PLACED_SESSION, thread: PLACED_THREAD, conversation: PLACED_CONVERSATION, harness: "opencode", title: PLACED_TITLE, state: "waiting", waitingOn: PLACED_ASKS, waitingFor: "approval", runsOn: { kind: "device", deviceId: PLACED_DEVICE }, createdAt: now, activityAt: now })
-/** A device's runtime link as the account holds one that's up. */
-const LINK_UP = { up: true, at: new Date(Date.now() - 60 * 60_000).toISOString(), quiet: false }
-/** `?places`: a machine online, one quiet three hours, one behind on Mako, as New's place sheet lists them. */
-const OTHER_PLACES: Array<[string, WebDevice]> = [
-  ["5f0d0000-0000-4000-8000-00000000b0b0", { id: "5f0d0000-0000-4000-8000-00000000b0b0", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: LINK_UP }],
-  ["5f0d0000-0000-4000-8000-00000000c0c0", { id: "5f0d0000-0000-4000-8000-00000000c0c0", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(), quiet: true } }],
-  ["5f0d0000-0000-4000-8000-00000000e0e0", { id: "5f0d0000-0000-4000-8000-00000000e0e0", kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", link: LINK_UP }],
-]
 threadsStore.set({ composerHarness: "claude", descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
 accountListStore.set({
@@ -166,11 +155,9 @@ accountListStore.set({
   ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   rows: [...busy, apex, ...(placedSnapshot() ? [placedRow] : []), ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
-  // Each online by its runtime link, as the account's devices say a device that's on.
   devices: new Map([
-    [STUDIO, search.has("machine") ? { id: STUDIO, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", link: LINK_UP } : { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin", link: LINK_UP }],
-    [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: LINK_UP }],
-    ...(search.has("places") ? OTHER_PLACES : []),
+    [STUDIO, search.has("machine") ? { id: STUDIO, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04" } : { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin" }],
+    [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12" }],
   ]),
 })
 
@@ -217,25 +204,10 @@ async function macAnswer(channel: string, args: readonly unknown[]): Promise<str
   return JSON.stringify(answer)
 }
 const MacCallSchema = z.object({ args: RuntimeArgsSchema })
-/**
- * A start on a device, as its host answers one (`?places`): its checkout of a repository it has no Thread in found or
- * cloned at `~/projects/<name>`, and the Thread started. Each is kept on `window.__webDeviceCalls` with the device it
- * reached, for `test-composer-edges-ui.mjs` to read.
- */
-const deviceCalls: Array<{ channel: string; runtime: string; args: readonly unknown[] }> = []
-Object.assign(window, { __webDeviceCalls: deviceCalls })
-const CheckoutAskSchema = z.tuple([PlaceCheckoutInputSchema])
-function deviceStart(channel: string, args: readonly unknown[], runtime: string): string | undefined {
-  if (channel !== "place-checkout" && channel !== "live-start") return undefined
-  deviceCalls.push({ channel, runtime, args })
-  if (channel === "place-checkout") return JSON.stringify({ folder: `/home/ada/projects/${String(CheckoutAskSchema.parse(args)[0].remote.split("/").pop()).replace(/\.git$/, "")}` })
-  return JSON.stringify({ threadId: crypto.randomUUID() })
-}
 const macSession = {
-  async call(operation: { op: string; input: { text: string }; target?: { runtimeId?: string } }) {
+  async call(operation: { op: string; input: { text: string } }) {
     const channel = operation.op.slice("host.".length)
-    const args = decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args)
-    const text = deviceStart(channel, args, operation.target?.runtimeId ?? "") ?? (await macAnswer(channel, args))
+    const text = await macAnswer(channel, decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args))
     return { ok: true, value: { text } }
   },
 }

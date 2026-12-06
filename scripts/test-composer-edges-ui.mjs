@@ -299,69 +299,6 @@ async function check() {
   assert.equal(await evaluate("document.querySelector('form.web-composer .web-composer-input').placeholder"), "Ask anything", "New says what the desk's new Thread says")
   await capture("browser-new.png")
 
-  // New's place sheet, in a laptop's browser and on a phone, dark and light: the account's devices as the desk's picker
-  // lists them (`placeList`), a Linux machine as a Mac is, each with its state; one asleep or behind on Mako listed and
-  // not choosable. On the laptop, a repository typed for a machine is cloned there, then the Thread starts in it.
-  const BOX = "5f0d0000-0000-4000-8000-00000000b0b0"
-  for (const [form, width, height, mobile] of [["laptop", 1440, 900, false], ["phone", 390, 844, true]]) {
-    for (const theme of ["dark", "light"]) {
-      await load(`/scripts/web-desk.html?webapp&places&theme=${theme}`, width, height, mobile)
-      // The phone's floating New, else the rail's.
-      const newThread = "(document.querySelector('.web-fab[aria-label=\"New thread\"]') ?? [...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim())))"
-      await until(`Boolean(${newThread})`, `New, ${form}`)
-      // Pressed again while New hasn't opened: a press before the list's code has settled can be dropped.
-      const chipShown = "Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))"
-      for (let tries = 0; tries < 20 && !(await evaluate(chipShown)); tries += 1) {
-        await evaluate(`${newThread}?.click(); true`)
-        await new Promise((done) => setTimeout(done, 500))
-      }
-      await until(chipShown, `New's place chip, ${form}`)
-      await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")
-      await until("document.querySelectorAll('[data-place-option]').length >= 5", `the places, ${form}`)
-      const rows = await evaluate("[...document.querySelectorAll('[data-place-option]')].map((row) => [row.innerText.replace(/\\s+/g, ' ').trim(), !row.disabled])")
-      const said = (name) => rows.find(([text]) => text.startsWith(`${name} `))
-      assert.deepEqual(said("build-box"), ["build-box Online", true], `a Linux machine that's on is a place, ${form}`)
-      assert.match(said("gpu-rig")[0], /^gpu-rig Asleep or off since /)
-      assert.equal(said("gpu-rig")[1], false, "a quiet machine isn't chosen")
-      assert.deepEqual(said("nas"), ["nas Needs Mako's update", false])
-      assert.ok(rows.findIndex(([text]) => text.startsWith("nas ")) > rows.findIndex(([text]) => text.startsWith("build-box ")), "those that can start first")
-      // Photographed once the sheets have come in.
-      await until("document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity)", `the sheets settled, ${form}`)
-      await new Promise((done) => setTimeout(done, 400))
-      await capture(`web-places-${form}-${theme}.png`)
-    }
-  }
-  await evaluate(`document.querySelector('[data-place-option="${BOX}"]').click(); true`)
-  await until("document.querySelector('[aria-label=\"Where it runs\"]')?.innerText.trim() === 'build-box'", "build-box chosen on the phone")
-  await load("/scripts/web-desk.html?webapp&places&theme=dark", 1440, 900)
-  const laptopNew = "[...document.querySelectorAll('button, a, [role=button]')].find((node) => node.getClientRects().length && /^New thread/.test(node.innerText.trim()))"
-  await until(`Boolean(${laptopNew})`, "New in a laptop's browser, again")
-  for (let tries = 0; tries < 20 && !(await evaluate("Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))")); tries += 1) {
-    await evaluate(`${laptopNew}?.click(); true`)
-    await new Promise((done) => setTimeout(done, 500))
-  }
-  await until("Boolean(document.querySelector('[aria-label=\"Where it runs\"]'))", "New's place chip")
-  await evaluate("document.querySelector('[aria-label=\"Where it runs\"]').click(); true")
-  await until(`Boolean(document.querySelector('[data-place-option="${BOX}"]'))`, "build-box listed")
-  await evaluate(`document.querySelector('[data-place-option="${BOX}"]').click(); true`)
-  await until("document.querySelector('[aria-label=\"Where it runs\"]')?.innerText.trim() === 'build-box'", "build-box chosen")
-  await evaluate("document.querySelector('[aria-label=\"Project\"]').click(); true")
-  await until("Boolean(document.querySelector('[aria-label=\"Another GitHub repository\"]'))", "a repository to name for the machine")
-  await evaluate("document.querySelector('[aria-label=\"Another GitHub repository\"]').focus(); true")
-  await page.insertText("acme/api")
-  await evaluate("document.querySelector('[aria-label=\"Another GitHub repository\"]').form.requestSubmit(); true")
-  await until("document.querySelector('[aria-label=\"Project\"]')?.innerText.trim() === 'acme/api'", "the repository chosen")
-  await evaluate("document.querySelector('form.web-composer .web-composer-input').focus(); true")
-  await page.insertText("Fix the flaky upload")
-  await until("!document.querySelector('form.web-composer .composer-send')?.disabled", "ready to start on build-box")
-  await capture("web-places-start.png")
-  await evaluate("document.querySelector('form.web-composer .composer-send').click(); true")
-  await until("(window.__webDeviceCalls ?? []).length === 2", "the checkout, then the start, sent to build-box")
-  const sent = await evaluate("window.__webDeviceCalls")
-  assert.deepEqual(sent.map((call) => [call.channel, call.runtime]), [["place-checkout", `d-${BOX}`], ["live-start", `d-${BOX}`]], "build-box's checkout first, then the start, both on build-box")
-  assert.deepEqual(sent[0].args, [{ remote: "https://github.com/acme/api" }])
-  assert.equal(sent[1].args[1], "/home/ada/projects/api", "the Thread starts in the folder build-box answered")
-
   // The phone's dock: what it draws over the box lines up with it too.
   await load("/scripts/phone-apex.html?app=apex&fins=limit", 390, 844, true)
   await until("Boolean(document.querySelector('[data-thread][data-apex-row]'))", "the phone's list")

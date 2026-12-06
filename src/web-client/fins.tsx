@@ -13,13 +13,14 @@ import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { WebHarnessIcon } from "./harness-icon"
 import { WEB_HARNESSES, webDefaultHarness, webHarnessLabel } from "./labels"
-import { awakeMacs } from "./places"
+import { places, startable, type Place } from "./places"
 import { Group, Row, Switch } from "./settings-rows"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall } from "./start"
 import { useWebPreferences, type WebPreferences, type WebPreferencesState } from "./account-preferences"
 import { SEA_MARK } from "@/lib/sea-mark"
 
+type Mac = Extract<Place, { kind: "mac" }>
 
 /**
  * Settings › Fins on the phone and the web: what each harness's Fins start on when their Apex names no model, the
@@ -30,7 +31,7 @@ import { SEA_MARK } from "@/lib/sea-mark"
 export function Fins() {
   const client = useWebClient()
   const list = useAccountList((state) => state)
-  const mac = awakeMacs(list)[0]
+  const mac = places(list, false).find((place): place is Mac => place.kind === "mac" && startable(place))
   const deviceId = mac?.deviceId
   const call = useMemo(
     () => (deviceId ? <Result,>(channel: string, args: readonly unknown[]) => macCall<Result>(client.gateway, client.deviceId, deviceId, channel, args) : undefined),

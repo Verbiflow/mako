@@ -117,11 +117,6 @@ const ALLOWED: readonly string[] = [
   "mako:move-hand-over",
   "mako:move-answer",
   "mako:move-refuse",
-  // A Mac's host starting a new Thread on this device for its person (`CloudConversations`' start on a device,
-  // `LiveStartOptions.device`), and the web app and the phone starting one in a repository this device hasn't cloned:
-  // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
-  // names.
-  "mako:place-checkout",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

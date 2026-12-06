@@ -27,7 +27,6 @@ import {
 } from "@mako/protocol"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
-import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
@@ -295,7 +294,7 @@ function sessionOf(client: ClientSession & SshClient): ClientSessionOverSockets 
 }
 
 /** The router, the conversations' events it relays, and apart from them, what it tells windows of each start. */
-function conversations(account: CloudAccount, file: string, copies?: CloudCopies, asleepMs?: number, readings?: SyncRecorder, more: Partial<CloudConversationsOptions> = {}) {
+function conversations(account: CloudAccount, file: string, copies?: CloudCopies, asleepMs?: number, readings?: SyncRecorder) {
   const events: RuntimeEvent[] = []
   /** The archived cloud Threads each time the host was told of them, by their IDs. */
   const archived: string[][] = []
@@ -309,7 +308,7 @@ function conversations(account: CloudAccount, file: string, copies?: CloudCopies
   if (asleepMs) options.asleepMs = asleepMs
   if (readings) options.readings = readings
   options.archivedChanged = (_account, threads) => archived.push([...threads.keys()])
-  const router = new CloudConversations({ ...options, ...more })
+  const router = new CloudConversations(options)
   after(() => router.dispose())
   return { router, events, starts, changed, archived, ended }
 }
@@ -364,72 +363,6 @@ test("another device's conversation keeps where it runs through its live batches
   // Another window opens after the batches: its first list still says the machine and the Mac, with their kinds.
   assert.deepEqual(placed(onBox), { where: "build-box", kind: "runtime", revision: 2 }, "a machine's conversation stays the machine's after its batch")
   assert.deepEqual(placed(onStudio), { where: "Studio", kind: "desktop", revision: 2 }, "and a Mac's the Mac's")
-})
-
-/** A device's host reading a start, and what a start on it answers and was sent, as `#startOn`'s test reads them. */
-const DeviceStartSchema = z.tuple([z.string(), z.string(), z.object({ conversationId: z.string() }).loose()])
-const StartedThereSchema = z.object({ session: z.object({ id: z.string(), cwd: z.string() }).loose(), elsewhere: z.string(), elsewhereKind: z.string() }).loose()
-const SentStartSchema = z.tuple([z.string(), z.string(), z.record(z.string(), z.unknown())])
-
-test("a new Thread started here on another device starts in that device's checkout of the folder's remote, and is followed as that device's from its first batch", async () => {
-  const machine = await cloudMachine()
-  const box = "7c1e3a5b-2d4f-4a6b-8c0d-1e2f3a4b5c6d"
-  const calls: Array<{ channel: string; args: unknown[] }> = []
-  const watched: string[][] = []
-  let checkoutAnswer: PlaceCheckout = { folder: "/home/ana/projects/app" }
-  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
-    runtimeId: `d-${box}`,
-    build: "test",
-    invoke: async (channel, args) => {
-      calls.push({ channel, args })
-      if (channel === "mako:place-checkout") return JSON.stringify(checkoutAnswer)
-      if (channel === "mako:live-start") {
-        const [harness, cwd, options] = DeviceStartSchema.parse(args)
-        return JSON.stringify({ session: { id: options.conversationId, harness, cwd, status: "running" }, revision: 1, createdAt: 1, requests: [] })
-      }
-      return JSON.stringify({ channel })
-    },
-    watch: (conversations) => watched.push([...conversations]),
-  })
-  after(() => runtime.close())
-  machine.account.sessionListings = async () => ({ sessions: [], seq: 1 })
-  machine.account.devices = async () => ({ devices: [{ id: box, name: "build-box", kind: "runtime" }], current: (await machine.account.deviceId())! })
-  machine.account.onThreadListings = () => () => {}
-  const remotes = new Map<string, string>([["/Users/ana/app", "git@github.com:ana/app.git"]])
-  const { router, events } = conversations(machine.account, join(scratch, "started-on", "conversations.json"), undefined, undefined, undefined, { folderRemote: async (folder) => remotes.get(folder) })
-  await router.start()
-  const start = (conversationId: string, folder = "/Users/ana/app") =>
-    router.route("mako:live-start", ["codex", folder, { conversationId, device: box, worktree: true, title: "Fix the flaky upload", threadPath: "/Users/ana/.mako/threads/x", worktreeStart: { kind: "newest" }, initialRequest: { id: randomUUID(), text: "Fix the flaky upload", attachments: [] } }])
-  const id = randomUUID()
-  const answer = await start(id)
-  assert.ok(answer.handled)
-  const started = StartedThereSchema.parse(decodeRuntimeValue(answer.value!))
-  assert.deepEqual([started.session.id, started.session.cwd, started.elsewhere, started.elsewhereKind], [id, "/home/ana/projects/app", "build-box", "runtime"], "its folder there, named as the machine's")
-  assert.deepEqual(calls.map((call) => call.channel), ["mako:place-checkout", "mako:live-start"], "the checkout first, then the start")
-  assert.deepEqual(calls[0]!.args, [{ remote: "git@github.com:ana/app.git" }], "the folder's own remote, which the device clones")
-  const sent = SentStartSchema.parse(calls[1]!.args)
-  assert.equal(sent[1], "/home/ana/projects/app")
-  assert.equal(sent[2].worktree, true, "in a worktree of its checkout, as asked")
-  for (const key of ["device", "threadPath", "worktreeStart", "cloud"]) assert.equal(key in sent[2], false, `${key} is this Mac's, never sent there`)
-  // Followed as that device's: watched there, its batches relayed here, and a list that doesn't name it yet keeps it.
-  await until("its device told it's watched", () => watched.some((each) => each.includes(id)))
-  // SAFETY: a batch as the device's live driver sends it, filled only as far as the router reads it.
-  runtime.live(id, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id, revision: 2, updates: [], sessionChanges: { status: "ready" } } } as never)).slice(0, -1)), { n: 1 })
-  await until("its batch relayed", () => events.some((event) => event.type === "live-batch" && event.conversation === id))
-  router.wake()
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  assert.equal(router.summaries().find((each) => each.session.id === id)?.elsewhere, "build-box", "a list read before its row reaches it leaves it")
-  assert.equal(events.filter((event) => event.type === "live-unlisted").length, 0, "nothing unlisted")
-
-  // A clone the device couldn't make starts nothing there, and says why in its words.
-  calls.length = 0
-  checkoutAnswer = { refused: "git clone failed (Permission denied). Clone it on this device, or give this device access to the remote." }
-  await assert.rejects(start(randomUUID()), /git clone failed \(Permission denied\)/)
-  assert.deepEqual(calls.map((call) => call.channel), ["mako:place-checkout"])
-  // A folder with no remote can't start elsewhere: said before the device is asked anything.
-  calls.length = 0
-  await assert.rejects(start(randomUUID(), "/Users/ana/notes"), /^Error: This project has no remote build-box can clone\.$/)
-  assert.deepEqual(calls, [])
 })
 
 test("another device's conversation followed here picks up where it was: a dropped link resumes from what the gateway kept, each batch once, and windows read it again only past that; a stall while it works is found in seconds", async () => {

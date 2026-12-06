@@ -70,7 +70,6 @@ export { deviceNamed } from "./agent-places.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
@@ -209,13 +208,6 @@ export interface Conversations {
   history: LiveHistoryReader
   /** A call about a conversation another host owns is answered there. */
   route(channel: string, args: unknown[]): Promise<ConversationRoutingResult>
-  /**
-   * This device's checkout of a Git remote, found or cloned (`PlacedCheckouts`): where a Fin placed here, or a Thread
-   * another device starts here, works.
-   */
-  checkouts: PlacedCheckouts
-  /** A folder's `origin` remote, undefined outside a repository or where it has none. */
-  folderRemote(folder: string): Promise<string | undefined>
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
@@ -627,7 +619,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
   const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account, deps.deviceSigner)
-  const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
@@ -748,7 +739,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
       ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
-      remoteOf: folderRemote,
+      remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
       // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
@@ -957,8 +948,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     continuation,
     history,
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
-    checkouts,
-    folderRemote,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
     async restorePlan(path) {
@@ -1384,20 +1373,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** Where no person's Mac brings Threads back (a cloud machine, the fixture desk); on a Mac, `CloudReturns` answers first. */
   const returnNowhere: (conversationId: string, move: string, options?: ThreadReturnOptions) => ThreadReturnOutcome = () => ({ kind: "stayed", reason: "This Mako doesn't bring Threads back from the cloud." })
   methods.handle("mako:thread-return", returnNowhere)
-  /**
-   * This device's checkout of a project's remote, found or cloned (`PlacedCheckouts`), asked by another of the person's
-   * devices before it starts a Thread here (`LiveStartOptions.device`): the folder the start then names. The same
-   * checkout a Fin placed here works in, so a clone under way for one is the other's too. The person's, never a
-   * machine's: a cloud Thread's agent starts nothing on their computers this way.
-   */
-  methods.handle("mako:place-checkout", async (input: PlaceCheckoutInput): Promise<PlaceCheckout> => {
-    if (machineCall()) throw new Error(NOT_THE_PERSON)
-    const { remote } = PlaceCheckoutInputSchema.parse(input)
-    if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
-    return conversations.checkouts.find(remote)
-  })
-  /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
-  methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
   /**
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).

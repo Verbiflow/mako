@@ -72,11 +72,6 @@ export interface LiveStartOptions {
   /** Run this new conversation on a cloud machine instead, in a clone of the repository; `cwd` is then the machine's. */
   cloud?: import("./cloud-threads.js").CloudPlacement
   /**
-   * Start this new Thread on another of the account's devices instead, by its ID: in that device's checkout of `cwd`'s
-   * Git remote, cloned there when it has none (`mako:place-checkout`), and followed here as that device's.
-   */
-  device?: string
-  /**
    * This new Thread is a child (`contracts/agents.ts`): its edge is written
    * with its Session, before its harness starts, so it's never a row of its
    * own and its first turn already has a parent to report to.

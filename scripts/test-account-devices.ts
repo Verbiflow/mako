@@ -25,8 +25,6 @@ import {
   runPlace,
 } from "@mako/host/contracts/account-devices"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { choosable, CLOUD_PLACE, defaultPlace, HERE_PLACE, noRemoteLine, placeLine, placeList } from "@mako/host/contracts/run-places"
-import { cloneableRemote } from "@mako/host/contracts/place-checkout"
 import { answerOf } from "@mako/host/conversations/machine-tool"
 import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
@@ -106,59 +104,6 @@ test("only a known older release needs Mako's update", () => {
   assert.equal(needsMakoUpdate(undefined), false)
   assert.equal(needsMakoUpdate("nightly"), false)
   assert.equal(needsMakoUpdate("0.4.0", "0.5.0"), true)
-})
-
-test("the places a new Thread can start: this Mac, the others that can take one by when they were used, the rest saying why, then the cloud", () => {
-  const up = { up: true, at: at(-30), quiet: false }
-  const devices = [
-    { id: "mac", kind: "desktop", name: "MacBook", platform: "macOS 26.0", appVersion: "0.4.0", createdAt: at(-60 * 24 * 30), lastSeenAt: at(-1) },
-    { id: "studio", kind: "desktop", name: "Studio", platform: "macOS 26.0", appVersion: "0.4.0", createdAt: at(-60 * 24 * 10), lastSeenAt: at(-180) },
-    { id: "box", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: up },
-    { id: "loft", kind: "desktop", name: "Loft", platform: "macOS 26.0", appVersion: "0.4.0", link: up },
-    { id: "rig", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: at(-134), quiet: true } },
-    { id: "nas", kind: "runtime", name: "nas", platform: "Linux arm64 · Alpine 3.22", appVersion: "0.1.37", link: up },
-    { id: "term", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null },
-    { id: "phone", kind: "browser", name: "Safari", platform: "iOS" },
-    { id: "fresh", kind: "runtime", name: "fresh", platform: "Linux x64", appVersion: "0.4.0", createdAt: at(-60 * 24), lastSeenAt: at(-60 * 24) },
-  ]
-  const used = new Map([["studio", T - 1_000], ["box", T - 50_000], ["loft", T - 10_000]])
-  const list = placeList({ devices, current: "mac", hereName: "This Mac", used, cloud: true, now: T })
-  assert.deepEqual(list.map((place) => place.key), [HERE_PLACE, "loft", "box", "studio", "fresh", "rig", "nas", CLOUD_PLACE], "this Mac, those that can start by use, those that can't, the cloud; never a terminal or a browser")
-  const of = (key: string) => list.find((place) => place.key === key)!
-  assert.deepEqual([of(HERE_PLACE).name, of(HERE_PLACE).mark, choosable(of(HERE_PLACE)), placeLine(of(HERE_PLACE), T)], ["This Mac", "device", true, undefined])
-  assert.deepEqual([of("box").mark, choosable(of("box")), placeLine(of("box"), T)], ["machine", true, "Online"], "a Linux machine is a place, under its server")
-  assert.deepEqual([of("loft").mark, placeLine(of("loft"), T)], ["device", "Online"])
-  assert.equal(choosable(of("studio")), false, "quiet by its record")
-  assert.match(placeLine(of("studio"), T)!, /^Asleep or off since \d{1,2}[:.]\d{2}/, "asleep and off aren't told apart until the account says which")
-  assert.match(placeLine(of("rig"), T)!, /^Asleep or off since \d{1,2}[:.]\d{2}/, "the account's word on its link")
-  assert.deepEqual([choosable(of("nas")), placeLine(of("nas"), T)], [false, "Needs Mako's update"], "behind on Mako, though online")
-  assert.deepEqual([choosable(of("fresh")), placeLine(of("fresh"), T)], [false, "Never connected"])
-  assert.match(placeLine({ kind: "device", key: "x", deviceId: "x", name: "x", family: "mac", mark: "device", usedAt: 0, stop: { kind: "quiet", since: T - 3 * 24 * 3_600_000 } }, T)!, /^Asleep or off since \D+ ?\d|^Asleep or off since \d+ \D+/, "another day's says the day")
-  assert.equal(placeLine(of(CLOUD_PLACE), T), undefined)
-  // The account's word that a device is quiet wins over its link, and a list that hears it now says it's there.
-  const said = placeList({ devices, current: "mac", quiet: new Map([["box", at(-5)]]), heard: new Set(["studio"]), cloud: false, now: T })
-  assert.deepEqual(said.map((place) => place.key), [HERE_PLACE, "loft", "studio", "box", "fresh", "rig", "nas"], "no cloud without it")
-  const quietBox = said.find((place) => place.key === "box")
-  assert.equal(quietBox?.kind === "device" ? quietBox.stop?.kind : undefined, "quiet")
-  // A browser lists no "here", and keeps what it chose while that can still start one.
-  const browser = placeList({ devices, cloud: true, now: T })
-  assert.equal(browser.some((place) => place.kind === "here"), false)
-  assert.equal(browser.find((place) => place.key === "mac")?.kind, "device", "a browser's list holds the Mac a desk calls this one")
-  assert.equal(defaultPlace(browser, "studio")?.key, "box", "remembered but quiet: the first that can")
-  assert.equal(defaultPlace(browser, "loft")!.key, "loft")
-  assert.equal(defaultPlace(browser, "nas")!.key, "box", "remembered but behind: the first that can")
-  assert.equal(noRemoteLine("build-box"), "This project has no remote build-box can clone")
-})
-
-test("only a remote another device can clone is asked of it: a URL or an scp-like address, never a path", () => {
-  assert.equal(cloneableRemote("git@github.com:acme/app.git"), true)
-  assert.equal(cloneableRemote("https://github.com/acme/app"), true)
-  assert.equal(cloneableRemote("ssh://git@gitlab.example.com:2222/acme/app.git"), true)
-  assert.equal(cloneableRemote("/Users/ada/src/app"), false)
-  assert.equal(cloneableRemote("file:///Users/ada/src/app"), false)
-  assert.equal(cloneableRemote("../app"), false)
-  assert.equal(cloneableRemote("--upload-pack=touch /tmp/x"), false)
-  assert.equal(cloneableRemote(""), false)
 })
 
 test("the lines that add a machine name the account's cloud", () => {

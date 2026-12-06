@@ -124,12 +124,7 @@ host with the project's folder there: the device's checkout of the project's rem
 (`mako:move-ready`'s preparation without a move), started as a placed Fin's is. A start on a device that's off or
 asleep isn't offered (section 4).
 
-**Built:** PR 2. `mako:live-start` takes `options.device`; the desk's host (`CloudConversations`, `#startOn`) reads
-the folder's `origin`, asks the device for its checkout of it with `mako:place-checkout` (gateway-allowed,
-`PlacedCheckouts.find`, so a clone under way for a placed Fin is the start's too) rather than a move's preparation,
-starts there in that folder, and follows the conversation as that device's from its first batch. The web app's New
-starts on any device the same way, cloning a GitHub repository typed for a device first. A device that's quiet, never
-connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
+**Built:** not yet.
 
 ## 4. What stops a place, and the one action for each
 
@@ -175,12 +170,7 @@ as a sheet (`PlaceSheet`):
 A move's steps, its strip and its progress bar are the cloud move's, named by the destination: "Moving to build-box",
 "Packing for build-box · 3.2 of 8 MB", "On build-box".
 
-**Built:** PR 2, for a new Thread. One list on every client (`contracts/run-places.ts`, `placeList`, `placeLine`,
-`choosable`): the desk's chip is `NewThreadPicker` over `PlacePicker`/`PlaceList` (`composer/place-picker.tsx`, rows
-with a check and an optional action, made to serve an open Thread's moves next); the phone and the laptop browser show
-it in New's `PlaceSheet`, Linux machines with their server glyph. Until the account tells asleep from off, a quiet
-device reads "Asleep or off since 2:14 PM". Not yet: the picker for an open Thread (its moves), and the rows' actions
-of section 4.
+**Built:** not yet.
 
 ## 6. Agents
 
@@ -208,6 +198,4 @@ takes any destination.
 ## PRs
 
 1. The design, the protocol's destination and the host's move to a device, both ends (#1893).
-2. The place picker for a new Thread on the desk, the laptop browser and the phone, Linux machines listed, and a start
-   on any device (`mako:place-checkout`, `LiveStartOptions.device`) (#1894).
 3. `thread_move` to another device by its name.

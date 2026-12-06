@@ -293,8 +293,6 @@ const reads = [
   "mako:github-access",
   /** What a cloud start of a folder starts from and leaves here: Git read locally, access read from the cloud. */
   "mako:cloud-start-plan",
-  /** A folder's `origin`, read with Git; changes nothing. */
-  "mako:folder-remote",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
   "mako:native-authoring-catalog",
@@ -507,8 +505,6 @@ const replays = [
   "mako:agent-ask-answer",
   /** Whether a machine has its folder for a move only reads. */
   "mako:move-ready",
-  /** A checkout found, or cloned once by remote (`PlacedCheckouts`): a repeat finds the clone the first made. */
-  "mako:place-checkout",
   /** A move staged again stages the same, or what the device sent since: nothing of it is the machine's own yet. */
   "mako:move-stage",
   /** A move's arrival on a machine is marked by its id: a repeat answers what it did without doing it again. */

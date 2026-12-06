@@ -10,7 +10,6 @@ import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
 import type { SessionModel } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
-import { PlaceCheckoutSchema } from "@mako/host/contracts/place-checkout"
 import { whileBusy } from "./busy"
 import { CONSOLE_LOG, type Gateway } from "./gateway"
 import { WEB_HARNESSES, webHarnessLabel } from "./labels"
@@ -155,24 +154,13 @@ export interface Started {
 }
 
 /**
- * Starts a Thread on one of the account's devices (a Mac, or a machine of the person's own), as its own window does:
- * `mako:live-start` in the folder, with the harness, its model, the person's access mode and the first message. Its
- * host lists it to the account as it starts, so every device sees it.
+ * Starts a Thread on a Mac, as its own window does: `mako:live-start` in the folder, with the harness, its model, the
+ * person's access mode and the first message. Its host lists it to the account as it starts, so every device sees it.
  */
-export async function startOnDevice(gateway: Gateway, webDeviceId: string, deviceId: string, start: Loadout & { folder: string; message: FirstMessage }): Promise<Started> {
+export async function startOnMac(gateway: Gateway, webDeviceId: string, deviceId: string, start: Loadout & { folder: string; message: FirstMessage }): Promise<Started> {
   const conversationId = crypto.randomUUID()
   const snapshot = await whileBusy(macCall<LiveSnapshot>(gateway, webDeviceId, deviceId, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start)], { history: true }))
   return { conversationId, threadId: snapshot.threadId ?? conversationId }
-}
-
-/**
- * A device's checkout of a repository it has no Thread in yet, found among its folders or cloned there
- * (`mako:place-checkout`): the folder a start there then names. Refused with why (a clone that failed).
- */
-export async function deviceCheckout(gateway: Gateway, webDeviceId: string, deviceId: string, remote: string): Promise<string> {
-  const checkout = PlaceCheckoutSchema.parse(await whileBusy(macCall<unknown>(gateway, webDeviceId, deviceId, "mako:place-checkout", [{ remote }])))
-  if ("refused" in checkout) throw new Error(checkout.refused)
-  return checkout.folder
 }
 
 /** The steps of a cloud start, as the sheet says them: the Thread made, its machine up and its folder read, the harness started. */

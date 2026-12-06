@@ -12,12 +12,13 @@ import { useWebPreferences, type WebPreferences } from "./account-preferences"
 import { useWebClient } from "./client"
 import { WebHarnessIcon } from "./harness-icon"
 import { WEB_HARNESSES, webHarnessLabel } from "./labels"
-import { awakeMacs } from "./places"
+import { places, startable, type Place } from "./places"
 import { Group } from "./settings-rows"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall } from "./start"
 import type { MacCall } from "./fins"
 
+type Mac = Extract<Place, { kind: "mac" }>
 type Defaults = Record<string, SettingsPreference>
 
 /**
@@ -28,7 +29,7 @@ type Defaults = Record<string, SettingsPreference>
 export function ModelsSettings() {
   const client = useWebClient()
   const list = useAccountList((state) => state)
-  const mac = awakeMacs(list)[0]
+  const mac = places(list, false).find((place): place is Mac => place.kind === "mac" && startable(place))
   const deviceId = mac?.deviceId
   const call = useMemo(
     () => (deviceId ? <Result,>(channel: string, args: readonly unknown[]) => macCall<Result>(client.gateway, client.deviceId, deviceId, channel, args) : undefined),

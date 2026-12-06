@@ -75,7 +75,7 @@ export const cloudTurnOn = {
    * rather than after the first words, since starting it is the whole intent. The person writes; it's warm by then.
    */
   async startThread(folder: string) {
-    runPlaceStore.set({ cloud: true, device: undefined, bring: false })
+    runPlaceStore.set({ cloud: true, bring: false })
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     if (!(await actions.newConversationIn(folder))) {
       cloudTurnOnStore.set({ failure: { action: "start", message: `A new Thread couldn't open in ${folder}.` } })
