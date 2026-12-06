@@ -18,6 +18,7 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
+import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
 import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -136,6 +137,8 @@ export type MoveArrivalDeps = {
   signedIn(harness: string): boolean | undefined
   /** The harness's name, as people read it. */
   label(harness: string): string
+  /** Where the Thread arrives, as a failure says it: "in the cloud" when absent, "on build-box" on a device. */
+  place?: string
   /**
    * Has the machine's agent place the project's carried files from the account's store again (`.env` and the like),
    * so what the person's Mac sent with this move is what the Thread's app reads. Never fails the move: a file that
@@ -177,6 +180,12 @@ export const MoveReadyInputSchema = z.lazy(() => z.object({
    * own pinned builds (`PinnedBuilds`), whatever the device runs.
    */
   runtimes: z.record(z.string().min(1).max(64), z.string().min(1).max(64).nullable()).optional(),
+  /**
+   * A move to a device rather than a cloud machine (`DeviceArrivals`, docs/device-network.md): the device it comes
+   * from, which keeps its bytes in its originals, the move and the Thread, and the repository this device finds its
+   * checkout of, or clones, for the Thread's worktree here. A cloud machine refuses it.
+   */
+  from: z.object({ device: z.uuid(), move: z.uuid(), thread: z.uuid(), repository: CloudRepositorySchema }).strict().optional(),
 }).strict())
 export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 
@@ -416,7 +425,7 @@ export async function openArrivedSessions(
       const why = error instanceof Error ? error.message : String(error)
       const name = deps.label(session.harness)
       const signIn = deps.signedIn(session.harness) === false ? localWords(` Mako Cloud has no sign-in for ${name}: turn on "Use this Mac's sign-ins" in Settings › Account, then move the Thread again.`) : ""
-      throw new Error(`${name} couldn't start in the cloud: ${why}${signIn}`, { cause: error })
+      throw new Error(`${name} couldn't start ${deps.place ?? "in the cloud"}: ${why}${signIn}`, { cause: error })
     }
     at.opened = { ms: Math.round(performance.now() - opening) }
   }

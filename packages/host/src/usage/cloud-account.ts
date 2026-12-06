@@ -1425,11 +1425,12 @@ export class CloudAccounts {
   }
 
   /**
-   * A cold Thread's worktree as it stood (`cold-worktrees.ts`), kept beside this device's originals by its hash, as a
-   * move's is beside its cloud Thread's records. Only this device writes there; any device of the account reads it.
+   * A checkpoint kept beside this device's originals by its hash, as a cloud move's is beside its cloud Thread's
+   * records: a cold Thread's worktree as it stood (`cold-worktrees.ts`), or a move's to another device, which reads it
+   * from there. Only this device writes there; any device of the account reads it.
    */
-  async sendDeviceCheckpoint(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }> {
-    return this.#sendCheckpointAt(await this.#deviceCheckpointPath(checkpoint.sha256), checkpoint, file)
+  async sendDeviceCheckpoint(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }> {
+    return this.#sendCheckpointAt(await this.#deviceCheckpointPath(checkpoint.sha256), checkpoint, file, sent)
   }
 
   /**

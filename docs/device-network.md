@@ -1,0 +1,197 @@
+# One device network
+
+Status: design, 2026-12-06, at the person's word the same day: "our device network should be really good regardless
+of the device: whether it's cloud, which is basically another device, whether it's remote, whether it's our laptop… I
+should be able to launch and move stuff to my remote device from my mobile as well or my Mac." This page says what a
+place is, how a Thread starts on any place and moves between any two, what each client shows, and what agents can do.
+Each section has a **Today** line and a **Built** line; the PRs that build it are listed at the end and update those
+lines.
+
+The account's half of devices (joining, the runtime link, the list) is the service's own design; a Linux machine's setup is [linux-device.md](linux-device.md); what a
+move to the cloud carries is [cloud-experience.md](cloud-experience.md). This page names only what changes.
+
+## Words
+
+- **Place**: where a Thread runs. This Mac, another of the person's Macs, a Linux machine of theirs, or the cloud. A
+  cloud machine is a device Mako hosts: one place among the others, listed last.
+- **Device**: a place the person enrolled (`desktop` or `runtime` in the account's list). A browser, a phone and the
+  CLI are clients: nothing runs on them, so they're never places.
+- **Owner**: the one place that runs a Thread's Sessions, at a generation (`ExecutionOwner`, `SessionExecution`).
+- **Move**: the owner releases the Thread, the destination claims it one generation on. The checkout travels as a
+  checkpoint (`MoveCheckpoint`), what's outside it as a carry (`MoveCarry`), each Session as its native records.
+- **Keeper**: what records a move's answer, a claim or a refusal, whichever comes first, and gives the same answer to
+  every later ask. For the cloud it's the cloud Thread's object in the account. For a device it's the device's own
+  Thread store (`ThreadStore.claim` and `refuse`, built since moves were, never used until now).
+
+## 1. Every place is equal
+
+**Today.** A Mac's Thread moves to the cloud and comes back; it moves to a Linux machine only as a cloud Thread run in
+that machine's slots ("Run cloud Threads here", `placeOn`), and comes back only to the Mac it left. A Thread a Linux
+machine or another Mac runs shows its place on the desk (`DeviceRunPlace`) and offers nothing. A Thread can't go
+Mac → second Mac, Linux → Mac, or Linux → cloud from any client. The phone and the laptop browser start Threads on a
+Mac or the cloud, never on a Linux machine (`places()` keeps `desktop` devices only), and their move sheet offers the
+cloud and back.
+
+The rule from here: **any place starts a Thread, and any Thread moves from its owner to any other place, asked from any
+client or by the Thread's own agent.** There is one move. What differs between destinations is only who keeps the
+answer and how the bytes travel:
+
+| | To the cloud | To a device |
+| --- | --- | --- |
+| Asked of | the owner's host (`mako:thread-move`) | the same |
+| Weighed first | tree (`treeCut`), harnesses (`checkHarnesses`), access (`checkMoveAccess`) | the same, against the device's harnesses |
+| Destination made ready | a cloud Thread and its machine (`mako:move-ready` through the Thread) | the device clones the remote or finds its checkout, makes the Thread's worktree (`mako:move-ready` on the device) |
+| Bytes | the cloud Thread's records | the owner's own originals in the account (`/v1/devices/<owner>/originals`), read by the destination |
+| Keeper | the cloud Thread's object | the destination's Thread store |
+| Hand-over | the account runs the operations (`MoveHandOverRequest`) | the destination runs the same request itself (`mako:move-hand-over`) |
+| The owner after | follows it as the cloud's | follows it as the device's, as any other device's Thread |
+
+A move to a device is never a cloud Thread. It arrives as the device's own Thread, in its own store and rail, on its
+own sign-ins, and from there moves on like any other: to the cloud, to a third device, or back. "Bring back" is a move
+to the place the person is at; from a phone or a browser, the place they choose.
+
+A cloud Thread goes back to a device by the return that exists (`cloud-returns.ts`), and to any device of the account:
+the return names its destination, and the device that takes it is the one whose host asks for it. A Thread in the
+cloud that never came from a device lands on the device that asks, cloned there as a move to it would be.
+
+The slots path stays for what the account places on a person's machine by itself. The composer no longer offers
+"Move to <machine>" through it: that machine is a place in the picker, and a move there is a move to the device.
+
+**Built:** the host's half (PR 1): `mako:thread-move` with `to: {device}` moves a Thread to that device as its own,
+from any device to any other, through the steps of section 2. A cloud Thread's return to a device other than the one
+it left is not built yet.
+
+## 2. A move to a device
+
+The owner's host runs it, the same `CloudMoves` with its destination named (`MoveDestination`, `@mako/protocol/moves`).
+Each step is the cloud's, in order:
+
+1. **Weighed.** The tree rule, then the destination's word on what it runs (`mako:agents-capabilities`, which gains
+   `moves`: the version of device moves it speaks, and each harness with whether it's signed in and resumes a session
+   in another folder). A Session on a harness the device lacks, hasn't signed in, or can't resume in another folder
+   refuses the move here, before anything changes, with its fix (section 4).
+2. **Ahead.** The checkpoint, the carry and each Session's records go to the account under this device's own originals
+   (`deviceOriginals(self)`, where its harness records are kept whole), content-addressed, so a repeat sends nothing.
+   Only the device itself writes there and any device of the account reads it. A checkpoint there is kept as a cold
+   one is, never collected; an account without the cloud's records (the free tier) moves between devices later, its
+   bytes in chunks over the runtime links. The destination is asked to get ready
+   (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
+   (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
+   head, and answers the folder there. It can stage the checkpoint and records ahead (`mako:move-stage`). A device that
+   can't clone, or is off, keeps the Thread here: nothing was released.
+3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
+4. **Handed over.** What changed since goes the same way, then the owner sends the destination the hand-over
+   (`mako:move-hand-over`: a `MoveHandOverRequest`, its arrival first, then each start, each paused turn's
+   continuation and each waiting message, all encoded as for the cloud). The destination:
+   - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
+     the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
+   - claims the move in its store (`ThreadStore.claim`), each Session one generation on, and records the answer;
+   - then runs the rest in order, each once by its operation's ID. One that fails after the claim leaves the Thread
+     the device's, as after a cloud claim: the next message starts it again.
+   A failure before the claim refuses the move in its store, with the reason.
+5. **Answered.** The owner asks the destination for the move's answer by its ID (`mako:move-answer`, held open up to
+   `MOVE_ANSWER_WAIT_MS`). Claimed, it confirms in its own store and follows the Thread as the device's. Refused, it
+   takes the Thread back (`reclaim`) and any paused turn goes on here. An answer lost on the way is asked for again;
+   until one comes the Thread runs nowhere (`unsettled`), said with the device's name and state. A refusal the owner
+   asks for itself (it couldn't send the hand-over) is recorded only if the destination hasn't claimed
+   (`mako:move-refuse`); otherwise the claim stands and the move goes on.
+
+The destination's folder isn't the owner's: `/Users/ada/app` on one Mac is `/home/ada/projects/app` on a Linux
+machine. Each Session opens there resumed in a folder other than its own, as its harness declares it can
+(`live.resume.elsewhere`), the way a slot's Thread does (`slot-folders.ts`, whose mapping moves into the arrival). Where
+the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
+folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
+
+The owner must stay on until the destination answers: a device move has no account to carry it through. It takes
+seconds once the bytes are ahead, and a Mac going to sleep hands its working Threads to the cloud, as today, not to
+another device.
+
+**Built:** PR 1, both ends: `CloudMoves` with a device destination, `DeviceArrivals` on the device
+(`conversations/device-moves.ts`), `mako:move-hand-over`, `mako:move-answer` and `mako:move-refuse`, and
+`AgentsCapabilities.moves`. `scripts/test-device-moves.ts` moves a Thread both ways between two stores and two clones
+through the generated wire schemas: uncommitted work and new commits arrive, each end's store names one owner, and a
+failed arrival, a missing harness, an older Mako and a device that isn't connected each leave the Thread where it was.
+Not yet: a Thread of several repositories, the carry's home files, and the weighing of a device's sign-ins before the
+release: a harness that won't start there fails the arrival, which hands the Thread back, but one that starts and
+isn't signed in shows only at its next turn there.
+
+## 3. Starting anywhere
+
+**Today.** The desk's composer chooses Local or Cloud. The phone and the laptop browser choose a Mac or the cloud.
+
+A new Thread starts on the place the composer's picker names. On a device it's `mako:live-start` on that device's
+host with the project's folder there: the device's checkout of the project's remote, cloned when it has none
+(`mako:move-ready`'s preparation without a move), started as a placed Fin's is. A start on a device that's off or
+asleep isn't offered (section 4).
+
+**Built:** not yet.
+
+## 4. What stops a place, and the one action for each
+
+| What | Said in the picker | The action |
+| --- | --- | --- |
+| The device is asleep | "Asleep since 2:14 PM" | None needed to choose it later: a message waits for it in the account as today. A move or a start isn't offered until it's back; the row says "Wakes when you open the lid", and the list moves it there once it's back. |
+| The device is off | "Off since Tuesday" | The same; a Thread there offers Continue in the cloud, as today |
+| It lacks the harness | "Codex isn't installed on build-box" | **Install Codex there** (`mako:harness-install` on that device), then the move goes on |
+| The harness isn't signed in there | "Codex isn't signed in on build-box" | **Move it on Claude Code**, the nearest harness signed in there, taken by the next message as the cloud's `instead` is |
+| The harness can't resume in another folder | "Devin can't go on in another folder" | The same switch |
+| The repository isn't cloned there | nothing: the device clones it from the remote as the move begins | none needed |
+| The project has no remote the device can clone | "This project has no remote build-box can clone" | **Push it** once its remote is set, through the Git panel's publish |
+| The device runs an older Mako | "build-box needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`machine-setup-start`); a Mac or a machine joined by hand is sent `mako:install-update`, which installs once its turns end |
+
+Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
+`quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
+crash, a pulled cable, a lost network) reads as off.
+
+A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
+the app's version: an older device's answer has none, and it reads "needs Mako's update".
+
+**Built:** not yet.
+
+## 5. The place picker
+
+**Today.** The desk's chip is Local/Cloud for a new Thread, "Where this thread runs" with Move to the cloud and the
+slots' machines for one here, Bring back for one in the cloud, and the device's name alone for one elsewhere.
+
+One picker on every client, the same component on the desk and the laptop browser (`PlacePicker`), and its phone form
+as a sheet (`PlaceSheet`):
+
+- **The chip** names the place with its glyph (`PlaceMark`: a laptop for a Mac, a server for a Linux machine, a cloud),
+  "This Mac" for the device the window is on.
+- **The list** is this Mac first (on a Mac), then the account's other devices, online ones first, most recently used
+  first, then the cloud. Each row says its state under its name: "Online", "Asleep since 2:14 PM", "Off since
+  Tuesday", "Needs Mako's update", and its one action where it has one (section 4).
+- **For a new Thread**, choosing a place is where it starts. **For a Thread**, the place it runs is checked; choosing
+  another moves it there, with the cloud's words for a handoff ("Its turn pauses here and goes on on build-box"). A
+  Thread that can't move says why in place of the rows, as the chip does today (its tree, its harness).
+- **On the phone**, the sheet is the same list, and the move strip (`MoveStrip`) follows any move as it follows a cloud
+  move today.
+
+A move's steps, its strip and its progress bar are the cloud move's, named by the destination: "Moving to build-box",
+"Packing for build-box · 3.2 of 8 MB", "On build-box".
+
+**Built:** not yet.
+
+## 6. Agents
+
+**Today.** `thread_move` takes `to: cloud` or `back`; `agents_start` takes `place: here | device:<name> | cloud` for a
+Fin, and `agents_move` moves a Fin to another harness only.
+
+`thread_move`'s `to` takes any place: `cloud`, `device:<name>` (resolved among the account's devices as a placed Fin's
+place is, `here` for this one) and `back`, the device the person is on when they ask, else the one it came from. On
+full access it goes; below it Mako asks the person first, as today. Every refusal names its fix as section 4 does, so
+an agent that's told "Codex isn't signed in on build-box" can move it on the harness the answer names.
+
+**Built:** not yet.
+
+## Order of work
+
+1. This page; the protocol's destination; the host's move to a device, both ends, and a test of two hosts.
+2. The picker on the desk, the laptop browser and the phone; starting on any device; the Linux machines listed.
+3. `thread_move` to any place.
+4. The account's asleep and off; harness install and Mako's update on another device from the picker.
+5. A live proof: a Thread moved Mac → Linux machine → cloud → Mac between two real hosts.
+
+## PRs
+
+1. The design, the protocol's destination and the host's move to a device, both ends (this page's first PR).

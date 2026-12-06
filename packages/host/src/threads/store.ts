@@ -3976,6 +3976,18 @@ export class ThreadStore {
   }
 
   /**
+   * What this store answered a move addressed to it, as its keeper (a device taking a Thread from another device,
+   * docs/device-network.md): its claim, or its refusal; undefined while it has answered neither.
+   */
+  arrivalAnswer(move: MoveId): { kind: "claimed"; receipt: ClaimReceipt } | { kind: "refused"; refusal: Refusal } | undefined {
+    const row = this.moveRow(MoveIdSchema.parse(move))
+    if (!row?.outcome || !sameOwner(ownerFrom(row.target_kind, row.target_id), this.self)) return undefined
+    if (row.phase === "arrived") return { kind: "claimed", receipt: ClaimReceiptSchema.parse(JSON.parse(row.outcome)) }
+    if (row.phase === "refused") return { kind: "refused", refusal: RefusalSchema.parse(JSON.parse(row.outcome)) }
+    return undefined
+  }
+
+  /**
    * Decline a released Thread for good, so its source may take it back. A
    * move already claimed here cannot be refused.
    */

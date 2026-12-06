@@ -112,6 +112,11 @@ const ALLOWED: readonly string[] = [
   "mako:move-depart",
   "mako:move-stay",
   "mako:move-follow",
+  // Another device of the account moving a Thread here (`DeviceArrivals`): its hand-over, and the answer this device's
+  // Thread store keeps. `mako:move-ready` and `mako:move-stage` above take its move too, named by `from`.
+  "mako:move-hand-over",
+  "mako:move-answer",
+  "mako:move-refuse",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

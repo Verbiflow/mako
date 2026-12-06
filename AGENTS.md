@@ -6927,6 +6927,31 @@ archived before the list is read again. `scripts/test-thread-store.ts`
 (`manyAtOnce`), `test-account-threads.ts`, `test-cloud-conversations.ts` and
 `test-thread-lifecycle.ts` cover these.
 
+A Thread moves to another of the person's devices as it moves to the cloud
+(`docs/device-network.md`): the same `CloudMoves`, its destination named
+(`mako:thread-move`'s `to`, `MoveDestination`), never a cloud Thread. The device
+says first that it takes one (`mako:agents-capabilities`' `moves`,
+`DEVICE_MOVES_VERSION`; a cloud machine and an older build say none, which reads
+"Update Mako there"). Its checkpoint and records go to the owner's own originals
+in the account (`deviceOriginals`, `sendDeviceCheckpoint`), and every step is a
+host call to that device through the account (`placeLink`, gateway-allowed):
+`mako:move-ready` with `from` finds or clones the remote there
+(`PlacedCheckouts`) and makes the Thread's worktree, or takes the one it left
+(`DeviceArrivals`, `conversations/device-moves.ts`); `mako:move-stage`;
+`mako:move-hand-over` carries the cloud's `MoveHandOverRequest`, which the device
+runs itself: the arrival (`arriveMove`, its folder mapped), the claim in its own
+store (`ThreadStore.claim`, the keeper), then each start with its folder there;
+`mako:move-answer` and `mako:move-refuse` read and record the answer, so a
+refusal after a claim never stands. The ready answer names the device's store
+(`owner`), which the release targets. Each hand-over is kept on disk by its move
+and goes on after a restart (`DeviceArrivals.resume`); the owner follows the
+Thread as the device's (`CloudConversations.adoptAway`), and the device stops
+following it (`arrived`). A move is refused before the release, with its fix,
+when the device lacks the harness, can't resume it in another folder, isn't
+connected, or the Thread spans several repositories (not yet).
+`test-device-moves.ts` (in `test:moves`) moves one Thread both ways between two
+stores through the generated wire schemas.
+
 Every Thread with work its remote lacks keeps a cloud checkpoint in the account
 (`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,
 `docs/cloud-experience.md`), idle ones included and with no machine standing by:

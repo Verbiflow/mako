@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
+import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
 import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
@@ -1316,6 +1316,40 @@ export class CloudConversations {
   }
 
   /**
+   * A conversation of this Mac's that moved to another of the account's devices (docs/device-network.md): its calls go
+   * to that device's host from now, as for any conversation its list says another device runs, before the list says
+   * so. Listed, so the list's next word on it fills in the rest, and never remembered: the list says it again.
+   */
+  async adoptAway(conversation: { conversationId: string; device: string; harness: string }): Promise<void> {
+    await this.start()
+    const runtime = `d-${conversation.device}`
+    const known = this.#entries.get(conversation.conversationId)
+    if (known?.listed && known.runtime === runtime) return
+    if (known) this.#forget(known)
+    this.#entries.set(conversation.conversationId, { conversationId: conversation.conversationId, threadId: sessionStream(runtime, conversation.conversationId), harness: conversation.harness, createdAt: Date.now(), created: true, seq: 0, listed: true, runtime })
+    await this.#save()
+    hostLog("cloud-conversations", "a conversation of this Mac's moved to another device", { conversationId: conversation.conversationId, device: conversation.device })
+  }
+
+  /**
+   * Conversations that moved here from another device (`DeviceArrivals`): answered here from now. Listed as that
+   * device's until the account's list heard of the move, they're forgotten before anything starts here, so no call of
+   * theirs goes back to the device that gave them up.
+   */
+  async arrived(conversationIds: readonly string[]): Promise<void> {
+    await this.start()
+    const gone = conversationIds.flatMap((id) => {
+      const entry = this.#entries.get(id)
+      if (!entry?.listed) return []
+      this.#forget(entry)
+      return [id]
+    })
+    if (!gone.length) return
+    await this.#save()
+    hostLog("cloud-conversations", "conversations that moved here from another device are answered here", { conversations: gone.length })
+  }
+
+  /**
    * A conversation that came back to this Mac from its cloud Thread: answered here again from now, its own journal
    * standing, and its Thread no longer followed once none of its conversations is. Forgotten before anything starts
    * here, so a host that stops between never sends its calls to a machine that gave it up.
@@ -2019,7 +2053,9 @@ export class CloudConversations {
       if (!this.#listable(row, executions)) continue
       if (row.runsOn.kind === "device") {
         if (row.runsOn.deviceId === this.#device) continue
-        const kept = this.#keptHere(row)
+        // A Session that moved from here to that device: its native session stays in this Mac's harness store, and
+        // isn't this Mac's to run.
+        const kept = this.#movedAway(row, executions) ? false : this.#keptHere(row)
         if (kept === undefined) {
           undecided.add(row.conversation)
           continue
@@ -2208,7 +2244,16 @@ export class CloudConversations {
   #listable(row: ListedSession, executions: ReadonlyMap<string, SessionExecution>): boolean {
     const execution = executions.get(row.session)
     if (!execution) return true
-    return execution.state === "elsewhere" && execution.owner.kind === "cloud" && row.runsOn.kind === "cloud" && execution.owner.runtime === cloudRuntimeOf(row.runsOn.threadId)
+    if (execution.state !== "elsewhere") return false
+    // Moved to another device: its store names an owner of its own, and the device that lists it is where it runs.
+    if (execution.owner.kind === "device") return row.runsOn.kind === "device" && row.runsOn.deviceId !== this.#device
+    return row.runsOn.kind === "cloud" && execution.owner.runtime === cloudRuntimeOf(row.runsOn.threadId)
+  }
+
+  /** This Mac's store says the row's Session moved to another device: listed as that device's, whatever this Mac keeps of it. */
+  #movedAway(row: ListedSession, executions: ReadonlyMap<string, SessionExecution>): boolean {
+    const execution = executions.get(row.session)
+    return execution?.state === "elsewhere" && execution.owner.kind === "device"
   }
 
   /** What this Mac's Thread store says of the rows' Sessions, read once for all of them (`#listable`). */

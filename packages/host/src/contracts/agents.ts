@@ -1351,6 +1351,12 @@ export interface AgentsCapabilities {
   harnesses: string[]
   /** Of those, the ones a cloud machine runs and the ones it doesn't (`HarnessDefinition.cloud`); absent from a host before it. */
   cloud?: { runs: string[]; not?: string[] }
+  /**
+   * The version of moves between devices this host takes (`DEVICE_MOVES_VERSION`, docs/device-network.md): a Thread
+   * from another of the account's devices arrives here as this device's own. Absent from a host before it, and from a
+   * cloud machine, which takes Threads from its cloud Thread alone.
+   */
+  moves?: number
 }
 
 /** The checkout a placed Fin works in: a Git remote this device has, or clones; `folder` instead when it's there already (a cloud Thread's clone). */

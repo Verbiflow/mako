@@ -345,15 +345,14 @@ try {
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-start").length, 1)
   }
 
-  // To one of the person's own machines: its cloud Thread is made on that device, never one kept ready in the cloud.
+  // To another of the person's devices: never a cloud Thread, and nothing here when this host can't reach devices
+  // (`test-device-moves.ts` moves one between two).
   {
-    const s = setup("to-a-machine", { ready: { cloudThread: "t-ready000000000d" } })
-    const device = randomUUID()
-    const outcome = await s.moves.move(s.conversation, move(), undefined, { to: { device } })
-    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
-    assert.notEqual(outcome.kind === "moved" && outcome.cloudThread, "t-ready000000000d", "not the cloud's Thread kept ready")
-    assert.deepEqual(s.gateway.made.map((made) => made.placeOn), [device], "made on the device, by its ID")
-    assert.deepEqual(s.gateway.made.map((made) => made.folder), [s.checkout], "named with this Mac's folder, which the device's slot reads as its own clone")
+    const s = setup("to-a-device", { ready: { cloudThread: "t-ready000000000d" } })
+    const outcome = await s.moves.move(s.conversation, move(), undefined, { to: { device: randomUUID(), name: "build-box" } })
+    assert.deepEqual(outcome, { kind: "kept-here", reason: "This Mako moves Threads to the cloud, not to another device." })
+    assert.deepEqual(s.gateway.made, [], "no cloud Thread made, none kept ready taken")
+    assert.equal(state(s)?.state, "here")
   }
 
   // A move that throws after the release (following it here failed) sends no last step, and still says it stopped

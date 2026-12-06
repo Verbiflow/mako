@@ -95,6 +95,8 @@ import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
 import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
+import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
+import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema, DeviceMoveRefuseInputSchema, type DeviceHandOverWire, type DeviceMoveAnswerInput, type DeviceMoveRefuseWire } from "./device-moves.js"
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
@@ -115,6 +117,8 @@ export { cloudFinLimits } from "./fin-capacity.js"
 export { placeLink } from "./place-link.js"
 export { RuleProposals } from "./rule-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
+export { DeviceArrivals, type DeviceArrivalsDeps } from "./device-moves.js"
+export { PlacedCheckouts } from "./placed-checkouts.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
@@ -737,6 +741,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       remoteOf: (cwd) => deps.git.output(cwd, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
       checkoutOf: (remote) => checkouts.find(remote),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
+      // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
+      ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
       instructionEdits: (folder) => instructionEdits(deps.git, folder),
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
       ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
@@ -1011,6 +1017,8 @@ export interface ConversationMethodsDeps {
   departure?: MoveDepartureDeps
   /** On a slot of a person's own machine: the folders moves name, read as the slot's own (`SlotFolders`). */
   slotFolders?: SlotFolders
+  /** On a person's device: a Thread arriving from another of the account's devices (`DeviceArrivals`). */
+  deviceArrivals?: DeviceArrivals
 }
 
 const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need the Thread store, which didn't open on this host." }
@@ -1364,11 +1372,18 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** Where no person's Mac brings Threads back (a cloud machine, the fixture desk); on a Mac, `CloudReturns` answers first. */
   const returnNowhere: (conversationId: string, move: string, options?: ThreadReturnOptions) => ThreadReturnOutcome = () => ({ kind: "stayed", reason: "This Mako doesn't bring Threads back from the cloud." })
   methods.handle("mako:thread-return", returnNowhere)
-  /** Before a device releases a Thread: on a cloud machine, once its folder is cloned. */
+  /**
+   * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
+   * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).
+   */
   methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
+    const parsed = MoveReadyInputSchema.parse(input)
+    if (parsed.from) {
+      if (!deps.deviceArrivals) throw new Error(deps.arrival ? "A cloud machine takes a Thread from its cloud Thread, not from a device." : "This Mako takes no Thread from another device.")
+      return deps.deviceArrivals.ready(parsed)
+    }
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    const parsed = MoveReadyInputSchema.parse(input)
     const slot = deps.slotFolders
     if (!slot) return readyForMove(arrival, parsed)
     const ready = await readyForMove(arrival, await slot.ready(parsed))
@@ -1380,9 +1395,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   /** Before a device releases a Thread: on a cloud machine, what was sent ahead staged here, so the hand-over is short. */
   methods.handle("mako:move-stage", async (input: MoveStageInput) => {
+    const parsed = MoveStageInputSchema.parse(input)
+    const devices = deps.deviceArrivals
+    if (devices && await devices.knows(parsed.move)) return devices.stage(parsed)
     const arrival = deps.arrival
     if (!arrival) throw new Error("Only a cloud machine's host takes a Thread's move.")
-    const parsed = MoveStageInputSchema.parse(input)
     return stageMove(arrival, deps.slotFolders ? await deps.slotFolders.stage(parsed) : parsed)
   })
   /** A Thread arriving from a device: on a cloud machine, its checkout applied and its sessions' records written here. */
@@ -1411,6 +1428,24 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
+  })
+  /** A Thread from another device of the account, handed over to carry through here (`DeviceArrivals.handOver`). */
+  methods.handle("mako:move-hand-over", (input: DeviceHandOverWire) => {
+    const devices = deps.deviceArrivals
+    if (!devices) throw new Error("This Mako takes no Thread from another device.")
+    return devices.handOver(DeviceHandOverInputSchema.parse(input))
+  })
+  /** This device's answer to a move from another, as its Thread store keeps it: claimed, refused, or none yet (null). */
+  methods.handle("mako:move-answer", (input: DeviceMoveAnswerInput) => {
+    const devices = deps.deviceArrivals
+    if (!devices) throw new Error("This Mako takes no Thread from another device.")
+    return devices.answer(DeviceMoveAnswerInputSchema.parse(input))
+  })
+  /** A move from another device refused here before it's claimed, or its claim if that came first. */
+  methods.handle("mako:move-refuse", (input: DeviceMoveRefuseWire) => {
+    const devices = deps.deviceArrivals
+    if (!devices) throw new Error("This Mako takes no Thread from another device.")
+    return devices.refuse(DeviceMoveRefuseInputSchema.parse(input))
   })
   methods.handle("mako:thread-run", (path: string) => runs.state(path))
   methods.handle("mako:thread-abort-run", async (path: string) => {

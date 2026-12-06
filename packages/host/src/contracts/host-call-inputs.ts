@@ -3764,6 +3764,8 @@ const inputs = {
   "mako:model-connection-remove": () => z.tuple([z.string()]),
   "mako:model-connection-test": () => z.tuple([z.string()]),
   "mako:model-connections": () => z.tuple([]),
+  "mako:move-answer": () =>
+    z.tuple([z.object({ move: z.string(), waitMs: z.number().optional() })]),
   "mako:move-arrive": () =>
     z.tuple([
       z.object({
@@ -3878,6 +3880,10 @@ const inputs = {
       }),
     ]),
   "mako:move-follow": () => z.tuple([z.object({ folder: z.string() })]),
+  "mako:move-hand-over": () =>
+    z.tuple([
+      z.object({ from: z.string(), move: z.string(), request: z.json() }),
+    ]),
   "mako:move-ready": () =>
     z.tuple([
       z.object({
@@ -3909,6 +3915,68 @@ const inputs = {
           .optional(),
         runtimes: z
           .record(z.string(), z.union([z.null(), z.string()]))
+          .optional(),
+        from: z
+          .object({
+            device: z.string(),
+            move: z.string(),
+            thread: z.string(),
+            repository: z.object({
+              url: z.string(),
+              branch: z.string().optional(),
+            }),
+          })
+          .optional(),
+      }),
+    ]),
+  "mako:move-refuse": () =>
+    z.tuple([
+      z.object({
+        move: z.string(),
+        from: z.string(),
+        reason: z.string(),
+        handoff: z
+          .object({
+            move: z.string(),
+            source: z.union([
+              z.object({ kind: z.literal("device"), device: z.string() }),
+              z.object({ kind: z.literal("cloud"), runtime: z.string() }),
+            ]),
+            target: z.union([
+              z.object({ kind: z.literal("device"), device: z.string() }),
+              z.object({ kind: z.literal("cloud"), runtime: z.string() }),
+            ]),
+            releasedAt: z.number(),
+            thread: z.object({
+              id: z.string(),
+              owner: z.string(),
+              title: z.string().optional(),
+              titleSource: z
+                .union([
+                  z.literal("auto"),
+                  z.literal("user"),
+                  z.literal("frozen"),
+                ])
+                .optional(),
+              originalTitle: z.string().optional(),
+            }),
+            sessions: z.array(
+              z.object({
+                id: z.string(),
+                origin: z.union([
+                  z.literal("new"),
+                  z.literal("started"),
+                  z.literal("imported"),
+                  z.literal("captured"),
+                  z.literal("fork"),
+                ]),
+                position: z.number(),
+                generation: z.number(),
+                journals: z.array(z.string()),
+                parent: z.string().optional(),
+              })
+            ),
+          })
           .optional(),
       }),
     ]),
@@ -4682,7 +4750,7 @@ const inputs = {
           releaseBy: z.number().optional(),
         })
         .optional(),
-      z.object({ device: z.string() }).optional(),
+      z.object({ device: z.string(), name: z.string().optional() }).optional(),
     ]),
   "mako:thread-open": () => z.tuple([z.string()]),
   "mako:thread-original": () => z.tuple([z.string(), z.string()]),
@@ -5379,10 +5447,13 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:model-connection-remove", "harnesses"],
   ["mako:model-connection-test", "harnesses"],
   ["mako:model-connections", "harnesses"],
+  ["mako:move-answer", "conversations"],
   ["mako:move-arrive", "conversations"],
   ["mako:move-depart", "conversations"],
   ["mako:move-follow", "conversations"],
+  ["mako:move-hand-over", "conversations"],
   ["mako:move-ready", "conversations"],
+  ["mako:move-refuse", "conversations"],
   ["mako:move-stage", "conversations"],
   ["mako:move-stay", "conversations"],
   ["mako:native-authoring-apply", "tools"],

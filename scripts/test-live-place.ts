@@ -36,12 +36,13 @@ function threads(failing = false) {
   }
 }
 
-test("a conversation whose Session a cloud Thread executes is said to run there; this Mac's and an unknown one aren't", () => {
+test("a conversation whose Session a cloud Thread or another device executes is said to run there; this Mac's and an unknown one aren't", () => {
   const fake = threads()
   // SAFETY: LiveThreads reads only journalPlacement and executionsOf of the store here.
   const live = new LiveThreads({ threads: fake.store as never, emit: () => {} })
   const away = live.runningElsewhere(["here", "cloud", "device", "unplaced"])
-  assert.deepEqual([...away], [["cloud", CLOUD_FOLDER_WHERE]])
+  // A move to another device (docs/device-network.md) leaves its Session that device's, as a move to the cloud does.
+  assert.deepEqual([...away], [["cloud", CLOUD_FOLDER_WHERE], ["device", "another device"]])
   assert.equal(fake.reads, 1, "every conversation's execution is read in one query")
   assert.deepEqual([...live.runningElsewhere([])], [])
 })
