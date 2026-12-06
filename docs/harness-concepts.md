@@ -12,7 +12,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | OpenCode | 2026-12-03 | 2.4.4 | its own listing (skills, MCP) |
 | Grok | 2026-12-03 | 1.0.100 | its own listing (skills, MCP) |
 | Devin | 2026-12-04 | 3000.16.16 | its own listing (skills, MCP) |
-| Antigravity | 2026-12-04 | 1.5.24 | the build searched only |
+| Antigravity | 2026-12-06 | 1.5.25 | the build searched only |
 
 ## Instructions
 
@@ -32,7 +32,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **OpenCode**: configured in `~/.config/opencode/plugins`, `~/.config/opencode/plugin`, `.opencode/plugins`, `.opencode/plugin`. 13 events (names built at run time): `tool.execute.before`, `tool.execute.after`, `session.prompt`, `session.title`, `session.context`, `session.compaction`, `session.generate`, `session.model.request`, `session.http.request`, `session.http.response`, `session.retry`, `permission.evaluate`, `shell.create.before`. Plugins, not shell hooks: a module exporting { id, effect | setup } that mutates the payload of tool execute.before/after, session prompt…retry, permission evaluate and shell create.before. Also the plugins config key.
 - **Grok**: configured in `~/.grok/hooks`, `.grok/hooks`, `~/.grok/config.toml`, `~/.grok/disabled-hooks`, `~/.claude/settings.json`, `~/.claude/settings.local.json`, `.claude/settings.json`, `.claude/settings.local.json`, `~/.cursor/hooks.json`, `.cursor/hooks.json`. 15 events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionDenied`, `Stop`, `StopFailure`, `StopCancelled`, `Notification`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `SessionEnd`. UserPromptSubmit, PreToolUse and Stop block: decision allow|deny|ask|defer, exit 2 denies, other failures pass. Claude tool names map to Grok's in matchers. An ACP client registers its own through _x.ai/hooks.
 - **Devin**: configured in `.devin/hooks.v1.json`, `.devin/config.json`, `.devin/config.local.json`, `.claude/settings.json`, `.claude/settings.local.json`, `~/.config/devin/config.json`, `~/.claude.json`, `~/.claude/settings.json`, `~/.claude/settings.local.json`. 8 events: `PreToolUse`, `PostToolUse`, `PermissionRequest`, `UserPromptSubmit`, `Stop`, `PostCompaction`, `SessionStart`, `SessionEnd`. Exit 2 blocks; stdout decision approve|block, hookSpecificOutput additionalContext and updatedInput; a blocking Stop makes the agent continue. Handlers: command, prompt.
-- **Antigravity**: configured in `~/.gemini/antigravity-cli/hooks.json`, `.agents/hooks.json`, `.agent/hooks.json`, `_agents/hooks.json`, `_agent/hooks.json`. 6 events: `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`. JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` or a failure denies. PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.
+- **Antigravity**: configured in `~/.gemini/antigravity-cli/hooks.json`, `.agents/hooks.json`, `.agent/hooks.json`, `_agents/hooks.json`, `_agent/hooks.json`. 6 events: `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`. JSON in and out. PreToolUse decision allow|deny|ask|force_ask with overwrite; no output leaves the call to its permissions, `{}` denies, a failure or timeout lets it go (1.5.25; denied before). PostToolUse overwriteResult; Pre/PostInvocation injectSteps; Stop decision continue, ten times a turn at most.
 
 ## Skills
 
@@ -92,7 +92,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 - **OpenCode**: ~/.local/share/opencode/opencode.db (SQLite: session_v2 and session_message, and from 2.4 session_part for an assistant message's parts; a store migrated from v1 keeps session, message and part beside them). Encodings: `plain`. holds-undo: session_v2.revert (session.revert in v1): messages from its messageID on, from its partID on in v1, until the next prompt commits it; copies: session_v2.fork_session_id; a v1 fork only by its "(fork #n)" title; generations: session (v1) beside session_v2: OpenCode 2 writes only session_v2. Checked against 2.4.3 on 2026-12-02.
 - **Grok**: ~/.grok/sessions/<encoded working directory>/<id>/updates.jsonl, one ACP update per line, with summary.json and plan.md. Encodings: `plain`. rewinds: rewind_marker: back to before its target-th counted turn; copies: summary.json parent_session_id and forked_at. Checked against 1.0.46 on 2026-10-13.
 - **Devin**: ~/.local/share/devin/cli/sessions.db (SQLite: sessions, messages, message_nodes, tool_call_state). Encodings: `plain`. branches: sessions.main_chain_id: the node the conversation ends at, by parent_node_id; a node past it is a call cut off before its result, which Devin resumes without; continues: a compaction's summary row's summarized_from: the node the earlier chain ends at. Checked against 3000.10.23 on 2026-10-13.
-- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.24 on 2026-12-04.
+- **Antigravity**: A SQLite file per conversation under the agent's data directory, and one row in conversation_summaries.db.. Encodings: `plain`. history in order. Checked against 1.5.25 on 2026-12-06.
 
 ## Models
 
@@ -151,7 +151,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | OpenCode | 2.4.4 | 2026-12-03 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
 | Grok | 1.0.100 | 2026-12-03 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
 | Devin | 3000.16.16 | 2026-12-04 | 26 | 5 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode |
-| Antigravity | 1.5.24 | 2026-12-04 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
+| Antigravity | 1.5.25 | 2026-12-06 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
 
 ## Plan, questions and subagents
 

@@ -164,8 +164,8 @@ function stop(extra: RunFields = {}) {
 
 // The command itself, as agy runs it in the folder of its `hooks.json`: `sh -c`, or on Windows `cmd /c` with the
 // command as written (1.5.8 on). Nothing without the launch's address, nothing when Mako can't be reached or the grant
-// is gone, and Mako's answer when it can. It always succeeds: agy denies a call whose hook fails. The folder has a space
-// in its path, as a Windows user's folder may.
+// is gone, and Mako's answer when it can. It always succeeds, so only what Mako prints decides: agy through 1.5.24 denied a
+// call whose hook failed, and 1.5.25 lets it go on. The folder has a space in its path, as a Windows user's folder may.
 {
   const root = await mkdtemp(join(tmpdir(), "mako agy hooks "))
   const folder = await prepareAgyHooks(join(root, "data root"))

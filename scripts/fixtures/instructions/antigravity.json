@@ -1,8 +1,8 @@
 {
  "harness": "antigravity",
- "version": "1.5.24",
+ "version": "1.5.25",
  "ran": [
-  "antigravity/1.5.24/antigravity"
+  "antigravity/1.5.25/antigravity"
  ],
  "rows": [
   {
