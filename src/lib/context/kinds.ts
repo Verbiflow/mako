@@ -2,13 +2,11 @@ import { ProposedPlanSchema, type ProposedPlan } from "@mako/sessions/content"
 import {
   CommentDetailSchema,
   ElementDetailSchema,
-  IssueDetailSchema,
   PullRequestDetailSchema,
   QuoteDetailSchema,
   type CommentDetail,
   type ContextDetail,
   type ElementDetail,
-  type IssueDetail,
   type PullRequestDetail,
   type QuoteDetail,
 } from "../context-detail"
@@ -132,7 +130,7 @@ export function readFile(item: WireItem): FileItem {
   return read
 }
 
-/* Details: comments, elements, quotes, pull requests, issues -------------- */
+/* Details: comments, elements, quotes, pull requests ---------------------- */
 
 function lines(detail: CommentDetail): string {
   return detail.startLine === detail.endLine ? `${detail.startLine}` : `${detail.startLine}-${detail.endLine}`
@@ -153,7 +151,7 @@ export function detailLabel(detail: ContextDetail): string {
   return `#${detail.number} ${detail.title}`
 }
 
-export const DETAIL_NOUN = { comment: "Comment", element: "Element", quote: "Quote", "pull-request": "Pull request", issue: "Issue" } as const satisfies Record<ContextDetail["kind"], string>
+const DETAIL_NOUN = { comment: "Comment", element: "Element", quote: "Quote", "pull-request": "Pull request" } as const
 
 export function writeDetail(detail: ContextDetail, label: string, screenshot?: string): WrittenItem {
   const noun = DETAIL_NOUN[detail.kind]
@@ -189,7 +187,6 @@ export function writeDetail(detail: ContextDetail, label: string, screenshot?: s
     }
     return { kind: "quote", noun, label, attrs, body: writeFields([["text", detail.text]]) }
   }
-  if (detail.kind === "issue") return writeIssue(detail, label)
   const attrs: ItemAttributes = {
     number: String(detail.number),
     title: detail.title,
@@ -209,20 +206,6 @@ export function writeDetail(detail: ContextDetail, label: string, screenshot?: s
     attrs,
     body: `Pull request #${detail.number}, ${state}: ${detail.title}\n${detail.head} into ${detail.base}\n${detail.url}`,
   }
-}
-
-/**
- * An issue: what names it in the attributes (the host links the Thread to it by `repository` and `number` once the
- * message is sent), and for the agent its state, labels and, where Mako read it, its description.
- */
-function writeIssue(detail: IssueDetail, label: string): WrittenItem {
-  const attrs: ItemAttributes = { number: String(detail.number), title: detail.title, url: detail.url, state: detail.state }
-  if (detail.author) attrs.author = detail.author
-  if (detail.repository) attrs.repository = detail.repository
-  if (detail.labels?.length) attrs.labels = detail.labels.join(",")
-  const head = `Issue ${detail.repository ?? ""}#${detail.number}, ${detail.state}: ${detail.title}\n${detail.url}`
-  const body = writeFields([["labels", detail.labels?.join(", ")], ["description", detail.body?.trim()]])
-  return { kind: "issue", noun: DETAIL_NOUN.issue, label, attrs, body: body ? `${head}\n${body}` : head }
 }
 
 function number(value: string | undefined): number | undefined {
@@ -300,21 +283,6 @@ export function readDetail(item: WireItem): ContextDetail | null {
     })
     return parsed.success ? parsed.data : null
   }
-  if (item.kind === "issue") {
-    const body = readFields(item.body, ["labels", "description"]).get("description")
-    const parsed = IssueDetailSchema.safeParse({
-      kind: "issue",
-      number: number(a.number),
-      title: a.title,
-      url: a.url,
-      state: a.state,
-      ...(a.author && { author: a.author }),
-      ...(a.repository && { repository: a.repository }),
-      ...(a.labels && { labels: a.labels.split(",").filter(Boolean) }),
-      ...(body !== undefined && { body }),
-    })
-    return parsed.success ? parsed.data : null
-  }
   return null
 }
 
@@ -359,4 +327,4 @@ export function readPlan(item: WireItem): ProposedPlan | null {
   return parsed.success ? parsed.data : null
 }
 
-export type { CommentDetail, ElementDetail, IssueDetail, PullRequestDetail, QuoteDetail }
+export type { CommentDetail, ElementDetail, PullRequestDetail, QuoteDetail }

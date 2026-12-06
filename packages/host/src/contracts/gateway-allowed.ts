@@ -17,7 +17,6 @@ const CLOUD_MACHINE_CALL_LIST = [
   "mako:pull-request",
   "mako:pull-requests",
   "mako:pull-request-search",
-  "mako:issue-search",
   "mako:pull-branches",
   "mako:create-pull",
   "mako:merge-pull",

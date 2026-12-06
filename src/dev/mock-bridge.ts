@@ -87,7 +87,6 @@ import { mockGitHubToken } from "./mock-github-token"
 import { mockCloudAccess } from "./mock-cloud-access"
 import { mockModelConnections } from "./mock-model-connections"
 import { matchPullRequests, pullSearchLimit, type PullRequestListing } from "@mako/host/contracts/pull-request-search"
-import { matchIssues, type IssueListing } from "@mako/host/contracts/issue-search"
 import { mockSetupMoment } from "./mock-thread-app"
 import { skillDeliveryFor } from "@mako/host/contracts/skill-reach"
 import type { AccountLogin, AccountLoginResult, AccountProviderInfo, AccountRemovalPlan, AccountRemovalSession, AccountUsage, HarnessAccount, ResetCreditOutcome } from "@mako/host/contracts/accounts"
@@ -150,12 +149,6 @@ const MOCK_PULLS: PullRequestListing[] = [
   { number: 806, title: "Queue payments behind the retry budget", state: "open", draft: true, url: "https://github.com/you/mako/pull/806", head: "mako/payments-queue", base: "main", author: "ada", updatedAt: "2026-10-11T16:40:00Z" },
   { number: 798, title: "Set up the API's local database", state: "merged", draft: false, url: "https://github.com/you/mako/pull/798", head: "mako/set-up-api", base: "main", author: "you", updatedAt: "2026-10-09T12:00:00Z" },
   { number: 781, title: "Drop the legacy webhook signer", state: "closed", draft: false, url: "https://github.com/you/mako/pull/781", head: "fix/retry-budget", base: "main", author: "grace", updatedAt: "2026-10-02T08:30:00Z" },
-]
-
-const MOCK_ISSUES: IssueListing[] = [
-  { number: 820, title: "Billing webhooks stall after an outage", state: "open", url: "https://github.com/you/mako/issues/820", author: "ada", labels: ["bug"], updatedAt: "2026-10-12T11:20:00Z" },
-  { number: 815, title: "Retry budget for payment retries", state: "open", url: "https://github.com/you/mako/issues/815", author: "you", labels: ["payments"], updatedAt: "2026-10-11T09:00:00Z" },
-  { number: 790, title: "Webhook signer rotation", state: "closed", url: "https://github.com/you/mako/issues/790", author: "grace", labels: [], updatedAt: "2026-10-03T15:00:00Z" },
 ]
 
 const SETUP_WORKTREE_ROOT = "/Users/you/.mako/worktrees"
@@ -2197,11 +2190,6 @@ export function installMockBridge() {
       status: "ready",
       repository: "you/mako",
       pulls: matchPullRequests(MOCK_PULLS, request.query).slice(0, pullSearchLimit(request.limit)),
-    }),
-    issueSearch: async (request) => ({
-      status: "ready",
-      repository: "you/mako",
-      issues: matchIssues(MOCK_ISSUES, request.query).slice(0, pullSearchLimit(request.limit)),
     }),
     pullBranches: async () => ["main", "release"],
     // The Apex scene's project has no GitHub remote, so its rail is the one its checks measure.

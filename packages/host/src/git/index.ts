@@ -15,8 +15,6 @@ import { mergePullRequest, openPullRequest, rerunFailedChecks, type PersonOf } f
 import type { MergeMethod } from "../contracts/git-actions.js"
 import type { PullRequestSearchRequest } from "../contracts/pull-request-search.js"
 import { PullRequestSearch } from "./pull-request-search.js"
-import type { IssueSearchRequest } from "../contracts/issue-search.js"
-import { IssueSearch } from "./issue-search.js"
 import { ProjectBoard } from "./project-board.js"
 import { projectImage } from "./project-image.js"
 import type { BoardPullRequest, BoardRequest } from "../contracts/project-pulls.js"
@@ -61,7 +59,6 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   const models = openUtilityModels(environment, secrets, recordHelperRun)
   const avatars = join(environment.dataRoot, "avatars")
   const pullSearch = new PullRequestSearch()
-  const issueSearch = new IssueSearch()
   const board = new ProjectBoard({ api: githubApi, viewer: githubViewer })
   const work = new UtilityWork({ models })
   installGitIpc(methods, { withHost, git, models, work, record: recordHelperRun, ...(harnessOrder && { harnessOrder }) })
@@ -98,8 +95,6 @@ export function declareGitMethods(methods: MethodTable, { worktrees, withHost, g
   methods.handle("mako:pull-requests", (limit?: number) => withHost((h) => listPulls(h.gitWorkspace, limit)))
   /** Any pull request of the repository by number, title, head branch or author, for the composer's `#`. */
   methods.handle("mako:pull-request-search", (request: PullRequestSearchRequest) => withHost((h) => pullSearch.search(h.gitWorkspace, request)))
-  /** Any issue of the repository by number, title, label or author, for the composer's `#` beside its pull requests. */
-  methods.handle("mako:issue-search", (request: IssueSearchRequest) => withHost((h) => issueSearch.search(h.gitWorkspace, request)))
   /** Projects' pull requests or issues across their repositories, for the right panel and the Pull requests page. */
   methods.handle("mako:project-board", (request: BoardRequest) => board.read(request))
   /** One pull request a board listed, opened: its words, checks, reviews and files. */

@@ -346,22 +346,6 @@ function DetailBody({ detail, screenshot }: { detail: ContextDetail; screenshot?
     )
   }
   if (detail.kind === "quote") return <p className="text-ui whitespace-pre-wrap text-foreground">{detail.text}</p>
-  if (detail.kind === "issue") {
-    return (
-      <>
-        <span className="text-ui font-medium text-foreground">
-          #{detail.number} {detail.title}
-        </span>
-        <span className="text-label text-muted-foreground">
-          {[detail.state === "open" ? "Open" : "Closed", detail.repository, detail.labels?.join(", ")].filter(Boolean).join(" · ")}
-        </span>
-        {detail.body?.trim() ? <p className="line-clamp-6 text-label whitespace-pre-wrap text-muted-foreground">{detail.body.trim()}</p> : null}
-        <button type="button" className="pressable self-start text-label text-muted-foreground hover:underline" onClick={() => void desktop.openUrl(detail.url)}>
-          Open on GitHub
-        </button>
-      </>
-    )
-  }
   const state = detail.state === "open" && detail.draft ? "Draft" : detail.state === "open" ? "Open" : detail.state === "merged" ? "Merged" : "Closed"
   return (
     <>

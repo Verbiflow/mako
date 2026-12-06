@@ -384,7 +384,6 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
   [1, "tsx scripts/test-pull-request-mentions.ts"],
   [1, "tsx scripts/test-pull-request-search.ts"],
-  [1, "tsx scripts/test-issue-search.ts"],
   [1, "node scripts/test-question-history-worker.mjs"],
   [1, "tsx scripts/test-quote-reply.ts"],
   [1, "tsx scripts/test-reader-history.ts"],

@@ -10,7 +10,7 @@ import { z } from "zod"
  * clipboard, and written into the prompt by its kind (`src/lib/context/`).
  * A file is a record with bytes; these are records with a `detail` instead
  * of, or beside, bytes: the comment on a range of lines, a picked element, a
- * quote of a reply, a pull request, an issue. Each is plain data, so it survives a
+ * quote of a reply, a pull request. Each is plain data, so it survives a
  * reload and a copy, and the prompt is written from it at send.
  */
 
@@ -80,33 +80,17 @@ export const PullRequestDetailSchema = z.object({
   repository: z.string().optional(),
 })
 
-export const IssueDetailSchema = z.object({
-  kind: z.literal("issue"),
-  number: z.number().int().positive(),
-  title: z.string(),
-  url: z.string(),
-  state: z.enum(["open", "closed"]),
-  author: z.string().optional(),
-  /** `owner/name`, when Mako knows it: what links the Thread to the issue once the message is sent. */
-  repository: z.string().optional(),
-  labels: z.array(z.string()).optional(),
-  /** Its description as GitHub held it when the chip was made, where Mako read it (a Thread started from the issue). */
-  body: Text.optional(),
-})
-
 export const ContextDetailSchema = z.discriminatedUnion("kind", [
   CommentDetailSchema,
   ElementDetailSchema,
   QuoteDetailSchema,
   PullRequestDetailSchema,
-  IssueDetailSchema,
 ])
 
 export type CommentDetail = z.infer<typeof CommentDetailSchema>
 export type ElementDetail = z.infer<typeof ElementDetailSchema>
 export type QuoteDetail = z.infer<typeof QuoteDetailSchema>
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
-export type IssueDetail = z.infer<typeof IssueDetailSchema>
 export type ContextDetail = z.infer<typeof ContextDetailSchema>
 
 /**

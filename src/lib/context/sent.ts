@@ -7,7 +7,6 @@ import { parseSkillAppendix } from "../skill-references"
 import { parseThreadReferenceAppendix } from "../thread-references"
 import {
   DETAIL_KINDS,
-  DETAIL_NOUN,
   fileNoun,
   readConversation,
   readDetail,
@@ -44,7 +43,8 @@ export function itemMarker(item: SentItem): string | null {
   if (item.kind === "conversation") return marker("Conversation", item.n, item.conversation.title)
   if (item.kind === "file") return marker(fileNoun(item.file), item.n, item.file.label ?? item.file.name)
   if (item.kind === "detail") {
-    return marker(DETAIL_NOUN[item.detail.kind], item.n, item.label)
+    const noun = { comment: "Comment", element: "Element", quote: "Quote", "pull-request": "Pull request" }[item.detail.kind]
+    return marker(noun, item.n, item.label)
   }
   return null
 }

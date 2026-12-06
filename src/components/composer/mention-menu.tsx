@@ -4,14 +4,13 @@ import { apexPick, useApexList } from "@/state/apexes"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { PULL_REQUEST_CONTEXT } from "@/lib/pull-request-context"
-import { issueDetail, pullRequestDetail } from "@/lib/pull-request-mentions"
+import { pullRequestDetail } from "@/lib/pull-request-mentions"
 import type { ContextInput } from "@/lib/context-detail"
 import { usePullRequestSearch } from "@/state/pull-request-search"
-import { useIssueSearch } from "@/state/issue-search"
 import { useBranchPull } from "@/state/github"
 import { APP_SETUP_CONTEXT, appSetupRow } from "@/lib/app-setup-context"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { ArrowDownIcon, CircleCheckIcon, CircleDotIcon, FolderIcon, GitMergeIcon, GitPullRequestIcon, BookOpenIcon, FileIcon, MessageCircleDashedIcon, PlayIcon, PlugIcon, ScanSearchIcon, SlashIcon, TargetIcon, WrenchIcon } from "lucide-react"
+import { ArrowDownIcon, FolderIcon, GitMergeIcon, GitPullRequestIcon, BookOpenIcon, FileIcon, MessageCircleDashedIcon, PlayIcon, PlugIcon, ScanSearchIcon, SlashIcon, TargetIcon, WrenchIcon } from "lucide-react"
 import { useGitCommands } from "@/state/git-actions"
 import { REVIEW_COMMAND } from "@/state/reviews"
 import type { GitCommandName } from "@mako/host/contracts/git-actions"
@@ -112,7 +111,7 @@ interface Group {
  * one of which the message then goes to straight. `/` offers what can be invoked: at the start of
  * the draft the commands too, and anywhere the skills and MCP servers the
  * selected provider will actually have when it answers, with Mako's own
- * wearing the fin. `#` offers numbered things, pull requests, then issues. They
+ * wearing the fin. `#` offers numbered things, pull requests first. They
  * share ranking, keyboard handling and geometry because from the user's side
  * they are the same gesture.
  */
@@ -280,24 +279,10 @@ export function MentionMenu({
     return rows.length ? [{ label: "Context", rows }] : []
   }, [appView, blockedPull, capabilities, files, folderMap, folders, git, kind, pull, query, threadOf, threads, typed])
 
-  // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
+  // `#` names a pull request, any of the repository's, open, closed or merged.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)
-  const issueSearch = useIssueSearch(kind === "#" ? query : null)
   const pullGroups = useMemo<Group[]>(() => {
-    if (kind !== "#") return []
-    const issues: Group[] = issueSearch.rows.length === 0 ? [] : [{
-      label: issueSearch.repository ? `Issues in ${issueSearch.repository}` : "Issues",
-      rows: issueSearch.rows.map((found) => ({
-        value: `#${found.number}`,
-        key: `issue:${found.number}`,
-        title: `#${found.number} ${found.title}`,
-        indices: [],
-        hint: [found.state, found.labels.slice(0, 2).join(", "), found.author].filter(Boolean).join(" · "),
-        icon: found.state === "open" ? <CircleDotIcon className="size-3.5" /> : <CircleCheckIcon className="size-3.5 text-muted-foreground" />,
-        context: { detail: issueDetail(found, issueSearch.repository), label: `#${found.number} ${found.title}` },
-      } satisfies Row)),
-    }]
-    if (pullSearch.pulls.length === 0) return issues
+    if (kind !== "#" || pullSearch.pulls.length === 0) return []
     return [{
       label: pullSearch.repository ? `Pull requests in ${pullSearch.repository}` : "Pull requests",
       rows: pullSearch.pulls.map((found) => {
@@ -312,8 +297,8 @@ export function MentionMenu({
           context: { detail: pullRequestDetail(found, pullSearch.repository), label: `#${found.number} ${found.title}` },
         } satisfies Row
       }),
-    }, ...issues]
-  }, [kind, pullSearch, issueSearch])
+    }]
+  }, [kind, pullSearch])
 
   const capabilityGroups = useMemo<Group[]>(() => {
     if (!capabilities) return []
@@ -462,15 +447,14 @@ export function MentionMenu({
   // A typed `$5` or `/usr` has nothing to offer; the menu steps aside rather
   // than covering the draft with an empty panel or swallowing Enter.
   // `#` says what it's doing or why it can't, rather than vanishing.
-  // Why GitHub can't be asked is the pull requests' to say: both searches ask the same repository.
   const pullNote =
     kind !== "#" || rows.length > 0
       ? null
       : pullSearch.status === "unavailable"
         ? (pullSearch.reason ?? "Pull requests can't be listed here")
-        : pullSearch.status === "ready" && issueSearch.status !== "loading" && issueSearch.status !== "idle"
-          ? query.trim() ? `No pull request or issue matches “${query.trim()}”` : "This repository has no pull requests or issues yet"
-          : "Finding pull requests and issues…"
+        : pullSearch.status === "ready"
+          ? query.trim() ? `No pull request matches “${query.trim()}”` : "This repository has no pull requests yet"
+          : "Finding pull requests…"
   const hidden =
     rows.length === 0 && !pullNote && (capabilities ? Boolean(query.trim()) && !loading : true)
 
@@ -524,7 +508,7 @@ export function MentionMenu({
       ? `Commands, skills and MCP for ${harnessTitle(harness)}`
       : `Skills and MCP for ${harnessTitle(harness)}`
     : kind === "#"
-      ? "Mention a pull request or issue"
+      ? "Mention a pull request"
       : "Add context"
 
   let index = -1
