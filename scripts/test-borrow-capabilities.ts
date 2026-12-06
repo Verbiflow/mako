@@ -89,16 +89,13 @@ const lendsMacs = { lending: async () => [lend([{ capability: "macos" }, { capab
   ]
   const told = async (grants: Grant[]) => {
     const heard: Advertisement[] = []
-    const advertiser = new Advertiser({ probe: async () => (probes += 1, probed), lending: async () => grants, devices: async () => ["mac-1"], room: () => ({ slots: { used: 0, of: 4 } }), sinks: [(advertisement) => void heard.push(advertisement)] })
+    const advertiser = new Advertiser({ probe: async () => probed, lending: async () => grants, devices: async () => ["mac-1"], room: () => ({ slots: { used: 0, of: 4 } }), sinks: [(advertisement) => void heard.push(advertisement)] })
     await advertiser.probe()
     return heard.at(-1)?.capabilities ?? []
   }
-  let probes = 0
   assert.deepEqual(await told([]), [], "nothing lent, nothing advertised")
-  assert.equal(probes, 0, "and nothing probed: a Mac's simulators are read through browser and computer use, which a probe loaded")
   assert.deepEqual((await told([lend([{ capability: "ios-simulator" }])])).map((capability) => capability.capability), ["ios-simulator"], "a simulator lent, and only that")
   assert.deepEqual(await told([lend([{ capability: "ios-simulator" }], ["mac-2"])]), [], "a grant that names another device lends nothing here")
-  assert.equal(probes, 1, "nor is anything probed for it")
   assert.deepEqual((await told([lend([{ capability: "ios-simulator" }], ["mac-1"])])).length, 1, "one naming this device does")
 }
 

@@ -27,15 +27,10 @@ export interface AdvertiserDeps {
  * the broker issues is decided again at issuance.
  */
 export function lentCapabilities(capabilities: readonly Capability[], grants: readonly Grant[], devices: readonly string[]): Capability[] {
-  const lending = lentQueries(grants, devices)
-  return capabilities.filter((capability) => lending.some((query) => satisfies([capability], [query])))
-}
-
-/** What the standing grants over capable devices want of this one: none, and nothing it has is lent. */
-function lentQueries(grants: readonly Grant[], devices: readonly string[]) {
-  return grants.flatMap((grant) =>
+  const lending = grants.flatMap((grant) =>
     grant.source.kind === "capable" && (!grant.source.devices || grant.source.devices.some((device) => devices.includes(device))) ? grant.source.requires : []
   )
+  return capabilities.filter((capability) => lending.some((query) => satisfies([capability], [query])))
 }
 
 /** The most capabilities one `advertise` frame carries (`runtime-frames.ts`). */
@@ -83,15 +78,10 @@ export class Advertiser {
     return { capabilities: this.#capabilities, slots: room.slots, ...(room.load && { load: room.load }), at: this.#now() }
   }
 
-  /**
-   * Probes again (something may have been installed), and says what changed. What the person lends is read first: a
-   * device lending nothing has nothing to probe for. Probed regardless, every Mac host loaded browser and computer use
-   * to list its simulators 10 s after it started (87 modules, 1.6 MB), and every host ran its tools' versions, for an
-   * advertisement that named none of it.
-   */
+  /** Probes again (something may have been installed), and says what changed. */
   async probe(): Promise<void> {
-    this.#probing ??= Promise.all([this.#deps.lending().catch((): Grant[] => []), this.#deps.devices().catch((): string[] => [])])
-      .then(async ([grants, devices]) => lentQueries(grants, devices).length ? lentCapabilities(await this.#deps.probe(), grants, devices) : [])
+    this.#probing ??= Promise.all([this.#deps.probe(), this.#deps.lending().catch((): Grant[] => []), this.#deps.devices().catch((): string[] => [])])
+      .then(([capabilities, grants, devices]) => lentCapabilities(capabilities, grants, devices))
       .finally(() => {
         this.#probing = undefined
       })
