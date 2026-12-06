@@ -11,11 +11,13 @@ import { createRequire } from "node:module"
  */
 export function guardElectronCheck({ app, page, name, ms }) {
   let step = "starting"
+  let since = Date.now()
   let failed = false
   const fail = (cause) => {
     if (failed) return
     failed = true
-    console.error(`${name} failed at "${step}": ${cause}`)
+    // How long it had been on the step: a step that hung reads apart from a slow run that reached it late.
+    console.error(`${name} failed at "${step}", ${Math.round((Date.now() - since) / 1000)} s into it: ${cause}`)
     app.exit(1)
   }
   const timer = setTimeout(() => fail(`it ran past ${Math.round(ms / 1000)} s`), ms)
@@ -29,6 +31,7 @@ export function guardElectronCheck({ app, page, name, ms }) {
   return {
     /** The step under way, named in any failure. */
     at(next) {
+      if (next !== step) since = Date.now()
       step = next
     },
     fail,
