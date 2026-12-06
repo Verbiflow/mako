@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { comingBackWords, MOVE_WORDS, moveAway, stillOnWords } from "@/lib/move-words"
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CloudIcon, LaptopIcon, MoonIcon, RotateCwIcon, ServerIcon } from "lucide-react"
 import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
+import type { PlaceHarnessBlock } from "@mako/host/contracts/place-harnesses"
+import { setComposerHarness } from "@/state/thread-tuning"
 import { choosable, placeLine } from "@mako/host/contracts/run-places"
 import { harnessLabel } from "@/lib/harness-label"
 import { continuedWords, continueLostDetail, continueStepDetail, continueStepWords, continueTitle } from "@mako/host/contracts/cloud-continues"
@@ -246,6 +249,11 @@ export function MoveStrip({ thread, move, onRetry }: { thread: string; move: Sho
   )
 }
 
+/** A device's harness block on its row: what stops the move, and for a switch the harness ready there. */
+function harnessLine(block: PlaceHarnessBlock): string {
+  return block.kind === "switch" ? `${block.line}. ${harnessLabel(block.instead)} is ready there.` : `${block.line}.`
+}
+
 /** What the sheet knows of a move to one device: asked of the Thread's device, its answer, or no answer to weigh. */
 type DeviceCheck = { kind: "installing"; harness: string } | { kind: "said"; check: DeviceMoveCheck } | { kind: "unasked" }
 
@@ -273,6 +281,12 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
   onDismiss: () => void
   onMove: (mac: MoveMac, to?: MoveMac) => void
 }) {
+  // A device ready on another harness: the Thread goes on on it with its next message, as the desk's fix does
+  // (`setComposerHarness`, which the composer's harness chip reads); then it can move. The sheet closes on the composer.
+  const onSwitch = (harness: string) => {
+    setComposerHarness(harness)
+    onDismiss()
+  }
   const client = useWebClient()
   const fixes = useWebPlaceFixes()
   const devices = useAccountList((state) => state.devices)
@@ -385,13 +399,15 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
               const block = check?.kind === "said" && check.check.kind === "harness" ? check.check.block : undefined
               const fix = block?.kind === "install" ? block.harness : undefined
               const signIn = block?.kind === "sign-in" ? block.harness : undefined
+              // Ready there on another harness: the Thread's next message goes on on it here, then it moves.
+              const instead = block?.kind === "switch" ? block.instead : undefined
               // A device that can't take a Thread now, or whose Mako takes no such move: the picker's own fix for it
               // (`placeRowFix`): Update, Wake, or what to do on the device.
               const stopped = !choosable(place) ? fixes(place, now) : check?.kind === "said" && check.check.kind === "update" ? fixes({ ...place, stop: { kind: "update" } }, now) : undefined
               const line = !choosable(place) ? (stopped?.line ?? placeLine(place, now))
                 : check === undefined ? "Checking…"
                 : check?.kind === "installing" ? `Installing ${harnessLabel(check.harness)} there…`
-                : check?.kind === "said" && check.check.kind !== "ready" ? (check.check.kind === "harness" ? `${check.check.block.line}.` : check.check.reason)
+                : check?.kind === "said" && check.check.kind !== "ready" ? (check.check.kind === "harness" ? harnessLine(check.check.block) : check.check.reason)
                 : "Online"
               const on = pickedDevice?.deviceId === place.deviceId
               const Glyph = place.family === "machine" ? ServerIcon : LaptopIcon
@@ -414,6 +430,11 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
                   {fix ? (
                     <button type="button" className="web-quiet-button shrink-0" data-move-fix={place.deviceId} onClick={() => install({ deviceId: place.deviceId, name: place.name }, fix)}>
                       Install {harnessLabel(fix)}
+                    </button>
+                  ) : null}
+                  {instead ? (
+                    <button type="button" className="web-quiet-button shrink-0" data-move-switch={place.deviceId} onClick={() => onSwitch(instead)}>
+                      {cloudSwitchLabel(harnessLabel(instead))}
                     </button>
                   ) : null}
                   {signIn && signingIn !== place.deviceId ? (

@@ -13,18 +13,26 @@ FROM debian:bookworm-slim AS node
 # Node publishes its pointer-compressed build from its unofficial-builds
 # farm, for x64 only. Every native module the host loads is Node-API, which
 # does not depend on V8's pointer size; each isolate's heap is capped at 4 GB.
+# On arm64 the image runs Node's own build, as a machine set up over SSH does
+# (MACHINE_NODE in packages/host/src/usage/machine-setup.ts, whose builds and
+# sums these are).
 ARG NODE_VERSION=24.22.3
-ARG NODE_SHA256=384aa2ac9edc33519952f35fd82363382257602907234e2712b43588f4cdc8e8
+ARG NODE_SHA256_X64=384aa2ac9edc33519952f35fd82363382257602907234e2712b43588f4cdc8e8
+ARG NODE_SHA256_ARM64=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
 # git for Threads' repositories and worktrees; ps and lsof for the process
 # table and ports; curl for the harnesses' own installers.
-RUN test "$(dpkg --print-architecture)" = amd64 || { echo "Mako's Linux host image is x64: Node builds pointer compression for x64 only" >&2; exit 1; } \
+RUN set -e; case "$(dpkg --print-architecture)" in \
+      amd64) url="https://unofficial-builds.nodejs.org/download/release/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64-pointer-compression.tar.gz" sum="$NODE_SHA256_X64" ;; \
+      arm64) url="https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-arm64.tar.gz" sum="$NODE_SHA256_ARM64" ;; \
+      *) echo "Mako's Linux host image is x64 or arm64" >&2; exit 1 ;; \
+    esac \
     && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git lsof procps \
     && rm -rf /var/lib/apt/lists/* \
-    && curl --retry 5 --retry-max-time 180 --connect-timeout 20 --max-time 120 -fsSLo /tmp/node.tar.gz "https://unofficial-builds.nodejs.org/download/release/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64-pointer-compression.tar.gz" \
-    && echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c - \
+    && curl --retry 5 --retry-max-time 180 --connect-timeout 20 --max-time 120 -fsSLo /tmp/node.tar.gz "$url" \
+    && echo "${sum}  /tmp/node.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner --exclude=CHANGELOG.md --exclude=README.md --exclude=LICENSE --exclude=include --exclude=share \
     && rm /tmp/node.tar.gz \
-    && node -e 'if (!process.config.variables.v8_enable_pointer_compression) throw new Error("this Node lacks pointer compression")'
+    && if [ "$(dpkg --print-architecture)" = amd64 ]; then node -e 'if (!process.config.variables.v8_enable_pointer_compression) throw new Error("this Node lacks pointer compression")'; fi
 
 # Mako's video helper (native/video-linux): an X display or window captured when it
 # changes and encoded with OpenH264, for computer use on a machine with a display.
@@ -62,7 +70,7 @@ RUN set -e \
     && ! grep -a -q -E 'gdigrab|x11grab|libx264|ffprobe' /out/bin/cua-driver \
     && install -D -m 644 /cua/LICENSE.md /out/doc/LICENSE-Cua.md \
     && node /mako/scripts/driver-third-party-notices.mjs /cua /out/doc/THIRD-PARTY-NOTICES-cua-driver.txt \
-         --target=x86_64-unknown-linux-gnu --features=cua-driver/portal-input \
+         --target="$(uname -m)-unknown-linux-gnu" --features=cua-driver/portal-input \
     && rm -rf /cua /target /usr/local/cargo/registry
 
 # The driver a build before made from the same inputs, in place of the stage above (`DRIVER`).

@@ -162,7 +162,12 @@ them at work (`Agents.carried`; the release held it before, though the plan let 
 device its Fin runs on makes that Fin the device's own again (`keepReunited`), so its reports wake it there. On a
 Linux machine that had never run OpenCode, the first move there failed now and then: its records were written into
 OpenCode's store while OpenCode's first launch, read ahead as the device got ready, was still making it. The arrival
-now waits for that read first (`MoveArrivalDeps.launching`, at most a minute).
+now waits for that read first (`MoveArrivalDeps.launching`, at most a minute). The container is for Docker's own
+system (`lib/device-image.ts`; `--platform` picks the other), so on Apple silicon it runs natively as arm64. Early runs
+of the amd64 container under Rosetta lost the Linux host to SIGTRAP (signal 5) in 3 of 5 runs, at the last step, as
+OpenCode resumed the Thread an agent had moved there, while the proof was being built. Built from main it didn't come back: 0 in
+15 runs of the amd64 image under Rosetta, with and without core dumps on, and 0 in 10 native arm64 runs that reached
+that step (2026-12-06), so which process trapped was never caught.
 
 ## 3. Starting anywhere
 
@@ -298,6 +303,13 @@ the harness's own sign-in run there), and `placeRowFix`'s action for a device th
 take one. A device chosen is asked of the Thread's device as `mako:thread-move` with `to`, and the strip says "Moving
 to build-box", then "Moved to build-box" (`WebMove.to`); a cloud Thread comes back to any device that runs Threads.
 `test-web-desk-ui.mjs` drives it in a laptop's browser and at a phone's size, dark and light.
+PR 10, the harness switch on the phone and in the laptop's browser: a device ready on another harness than the
+Thread's (`PlaceHarnessBlock` kind `switch`) says which on its row with **Use Claude Code**, which makes it the
+composer's harness as the desk's fix does (`setComposerHarness`) and gives way to the composer. The laptop's browser
+runs the desk's own composer, whose chip already switched harnesses; the phone's chip now does too: its sheet lists
+the harnesses where the Thread runs (the device's `mako:place-harnesses`, or the cloud's), one not signed in there
+listed and not choosable, and the next message goes on on the one chosen with the whole conversation, as the desk
+sends a switch (`acp.handoff`, `mako:live-transfer` on the Thread's owner). Then the Thread moves.
 
 ## 6. Agents
 
@@ -346,3 +358,5 @@ turn is handed off.
    refusing with the check's fix, and an open Thread's place list on the desk.
 9. Move to… on the phone and in the laptop's browser: every device and the cloud, each weighed with its one fix, and a
    cloud Thread brought back to any device.
+10. Use <harness> on a move's row on the phone and in the laptop's browser, and the phone's composer choosing the
+    harness a Thread goes on with, as the desk's does.

@@ -19,6 +19,8 @@ import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Sheet, SheetScroll } from "./sheet"
 import { switchLiveMode, useSwitching } from "@/state/live-mode"
+import { setComposerHarness } from "@/state/thread-tuning"
+import { usePlaceHarnesses, useSwitchTo, type PlaceHarness } from "./harness-switch"
 import { chipReading, effortControl, modeLabel, modeSummary, riskyMode, type SettingsReading } from "./thread-settings"
 
 /** Past this many models the sheet offers a search, as the desk's picker does. */
@@ -50,7 +52,10 @@ export interface ChipsSaid {
   access?: ReactNode
 }
 
-function ChipsOf({ conversation, harness, children }: { conversation: string; harness: string; children: (said: ChipsSaid) => ReactNode }) {
+function ChipsOf({ conversation, harness: own, children }: { conversation: string; harness: string; children: (said: ChipsSaid) => ReactNode }) {
+  // The harness its next message goes on: its own, or another chosen here or by a move's fix (`useSwitchTo`).
+  const switchTo = useSwitchTo(conversation)
+  const harness = switchTo ?? own
   const view = useComposerSettings(harness)
   const [open, setOpen] = useState<"model" | "access" | undefined>(undefined)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -71,6 +76,8 @@ function ChipsOf({ conversation, harness, children }: { conversation: string; ha
       aria-haspopup="dialog"
       aria-expanded={open !== undefined}
       data-thread-chip="settings"
+      data-thread-chip-harness={harness}
+      data-thread-chip-switch={switchTo ? true : undefined}
       className="web-chip web-chip-shrinks web-settings-chip"
       onClick={opens("model")}
     >
@@ -82,7 +89,7 @@ function ChipsOf({ conversation, harness, children }: { conversation: string; ha
   )
   const access = (
     <>
-      {shownMode ? (
+      {shownMode && !switchTo ? (
         <button
           type="button"
           aria-label={`Access: ${modeLabel(shownMode)}`}
@@ -96,7 +103,7 @@ function ChipsOf({ conversation, harness, children }: { conversation: string; ha
           <span className="truncate">{modeLabel(shownMode)}</span>
         </button>
       ) : null}
-      <SettingsSheet anchor={anchor} open={open !== undefined} accessFirst={open === "access"} onDismiss={() => setOpen(undefined)} view={view} reading={reading} conversation={conversation} harness={harness} modes={modes} current={switching?.mode ?? current ?? undefined} switching={Boolean(switching)} />
+      <SettingsSheet anchor={anchor} open={open !== undefined} accessFirst={open === "access"} onDismiss={() => setOpen(undefined)} view={view} reading={reading} conversation={conversation} harness={harness} own={own} modes={switchTo ? undefined : modes} current={switching?.mode ?? current ?? undefined} switching={Boolean(switching)} />
     </>
   )
   return children({ chip, access })
@@ -162,7 +169,10 @@ interface SheetProps {
   view: ComposerSettingsView
   reading: SettingsReading
   conversation: string
+  /** The harness its next message goes on, whose models are listed. */
   harness: string
+  /** The harness the Thread is on now. */
+  own: string
   modes: readonly LiveSessionMode[] | undefined
   current: string | undefined
   switching: boolean
@@ -173,7 +183,7 @@ interface SheetProps {
  * last row, opened in place. It stays open while choices are made, each taking effect as it's tapped; a drag down, a
  * tap outside or Back closes it.
  */
-function SettingsSheet({ anchor, open, accessFirst, onDismiss, view, reading, conversation, harness, modes, current, switching }: SheetProps) {
+function SettingsSheet({ anchor, open, accessFirst, onDismiss, view, reading, conversation, harness, own, modes, current, switching }: SheetProps) {
   const [accessOpen, setAccessOpen] = useState(false)
   const [query, setQuery] = useState("")
   // Each opening starts as the sheet first did, no search, the access row open only when the access was pressed.
@@ -205,13 +215,15 @@ function SettingsSheet({ anchor, open, accessFirst, onDismiss, view, reading, co
     scroller.scrollTop += at.top - shown.top - (shown.height - at.height) / 2
   }, [open])
   const name = webHarnessLabel(harness)
+  const harnesses = usePlaceHarnesses(conversation, own, open)
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Model and access" anchor={anchor}>
       <div className="web-settings-head">
         <WebHarnessIcon harness={harness} className="size-4 shrink-0" />
         <h3 className="min-w-0 flex-1 truncate text-ui font-semibold">{name}</h3>
-        <span className="shrink-0 text-label text-faint">Switches with your next message</span>
+        <span className="shrink-0 text-label text-faint">{harness === own ? "Switches with your next message" : "Goes on here with your next message"}</span>
       </div>
+      <HarnessRow harnesses={harnesses} harness={harness} own={own} />
       {reading.models.length > SEARCH_FROM ? (
         <label className="web-settings-search">
           <SearchIcon aria-hidden className="size-4 shrink-0 text-faint" />
@@ -228,6 +240,37 @@ function SettingsSheet({ anchor, open, accessFirst, onDismiss, view, reading, co
         {modes?.length ? <AccessRow open={accessOpen} onToggle={() => setAccessOpen((was) => !was)} onChosen={() => setAccessOpen(false)} conversation={conversation} harness={harness} modes={modes} current={current} switching={switching} sheetOpen={open} /> : null}
       </div>
     </Sheet>
+  )
+}
+
+/**
+ * The harnesses where the Thread runs, as the desk's picker lists them beside its models: the one it's on first, then
+ * each other one that place has installed. Tapping another makes it the composer's (`setComposerHarness`, the desk's own
+ * choice): the Thread's next message goes on there with its whole conversation, and its models are listed below. One
+ * installed and not signed in there is listed and can't be chosen. Nothing shows while the place offers only its own.
+ */
+function HarnessRow({ harnesses, harness, own }: { harnesses: readonly PlaceHarness[] | undefined; harness: string; own: string }) {
+  if (!harnesses || harnesses.length < 2) return null
+  return (
+    <div className="web-scroll web-fade-x flex shrink-0 gap-1.5 overflow-x-auto px-4 pb-3" role="radiogroup" aria-label="Harness" data-harness-row>
+      {harnesses.map((each) => (
+        <button
+          key={each.harness}
+          type="button"
+          role="radio"
+          aria-checked={each.harness === harness}
+          disabled={!each.ready}
+          data-harness={each.harness}
+          title={each.ready ? undefined : `${webHarnessLabel(each.harness)} isn't signed in there`}
+          onClick={() => setComposerHarness(each.harness)}
+          className="web-chip web-chip-tab"
+        >
+          <WebHarnessIcon harness={each.harness} className="size-4" />
+          {webHarnessLabel(each.harness)}
+          {each.harness === own && harness !== own ? <span className="text-faint">· now</span> : null}
+        </button>
+      ))}
+    </div>
   )
 }
 
