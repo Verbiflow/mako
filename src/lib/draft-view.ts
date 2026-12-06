@@ -177,9 +177,19 @@ export function editDraftView(
     start = Math.min(start, span.viewStart)
     end = Math.max(end, span.viewEnd)
   }
-  const inserted = next.slice(prefix, next.length - suffix)
+  const typed = next.slice(prefix, next.length - suffix)
   const from = toDraftOffset(view, start, true)
   const to = toDraftOffset(view, end)
+  // A token runs to the next whitespace (`tokenize`), so words put straight after a chip would become part of its
+  // token, and the chip would read as an unknown record: a space keeps them apart, after a label the edit lands on and
+  // after a chip the edit ends with, wherever the token would otherwise change. Punctuation that ends a sentence stays
+  // against it ("@Studio!"), which the token already leaves out. The textarea shows the label, never the token, so the
+  // person can't type the space themselves where it's needed.
+  const chipBefore = view.spans.find((span) => span.draftEnd === from)
+  const lead = typed && chipBefore && !keepsToken(draft.slice(chipBefore.draftStart, from), typed + draft.slice(to)) ? " " : ""
+  const chipAfter = typed ? lastChip(typed) : undefined
+  const trail = chipAfter && !keepsToken(chipAfter, draft.slice(to)) ? " " : ""
+  const inserted = lead + typed + trail
   // The caret is the textarea's own, carried into the new draft: inside
   // what was put in, after it, or before the change.
   const typedEnd = next.length - suffix
@@ -188,7 +198,19 @@ export function editDraftView(
     at <= prefix
       ? Math.min(toDraftOffset(view, at), from)
       : at <= typedEnd
-        ? from + (at - prefix)
+        ? from + lead.length + (at - prefix) + (at === typedEnd ? trail.length : 0)
         : from + inserted.length + (toDraftOffset(view, at - (next.length - before.length)) - to)
   return { draft: draft.slice(0, from) + inserted + draft.slice(to), caret: draftCaret }
+}
+
+/** The token of the chip `text` ends with: a conversation or a record's anchor, which the textarea shows as a label. */
+function lastChip(text: string): string | undefined {
+  const last = tokenize(text, false).at(-1)
+  return last?.kind === "thread" || last?.kind === "context" ? last.raw : undefined
+}
+
+/** Whether `token` still reads as itself with `after` straight behind it. */
+function keepsToken(token: string, after: string): boolean {
+  const first = tokenize(token + after, false)[0]
+  return first !== undefined && first.kind !== "text" && first.raw === token
 }

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The web app in a laptop's browser (`src/dev/web-desk-check.tsx`: `Desk` through its production pieces, on the mock
@@ -69,9 +69,11 @@ async function checkDesk() {
   const root = process.env.MAKO_DESK_ROOT
   const evidence = process.env.MAKO_DESK_EVIDENCE
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => app.exit(1), 300_000)
   const window = new BrowserWindow({ width: 1280, height: 800, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  atSize(window, 1280, 800)
   const page = window.webContents
   page.debugger.attach("1.3")
   page.on("console-message", (details) => {

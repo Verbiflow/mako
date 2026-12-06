@@ -76,8 +76,10 @@ const START_BYTES = 1_162_000
  * Raised 900 bytes more for an open Thread another device runs: its chip is now the button that opens where it can
  * move (`DeviceRunPlace`); the list it opens is a piece of its own (`threadMovePlacesCode`), and the place rows'
  * fixes it shares with Wake's piece regroup again.
+ * Raised 1 KB on 2026-12-06 for the composer's chips: an edit against a chip keeps a space between its token and
+ * the words beside it (`editDraftView`), so the chip isn't lost, and the composer can't draw without it.
  */
-const PAINT_BYTES = 2_796_000
+const PAINT_BYTES = 2_797_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

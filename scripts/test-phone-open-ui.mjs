@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Opening a Thread on a phone, by trusted touch at an iPhone's size on the phone's live Session
@@ -123,9 +123,11 @@ async function checkOpen() {
   const root = process.env.MAKO_OPEN_ROOT
   const evidence = process.env.MAKO_OPEN_EVIDENCE
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => app.exit(1), 180_000)
   const window = new BrowserWindow({ width: 393, height: 852, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  atSize(window, 393, 852)
   const page = window.webContents
   page.debugger.attach("1.3")
   page.on("console-message", (details) => {

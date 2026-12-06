@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().catch(async (error) => {
@@ -53,6 +53,7 @@ async function check() {
   const { app, BrowserWindow } = await import("electron")
   const root = process.env.MAKO_GIT_CHECK_ROOT
   app.setPath("userData", join(root, "profile"))
+  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({
     width: 1200,
@@ -64,6 +65,7 @@ async function check() {
       backgroundThrottling: false,
     },
   })
+  atSize(window, 1200, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
   const evaluate = (code) => page.executeJavaScript(code)
@@ -451,7 +453,7 @@ async function check() {
       }
     })()`)
     assert.equal(flatRows.height, 28, "28px rows")
-    assert.equal(flatRows.nameFont, "14px", "names at 14px")
+    assert.equal(flatRows.nameFont, "13px", "names at the dense rows' 13px (`text-row`, #1486)")
     assert.equal(flatRows.folderFont, "12px", "folders at 12px")
     assert.match(flatRows.struck, /line-through/, "a deleted file is struck through")
     assert.equal(flatRows.conflictLetter, true, "a conflict keeps its letter")
