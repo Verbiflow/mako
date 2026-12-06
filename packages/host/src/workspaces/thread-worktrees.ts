@@ -897,6 +897,15 @@ export class ThreadWorktreeService {
   }
 
   /**
+   * Where a Thread arriving from another device makes its worktree of `repoRoot` (docs/device-network.md): beside this
+   * repository's own, named as the folder it had there, made nothing of yet.
+   */
+  arrivalFolder(repoRoot: string, name: string): string {
+    const parent = this.projectFolder(repoRoot)
+    return join(parent, this.freeFolder(parent, worktreeSlug(name)))
+  }
+
+  /**
    * The folder's project is about to start a worktree Thread (its composer
    * is set to Worktree): keep spares of it ready. Returns once recorded.
    * A project folder of several repositories keeps spares of all of them together.

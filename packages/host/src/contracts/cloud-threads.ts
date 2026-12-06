@@ -124,10 +124,11 @@ export type MoveSent = { bytes: number; of: number }
 export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; releaseBy?: number }
 
 /**
- * Where a move the person asked for goes when it isn't the cloud's machines: one of their own machines that runs cloud
- * Threads (Settings › Devices' "Run cloud Threads here"), by its device ID.
+ * Where a move the person or an agent asked for goes when it isn't the cloud: another of the account's devices, by its
+ * ID (`name` as the account lists it, for what's said). The Thread arrives there as that device's own, in its store and
+ * on its sign-ins (docs/device-network.md).
  */
-export type MoveTarget = { device: string }
+export type MoveTarget = { device: string; name?: string }
 
 /**
  * How long a shutdown is held for its handoff: the desktop app delays the shutdown while the host answers
@@ -199,11 +200,14 @@ export type HandOffSettings = {
  * for a quit's handoff: this Mac let go of the Thread and its host carries the rest (the last changes sent, the claim,
  * the start), so the window can close; the move's steps say how it ends.
  */
+/** The device a Thread moved to, when it went to one rather than the cloud (its `cloudThread` is then empty). */
+export type MovedDevice = { id: string; name?: string }
+
 /**
  * What `mako:thread-move` came to. `conversation`: the conversation that went, when it isn't the one asked (a Thread in
  * the main checkout whose harness forked onto its own branch).
  */
-export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; conversation?: string } | { kind: "released"; cloudThread: string } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
+export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; conversation?: string; device?: MovedDevice } | { kind: "released"; cloudThread: string; device?: MovedDevice } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
 
 /**
  * A move kept here because a cloud machine couldn't clone one of its repositories: which (`owner/name`), and the page of

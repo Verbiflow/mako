@@ -3,16 +3,35 @@ import { localWords } from "./computer-words.js"
 import { TREE_FINS_OPEN } from "./tree-notices.js"
 
 /**
- * A Thread moving between a device and the cloud, as the gateway arbitrates the cloud's end of it. The device that
- * owns the Thread releases it first, in its own store; from then nobody runs it until the destination answers. The
- * gateway's Thread is that answer's one keeper: for each move it records a claim (the cloud owns the Thread's
- * Sessions now, each one generation on) or a refusal (it never claimed and never will), whichever comes first, and
- * answers every later ask with the same. No timeout settles a move either way: a device that lost the answer asks
- * again by the move's id.
+ * A Thread moving from the place that owns it to another: the cloud, or another of the person's devices
+ * (`MoveDestination`). The owner releases it first, in its own store; from then nobody runs it until the destination
+ * answers. One keeper holds that answer: for each move it records a claim (the destination owns the Thread's Sessions
+ * now, each one generation on) or a refusal (it never claimed and never will), whichever comes first, and answers
+ * every later ask with the same. For the cloud the keeper is the gateway's Thread; for a device it's that device's own
+ * Thread store. No timeout settles a move either way: an owner that lost the answer asks again by the move's id.
  *
  * What the move carries travels by its own contracts: the checkout as a checkpoint (`MoveCheckpointSchema`, kept by
- * its hash beside the Thread's records) and each Session's native records through the records routes.
+ * its hash beside the records the destination reads) and each Session's native records through the records routes:
+ * the cloud Thread's records for the cloud, the owner's own originals for a device (`DEVICE_MOVES_VERSION`).
  */
+
+/**
+ * Where a move goes: the cloud, or one of the account's devices by its ID (`name`, as the account lists it, only for
+ * what's said). Every step of a move is the same either way; only the keeper and where the bytes wait differ.
+ */
+export const MoveDestinationSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("cloud") }).strict(),
+  z.object({ kind: z.literal("device"), device: z.uuid(), name: z.string().min(1).max(200).optional() }).strict(),
+]))
+export type MoveDestination = z.infer<typeof MoveDestinationSchema>
+
+/**
+ * The version of moves between devices a host speaks, said in what it answers of itself (`moves` in
+ * `mako:agents-capabilities`): 1 takes a Thread from another device of the account (`mako:move-ready` with its `from`,
+ * `mako:move-hand-over`, `mako:move-answer`, `mako:move-refuse`), reading its bytes from that device's originals. A
+ * device that says none takes no move until it's updated.
+ */
+export const DEVICE_MOVES_VERSION = 1
 
 /**
  * A Thread's place in a tree of agents, as whoever weighs a move of it knows it: the Fins it leads, each as it stands

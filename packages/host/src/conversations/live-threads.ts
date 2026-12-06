@@ -166,7 +166,8 @@ export class LiveThreads {
   }
 
   /**
-   * Where each of these conversations runs, for those whose Session the Thread store says a cloud Thread executes now:
+   * Where each of these conversations runs, for those whose Session the Thread store says runs elsewhere now (a cloud
+   * Thread, or another device a move took it to):
    * the one record a move or a return changes, and the one the account's list is held to (`#listable`), so every
    * window reads the same place from it rather than from whichever summary of the conversation reached it last.
    */
@@ -184,7 +185,9 @@ export class LiveThreads {
       const executions = threads.executionsOf(new Set(sessions.values()))
       for (const [id, session] of sessions) {
         const execution = executions.get(session)
-        if (execution?.state === "elsewhere" && execution.owner.kind === "cloud") away.set(id, CLOUD_FOLDER_WHERE)
+        if (execution?.state !== "elsewhere") continue
+        // Moved to another device: the account's list names it, and says the rest once it hears of the move.
+        away.set(id, execution.owner.kind === "cloud" ? CLOUD_FOLDER_WHERE : "another device")
       }
     } catch (error) {
       if (!this.placementWarned) hostWarn("threads", "where conversations run could not be read; they are served as this computer's", { error: errorMessage({ error }) })

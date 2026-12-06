@@ -560,6 +560,8 @@ export interface AgentsDeps {
   checkoutOf?(remote: string): Promise<{ folder: string } | { refused: string }>
   /** Verify an already prepared private checkout and return the source's confined cwd before its brief is started. */
   verifySource?(folder: string, source: CommittedFinSource): Promise<string>
+  /** The version of moves between devices this host takes (`AgentsCapabilities.moves`); absent on a cloud machine. */
+  deviceMoves?: number
   /** The instruction files `folder` has changed and not committed, which a Fin's worktree made from it lacks (`instructionEdits`). */
   instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
   /** The most access a Fin started here from another device may have (`PLACED_CEILING` without it). */
@@ -5298,7 +5300,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const of = limit.place === "device" ? limit.atOnce : FIN_LIMIT
     const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
     const cloud = this.cloudStanding()
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }) }
+    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
   }
 
   /**

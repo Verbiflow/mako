@@ -180,8 +180,11 @@ export interface CloudAccount {
   deviceOriginals(deviceId: string): Promise<RecordsLink>
   /** A checkpoint kept beside a cloud Thread's records, read whole into `file`. */
   readCheckpoint(threadId: string, sha256: string, file: string): Promise<void>
-  /** A cold Thread's worktree checkpoint, kept beside this device's originals (`CloudAccounts.sendDeviceCheckpoint`). */
-  sendDeviceCheckpoint?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
+  /**
+   * A checkpoint kept beside this device's originals (`CloudAccounts.sendDeviceCheckpoint`): a cold Thread's worktree,
+   * or a move's to another device, which reads it there.
+   */
+  sendDeviceCheckpoint?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string, sent?: (bytes: number) => void): Promise<{ sent: boolean }>
   /** The size the account holds for a device checkpoint's hash; null when it holds none. */
   deviceCheckpointBytes?(sha256: string): Promise<number | null>
   readDeviceCheckpoint?(sha256: string, file: string): Promise<void>
@@ -716,7 +719,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     deviceRecords: (deviceId) => cloud.deviceRecords(deviceId),
     deviceOriginals: (deviceId) => cloud.deviceOriginals(deviceId),
     readCheckpoint: (threadId, sha256, file) => cloud.readCheckpoint(threadId, sha256, file),
-    sendDeviceCheckpoint: (checkpoint, file) => cloud.sendDeviceCheckpoint(checkpoint, file),
+    sendDeviceCheckpoint: (checkpoint, file, sent) => cloud.sendDeviceCheckpoint(checkpoint, file, sent),
     deviceCheckpointBytes: (sha256) => cloud.deviceCheckpointBytes(sha256),
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),

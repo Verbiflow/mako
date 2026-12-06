@@ -18,6 +18,8 @@ export type HostCallReplay = "read" | "replay" | "never"
 
 const reads = [
   "mako:view-hints",
+  /** A move's answer as a device's Thread store keeps it: asking only reads. */
+  "mako:move-answer",
   /** Whether Threads elsewhere may use this device, and the newest of what they did here, as they stand. */
   "mako:device-access",
   /** This device's grants, its key and its pairings as they stand (`DeviceTrustHost.view`). */
@@ -513,6 +515,10 @@ const replays = [
   "mako:move-follow",
   /** A Thread staying on its machine after a departure: a repeat finds it there and changes nothing. */
   "mako:move-stay",
+  /** A device's hand-over to another, kept by its move: posted again, the first stands. */
+  "mako:move-hand-over",
+  /** A device's refusal of a move from another: refused once, then the answer that stands. */
+  "mako:move-refuse",
   /** Cancelling a sign-in that has ended cancels nothing. */
   "mako:account-login-cancel",
   /** Cancelling a Mako sign-in that has ended cancels nothing. */
