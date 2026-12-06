@@ -22,8 +22,9 @@ export interface PlaceHarnessReadings {
 
 /**
  * This device's harnesses, as another of the person's devices offers them for a Thread it starts here
- * (`mako:place-harnesses`): installed or not, signed in, each one's models and accounts. An account's label is its
- * email, else its name; never the folder it lives in.
+ * (`mako:place-harnesses`): installed or not, signed in (its profile refuses for want of a login, or its active
+ * account is read signed out), each one's models and accounts. An account's label is its email, else its name; never
+ * the folder it lives in.
  */
 export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn, resumesElsewhere }: PlaceHarnessReadings): PlaceHarnesses {
   return {
@@ -31,8 +32,12 @@ export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn
       const update = updates[harness]
       const profile = profiles.find((each) => each.id === harness)
       const installed = Boolean(update?.binary) || profile?.available === true
-      const refused = installed && profile !== undefined && !profile.pending && (!profile.available || profile.signInRequired === true)
-      const why = refused ? profile.error ?? profile.configurationError : undefined
+      // Signed out where its profile can't say so: a harness that lists its models whatever its login (Codex), its
+      // active account read without one.
+      const signedOut = installed && accounts.accounts.some((account) => account.harness === harness && account.active && account.signedOut === true)
+      const refusedByProfile = installed && profile !== undefined && !profile.pending && (!profile.available || profile.signInRequired === true)
+      const refused = refusedByProfile || signedOut
+      const why = refusedByProfile ? profile.error ?? profile.configurationError : undefined
       const model = profile?.configuredModel ?? profile?.defaultModel
       return {
         harness,

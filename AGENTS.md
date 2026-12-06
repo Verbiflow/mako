@@ -7214,7 +7214,9 @@ for one project clone it once (`test-device-moves.ts` runs a start and a move at
 once). With another device chosen for a new Thread, the desk's harness and model
 chip is that device's (`DeviceAgentModelPicker`): its harnesses, models and
 accounts read from it (`mako:device-harnesses`, relayed to its
-`mako:place-harnesses`, which never says an account's folder), and the start
+`mako:place-harnesses`, which never says an account's folder, and reads a harness
+signed in only while its active account isn't `signedOut`: Codex's own login with
+no credentials is), and the start
 carries the model and account chosen there, nothing of this Mac's
 (`deviceStartLoadout`). A harness that can't start there is said beside the place
 with its one fix (`DeviceHarnessLine`, `placeHarnessBlock`): Install on <device>

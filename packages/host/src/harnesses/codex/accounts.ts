@@ -48,7 +48,7 @@ import { rpcRequest, runDiscovery, withDiscoveryRpc } from "../profile-transport
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { resolveCodexExecutable, type CodexExecutables } from "./executable.js"
 import { parseCodexRateLimits, parseResetOutcome } from "./rate-limits.js"
-import { codexCredentialStore, managedCodexConfig, readCodexCredentials } from "./credentials.js"
+import { codexCredentialStore, codexModelProvider, managedCodexConfig, readCodexCredentials } from "./credentials.js"
 
 /** Env vars that would override file credentials and cross accounts. */
 const AUTH_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY"]
@@ -230,9 +230,15 @@ function parseCodexAuth(contents: string): CodexAuth {
  * Who signed in: the email, and the ChatGPT workspace (`account_id`) that tells a personal and a Team one under it apart.
  * A login on an API key has neither: its key's ending names it (`apiKeyLabel`).
  */
-async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label">> {
+/**
+ * A login's email, workspace and key label, read from its credentials; signed out when there are none to read and its
+ * sessions need OpenAI's (the config names no other provider, and no key is in the environment). Codex lists its
+ * models whatever its login, so this is what says it can't run.
+ */
+async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label" | "signedOut">> {
   try {
     const credentials = await readCodexCredentials(dir)
+    if (credentials === null && !process.env.OPENAI_API_KEY && !process.env.CODEX_API_KEY && (await codexModelProvider(dir)) === "openai") return { signedOut: true }
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
     const workspace = auth.accountId ?? claims.accountId

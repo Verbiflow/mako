@@ -769,6 +769,16 @@ test("a device's harnesses, as another device's composer offers them, and what k
   assert.deepEqual(placeHarnessWords({ kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" }, label, "build-box"), { line: "Codex isn't signed in on build-box.", action: "Sign in on build-box" })
   const noSignIn = { harnesses: there.harnesses.map((each) => ({ ...each, signIn: false })) }
   assert.deepEqual(placeHarnessBlock(noSignIn, "codex", order, label, "build-box"), { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" }, "a device that can't sign it in from elsewhere: the nearest that's ready")
+  // A harness whose profile lists models whatever its login (Codex's), its active account read signed out: not ready.
+  const signedOut = placeHarnesses({
+    harnesses: ["codex"],
+    updates: { codex: { binary: "/usr/bin/codex" } },
+    profiles: [profile("codex", { models: [{ id: "gpt", label: "GPT", options: [] }] })],
+    accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [{ harness: "codex", name: "default", dir: "/home/ada/.codex", active: true, source: "cli", signedOut: true }] },
+    signsIn: true,
+  })
+  assert.deepEqual([signedOut.harnesses[0]?.ready, signedOut.harnesses[0]?.signIn], [false, true], "an active account read signed out keeps it from starting there, with its own sign-in")
+  assert.deepEqual(placeHarnessBlock(signedOut, "codex", order, label, "build-box"), { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" })
   const machine = placeHarnesses({ harnesses: ["codex"], updates: { codex: { binary: "/usr/bin/codex" } }, profiles: [profile("codex", { available: false, signInRequired: true })], accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [] }, signsIn: false })
   assert.equal(machine.harnesses[0]?.signIn, false, "a cloud machine signs nothing in of its own")
   assert.deepEqual(placeHarnessBlock(there, "grok", order, label, "build-box"), { kind: "switch", harness: "grok", line: "Grok isn't installed on build-box", instead: "claude" }, "nothing installs it there: the nearest that's ready")
