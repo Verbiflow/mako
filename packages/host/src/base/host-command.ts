@@ -7,6 +7,7 @@ import { onWindows } from "./platform.js"
 import { isBatchFile, windowsLaunch } from "./windows-launch.js"
 import { windowsHelper } from "./windows-helper.js"
 import { makoLocalFolder } from "./kept-pipe.js"
+import { preferKilledForMemory } from "./memory-kills.js"
 
 /** Programs that only read the machine, which the host's probe child runs for it (`HostProbes`). */
 const PROBES = new Set(["ps", "pgrep", "lsof", "sysctl", "footprint", "vm_stat", "pmset", "notifyutil"])
@@ -147,7 +148,9 @@ const hostFork = ((...args: Parameters<typeof fork>) => {
 
 export { hostSpawn, hostSpawnTree, hostFork }
 
+/** Every child the host starts: stopped with the host, and on Linux the kernel's first choice when memory runs out. */
 function followHostChild(child: ChildProcess, name: string): void {
+  preferKilledForMemory(child.pid)
   const unregister = hostStopping()?.register(`command ${name} (pid ${child.pid})`, () => processRunner.close(child))
   void processRunner.finished(child).then(unregister, () => {})
 }

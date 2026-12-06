@@ -235,6 +235,8 @@
     "test:telemetry": "tsx scripts/test-telemetry.ts",
     "test:host": "tsx scripts/test-host.ts && tsx scripts/test-device-cli.ts && tsx scripts/test-repeated-calls.ts && tsx scripts/test-tls-groups.ts && tsx scripts/test-heap-watch.ts && tsx scripts/test-reader-history.ts && tsx scripts/test-storage.ts && tsx scripts/test-storage-reclaim.ts && tsx scripts/test-cold-records.ts",
     "test:host-linux": "npm run build:control-runtime && node scripts/test-host-linux.mjs",
+    "test:memory-kills": "tsx scripts/test-memory-kills.ts",
+    "test:memory-kills-linux": "tsgo -b packages/host && node scripts/test-memory-kills-linux.mjs",
     "test:harness-builds": "node scripts/test-harness-builds.mjs",
     "test:linux-locks": "npm run -s build --workspace @mako/sessions && node scripts/test-linux-locks.mjs",
     "host:inspect": "tsx packages/host/src/mako-host.ts inspect",

@@ -1,6 +1,7 @@
 import { OpenCodeShellOutput } from "./shell-output.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, failureEvidenceOf, providerExitEvidence } from "../../contracts/provider-failure.js"
+import { MEMORY_KILL } from "../provider-process.js"
 import { configureOpenCodeCalls, openCodePluginFiles } from "./call-plugin.js"
 import { openCodePersonCodeRuns } from "./person-code.js"
 import type { WriteHolds } from "../write-holds.js"
@@ -905,14 +906,15 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       // Its reader loads while the server starts; it reads once the session exists (`bind`).
       const agents = live.agents = new OpenCodeAgents({ env, stores, observedAgents: options.observedAgents,
         publish: observation => { if (!live.closed) engine.emitAgent(live, observation) } })
-      void api.exited.then(({ code, signal }) => {
+      void api.exited.then(({ code, signal, memory }) => {
         if (live.closed) return
         const running = live.state.status === "running"
-        const detail = api.stderr().trim().split("\n").slice(-3).join("\n") || `OpenCode exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`
+        const detail = memory ? MEMORY_KILL.message : api.stderr().trim().split("\n").slice(-3).join("\n") || `OpenCode exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`
+        const failureEvidence = memory ? MEMORY_KILL.evidence : providerExitEvidence(api.stderr().trim())
         hostWarn("opencode", "native API process exited during a session", { conversation: live.state.id, code: code ?? "", signal: signal ?? "" })
-        if (running) finish(live, { kind: "failed", message: detail, failureEvidence: providerExitEvidence(api.stderr().trim()), exited: true })
+        if (running) finish(live, { kind: "failed", message: detail, failureEvidence, exited: true })
         stop(live)
-        engine.patch(live, { status: "failed", connection: "disconnected", error: detail, failureEvidence: providerExitEvidence(api.stderr().trim()) })
+        engine.patch(live, { status: "failed", connection: "disconnected", error: detail, failureEvidence })
       })
       // The server is gone, whether Mako closed it or it exited: the launch's stream is finished.
       void api.exited.then(() => live.nativeStream?.ended(), () => live.nativeStream?.ended())

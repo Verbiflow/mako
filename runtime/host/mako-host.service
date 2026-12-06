@@ -24,6 +24,16 @@ ExecStart=/usr/bin/env mako-host
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+# When agents fill the memory, the kernel ends them and not the host (docs/linux-device.md). Every process the host
+# starts asks to go first (oom_score_adj 800). The host asks to go last: a user's systemd may only lower it as far as
+# its own score, usually 100, and to -900 once the machine's administrator allows it.
+OOMScoreAdjust=-900
+# Everything the host runs is in this unit, a Thread's builds and tests included: when the kernel ends one of them for
+# memory, the rest goes on. systemd's default stops the whole unit instead, which ends the host and every Thread here.
+OOMPolicy=continue
+# Memory the kernel takes back from the rest of the machine first: about twice the host's own. It holds only once the
+# administrator grants it to the user's slices too, as the doc's one root step does.
+MemoryLow=512M
 
 [Install]
 WantedBy=default.target

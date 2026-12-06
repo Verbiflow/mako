@@ -41,7 +41,7 @@ import { adapters } from "./heavy.js"
  */
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
-import { closeProviderProcess, endProviderProcess, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
+import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
 import { CommandGroups, type CommandGroupLedger } from "../base/command-groups.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
@@ -603,14 +603,16 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (live.state.status === "closed") return
       // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
       const restart = live.restartCause
+      const memory = !restart && killedForMemory(child)
       update(live, {
         status: "failed",
         connection: "disconnected",
         nativePath: located(),
         backgroundTasks: 0,
-        failureEvidence: restart ? { kind: "network", source: "host" } : providerExitEvidence(stderrDetail(stderr)),
+        failureEvidence: restart ? { kind: "network", source: "host" } : memory ? MEMORY_KILL.evidence : providerExitEvidence(stderrDetail(stderr)),
         error:
           restart ||
+          (memory ? MEMORY_KILL.message : undefined) ||
           stderrDetail(stderr) ||
           `${spec.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
       })

@@ -4,6 +4,7 @@ import { windowsTaskkill } from "../base/system-tools.js"
 import { execFile, spawn } from "node:child_process"
 import { promisify } from "node:util"
 import { z } from "zod"
+import { preferKilledForMemory } from "../base/memory-kills.js"
 
 /** How long a stopped step's process group has between SIGTERM and SIGKILL. */
 export const GROUP_STOP_GRACE_MS = 5000
@@ -94,6 +95,8 @@ export async function runProcessGroup(command: string, args: string[], options: 
     // Windows gives a detached child a console window of its own; a build step shows none.
     windowsHide: true,
   })
+  // A build that fills the memory is ended before the host that runs it (`CHILD_OOM_SCORE`).
+  preferKilledForMemory(child.pid)
   const output = options.output
   if (output) {
     child.stdout?.setEncoding("utf8").on("data", (text: string) => output("stdout", text))

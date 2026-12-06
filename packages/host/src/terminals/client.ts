@@ -22,6 +22,7 @@ import {
   type TerminalWireValue,
 } from "./protocol.js"
 import { onWindows } from "../base/platform.js"
+import { preferKilledForMemory } from "../base/memory-kills.js"
 
 interface PendingRequest {
   resolve: (result: TerminalResult) => void
@@ -311,6 +312,8 @@ export class TerminalDaemonClient {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       }
     )
+    // Its shells inherit the score, so what runs in a terminal is ended before the host (`CHILD_OOM_SCORE`).
+    preferKilledForMemory(child.pid)
     child.unref()
   }
 

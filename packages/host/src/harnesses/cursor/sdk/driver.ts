@@ -51,6 +51,7 @@ import { cursorSdkExitReason } from "./wire.js"
 import type { CursorCheckpointCollector } from "./checkpoint-collector.js"
 import { applyLayerEnvironment, layerOf } from "../../mako-layer.js"
 import { cursorLayer } from "../layer.js"
+import { MEMORY_KILL } from "../../provider-process.js"
 
 /** What a live conversation needs from its child beyond a probe. */
 export type CursorSdkLiveClient = CursorSdkProbeClient & Pick<CursorSdkClient, "exited" | "alive" | "kill"> & Partial<Pick<CursorSdkClient, "adopt">>
@@ -761,16 +762,17 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
         },
       }
       sessions.set(live.state.id, live)
-      void live.client.exited.then(({ code, signal, fatal }) => {
+      void live.client.exited.then(({ code, signal, fatal, memory }) => {
         if (live.closed) return
         const exit = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`
         const detail = fatal ? `${fatal}, ${exit}` : exit
+        const ended = memory ? MEMORY_KILL.message : `Cursor's SDK process exited (${detail})`
         hostWarn("cursor-sdk", "child exited during a session", { conversation: live.state.id, detail, reason: fatal ?? (signal ? undefined : cursorSdkExitReason(code)) })
         // What the host draws of the exit is its own observation: the stream
         // keeps it before it closes, so a replay ends the turn as the view did.
         if (live.state.status === "running") {
-          settleTurn(engine, live, "error", `Cursor's SDK process exited (${detail})`, undefined, true)
-          const failed = messageEvent(TURN_FAILED, `Cursor's SDK process exited (${detail})`, "error")
+          settleTurn(engine, live, "error", ended, undefined, true)
+          const failed = messageEvent(TURN_FAILED, ended, "error")
           live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...failed })))
           engine.event(live, failed)
         }
@@ -779,8 +781,8 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
           status: live.state.status === "running" ? "failed" : live.state.status,
           connection: "disconnected",
           lastStop: live.state.status === "running" ? "failed" : live.state.lastStop,
-          error: live.state.status === "running" ? `Cursor's SDK process exited (${detail})` : live.state.error,
-          failureEvidence: live.state.failureEvidence,
+          error: live.state.status === "running" ? ended : live.state.error,
+          failureEvidence: live.state.status === "running" && memory ? MEMORY_KILL.evidence : live.state.failureEvidence,
         })
       })
       // After the handler above, which draws the exit into the stream: the child is gone, so the launch's stream is finished.
