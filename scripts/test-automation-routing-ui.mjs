@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { bringIntoView, capturedPage, navigate } from "./lib/test-window.mjs"
 
 // Routing's surfaces on the mock bridge (design §7.2, §25, §33.3): a run of an automation in the Apex it went to (one
 // divider, "why here", Send to the other Apex instead and Move to a Thread, the header the agent read left out); the
@@ -73,7 +73,8 @@ async function shoot() {
   const capture = async (name, selector) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
-    if (selector) await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" }); true`)
+    // In the transcript with the wheel (`bringIntoView`): moved by script, it would still follow its end, and go back there.
+    if (selector) await bringIntoView(page, `document.querySelector(${JSON.stringify(selector)})`)
     await pause(150)
     const rect = selector ? await box(selector) : undefined
     if (rect && (rect.width <= 0 || rect.height <= 0)) throw new Error(`${selector} isn't on screen: ${JSON.stringify(rect)}`)
@@ -81,7 +82,7 @@ async function shoot() {
   }
   // Scrolled to first: a transcript's turn off screen skips its layout, and reads as no text.
   const text = async (selector) => {
-    await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" }); true`)
+    await bringIntoView(page, `document.querySelector(${JSON.stringify(selector)})`)
     await pause(100)
     return evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
   }

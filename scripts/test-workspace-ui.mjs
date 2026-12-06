@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, wheelIntoView } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkWindow().catch(async (error) => {
@@ -227,10 +227,13 @@ async function checkWindow() {
   // The navigator's list stays open while the pointer rests on it or its button holds focus, and at this window's size it covers the prompt's actions.
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 })
   await evaluate(`document.activeElement?.blur()`)
-  await evaluate(`(async () => { const {getMako} = await import('/src/lib/bridge.ts'); getMako().copy = async text => {window.copiedText = text}; document.querySelector('[aria-label="Copy question"]').scrollIntoView({block:'center'}); })()`)
+  await evaluate(`(async () => { const {getMako} = await import('/src/lib/bridge.ts'); getMako().copy = async text => {window.copiedText = text}; })()`)
+  // Each brought into view with the wheel, as a reader brings it: moved by script, the transcript would still follow its
+  // end, and go back there under the press at its next change.
+  await wheelIntoView(page, `document.querySelector('[aria-label="Copy question"]')`)
   await click('[aria-label="Copy question"]', { exposed: true })
   await until(`window.copiedText === 'Keep the reply in the same Claude conversation.'`)
-  await evaluate(`document.querySelector('[aria-label="Copy answer"]').scrollIntoView({block:'center'})`)
+  await wheelIntoView(page, `document.querySelector('[aria-label="Copy answer"]')`)
   await click('[aria-label="Copy answer"]', { exposed: true })
   await until(`window.copiedText?.startsWith('The provider session ID now owns continuation.')`)
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:Array.from({length:100}, (_, i) => 'Draft line ' + i).join('\\n')}}))`)

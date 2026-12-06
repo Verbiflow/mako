@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 import { shiverEvidencePlugin, SHIVER_EVIDENCE_PRELOAD, withShiverFailureEvidence, saveShiverInteraction } from "./lib/shiver-card-evidence.mjs"
 
 // The Shiver card (`shiver-card.tsx`) that replaces "Waiting on N agents" at the end of an Apex's own transcript once
@@ -878,7 +878,9 @@ async function checkPage({ window, page, shots, base }) {
     }
   })()`
   await until("Boolean(document.querySelector('[data-standing-reports]'))", "the Shiver update")
-  await evaluate(`${WAKE}.scrollIntoView({ block: 'center' }); true`)
+  // Turns are brought into view with the wheel, as a reader brings them (`wheelIntoView`): only the reader's own input
+  // lets the transcript stop following its end, and moved there by script it went back to the end at its next change.
+  await wheelIntoView(page, WAKE)
   const update = await evaluate(READ)
   console.log("SHIVER UPDATE", JSON.stringify(update))
   assert.ok(update.open.some((text) => text.includes("Quiet-hours push wording") && text.includes("asks you")), `what needs the person is named, as theirs: ${JSON.stringify(update.open)}`)
@@ -889,10 +891,7 @@ async function checkPage({ window, page, shots, base }) {
   assert.equal(await evaluate(`document.querySelectorAll('[data-shiver-row="${pushWording}"] button[data-fin-answer]').length`), 2, "the Shiver card holds its answers")
   assert.match(update.line ?? "", /^5 Fins finished/, `the rest fold into one line that says what the wake carried: ${update.line}`)
   assert.equal(update.hidden, 1, "closed until it's opened")
-  // Only the person's own scroll lets the transcript stop following its end: a wheel up first, then to the update.
-  await page.sendInputEvent({ type: "mouseWheel", x: 800, y: 400, deltaX: 0, deltaY: 1200 })
-  await new Promise((done) => setTimeout(done, 200))
-  await evaluate(`${WAKE}.scrollIntoView({ block: 'center' }); true`)
+  await wheelIntoView(page, WAKE)
   await new Promise((done) => setTimeout(done, 400))
   await capture("shiver-update")
   await evaluate(`${WAKE}.querySelector('[data-turn-fold] > button').click(); true`)
@@ -912,7 +911,7 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&wake=shiver&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until("Boolean(document.querySelector('[data-standing-reports]'))", "the phone's Shiver update")
-  await evaluate(`${WAKE}.scrollIntoView({ block: 'start' }); true`)
+  await wheelIntoView(page, WAKE, { block: "start" })
   await both("shiver-update-phone")
   console.log("PASS: a wake of six reports is one Shiver update, open where it needs the person, the rest behind one line")
 
@@ -951,9 +950,7 @@ async function checkPage({ window, page, shots, base }) {
   assert.ok(closed.height <= 120, `the run is a line and its two named reports, ${closed.height}px`)
   assert.ok(closed.standing.some((text) => text.includes("Dictation fallback finished")), `a wake the Apex answered at length stands as its own turn: ${JSON.stringify(closed.standing)}`)
   assert.ok(closed.standing.some((text) => text.startsWith("How are the queued ones doing?")), "as the person's own turn does")
-  await page.sendInputEvent({ type: "mouseWheel", x: 800, y: 400, deltaX: 0, deltaY: 1200 })
-  await new Promise((done) => setTimeout(done, 200))
-  await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
+  await wheelIntoView(page, RUN)
   await new Promise((done) => setTimeout(done, 400))
   await capture("afternoon-run")
   // Opened, every turn is there as it was: each report, and each thing the Apex said of it.
@@ -1000,12 +997,8 @@ async function checkPage({ window, page, shots, base }) {
   await until("Boolean(document.querySelector('[data-report-run]'))", "the phone's run of reports")
   // Its width is a matter of layout, so it's read drawn. The phone opens pinned to its end, where a turn off screen is
   // skipped (`content-visibility: auto`), and a scroll the reader didn't make leaves it following that end, whose next
-  // write puts it back. So the reader moves first, a wheel toward earlier turns, which lets go of the end; then the
-  // row, scrolled to, stays, and is read in the same task that sees it drawn.
-  const transcript = await evaluate(`(() => { const box = ${RUN}.closest('.scroll-fade-scroller').getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) } })()`)
-  page.sendInputEvent({ type: "mouseWheel", x: transcript.x, y: transcript.y, deltaX: 0, deltaY: 120, canScroll: true })
-  await until(`${RUN}.closest('.scroll-fade-scroller').hasAttribute('data-reading-anchor')`, "the phone's transcript let go of its end")
-  await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
+  // write puts it back. So the row is wheeled to, which lets go of the end, and is read in the same task that sees it drawn.
+  await wheelIntoView(page, RUN)
   await until(`(() => { const run = ${RUN}; if (!run.checkVisibility({ contentVisibilityAuto: true })) return false; window.__phoneRun = { line: run.querySelector('[data-fold-title]').innerText, kept: run.querySelectorAll('[data-report-line]').length, wide: run.scrollWidth > run.clientWidth + 1 }; return window.__phoneRun.line.length > 0 })()`, "the phone's row drawn")
   const phoneRun = await evaluate("window.__phoneRun")
   assert.match(phoneRun.line, /1 failed · 5 finished$/, `the phone's row says the same: ${phoneRun.line}`)
@@ -1039,7 +1032,7 @@ async function checkPage({ window, page, shots, base }) {
   assert.equal(newest.lastIsRun, false, "the newest report turn stands as its own turn")
   assert.ok(newest.last.includes("Push wording's tone is yours to pick"), `with what the Apex said of it in full: ${newest.last.slice(0, 160)}`)
   assert.ok(!newest.line.includes("Push wording's tone"), `and the row's line says what its own turns hold: ${newest.line}`)
-  await evaluate(`${RUN}.scrollIntoView({ block: 'center' }); true`)
+  await wheelIntoView(page, RUN)
   await new Promise((done) => setTimeout(done, 400))
   await capture("afternoon-newest-stands")
   // Opened, then the person writes: the turn that stood is the row's fifth, and the row wasn't made again or closed.
@@ -1083,9 +1076,7 @@ async function checkPage({ window, page, shots, base }) {
   assert.equal(leadUpdate.open.length, 2, `the person's ask and the Apex's open decision stay open: ${JSON.stringify(leadUpdate.open)}`)
   assert.ok(leadUpdate.open.some((text) => text.includes("Pull to refresh") && text.includes("asks the Thread that started it")), "the Apex's decision is one of them")
   assert.match(leadUpdate.line ?? "", /^4 Fins finished/, `the finished ones fold without it: ${leadUpdate.line}`)
-  await page.sendInputEvent({ type: "mouseWheel", x: 800, y: 400, deltaX: 0, deltaY: 1200 })
-  await new Promise((done) => setTimeout(done, 200))
-  await evaluate(`${WAKE}.scrollIntoView({ block: 'center' }); true`)
+  await wheelIntoView(page, WAKE)
   await new Promise((done) => setTimeout(done, 400))
   await capture("shiver-update-lead")
   console.log("PASS: a done Fin's open decision for its Apex stays open in the Shiver update")
@@ -1154,7 +1145,7 @@ async function checkPage({ window, page, shots, base }) {
   // Each read as it's drawn, on screen.
   const lines = []
   for (const index of [0, 1]) {
-    await evaluate(`${membership}[${index}].scrollIntoView({ block: 'center' }); true`)
+    await wheelIntoView(page, `${membership}[${index}]`)
     await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
     lines.push(await evaluate(`${membership}[${index}].innerText.replace(/\\s+/g, ' ').trim()`))
   }
@@ -1164,7 +1155,7 @@ async function checkPage({ window, page, shots, base }) {
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex&shiver=moves&open=1ead1ead-0000-4000-8000-000000001ead`)
   await until(`${membership}.length === 2`, "the phone's membership lines")
-  await evaluate(`${membership}[0].scrollIntoView({ block: 'center' }); true`)
+  await wheelIntoView(page, `${membership}[0]`)
   await both("membership-lines-phone")
   console.log(`PASS: the Shiver's changes outside the Apex's turns read as lines: ${JSON.stringify(lines)}`)
 

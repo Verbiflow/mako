@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // Sessions their harness deleted, against the mock bridge's kept scene
 // (`?mock&app=kept`), light and dark: one only Mako's copy keeps
@@ -83,27 +83,14 @@ async function check() {
     await mouse("mousePressed", point)
     await mouse("mouseReleased", point)
   }
-  // The top of the history, reached as a reader reaches it: with the wheel, which tells the transcript the reader has
-  // left its end. Moved there by script (`scrollIntoView`), the transcript still follows its end, as it does until the
-  // reader moves, and anything that changed in it a moment later (a row finishing its drawing on a slow runner) took it
-  // back there: the opening went off the top from under the pointer before its tip's delay was up, and the tip never
-  // showed (CI, 13 times in two and a half days).
-  const toTheTop = async () => {
-    const scroller = "document.querySelector('[data-kept-opening]').closest('.scroll-fade-scroller')"
-    const end = Date.now() + 5000
-    while (await evaluate(`${scroller}.scrollTop > 0`)) {
-      if (Date.now() > end) throw new Error("Timed out: wheeling to the top of the history")
-      const point = await center(scroller)
-      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX: 0, deltaY: -400 })
-      await frame()
-    }
-  }
   /**
    * The kept opening's tip as the pointer shows it: the pointer rests on the opening, and the tip says `words`. Known by
    * its words, since the rail's tip (`rail-tip.tsx`) is a `role="tooltip"` too and would pass for it.
    */
   const hoverOpening = async (words, what) => {
-    await toTheTop()
+    // Reached as a reader reaches it (`wheelIntoView`): moved there by script, the transcript went back to its end as a
+    // row finished its drawing on a slow runner, from under the pointer, and the tip never showed (CI, 13 times).
+    await wheelIntoView(page, "document.querySelector('[data-kept-opening]')", { block: "start" })
     await mouse("mouseMoved", await center("document.querySelector('[data-kept-opening]')"))
     await until(`document.querySelector('[data-slot="tooltip-content"]')?.textContent.includes(${JSON.stringify(words)})`, what, 4000)
   }

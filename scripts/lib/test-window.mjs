@@ -146,3 +146,124 @@ export async function capturedPage(target, ...args) {
     return target.capturePage(...args)
   }
 }
+
+/**
+ * Brings `node` (a page expression for one element) into view in the scroller it's in, as a reader does: with the
+ * mouse's wheel, over that scroller, until it stands where `block` says ("start": near the top, "center", "nearest":
+ * whole on screen, or its top when it's taller than the view). An element no scroller holds is left where it is.
+ *
+ * The transcript follows its end until the reader leaves it, and only the reader's own input (the wheel, a touch, the
+ * keys) says they have (`conversation-timeline.tsx`). Moved by script (`scrollIntoView`, `scrollTop`), it still follows
+ * its end, and the next change anywhere in it (a row finishing its drawing, a line arriving) takes it back there: what
+ * a check then hovers, presses, reads as drawn or pictures is gone from under it. The kept session's tip missed that
+ * way on 13 CI runs in two and a half days (#1974). Moved by the wheel, it stays where the reader took it.
+ *
+ * Wheels at a point over the scroller that no scroller inside it (a code block, the Shiver card's list) would take.
+ * `target` is a BrowserWindow or its WebContents; its debugger is attached for the wheel if it isn't already.
+ */
+export async function wheelIntoView(target, node, { block = "center", timeout = 10_000 } = {}) {
+  const contents = target.webContents ?? target
+  const read = `(() => {
+    const node = ${node}
+    if (!node) return { missing: true }
+    ${SCROLLER_OF}
+    const box = scrollerOf(node)
+    if (!box) return { done: true }
+    const view = box.getBoundingClientRect(), r = node.getBoundingClientRect()
+    const height = view.height
+    // How far the content must move up (positive) or down (negative) to stand where it's asked, and whether it does.
+    let want, placed
+    if (${JSON.stringify(block)} === "start") {
+      want = r.top - (view.top + height * 0.1)
+      placed = r.top >= view.top && r.top <= view.top + height * 0.3
+    } else if (${JSON.stringify(block)} === "center") {
+      want = (r.top + r.bottom) / 2 - (view.top + view.bottom) / 2
+      placed = Math.abs(want) <= height * 0.2 || (r.top >= view.top && r.bottom <= view.bottom)
+    } else {
+      want = r.height > height ? r.top - view.top : r.top < view.top ? r.top - view.top : r.bottom > view.bottom ? r.bottom - view.bottom : 0
+      placed = r.height > height ? r.top >= view.top && r.top <= view.top + height * 0.3 : r.top >= view.top && r.bottom <= view.bottom
+    }
+    const end = box.scrollHeight - box.clientHeight
+    const stuck = want < 0 ? box.scrollTop <= 0 : box.scrollTop >= end - 1
+    const shown = r.bottom > view.top && r.top < view.bottom
+    if (placed || (stuck && shown)) return { done: true }
+    return { point: wheelPoint(box), by: Math.sign(want) * Math.max(60, Math.min(Math.abs(want), height * 0.8)), at: box.scrollTop }
+  })()`
+  await wheeling(contents, read, timeout, `wheeling ${node} into view (${block})`)
+}
+
+/**
+ * Brings `node` (a page expression for one element, or nothing) into view: inside the transcript with the wheel
+ * (`wheelIntoView`), anywhere else by script (`scrollIntoView`), since no other scroller follows an end. For a check's
+ * helper that brings whatever it's given into view before reading or picturing it.
+ */
+export async function bringIntoView(target, node, { block = "center", timeout } = {}) {
+  const contents = target.webContents ?? target
+  const inTranscript = await contents.executeJavaScript(`(() => { const node = ${node}; if (!node) return null; if (node.closest('[data-transcript-viewport]')) return true; node.scrollIntoView({ block: ${JSON.stringify(block)} }); return false })()`)
+  if (inTranscript) await wheelIntoView(contents, node, { block, timeout })
+}
+
+/**
+ * Wheels the scroller `scroller` (a page expression for it) toward its top (`deltaY` below 0) or its end until `until`
+ * (a page expression) holds, as a reader looks for what isn't drawn yet: the transcript draws only the rows near what's
+ * on screen, and reads earlier pages in as its top comes near. See `wheelIntoView`.
+ */
+export async function wheelUntil(target, scroller, until, { deltaY = -400, timeout = 10_000 } = {}) {
+  const contents = target.webContents ?? target
+  const read = `(() => {
+    if (${until}) return { done: true }
+    const box = ${scroller}
+    if (!box) return { missing: true }
+    ${SCROLLER_OF}
+    return { point: wheelPoint(box), by: ${Number(deltaY)}, at: box.scrollTop }
+  })()`
+  await wheeling(contents, read, timeout, `wheeling ${scroller} until ${until}`)
+}
+
+/**
+ * The page's helpers for the wheel: the scroller that moves `node`, and a point over `box` whose wheel `box` takes, not
+ * a scroller inside it.
+ */
+const SCROLLER_OF = `
+    const scrolls = (each) => each.scrollHeight > each.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(each).overflowY)
+    const scrollerOf = (node) => { let box = node.parentElement; while (box && !scrolls(box)) box = box.parentElement; return box }
+    const wheelPoint = (box) => {
+      const view = box.getBoundingClientRect()
+      const top = Math.max(view.top, 0), bottom = Math.min(view.bottom, innerHeight), left = Math.max(view.left, 0), right = Math.min(view.right, innerWidth)
+      for (const y of [0.5, 0.35, 0.65, 0.2, 0.8]) for (const x of [0.5, 0.06, 0.94, 0.25, 0.75]) {
+        const point = { x: Math.round(left + (right - left) * x), y: Math.round(top + (bottom - top) * y) }
+        let hit = document.elementFromPoint(point.x, point.y)
+        if (!hit || !box.contains(hit)) continue
+        while (hit && hit !== box && !scrolls(hit)) hit = hit.parentElement
+        if (hit === box) return point
+      }
+      return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) }
+    }`
+
+/** Wheels as `read` (a page expression) says, a step at a time, each step's scroll let settle, until it says done. */
+async function wheeling(contents, read, timeout, what) {
+  const attached = contents.debugger.isAttached()
+  if (!attached) contents.debugger.attach("1.3")
+  const frame = () => contents.executeJavaScript("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  try {
+    const end = Date.now() + timeout
+    for (;;) {
+      let step = await contents.executeJavaScript(read)
+      if (step.done) return
+      if (Date.now() > end) throw new Error(`Timed out: ${what}${step.missing ? " (it isn't on the page)" : ""}`)
+      if (step.missing) {
+        await frame()
+        continue
+      }
+      await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: step.point.x, y: step.point.y, deltaX: 0, deltaY: step.by })
+      // A wheel's scroll may be drawn over a few frames: the next step is measured once it has stopped moving.
+      for (let frames = 0, last; frames < 30 && !step.done && !step.missing && step.at !== last; frames++) {
+        last = step.at
+        await frame()
+        step = await contents.executeJavaScript(read)
+      }
+    }
+  } finally {
+    if (!attached && !contents.isDestroyed()) contents.debugger.detach()
+  }
+}
