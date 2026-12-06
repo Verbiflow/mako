@@ -41,6 +41,7 @@
     "./events": "./dist/events.js",
     "./provider-turn": "./dist/provider-turn.js",
     "./daemon-wire": "./dist/daemon-wire.js",
+    "./line-assembler": "./dist/line-assembler.js",
     "./live-content": "./dist/live-content.js",
     "./entries": "./dist/entries.js",
     "./transcript-builder": "./dist/transcript-builder.js",

@@ -1,6 +1,4 @@
 import { app, shell, type BrowserWindow } from "electron"
-import { computerPermissions, requestComputerPermissions } from "@mako/host/control/computer-permissions"
-import { linuxDesktop } from "@mako/control-runtime/desktop"
 import { electronPrivacy } from "./computer-permissions-electron.js"
 import type { DesktopFrame } from "@mako/host/contracts/desktop-channel"
 import type { DeskPage } from "@mako/host/control/desk-browser"
@@ -69,12 +67,24 @@ export function deskPageAnswers({ agentView, frame }: DeskPageAnswersInput): Des
   }
 }
 
+/**
+ * The grants' readers, loaded at the host's first ask: they reach the host's application and Git domains and the
+ * control runtime, which a window never needs to open.
+ */
+const permissionReaders = () => Promise.all([import("@mako/host/control/computer-permissions"), import("@mako/control-runtime/desktop")])
+
 /** What only the desktop app the person opened can answer about their Mac: Mako.app's grants and the windows on its screen. */
 export function machineAnswers(focus: () => void): DesktopHandlers {
   const granted = { packaged: app.isPackaged, appRoot: app.getAppPath() }
   return {
-    "computer-permissions": async () => computerPermissions(granted, electronPrivacy, linuxDesktop()),
-    "computer-permissions-request": () => requestComputerPermissions(granted, electronPrivacy, { focus, openUrl: (url) => shell.openExternal(url) }),
+    "computer-permissions": async () => {
+      const [{ computerPermissions }, { linuxDesktop }] = await permissionReaders()
+      return computerPermissions(granted, electronPrivacy, linuxDesktop())
+    },
+    "computer-permissions-request": async () => {
+      const [{ requestComputerPermissions }] = await permissionReaders()
+      return requestComputerPermissions(granted, electronPrivacy, { focus, openUrl: (url) => shell.openExternal(url) })
+    },
     "window-thumbnails": () => electronWindowCapturer.windows(),
     "window-source": ({ windowId }) => electronWindowCapturer.source(windowId),
     "window-icon": async ({ windowId }) => (await electronWindowCapturer.icon?.(windowId)) ?? null,

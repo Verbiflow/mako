@@ -1,7 +1,6 @@
 import { LinkFormSchema, ReceivedRecordsSchema, ReceivingSessionSchema, RecordsLinkSchema, type LinkForm, SentRecordsSchema, StagedRecordsSchema, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords } from "./record-sync.js"
 import { CopyPageSchema, type CopyPage } from "./reading-copies.js"
 import { CatalogSyncStatusSchema, ColdOutcomeSchema, HELD_QUERY_MOST, HeldQuerySchema, HeldVerdictSchema, SYNC_SCOPE_MOST, SyncScopeSchema, SyncScopeSessionSchema, SyncTierSchema, emptyTier, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope, type SyncTier, type TierCount } from "./scoped-uploads.js"
-import { StringDecoder } from "node:string_decoder"
 import { z } from "zod"
 import {
   ThreadRefSchema,
@@ -19,56 +18,7 @@ import { ChildTranscriptsSchema, type ChildTranscripts } from "./children.js"
 import { KeptRestoreSchema, type KeptRestore } from "./kept-restore.js"
 import { InstalledReadingSchema, type InstalledReading } from "./record-writers.js"
 
-/**
- * Splits a socket's chunks into NDJSON lines, scanning each chunk once.
- *
- * The first version appended every chunk to one string and searched and
- * measured the whole string again: a 7 MB thread arriving in 64 KB pieces
- * was rescanned a hundred times over, and a frame the loopback socket
- * carries in ten milliseconds took 2.7 s to assemble. Pieces are kept apart
- * until a newline arrives and joined once; the pending byte count is a
- * running total, so the frame limit costs nothing per chunk.
- */
-export class LineAssembler {
-  private readonly parts: string[] = []
-  private readonly decoder = new StringDecoder("utf8")
-  /** Bytes of the line still being assembled. */
-  pendingBytes = 0
-
-  constructor(private readonly limit: number) {}
-
-  /** Complete lines in this chunk, or `null` once the pending line exceeds the limit. */
-  push(chunk: Buffer): string[] | null {
-    let text = this.decoder.write(chunk)
-    let at = text.indexOf("\n")
-    if (at === -1) {
-      this.pendingBytes += chunk.length
-      if (this.pendingBytes > this.limit) return null
-      this.parts.push(text)
-      return []
-    }
-    const lines: string[] = []
-    while (at !== -1) {
-      const head = text.slice(0, at)
-      this.pendingBytes += Buffer.byteLength(head)
-      if (this.pendingBytes > this.limit) return null
-      if (this.parts.length) {
-        this.parts.push(head)
-        lines.push(this.parts.join(""))
-        this.parts.length = 0
-      } else lines.push(head)
-      this.pendingBytes = 0
-      text = text.slice(at + 1)
-      at = text.indexOf("\n")
-    }
-    if (text) {
-      this.pendingBytes = Buffer.byteLength(text)
-      if (this.pendingBytes > this.limit) return null
-      this.parts.push(text)
-    }
-    return lines
-  }
-}
+export { LineAssembler } from "./line-assembler.js"
 
 export interface DaemonStats {
   pid: number

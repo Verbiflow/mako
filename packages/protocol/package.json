@@ -9,6 +9,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
+    "./envelope": "./dist/envelope.js",
     "./fake-gateway": "./dist/fake-gateway.js",
     "./records": "./dist/records.js",
     "./borrow": "./dist/borrow.js",

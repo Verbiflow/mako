@@ -1,6 +1,6 @@
 import { request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
-import { LineAssembler } from "@mako/sessions/daemon-wire"
+import { LineAssembler } from "@mako/sessions/line-assembler"
 import { WHOLE_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
 import { CORRELATION_HEADER, LIVE_FORM_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
 import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue } from "../contracts/runtime-value.js"
