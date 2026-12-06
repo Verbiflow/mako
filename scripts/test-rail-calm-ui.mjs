@@ -364,9 +364,11 @@ async function checkWindow() {
   await click(toggle(before[0]))
   await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'true'`, "and opens it again")
   // Where each drop landed depends on how the lifted list laid out under the pointer, which differs by window: the order
-  // the checks below start from is put back as it was.
-  await evaluate(`import('/src/state/project-order.ts').then(({projectOrderStore}) => (projectOrderStore.set({ order: [${JSON.stringify(before[1])}, ":"] }), true))`)
-  await until(`JSON.stringify([...document.querySelectorAll('.thread-jump-scope [data-project-movable]')].map((section) => section.dataset.projectSection)) === ${JSON.stringify(JSON.stringify([before[1], before[0], ...before.slice(2)]))}`, "the order back as it was")
+  // the checks below start from is put back as it was, in the window and the account alike, as a drag would.
+  await evaluate(`import('/src/state/project-order.ts').then(({placeProject}) => (placeProject(${JSON.stringify(before[1])}, ${JSON.stringify(before[0])}, ${JSON.stringify(before)}), true))`)
+  await until(`import('/src/state/project-order.ts').then(({projectOrderStore}) => JSON.stringify(projectOrderStore.get().order) === ${JSON.stringify(JSON.stringify([before[1], ":"]))})`, "the order back as it was")
+  await until(`window.mako.preferences().then((values) => JSON.stringify(values['rail.projectOrder']) === ${JSON.stringify(JSON.stringify([before[1], ":"]))})`, "and in the account")
+  await until(`JSON.stringify([...document.querySelectorAll('.thread-jump-scope [data-project-movable]')].map((section) => section.dataset.projectSection)) === ${JSON.stringify(JSON.stringify([before[1], before[0], ...before.slice(2)]))}`, "and on screen")
   // The projects nobody dragged go on ordering as they are worked in: the last one, worked in now, passes the one above
   // it, and the project dragged keeps its place. The pointer leaves the rail first, which holds every place while inside.
   await move(900, 500)
