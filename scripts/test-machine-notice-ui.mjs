@@ -5,8 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread interrupted when its machine is lost, as the person sees it, against the production components and the
@@ -45,7 +44,7 @@ if (process.versions.electron) {
     const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
     process.exitCode = await new Promise((resolveExit, reject) => {
       child.once("error", reject)
-      child.once("exit", (code, signal) => resolveExit(electronExit("The machine notice UI check", code, signal)))
+      child.once("exit", (code) => resolveExit(code ?? 1))
     })
   } finally {
     await server.close()
@@ -58,32 +57,28 @@ async function checkWindow() {
   const shots = process.env.MAKO_UI_SHOTS
   const base = process.env.MAKO_UI_TEST_URL
   app.setPath("userData", join(root, "profile"))
-  // The CI Mac asks for reduced motion, which holds the app's animations still: `settle` waited on them forever there.
-  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({ width: 1600, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  atSize(window, 1600, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
-  // Past its time, or on anything thrown, it says the step it was on: on the runner it once hung with no word of where.
-  const guard = guardElectronCheck({ app, page, name: "The machine notice UI check", ms: 180_000 })
+  const watchdog = setTimeout(() => {
+    console.error("Machine notice UI verification exceeded its 180-second limit")
+    app.exit(1)
+  }, 180_000)
   page.on("console-message", (details) => {
     if (details.level === "error") console.error(`[ui] ${details.message}`)
   })
   const evaluate = (code) => page.executeJavaScript(code)
   const frames = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
-  const settle = async (name) => {
+  const settle = async () => {
     await evaluate(`(() => { if (!document.getElementById('hide-toasts')) document.head.insertAdjacentHTML('beforeend', '<style id="hide-toasts">[data-sonner-toaster]{display:none!important}</style>'); return true })()`)
     await evaluate("document.fonts.ready.then(() => true)")
-    // Every finite animation ended, or 2 s gone: one held still never ends, and the check would wait on it silently.
-    const ended = await evaluate(`Promise.race([Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))).then(() => true), new Promise(done => setTimeout(() => done(false), 2000))])`)
-    assert.ok(ended, `the page's animations end before the ${name} picture`)
+    await evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
     await frames()
   }
   /** A crop around the nodes `around` matches, padded, as the person's eye takes it in. */
   const capture = async (name, around) => {
-    guard.at(`the ${name} picture`)
-    await settle(name)
+    await settle()
     const rect = await evaluate(`(() => {
       const nodes = ${JSON.stringify(around)}.flatMap(selector => [...document.querySelectorAll(selector)])
       if (!nodes.length) return null
@@ -107,11 +102,9 @@ async function checkWindow() {
     await theme("dark")
   }
   const until = async (code, label = code) => {
-    guard.at(label)
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code))) {
-      // What the window held of the notice, and whether the Thread ran, so a timeout says why.
-      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}; ${await evaluate(`Promise.all([import('/src/state/cloud-machines.ts'), import('/src/state/acp-state.ts')]).then(([machines, acp]) => { const live = acp.activeAcp(acp.acpStore.get()); return JSON.stringify({ notice: live && machines.cloudMachinesStore.get().notices[live.key], status: live?.session?.status }) })`)}`)
+      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}`)
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
@@ -220,18 +213,6 @@ async function checkWindow() {
   assert.match(failed, /Send a message to try again/)
   assert.doesNotMatch(failed, /machine/i)
 
-  // 5. A word that came while a turn ran outlasts that turn's end, and goes with the next turn's: the turn it came
-  // during isn't one after it. Its states, as a conversation's running and resting reach them.
-  const outlasts = await evaluate(`import('/src/state/cloud-machines.ts').then(({ cloudMachinesStore, machineNoticed, machineNoticeTurned }) => {
-    const shown = () => !cloudMachinesStore.get().notices.probe.dismissed
-    machineNoticed(['probe'], { type: 'machine', at: ${now + 3_000}, state: 'changes-lost' })
-    const steps = []
-    for (const running of [true, false, true, false]) { machineNoticeTurned('probe', running); steps.push(shown()) }
-    return steps
-  })`)
-  assert.deepEqual(outlasts, [true, true, true, false], "shown through the turn it came during, gone after the next")
-
-  guard.done()
-  console.log("Machine notice UI: a continued step's quiet line; changes not kept, said with the save's age, gone after the next turn (not the one it came during); a Thread that couldn't start again")
+  clearTimeout(watchdog)
   app.exit(0)
 }

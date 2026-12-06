@@ -88,17 +88,17 @@ export function ScreenStack({ under, top, topKey, onBack }: { under: ReactNode; 
     let dragging = false
     const velocity = new Velocity()
     const width = () => innerWidth
-    const follow = (offset: number, at: number) => {
+    const follow = (offset: number) => {
       const x = offset < 0 ? rubberband(offset, width()) : offset
       screen.style.transform = `translate3d(${x}px, 0, 0)`
       for (const each of companions()) settle(each.element, each.frame(1 - Math.max(0, x) / width()))
-      velocity.add(x, at)
+      velocity.add(x)
     }
     const touchStart = (event: TouchEvent) => {
       const touch = event.touches[0]
       if (event.touches.length !== 1 || !touch || touch.clientX > EDGE_PX) return
       start = { x: touch.clientX, y: touch.clientY, from: catchElement(screen).x }
-      velocity.add(start.from, event.timeStamp)
+      velocity.add(start.from)
     }
     const touchMove = (event: TouchEvent) => {
       const touch = event.touches[0]
@@ -115,7 +115,7 @@ export function ScreenStack({ under, top, topKey, onBack }: { under: ReactNode; 
         dragging = true
       }
       if (event.cancelable) event.preventDefault()
-      follow(start.from + dx - SLOP_PX, event.timeStamp)
+      follow(start.from + dx - SLOP_PX)
     }
     const touchEnd = () => {
       if (!start) return
