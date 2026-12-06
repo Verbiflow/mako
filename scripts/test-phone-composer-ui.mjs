@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`, the dock, the composer) on the mock bridge
@@ -115,7 +115,7 @@ async function checkPhone() {
   const phone = async (theme, scene = "") => {
     // Each page starts from the fixture's own record: no choice kept by the one before.
     if ((await evaluate("location.protocol")) === "http:") await evaluate("localStorage.clear(), true")
-    await navigate(window, `${new URL("scripts/phone-composer.html", process.env.MAKO_PHONE_URL).href}?theme=${theme}${scene}`)
+    await window.loadURL(`${new URL("scripts/phone-composer.html", process.env.MAKO_PHONE_URL).href}?theme=${theme}${scene}`)
     await until("document.querySelectorAll('[data-answer]').length >= 3 && Boolean(document.querySelector('.web-composer-input'))", "the phone's transcript and composer")
     await evaluate("document.fonts.ready.then(() => true)")
   }

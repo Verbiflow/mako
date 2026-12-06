@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Run on a transcript's shell blocks, on the desk (`?mock&terminal=busy`, whose workspace's one shell runs npm), against
@@ -120,7 +120,7 @@ async function checkWindow() {
   const blocks = `[...document.querySelectorAll('.mako-prose .mako-code')]`
 
   try {
-    await navigate(page, `${base}?mock&terminal=busy`)
+    await page.loadURL(`${base}?mock&terminal=busy`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
     // Every write a shell is sent, as the host would be asked it.

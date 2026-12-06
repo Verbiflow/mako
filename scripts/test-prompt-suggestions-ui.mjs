@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A suggested next prompt in the empty composer, against the production components on the mock bridge:
@@ -106,7 +106,7 @@ async function checkWindow() {
 
   // --- The desk ---------------------------------------------------------------------------------------------------
   const desk = async (theme) => {
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&app=cloud-thread&prompt-suggestion`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&app=cloud-thread&prompt-suggestion`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
@@ -148,7 +148,7 @@ async function checkWindow() {
     window.setSize(393, 852)
     for (const theme of ["dark", "light"]) {
       await evaluate("localStorage.clear(), true").catch(() => undefined)
-      await navigate(window, `${new URL("scripts/phone-composer.html", base).href}?theme=${theme}&prompt-suggestion`)
+      await window.loadURL(`${new URL("scripts/phone-composer.html", base).href}?theme=${theme}&prompt-suggestion`)
       await until(`document.querySelector('.web-composer-input')?.placeholder === ${JSON.stringify(SUGGESTION)} && Boolean(document.querySelector('[data-suggestion-key]'))`, "the suggestion in the phone's composer")
       assert.match(await evaluate("document.querySelector('[data-suggestion-key]').innerText"), /^Use$/, "under a finger, the key says what it does")
       await capture(`phone-${theme}`, [".web-composer"])

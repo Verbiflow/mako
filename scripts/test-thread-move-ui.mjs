@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A Thread moving to the cloud, against the production components and the
@@ -925,7 +925,7 @@ async function checkWindow() {
   const phases = (action) => evaluate(`window.mockMovePhases.${action}(), true`)
   /** A new Thread on its own branch, signed in with the cloud: its first message makes its worktree and starts it there. */
   const startThread = async (query, inWorktree = true) => {
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&making=fast&move-steps${query}`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&making=fast&move-steps${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark', newThreadsInWorktree: ${inWorktree}}))`)
     await until(`Boolean(document.querySelector('.composer-input')) && !document.querySelector('.composer-input').readOnly`, "the composer")
     await evaluate(`(() => {

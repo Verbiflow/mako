@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Quoting an earlier reply, through production components (`AcpPanel`, the
@@ -149,7 +149,7 @@ async function checkQuotes() {
   const answerId = (needle) => evaluate(`[...document.querySelectorAll('[data-answer]')].find(node => node.textContent.includes(${JSON.stringify(needle)}))?.getAttribute('data-answer')`)
 
   try {
-    await navigate(window, new URL("scripts/quote-reply.html", process.env.MAKO_QUOTE_URL).href)
+    await window.loadURL(new URL("scripts/quote-reply.html", process.env.MAKO_QUOTE_URL).href)
     await until("document.querySelectorAll('[data-answer]').length >= 3 && Boolean(document.querySelector('.composer-input'))", "the fixture's answers and composer")
     await evaluate("document.fonts.ready.then(() => true)")
     await evaluate(`(() => {

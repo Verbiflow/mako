@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Answering a tool approval, against the production composer and transcript
@@ -91,7 +91,7 @@ async function checkWindow() {
   try {
     // Drawn, though behind other windows: a window never shown runs no animation frames.
     window.showInactive()
-    await navigate(page, `${process.env.MAKO_UI_TEST_URL}scripts/live-workflow.html`)
+    await page.loadURL(`${process.env.MAKO_UI_TEST_URL}scripts/live-workflow.html`)
     await until("Boolean(document.querySelector('.composer-input'))")
     await evaluate(`(() => { document.head.insertAdjacentHTML('beforeend', '<style>[data-sonner-toaster]{display:none!important}</style>'); return true })()`)
     // The fixture page draws the desk's parts without its shell, which paints the theme.

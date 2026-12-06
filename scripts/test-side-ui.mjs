@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Side questions in the window, against the mock bridge: `/btw` in the `/`
 // menu, a question asked while a turn runs, its answer streaming in the
@@ -160,7 +160,7 @@ async function check() {
   }
 
   try {
-    await navigate(window, `${process.env.MAKO_SIDE_CHECK_URL}?mock`)
+    await window.loadURL(`${process.env.MAKO_SIDE_CHECK_URL}?mock`)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
     await until("Boolean(document.querySelector('[data-composer] textarea'))", "the composer")
 

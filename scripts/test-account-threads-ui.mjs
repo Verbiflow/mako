@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Another device's cloud Thread, as this Mac's window shows it, against the production components and the fixture
@@ -125,7 +125,7 @@ async function checkWindow() {
   const row = `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(title)}))`
 
   {
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&events`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
     assert.equal(await evaluate(`Boolean(${row})`), false, "not listed before the account says so")
@@ -239,7 +239,7 @@ async function checkWindow() {
   {
     // The sidebar lists Threads, wherever they run: this Mac's Thread with two Sessions, another Mac's with three and a
     // cloud machine's with two are one row each, its Sessions folded under it, saying where it runs.
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&events&app=rail`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
@@ -294,7 +294,7 @@ async function checkWindow() {
   {
     // The Studio went quiet three hours ago: its Thread's row stops saying anything runs or waits there, and says when
     // the Studio was last seen instead, in the row and in its tip. Heard from again, the row is as it says.
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&events&app=rail`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")

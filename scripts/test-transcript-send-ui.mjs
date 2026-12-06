@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A long Apex Thread (`?mock&app=apex&turns=260`, windowed rows, the Shiver card and the Fins' reports below them) on
@@ -170,7 +170,7 @@ async function sendOn(BrowserWindow, base, shots, { surface, path, width, height
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 3 : 2, mobile })
   if (mobile) await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
   // A cold dev server reloads the page once its dependencies are bundled, aborting this load; the waits below hold.
-  await navigate(window, new URL(path, base).href).catch((error) => {
+  await window.loadURL(new URL(path, base).href).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
   if (open) await until(open, `the Apex on the ${surface}`)

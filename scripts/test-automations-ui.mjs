@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /** A value as a JavaScript literal safe to put in page code: JSON, with the characters JSON leaves bare that a script can't hold escaped too. */
 const UNSAFE = { "<": "\\u003C", ">": "\\u003E", "/": "\\u002F", "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0", "\u2028": "\\u2028", "\u2029": "\\u2029" }
@@ -116,7 +116,7 @@ async function checkWindow() {
   const text = (selector) => evaluate(`document.querySelector(${jsString(selector)})?.innerText ?? null`)
   const store = (expression) => evaluate(`import('/src/state/automations.ts').then(({ automationsStore }) => { const state = automationsStore.get(); return ${expression} })`)
   const open = async (url) => {
-    await navigate(window, url)
+    await window.loadURL(url)
     await until(`document.querySelector('[data-rail-top-row="automations"]') !== null`, "the rail")
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264, theme: 'dark'}))`)
     await until(`import('/src/state/automations.ts').then(({ automationsStore }) => automationsStore.get().loaded)`, "automations read")
@@ -534,7 +534,7 @@ async function checkWindow() {
   console.log("PASS: the empty state asks what should run on its own and starts a Thread with it; templates under it")
 
   // 15. A routed window (the web desk) draws no Automations: no row, no view.
-  await navigate(window, `${base}scripts/web-desk.html?app=busy`)
+  await window.loadURL(`${base}scripts/web-desk.html?app=busy`)
   await until(`document.querySelector('[data-rail-top]') !== null`, "the web desk")
   assert.equal(await evaluate(`document.querySelector('[data-rail-top-row="automations"]')`), null, "no Automations row on the web desk")
   console.log("PASS: the web desk leaves Automations out")

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Sending to a conversation while it opens, against the mock bridge's kept
 // scene (`?mock&app=kept`) with its page reads held by the check. A
@@ -95,7 +95,7 @@ async function check() {
   const copy = "/mock/claude-kept-copy.jsonl"
 
   try {
-    await navigate(window, `${process.env.MAKO_OPENING_CHECK_URL}?mock&app=kept`)
+    await window.loadURL(`${process.env.MAKO_OPENING_CHECK_URL}?mock&app=kept`)
     await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer")
     await until(`(async () => { const { threadsStore } = await import('/src/state/threads.ts'); return threadsStore.get().threads.some((ref) => ref.path === ${JSON.stringify(fresh)}) })()`, "the catalog")
     // Page reads of a held path wait for the check; a send is recorded where it went.

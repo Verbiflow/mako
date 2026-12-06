@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A Thread that leads Fins but isn't a deliberate Apex, on the mock bridge: it keeps a plan and rules from its first
 // Fin, so its Overview shows its Plan as a deliberate Apex's does, and offers nothing to promote it for. Light and
@@ -82,7 +82,7 @@ async function shoot() {
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
     window.setSize(1440, 900)
-    await navigate(page, `${base}?mock&app=apex&apexes=none&fins=overview&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&apexes=none&fins=overview&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(APEX)}); return true })`)
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ theme: ${JSON.stringify(theme)} }))`)

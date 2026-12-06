@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Both ends of a handoff between Apexes on the mock bridge (design §8.6, §33.3). In the sender's transcript, its
 // `agents_send` with kind handoff is one quiet divider, "Handed off to Backend", with its first words and task and
@@ -103,7 +103,7 @@ async function shoot() {
 
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
-    await navigate(page, `${base}?mock&app=apex&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(APEX)}); return true })`)
     await until(`import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get())?.key === ${JSON.stringify(APEX)})`, "the Apex's Thread")

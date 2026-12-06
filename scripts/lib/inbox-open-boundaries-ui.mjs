@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
-import { navigate } from "./test-window.mjs"
 
 /** Production open actions with delayed mock bridge replies; no provider or real profile. */
 export async function checkInboxOpenBoundaries({ window, base, evaluate, until, frames, click }) {
   const failures = []
   const load = async () => {
-    await navigate(window, `${base}?mock&app=apex`)
+    await window.loadURL(`${base}?mock&app=apex`)
     await until(`Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))`, "open boundary fixture")
     await click('.thread-jump-scope [data-apex-row]')
     await until(`Boolean(document.querySelector('[data-session-tab][aria-selected="true"]'))`, "open boundary Session")

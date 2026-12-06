@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // Every mark of work in progress moves for as long as its work runs, in
 // production components on the isolated live workflow fixture: the sweep
@@ -91,7 +91,7 @@ async function check() {
   page.debugger.attach("1.3")
   const reduceMotion = (reduce) => page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
 
-  await navigate(window, new URL("scripts/live-workflow.html", process.env.MAKO_ANIMATIONS_UI_URL).href)
+  await window.loadURL(new URL("scripts/live-workflow.html", process.env.MAKO_ANIMATIONS_UI_URL).href)
   await until("Boolean(document.querySelector('[data-fixture=turn-parallel]'))", "the fixture")
 
   /**

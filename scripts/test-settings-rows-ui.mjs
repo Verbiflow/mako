@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -131,7 +131,7 @@ async function checkWindow() {
   const litRow = (anchor) => `(() => { const node = document.querySelector('[role=dialog] main [data-setting-reveal]'); return node?.dataset.settingRow === ${JSON.stringify(anchor)} })()`
   const settled = () => evaluate(`new Promise(resolve => setTimeout(() => resolve(true), 2600))`)
 
-  await navigate(window, `${base}?mock&plugins=none`)
+  await window.loadURL(`${base}?mock&plugins=none`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: 'dark', railOpen: true }); return true })`)
 

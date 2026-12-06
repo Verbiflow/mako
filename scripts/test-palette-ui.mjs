@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -156,7 +156,7 @@ async function checkWindow() {
     console.log(`PASS: ${label}: caret in the palette, no key leaked, Escape closed it alone, focus back on ${before}`)
   }
 
-  await navigate(window, `${base}?mock&plugins=none`)
+  await window.loadURL(`${base}?mock&plugins=none`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: 'dark', railOpen: true }); return true })`)
   await installLeakWatch()
@@ -448,7 +448,7 @@ async function checkWindow() {
   assert.ok(sortedKeys[5] < 100, "a keystroke's rows paint well inside 100 ms")
 
   // An Apex on screen: the mock's Apex scene, its Fins working.
-  await navigate(window, `${base}?mock&app=apex&plugins=none`)
+  await window.loadURL(`${base}?mock&app=apex&plugins=none`)
   await until(`document.querySelector('[data-thread-row][data-apex-row]') !== null`, "the Apex scene draws its Apex")
   await click(`[data-thread-row][data-apex-row]`)
   await frames()

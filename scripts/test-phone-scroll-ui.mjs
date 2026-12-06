@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A commit can land even between two frame callbacks, before that frame's ResizeObserver delivery. Require the
 // geometry itself to settle across frames; elapsed frames alone don't prove the row was measured and followed.
@@ -342,7 +342,7 @@ async function checkScroll() {
     }
   }
   const phone = async (theme) => {
-    await navigate(window, `${new URL("scripts/phone-scroll.html", process.env.MAKO_SCROLL_URL).href}?theme=${theme}`)
+    await window.loadURL(`${new URL("scripts/phone-scroll.html", process.env.MAKO_SCROLL_URL).href}?theme=${theme}`)
     await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length >= 2`, "the phone's transcript")
     await evaluate("document.fonts.ready.then(() => true)")
     await evaluate(INSTRUMENT)
@@ -638,7 +638,7 @@ async function checkScroll() {
     await evaluate("window.scrollCheck.stop(), true")
 
     // 7. An earlier page arriving under a resting finger: the line under it stays.
-    await navigate(window, `${new URL("scripts/transcript-scroll-browser.html", process.env.MAKO_SCROLL_URL).href}?turns=90&paged=12&answer=4000`)
+    await window.loadURL(`${new URL("scripts/transcript-scroll-browser.html", process.env.MAKO_SCROLL_URL).href}?turns=90&paged=12&answer=4000`)
     await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length >= 2`, "the paged transcript")
     await rest()
     // Flicked up to the top until its source is asked for a page ("Loading earlier turns…"; the turns it already holds
@@ -684,7 +684,7 @@ async function checkScroll() {
     await send("Emulation.setTouchEmulationEnabled", { enabled: false })
     await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
     for (const turns of [20, 250]) {
-      await navigate(window, `${new URL("scripts/transcript-scroll-browser.html", process.env.MAKO_SCROLL_URL).href}?turns=${turns}`)
+      await window.loadURL(`${new URL("scripts/transcript-scroll-browser.html", process.env.MAKO_SCROLL_URL).href}?turns=${turns}`)
       // A windowed transcript mounts only the rows around what's shown.
       await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length >= 2`, "the laptop's transcript")
       await evaluate(INSTRUMENT)

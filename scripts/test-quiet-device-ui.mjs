@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { literal } from "./lib/page-code.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A Thread whose device is quiet, in the web app (`phone-apex.html`, `web-desk.html`): what the device is and the one
@@ -126,7 +126,7 @@ async function check() {
       }
     })()`)
 
-  const phone = (query) => navigate(window, `${new URL("scripts/phone-apex.html", base).href}?app=apex&listed=off&theme=dark&${query}`)
+  const phone = (query) => window.loadURL(`${new URL("scripts/phone-apex.html", base).href}?app=apex&listed=off&theme=dark&${query}`)
   await pointer(true)
 
   // Read from the copy its Mac keeps: each stage over the composer, said once.
@@ -165,7 +165,7 @@ async function check() {
   window.setContentSize(1280, 800)
   for (const [why, title, fix] of STAGES) {
     const where = `a laptop, ${why || "dropped"}`
-    await navigate(window, `${new URL("scripts/web-desk.html", base).href}?app=apex&thread=apex&listed=off&theme=dark${why ? `&why=${why}` : ""}`)
+    await window.loadURL(`${new URL("scripts/web-desk.html", base).href}?app=apex&thread=apex&listed=off&theme=dark${why ? `&why=${why}` : ""}`)
     await until(`Boolean(document.querySelector('[data-copy-notice]'))`, `${where}: the notice`)
     const notice = await evaluate(`(${visible})('[data-copy-notice]').map((node) => node.innerText)`)
     assert.equal(notice.length, 1, `${where}: one notice`)

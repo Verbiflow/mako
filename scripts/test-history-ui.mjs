@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Settings › History on the mock bridge (`?mock`): a skill an agent removed, one a sync replaced, and a harness's
 // settings file Mako wrote, newest first. It checks what each row says, restores one and sees what was there kept at
@@ -68,7 +68,7 @@ async function shoot() {
   const rows = () => evaluate("[...document.querySelectorAll('[data-history-entry]')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())")
   for (const theme of ["light", "dark"]) {
     nativeTheme.themeSource = theme
-    await navigate(window, `${base}?mock&idle=1&theme=${theme}`)
+    await window.loadURL(`${base}?mock&idle=1&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'history' })); true")
     await until("document.querySelector('[data-settings-section=history]')?.getAttribute('aria-current') === 'page'", "Settings › History")

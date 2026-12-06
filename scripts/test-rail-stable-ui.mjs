@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The rail's order holds from its first paint, on a desk shaped like a person's who works in many places
@@ -108,7 +108,7 @@ async function checkWindow() {
   })()`
   const recordFrom = async (url, label) => {
     const { identifier } = await page.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: RECORD })
-    await navigate(window, url)
+    await window.loadURL(url)
     await until(`document.querySelectorAll('.thread-jump-scope [data-flip-key^="folder:"]').length >= 6`, `${label}: folders painted`)
     // The catalog's second read comes 1.5 s after its first, the other device's rows 1 s after that.
     await until(`import('/src/state/acp-state.ts').then(({acpStore}) => Object.values(acpStore.get().conversations).some(c => c.elsewhere === 'Laptop'))`, `${label}: the other device's rows arrived`, 20_000)

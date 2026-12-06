@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check().catch(async (error) => {
@@ -114,7 +114,7 @@ async function check() {
   const stopDaemon = () => { try { if (daemonPid) process.kill(daemonPid, "SIGTERM") } catch {} }
   const watchdog = setTimeout(() => { stopDaemon(); app.exit(1) }, 60000)
   try {
-    await navigate(window, 
+    await window.loadURL(
       `${process.env.MAKO_TERMINAL_UI_URL}scripts/terminal-live-browser.html?cwd=${encodeURIComponent(root)}`
     )
     await until(

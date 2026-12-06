@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * An Apex's Fins are current the moment the person comes back to its Thread (`npm run test:fins-fresh-on-return-ui`):
@@ -86,7 +86,7 @@ async function check() {
   /** The page's own: opens a Thread by its row's title. */
   const OPEN = "window.__open = (title) => { [...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes(title)).click(); return true }; true"
 
-  await navigate(window, `${process.env.MAKO_FRESH_UI_URL}?mock&app=apex&apexes=1`)
+  await window.loadURL(`${process.env.MAKO_FRESH_UI_URL}?mock&app=apex&apexes=1`)
   await until("[...document.querySelectorAll('[data-thread-row]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row")
   await evaluate(OPEN)
   await evaluate("window.__open('Mobile polish')")

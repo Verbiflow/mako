@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Settings › Projects against the production components and the fixture desk: the project's right-click in the
@@ -139,7 +139,7 @@ async function checkWindow() {
   const onProjects = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Projects'`
   const settingsClosed = `!document.querySelector('[role="dialog"] main h2')`
 
-  await navigate(window, `${base}?mock&app=stopped`)
+  await window.loadURL(`${base}?mock&app=stopped`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark', hiddenProjects: []}))`)
   await until(`document.querySelector('[data-app-control="stopped"]') !== null`, "the desk rendered")
   // The opener and what it opens, recorded instead of reaching an editor.

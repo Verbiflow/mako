@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The Apex surfaces on the mock bridge: Between Apexes in an Apex's Overview (below its Fins, a row a message, which
 // way, with whom, the kind, its first words or task and where it stands, no borders and no Retry); a message from
@@ -81,7 +81,7 @@ async function shoot() {
     nativeTheme.themeSource = theme
     // 1. Between Apexes, in the Overview.
     window.setSize(1440, 900)
-    await navigate(page, `${base}?mock&app=apex&fins=overview&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&fins=overview&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     // The Apex's own Thread, whose companion pane is its Overview.
     await evaluate("import('/src/state/acp.ts').then(({ acp }) => { acp.open('1ead1ead-2000-4000-8000-000000001ead'); return true })")
@@ -108,7 +108,7 @@ async function shoot() {
 
     // 3. The phone: Apexes first, then the New Apex sheet.
     window.setSize(400, 860)
-    await navigate(page, `${base}scripts/phone-apex.html?app=apex&theme=${theme}`)
+    await page.loadURL(`${base}scripts/phone-apex.html?app=apex&theme=${theme}`)
     await until("Boolean(document.querySelector('[data-apex-glance]'))", "the phone's Apexes")
     const glance = await text("[data-apex-glance]")
     assert.match(glance, /^Apexes/)

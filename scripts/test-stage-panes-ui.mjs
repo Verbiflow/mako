@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // No pane is ever left blank on the desk's stage, and when the stage is laid out wrong the desk says so itself. On the
 // mock bridge's Apex scene at a 1352 × 847 window (the size a person saw the transcript squeezed into the top of the
@@ -93,7 +93,7 @@ async function check() {
   const panes = `${viewer}.then(({ viewerStore }) => viewerStore.get().panes.length)`
 
   const open = async () => {
-    await navigate(window, `${base}?mock&app=apex`)
+    await window.loadURL(`${base}?mock&app=apex`)
     await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the rail")
     await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
     await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer")

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Who cloud commits and pull requests are authored as, in Settings › Git on the desktop (the fixture desk's own
@@ -113,7 +113,7 @@ async function checkWindow() {
   // The desktop: the fixture desk's own Settings › Git, opened where "Open pull requests as me" is.
   const section = "#pull-requests"
   const desktop = async (query, theme) => {
-    await navigate(window, `${base}?mock${query}`)
+    await window.loadURL(`${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'git#pull-requests' }))`)
@@ -121,7 +121,7 @@ async function checkWindow() {
     await evaluate(`document.querySelector('${section}').scrollIntoView({ block: 'center' })`)
   }
   const failing = async (query, theme) => {
-    await navigate(window, `${base}?mock${query}`)
+    await window.loadURL(`${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'git#pull-requests' }))`)
@@ -196,7 +196,7 @@ async function checkWindow() {
   // The web client: a laptop's browser draws the desktop's group; a phone the touch layout.
   const fixture = async (query, size) => {
     window.setContentSize(size.width, size.height)
-    await navigate(window, `${base}scripts/github-person-check.html?${query}`)
+    await window.loadURL(`${base}scripts/github-person-check.html?${query}`)
   }
   const deskGroup = "#pull-requests"
   const phoneGroup = "section:has([role=radiogroup][aria-label='Commits and pull requests'])"

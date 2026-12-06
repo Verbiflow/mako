@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Settings › Account's Sync against the production components and the mock
@@ -111,7 +111,7 @@ async function checkWindow() {
     }
   }
   const openAccount = async (query) => {
-    await navigate(window, `${base}?mock${query}`)
+    await window.loadURL(`${base}?mock${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })), true`)
@@ -160,7 +160,7 @@ async function checkWindow() {
   // 4. Sessions not synced, as the sync daemon says (failures that lasted): the rail says how many and what kept the
   // first out in a person's words, opening Settings › Account, where each is said so, with the account's own words and
   // its correlation ID one disclosure away.
-  await navigate(window, `${base}?mock&cloud=signed-in&invited&sync=failing`)
+  await window.loadURL(`${base}?mock&cloud=signed-in&invited&sync=failing`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
   await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
   await until(`document.querySelector('[data-sync-rail]') !== null`, "the rail's line")
@@ -193,7 +193,7 @@ async function checkWindow() {
   await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`)
 
   // One Session not synced: the rail and Settings name it.
-  await navigate(window, `${base}?mock&cloud=signed-in&invited&sync=failing-one`)
+  await window.loadURL(`${base}?mock&cloud=signed-in&invited&sync=failing-one`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
   await until(`document.querySelector('[data-sync-rail]') !== null`, "the rail's line for one")
   // It's one of the footer's "N to resolve" lines (the calm rail), read once that opens.

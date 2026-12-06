@@ -20,7 +20,6 @@ const CHECKS = [
   "node scripts/cursor-sdk-pins.mjs --check",
   "node scripts/lazy-schemas.mjs",
   "node scripts/check-test-scratch.mjs",
-  "node scripts/check-test-page-loads.mjs",
   "node scripts/check-design-tokens.mjs",
   "node scripts/check-sibling-selectors.mjs",
   "node scripts/check-actionable-toasts.mjs",

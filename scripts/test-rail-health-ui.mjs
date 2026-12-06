@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Rail health, Pause all and Do this first on the mock bridge (design §21, §33.4): an Apex's rail row counts what it
 // holds, owes and queues (only what isn't 0, faint, its tip in words); the rail footer's menu pauses all work and then
@@ -83,7 +83,7 @@ async function shoot() {
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
     window.setSize(1440, 900)
-    await navigate(page, `${base}?mock&app=apex&fins=overview&health&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&fins=overview&health&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ theme: ${JSON.stringify(theme)} }))`)
     await evaluate(`import('/src/state/apexes.ts').then(({ loadApexes }) => loadApexes())`)
@@ -118,7 +118,7 @@ async function shoot() {
 
     // 4. The phone's Apexes header: the same control.
     window.setSize(400, 860)
-    await navigate(page, `${base}scripts/phone-apex.html?app=apex&theme=${theme}`)
+    await page.loadURL(`${base}scripts/phone-apex.html?app=apex&theme=${theme}`)
     await until("Boolean(document.querySelector('[data-apex-glance] [data-pause-all]'))", "Pause all in the phone's header")
     assert.equal(await evaluate("document.querySelector('[data-apex-glance] [data-pause-all]').getAttribute('aria-label')"), "Pause all work")
     await evaluate("document.querySelector('[data-apex-glance] [data-pause-all]').closest('div').setAttribute('data-shot', 'phone'); true")

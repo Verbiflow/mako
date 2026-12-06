@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Move into Apex by a drag, and Remove from Apex from a Fin's menu, on the mock desk's Apex (`?mock&app=apex`), every
@@ -88,7 +88,7 @@ async function check() {
       await pause(40)
     }
   }
-  await navigate(window, `${base}/?mock&app=apex`).catch((error) => {
+  await window.loadURL(`${base}/?mock&app=apex`).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
   // The page has loaded before the debugger drives it: input before then has crashed Electron here.

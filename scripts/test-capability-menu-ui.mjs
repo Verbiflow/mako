@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The composer's `/` and `$` capability menu against a real host: discovery
@@ -80,7 +80,7 @@ async function check() {
   const rows = () => evaluate("[...document.querySelectorAll('[data-mention-menu] [role=option]')].map(node => ({title: node.querySelector('.font-mono').textContent, builtIn: Boolean(node.querySelector('[aria-label=\"Built into Mako\"]')), badge: node.querySelector('[data-slot], .ring-inset')?.textContent ?? null, group: node.closest('[role=group]').getAttribute('aria-label')}))")
   const watchdog = setTimeout(() => app.exit(1), 240_000)
   try {
-    await navigate(window, base)
+    await window.loadURL(base)
     await until("Boolean(document.querySelector('.composer-input')) && !document.querySelector('.composer-input').readOnly")
     const profiles = await evaluate("window.mako.harnessProfiles()")
     const report = {}

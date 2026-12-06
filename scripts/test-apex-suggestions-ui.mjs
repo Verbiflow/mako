@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The Inbox's suggestions about Apexes, on the mock bridge's Apex scene (`?mock&app=apex&suggest`): "Make Release prep
 // an Apex?" with its drafted description, and "An Apex for web?" for an Apex whose Fins work in two projects, both in
@@ -77,7 +77,7 @@ async function shoot() {
 
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
-    await navigate(window, `${base}?mock&app=apex&idle=1&suggest&theme=${theme}`)
+    await window.loadURL(`${base}?mock&app=apex&idle=1&suggest&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await setTheme(theme)
     await openInbox()

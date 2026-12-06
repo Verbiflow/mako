@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A project's app setup against the production components and the fixture
@@ -135,7 +135,7 @@ async function checkWindow() {
   const settingsOpen = `document.querySelector('[role="dialog"] main h2')?.textContent === 'Projects' && Boolean(document.querySelector('[data-project-part="App"]'))`
   const appText = `document.querySelector('[data-project-part="App"]').innerText`
 
-  await navigate(window, `${base}?mock&app=stopped`)
+  await window.loadURL(`${base}?mock&app=stopped`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
   await until(`document.querySelector('[data-app-control="stopped"]') !== null`, "the Run control rendered")
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 })
@@ -207,7 +207,7 @@ async function checkWindow() {
   await until(`!document.querySelector('[role="dialog"] main h2')`)
 
   // 6. The account out of reach: the versions this Mac took are shown, saying they may not be the newest.
-  await navigate(window, `${base}?mock&app=stopped&recipe=behind`)
+  await window.loadURL(`${base}?mock&app=stopped&recipe=behind`)
   await until(`document.querySelector('[data-app-control="stopped"]') !== null`)
   await rightClick('[data-app-control="stopped"]')
   await until(`document.querySelector('[role="menu"] [data-app-action="app-setup"]') !== null`)
@@ -219,7 +219,7 @@ async function checkWindow() {
   await until(`!document.querySelector('[role="dialog"] main h2')`)
 
   // 7. The running app's own menu ends with the same row.
-  await navigate(window, `${base}?mock&app=running`)
+  await window.loadURL(`${base}?mock&app=running`)
   await until(`document.querySelector('[data-app-control="running"]') !== null`)
   await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 })
   await click('[data-app-control="running"]')

@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkComposer().then(async () => {
@@ -69,7 +69,7 @@ async function checkComposer() {
   }
   const watchdog = setTimeout(() => app.exit(1), 240_000)
   try {
-    await navigate(window, new URL("scripts/live-workflow.html", base).href)
+    await window.loadURL(new URL("scripts/live-workflow.html", base).href)
     await until("Boolean(document.querySelector('.composer-input'))")
     await click(".composer-input")
     await page.debugger.sendCommand("Input.insertText", { text: "Compare " })
@@ -111,7 +111,7 @@ async function checkComposer() {
     assert.ok(!JSON.stringify(sent).includes("report [notes.txt]"))
     console.log("PASS: real file input, nested filenames, remove button, Delete, Backspace, undo, reattachment, and outgoing payload")
 
-    await navigate(window, base)
+    await window.loadURL(base)
     await until("Boolean(document.querySelector('.composer-input')) && document.querySelectorAll('[data-thread-row]').length > 0")
     const cwd = await evaluate("window.mako.boot().then(boot => (boot.tabs.find(tab => tab.id === boot.activeTabId) ?? boot.tabs[0]).session.meta.cwd)")
     const profiles = await evaluate("window.mako.harnessProfiles()")

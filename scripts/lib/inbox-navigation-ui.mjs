@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
 import { checkInboxOpenBoundaries } from "./inbox-open-boundaries-ui.mjs"
-import { navigate } from "./test-window.mjs"
 
 /** Explicit navigation through the rendered rail and strip, without starting an agent. */
 export async function checkInboxNavigation({ window, page, base, evaluate, until, frames, click, capture }) {
-  await navigate(window, `${base}?mock&app=apex`)
+  await window.loadURL(`${base}?mock&app=apex`)
   await until(`Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))`, "navigation fixture")
   // Its Fins hang under the Apex once it's unfolded (folded is the default).
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })`)
@@ -220,7 +219,7 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   await until(`!document.querySelector('[data-inbox]')`, "New thread leaves Inbox")
   console.log("PASS: Automations and Pull requests over the conversation, Setup Settings and Back, Search and New thread")
 
-  await navigate(window, `${base}?mock&app=rail`)
+  await window.loadURL(`${base}?mock&app=rail`)
   await until(`Boolean(document.querySelector('[data-thread-row][data-flip-key="/mock/devin.jsonl"]'))`, "native/folded rail fixture")
   const nativeRow = '[data-thread-row][data-flip-key="/mock/devin.jsonl"]'
   await click(nativeRow)

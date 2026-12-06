@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Comments on picked lines, through the production file viewer, the Changes
 // panel's diff, its Review stream and a commit's diff in the center, with
@@ -113,7 +113,7 @@ async function check() {
 
   const timer = setTimeout(() => app.exit(1), 120_000)
   try {
-    await navigate(window, `${process.env.MAKO_LINE_URL}scripts/line-comments.html`)
+    await window.loadURL(`${process.env.MAKO_LINE_URL}scripts/line-comments.html`)
     await until("Boolean(document.querySelector('[data-changes] diffs-container')?.shadowRoot?.querySelector('[data-column-number]'))", "the Changes diff renders")
     await evaluate("window.composed = 0; window.addEventListener('mako:compose', () => { window.composed += 1 }); true")
     const VIEWER = 'section[aria-label="Workbench pane"]'

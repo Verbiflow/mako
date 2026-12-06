@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // An Apex's proposed description on the mock bridge (design §6, §33.6): the card under its description in the
 // Overview, "Proposed by Mobile polish", the words it adds and takes away, why, then Use this, Edit and ×; Edit puts
@@ -84,7 +84,7 @@ async function shoot() {
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
     window.setSize(1440, 900)
-    await navigate(page, `${base}?mock&app=apex&fins=overview&proposed&placed=studio&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&fins=overview&proposed&placed=studio&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(APEX)}); return true })`)
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => prefsStore.set({ theme: ${JSON.stringify(theme)} }))`)

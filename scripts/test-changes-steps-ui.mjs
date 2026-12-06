@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Changes, turn by turn, and test files folded out of its list, on `scripts/changes-steps.html`
@@ -109,7 +109,7 @@ async function check() {
     nativeTheme.themeSource = theme
     await window.loadURL("about:blank")
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false })
-    await navigate(window, `${url}?theme=${theme}`)
+    await window.loadURL(`${url}?theme=${theme}`)
     await until(`document.querySelector('[data-turn-steps]') && ${count(4)} && document.querySelector('[data-review-file]')`, "turn 3 and its files")
 
     // Turn 3 of 7, in the turn's bar, the scope menu naming the same turn.
@@ -162,7 +162,7 @@ async function check() {
     await until(`!document.querySelector('[data-folded-tests]') && ${count(4)}`, "the tests listed again")
 
     // The Files list on what isn't committed, folded: its sources, one line for the tests, the header counting all.
-    await navigate(window, `${url}?theme=${theme}&layout=files`)
+    await window.loadURL(`${url}?theme=${theme}&layout=files`)
     await until("document.querySelectorAll('[data-change-path]').length === 9", "the Files list")
     await setPref("foldTestFiles", true)
     await until("document.querySelector('[data-folded-tests]')?.dataset.foldedTests === '2'", "the Files list's tests folded")

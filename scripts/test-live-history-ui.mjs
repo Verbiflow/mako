@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 async function check() {
 app.setPath('userData', join(process.env.MAKO_HISTORY_ROOT, 'browser'))
@@ -26,7 +26,7 @@ const capture = async name => {
 }
 const deadline = setTimeout(() => app.exit(1), 90000)
 try {
-  await navigate(window, process.env.MAKO_HISTORY_URL + 'scripts/live-workflow.html')
+  await window.loadURL(process.env.MAKO_HISTORY_URL + 'scripts/live-workflow.html')
   await until("Boolean(document.querySelector('.composer-input'))")
   await evaluate(`(async () => {
     const original = window.mako;

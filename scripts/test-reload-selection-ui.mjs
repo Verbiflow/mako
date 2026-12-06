@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
   const root = testScratch('mako-reload-ui-')
@@ -41,7 +41,7 @@ async function review() {
   const timeout = setTimeout(() => app.exit(1), 120000)
   const results = []
   try {
-    await navigate(window, process.env.MAKO_RELOAD_URL + 'scripts/reload-selection.html')
+    await window.loadURL(process.env.MAKO_RELOAD_URL + 'scripts/reload-selection.html')
     await until("Boolean(document.querySelector('.composer-input'))")
     const fixtureHarnesses = await evaluate("import('/src/dev/harness-fixtures.ts').then(({fixtureHarnesses})=>fixtureHarnesses.map(entry=>entry.provider))")
     page.debugger.attach('1.3')

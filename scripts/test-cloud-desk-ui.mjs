@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * A Thread already in the cloud on the desk (`?mock&app=cloud-thread`), against the production components:
@@ -114,7 +114,7 @@ async function checkWindow() {
   const folder = "/Users/you/src/shop"
   /** The desk with the cloud Thread open and its Terminal dock shown. */
   const open = async (query) => {
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&app=cloud-thread${query}`)
+    await window.loadURL(`${base}?mock&cloud=signed-in&invited&app=cloud-thread${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)

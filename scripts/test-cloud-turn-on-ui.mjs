@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Mako Cloud in Settings › Account and the sidebar, against the production components and the mock bridge: an
@@ -114,7 +114,7 @@ async function checkWindow() {
     }
   }
   const open = async (query, settings = true) => {
-    await navigate(window, `${base}?mock&cloud=signed-in${query}`)
+    await window.loadURL(`${base}?mock&cloud=signed-in${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     if (settings) {

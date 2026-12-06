@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Which of a Thread's Sessions a message goes to, on every client, through the production pieces on the mock bridge
@@ -131,7 +131,7 @@ async function check() {
     }
     const open = async (path, ready) => {
       if ((await evaluate("location.protocol")) === "http:") await evaluate("localStorage.clear(), true")
-      await navigate(window, new URL(path, process.env.MAKO_PICKER_URL).href)
+      await window.loadURL(new URL(path, process.env.MAKO_PICKER_URL).href)
       await until(ready, `${path} drawn`)
       await evaluate("document.fonts.ready.then(() => true)")
     }

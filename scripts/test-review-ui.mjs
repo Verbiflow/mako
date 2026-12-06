@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // Code review in the window, against the mock bridge: `/review` in the `/`
 // menu, the picker's targets and keys, a review on each kind of harness —
@@ -179,7 +179,7 @@ async function check() {
   }
 
   try {
-    await navigate(window, `${process.env.MAKO_REVIEW_CHECK_URL}?mock`)
+    await window.loadURL(`${process.env.MAKO_REVIEW_CHECK_URL}?mock`)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
     await until("Boolean(document.querySelector('[data-composer] textarea'))", "the composer")
     await until("Boolean(document.querySelector('[data-sonner-toast]'))", "the fixture's plugin toast", 8000).catch(() => {})

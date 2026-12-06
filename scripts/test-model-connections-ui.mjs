@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Gateways and local models (Settings › Agents & accounts) and Add a connection, the production
@@ -105,7 +105,7 @@ async function checkWindow() {
     app.exit(1)
   }, 90_000)
   try {
-    await navigate(window, `${process.env.MAKO_CONNECTIONS_URL}scripts/model-connections.html`)
+    await window.loadURL(`${process.env.MAKO_CONNECTIONS_URL}scripts/model-connections.html`)
 
     /* The list: what the person kept, each saying what it serves. A plan's sign-ins are its agent's own row in
        Agents & accounts, never listed again here. */

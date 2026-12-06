@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 // When a plan runs out mid-work, on the mock bridge (`docs/multiple-accounts.md`): Mako never moves work by itself and
 // never asks up front. A window with nothing chosen and two harnesses signed in asks nothing and reads no Fin defaults
@@ -94,7 +94,7 @@ async function shoot() {
     guard.at(`never a question, ${theme}`)
     // 1. Never a question: two harnesses signed in, as on a first run after an upgrade, in every window. Nothing at
     // start asks for the Fin defaults: Settings and the limit line load them (`loadFinDefaults`) when they draw.
-    await navigate(page, `${base}?mock&app=apex&idle=1&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&idle=1&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await setTheme(theme)
     await until(`${signedIn}.then((n) => n >= 2)`, "two harnesses signed in")
@@ -133,7 +133,7 @@ async function shoot() {
     guard.at(`Settings › Models, ${theme}`)
     // 3. Settings › Models, the desk's control under Your models; gone from Settings › Fins. Opening Settings reads the
     // Fin defaults; with nothing chosen, as after an upgrade, Ask me is in effect until the person picks.
-    await navigate(page, `${base}?mock&app=apex&idle=1&theme=${theme}`)
+    await page.loadURL(`${base}?mock&app=apex&idle=1&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk once more")
     assert.equal(await reading(), undefined, "nothing read before Settings opens")
     await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'fins' })); true")
@@ -156,7 +156,7 @@ async function shoot() {
     guard.at(`the phone's Models page, ${theme}`)
     // 4. The phone's Models page: the same choice, written to the account.
     atSize(window, 400, 860)
-    await navigate(page, `${base}scripts/phone-models.html?theme=${theme}`)
+    await page.loadURL(`${base}scripts/phone-models.html?theme=${theme}`)
     await until("Boolean(document.querySelector('[data-run-out]'))", "the phone's choice")
     await evaluate("document.querySelector('[data-run-out]').closest('section').setAttribute('data-phone-run-out', ''); document.querySelector('[data-phone-run-out]').scrollIntoView({ block: 'center' }); true")
     await evaluate("[...document.querySelectorAll('[data-phone-run-out] button')].find((b) => b.innerText === 'Wait for the reset').click(); true")

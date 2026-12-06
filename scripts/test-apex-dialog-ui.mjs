@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // The New Apex form and an Apex's description in its Overview, on the mock bridge's Apex scene (`?mock&app=apex`):
 // the fields it has (Name, What area does this own?, Folder, Starts on), the line that says an Apex owns an ongoing
@@ -102,7 +102,7 @@ async function shoot() {
     nativeTheme.themeSource = theme
     for (const size of SIZES) {
       window.setSize(size.width, size.height)
-      await navigate(window, `${base}?mock&app=apex&idle=1&theme=${theme}`)
+      await window.loadURL(`${base}?mock&app=apex&idle=1&theme=${theme}`)
       await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
       await setTheme(theme)
       await openForm()
@@ -142,7 +142,7 @@ async function shoot() {
   const darkAgain = async () => setTheme("dark")
 
   // Near the end of its room the count speaks, and past it the form waits, saying by how much.
-  await navigate(window, `${base}?mock&app=apex&idle=1&theme=dark`)
+  await window.loadURL(`${base}?mock&app=apex&idle=1&theme=dark`)
   await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
   await darkAgain()
   await openForm()
@@ -156,7 +156,7 @@ async function shoot() {
   await evaluate("document.querySelector('[data-apex-dialog] [data-apex-submit]') && document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true")
 
   // Made, the Apex opens on its composer for the first task.
-  await navigate(window, `${base}?mock&app=apex&idle=1&theme=dark`)
+  await window.loadURL(`${base}?mock&app=apex&idle=1&theme=dark`)
   await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
   await openForm()
   await type("[data-apex-field=name]", "Backend")
@@ -173,7 +173,7 @@ async function shoot() {
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true")
 
   // The Overview edits the whole description in place; Escape puts it back.
-  await navigate(window, `${base}?mock&app=apex&fins=overview&theme=dark`)
+  await window.loadURL(`${base}?mock&app=apex&fins=overview&theme=dark`)
   await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
   await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('.companion-panel [data-apex-header] [data-description-field]'))", "the Overview's description")
@@ -181,7 +181,7 @@ async function shoot() {
   assert.match(await evaluate("document.querySelector('.companion-panel [data-apex-field=description]').value"), /^Phone and iPad polish before 0\.9[^\n]*\nCovers: .*\nNot: /, "the whole description, every line")
   await capture("overview-description-dark.png")
   nativeTheme.themeSource = "light"
-  await navigate(window, `${base}?mock&app=apex&fins=overview&theme=light`)
+  await window.loadURL(`${base}?mock&app=apex&fins=overview&theme=light`)
   await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
   await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('.companion-panel [data-apex-header] [data-description-field]'))", "the Overview's description")

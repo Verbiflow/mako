@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Calls Mako closed, through production components on the transcript fixture
@@ -71,7 +71,7 @@ async function capture() {
   }
   const base = new URL("/scripts/transcript-browser.html", process.env.MAKO_STOPPED_PAGE)
   base.searchParams.set("mode", "Stopped calls")
-  await navigate(page, base.href)
+  await page.loadURL(base.href)
   await until("document.querySelectorAll('main button[aria-expanded]').length >= 2", "the turns' work")
   await evaluate("document.fonts.ready.then(() => true)")
   await evaluate("document.querySelector('header').style.display = 'none'; true")

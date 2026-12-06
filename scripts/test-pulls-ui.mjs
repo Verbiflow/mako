@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * The Pull requests panel on the mock bridge (`?mock`), whose project holds three repositories: `acme/api` and
@@ -77,7 +77,7 @@ async function check() {
   }
   await window.loadURL("about:blank")
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
-  await navigate(window, `${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
+  await window.loadURL(`${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
   await until("Boolean(document.querySelector('[data-side-rail] [data-surface-id=pulls]'))", "the Pull requests tab")
 
   // The tab: beside Changes, reading who needs the person in the attention hue.
@@ -199,7 +199,7 @@ async function check() {
     await mkdir(shots, { recursive: true })
     for (const theme of ["light", "dark"]) {
       nativeTheme.themeSource = theme
-      await navigate(window, `${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
+      await window.loadURL(`${base}/?mock`).catch((error) => { if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error })
       // The desk paints the account's theme (dark in the mock); a shot paints the one it's of.
       // The mock's own toasts (a demo plugin that fails to load) aren't the page's.
       const paint = `(() => { document.documentElement.classList.toggle("light", ${theme === "light"}); document.documentElement.style.colorScheme = "${theme}"; document.querySelectorAll("[data-sonner-toast]").forEach((toast) => toast.remove()); return true })()`

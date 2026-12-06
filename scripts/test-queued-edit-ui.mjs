@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 /**
  * Editing a queued message happens in the composer (`src/state/queued-edit.ts`), on the desk's composer over a live
@@ -215,7 +215,7 @@ async function check() {
     return draft()
   }
   const load = async () => {
-    await navigate(window, `${base}/scripts/live-workflow.html`).catch((error) => {
+    await window.loadURL(`${base}/scripts/live-workflow.html`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
     await until("Boolean(document.querySelector('.composer-input'))", "the composer")
@@ -360,7 +360,7 @@ async function check() {
     // 10. The phone's composer, the same flow: the edit holds the queue, ✓ saves it in place, the draft comes back.
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
     const phone = async (theme) => {
-      await navigate(window, `${base}/scripts/phone-composer.html?theme=${theme}`).catch((error) => {
+      await window.loadURL(`${base}/scripts/phone-composer.html?theme=${theme}`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
       await until("Boolean(document.querySelector('.web-composer-input'))", "the phone's composer")

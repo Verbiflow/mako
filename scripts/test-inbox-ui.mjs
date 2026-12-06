@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 import { checkInboxNavigation } from "./lib/inbox-navigation-ui.mjs"
 
 /**
@@ -170,7 +170,7 @@ async function checkWindow() {
   const inboxCount = () => evaluate(`Number(document.querySelector('[data-rail-top-row="inbox"] [data-inbox-count]')?.textContent ?? 0)`)
   const rollup = () => evaluate(`document.querySelector('.thread-jump-scope [data-apex-row]')?.dataset.finCounts ?? ''`)
 
-  await navigate(window, `${base}?mock&app=apex`)
+  await window.loadURL(`${base}?mock&app=apex`)
   await until(`document.querySelector('[data-rail-top]') !== null && document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-mark]') !== null`, "the rail with the Apex")
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
   await frames()
@@ -328,7 +328,7 @@ async function checkWindow() {
 
   // 5. The phone: the desk's Inbox row with its count; projects with their Threads, an Apex's asking Fins hung under it.
   window.setContentSize(390, 844)
-  await navigate(window, `${base}scripts/phone-apex.html?app=apex`)
+  await window.loadURL(`${base}scripts/phone-apex.html?app=apex`)
   await until(`document.querySelector('[data-rail-top]') !== null && document.querySelectorAll('[data-asking-fin]').length > 0`, "the phone's top rows and asking Fins")
   const phone = await evaluate(`({ chips: [...document.querySelectorAll('[data-rail-top] [data-rail-top-row]')].map((node) => node.dataset.railTopRow), count: Number(document.querySelector('[data-rail-top-row="inbox"] [data-inbox-count]')?.textContent ?? 0), groups: document.querySelectorAll('[data-project-group]').length, fins: [...document.querySelectorAll('[data-asking-fin]')].map((node) => ({ fin: node.dataset.finRow, text: node.innerText.replace(/\\s+/g, ' '), under: node.closest('[data-hung-fins]')?.dataset.hungFins })) })`)
   console.log("PHONE", JSON.stringify(phone))

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
 // on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
@@ -97,7 +97,7 @@ async function check() {
   /** Brings `node` near the top of the scroller it's in, which follows the transcript's end, and says where it is now. */
   const BRING_UP = "const bringUp = (node) => { let box = node.parentElement; while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement; if (box) { box.style.scrollBehavior = 'auto'; box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })); box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top - 40 } };"
   // A cold dev server reloads the page once its dependencies are bundled, aborting this load; the waits after it hold.
-  const load = (url) => navigate(window, url).catch((error) => {
+  const load = (url) => window.loadURL(url).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
   const text = (selector) => evaluate(`document.querySelector('${selector}')?.innerText.replace(/\\s+/g, ' ') ?? ''`)

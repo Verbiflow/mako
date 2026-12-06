@@ -21,11 +21,8 @@ export function atSize(window, width, height) {
 }
 
 /**
- * Loads `url` in a UI test's window (a BrowserWindow, or a page's WebContents) as a page of its own: through
- * about:blank, the page it left collected there (`releaseLeftPage`), and once more if its renderer dies as it loads,
- * which it says. Every page a UI check loads goes through here (`check-test-page-loads.mjs`), and only a blank page,
- * which loads nothing, goes straight. A failure is the load's own, so a check that expects a cold dev server's
- * reload to abort its load still catches it.
+ * Loads `url` in a UI test's window as a page of its own: through about:blank, and once more if its renderer dies as
+ * it loads, which it says.
  *
  * Chromium keeps a same-site page's renderer for the next page, and on the Mac runner that renderer died (SIGTRAP) as
  * a fixture page left one for another a moment after it loaded: shiver-card-ui's browser-to-phone step in 18 runs of 500
@@ -37,19 +34,19 @@ export function atSize(window, width, height) {
  * `MAKO_TEST_KILL_LOADS` (the numbers of this window's loads, from 1, comma-separated) kills the renderer 20 ms into
  * each such load, to show the path: the probe that found it, as a switch.
  */
-export async function navigate(target, url) {
-  const contents = target.webContents ?? target
-  const count = (loads.get(contents) ?? 0) + 1
-  loads.set(contents, count)
+export async function navigate(window, url) {
+  const contents = window.webContents
+  const count = (loads.get(window) ?? 0) + 1
+  loads.set(window, count)
   const kill = (process.env.MAKO_TEST_KILL_LOADS ?? "").split(",").map(Number).includes(count)
   for (let attempt = 1; ; attempt += 1) {
     let gone
     const died = (_event, details) => { gone = details }
     contents.on("render-process-gone", died)
     try {
-      await contents.loadURL("about:blank")
+      await window.loadURL("about:blank")
       await releaseLeftPage(contents)
-      const loading = contents.loadURL(url)
+      const loading = window.loadURL(url)
       if (kill && attempt === 1) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
       await loading
       return
@@ -85,7 +82,7 @@ export async function releaseLeftPage(contents) {
   }
 }
 
-/** Each page's loads so far, for `MAKO_TEST_KILL_LOADS`. */
+/** Each window's loads so far, for `MAKO_TEST_KILL_LOADS`. */
 const loads = new WeakMap()
 
 /**

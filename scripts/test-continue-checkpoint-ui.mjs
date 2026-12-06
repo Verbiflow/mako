@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Continue in the cloud from a Mac's cloud checkpoint, as the desk confirms it (`continueFromWords`), against the
@@ -92,7 +92,7 @@ async function checkWindow() {
   const confirmation = async (checkpoint) => {
     let words = ""
     for (const theme of ["dark", "light"]) {
-      await navigate(window, `${base}scripts/continue-mac.html?scene=offer&theme=${theme}${checkpoint ? `&checkpoint=${checkpoint}` : ""}`)
+      await window.loadURL(`${base}scripts/continue-mac.html?scene=offer&theme=${theme}${checkpoint ? `&checkpoint=${checkpoint}` : ""}`)
       await until(`[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Continue')`, "the offer")
       await click(`[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Continue')`)
       await until(`document.querySelector('[data-confirm-dialog]') !== null`, "the confirmation")

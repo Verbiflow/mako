@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage } from "./lib/test-window.mjs"
 
 // A message to a Thread whose folder is gone, on the mock desk (`?mock`), whose start finds it gone
 // as the host's does: the message waits in the queue, unsent, under one line above the composer that says what's gone
@@ -76,11 +76,11 @@ async function check() {
   const fresh = async (theme) => {
     nativeTheme.themeSource = theme
     const at = `${new URL("?mock", process.env.MAKO_FOLDER_URL)}`
-    await navigate(window, at)
+    await window.loadURL(at)
     await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer")
     // The theme is a preference the app paints again whenever preferences change.
     await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-    await navigate(window, at)
+    await window.loadURL(at)
     await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer again")
     await until("Boolean(document.querySelector('[data-sonner-toast]'))", "the fixture's plugin toast", 8000).catch(() => {})
     await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(b => b.click()); true")
