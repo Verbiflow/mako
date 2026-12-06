@@ -6950,7 +6950,7 @@ cloud as a Mac goes off, as it sleeps (the sleep watch holds the sleep,
 off within `SHUTDOWN_HOLD_MS`, its own stop waiting for what's still under
 way as long again; a quit's Apple event fires no `shutdown`, and isn't held,
 since a quit held during a shutdown reads as refusing it) and from the quit
-sheet (`CloudHandOffs`). A Thread in a tree of agents moves only when that
+sheet (`CloudHandOffs`). Always to the cloud: a sleep parks and notes, and only the account continues a quiet Mac's Thread, so an always-on device of the person's can't be the destination until the account continues on a device too (`docs/device-network.md` section 2). A Thread in a tree of agents moves only when that
 wouldn't cut the tree (`treeCut` in `@mako/protocol/moves`, the one rule): the
 tree's record stays where its Apex runs, so an Apex with Fins that haven't
 ended stays, and so does a Fin, by its edge, open or closed, unless its Apex's
