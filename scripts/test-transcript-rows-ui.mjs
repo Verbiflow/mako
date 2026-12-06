@@ -671,14 +671,22 @@ async function check() {
   }
   if (part !== "crossings") {
     // What the crossing paints, frame by frame, as the screen shows it: a frame can be wrong with every box right by the time
-    // anything can read one. A reader who's still sees no frame that isn't the one before, wherever they rest.
-    for (const up of [500, 1500]) {
+    // anything can read one. A reader who's still sees no frame that isn't the one before, wherever they rest. At 1×, as
+    // CI's Macs draw: there a row a fraction of a pixel off paints its text a whole pixel off, which a Retina screen's
+    // half pixels hid. Where the reader rests decides which fractions are in view, so it's read at several places.
+    const nativeScale = screen.getDisplayMatching(window.getBounds()).scaleFactor
+    for (const up of [500, 900, 1250, 1500]) {
       guard.at(`a narrow window: the crossing in pixels, ${up} px up`)
       await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false })
       await window.loadURL(`${base}/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
+      // An emulated scale draws at 1× but scrolls at the screen's own: the zoom makes the window's real pixels CSS ones
+      // (zoom belongs to the origin, so it's set once the page is on it).
+      page.setZoomFactor(1 / nativeScale)
+      await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: Math.round(1100 / nativeScale), height: Math.round(800 / nativeScale), deviceScaleFactor: nativeScale, mobile: false })
+      assert.deepEqual(await evaluate("[devicePixelRatio, innerWidth, innerHeight]"), [1, 1100, 800], "a narrow window, drawn and scrolled at 1×")
       await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", "the Apex's turns")
       await evaluate(TURNS)
       await turnsShortOfCrossing()
@@ -714,8 +722,9 @@ async function check() {
       // A runner paints at its own rate: what matters is frames on both sides of it, not how many.
       const before = around.filter((frame) => frame.at < crossedAt).length, after = around.length - before
       assert.ok(before >= 2 && after >= 2, `the screencast saw both sides of the crossing: ${before} frames before it, ${after} after`)
-      // Wrong for a frame is unlike both what was there and what settled: code without its colours, a turn over another. A
-      // reader's text settling a fraction of a pixel over is unlike one of them only, and stays.
+      // Wrong for a frame is unlike both what was there and what settled: code without its colours, a turn over another.
+      // What stays changed is the reader's text moved. The windowed column stands its rows where the flowing one had them,
+      // to the fraction, so nothing moves; lines a pixel lower changed a tenth of the screen, and passed a budget of 10%.
       const pixels = around.map((frame) => nativeImage.createFromBuffer(Buffer.from(frame.data, "base64")).crop(crop).toBitmap())
       const unlike = (one, other) => {
         let changed = 0
@@ -727,14 +736,17 @@ async function check() {
       const stayed = unlike(was, settled)
       const flash = around.map((frame, index) => ({ frame, by: Math.min(unlike(pixels[index], was), unlike(pixels[index], settled)), at: Math.round(frame.at - crossedAt) })).reduce((most, each) => each.by > most.by ? each : most)
       console.log(`a narrow window, ${up} px up: ${around.length} painted frames around the crossing, ${before} before it; the most any frame was unlike both sides ${flash.by.toFixed(2)}% ${flash.at} ms from it; what stayed changed ${stayed.toFixed(2)}%`)
-      if (flash.by > 1 || stayed > 10) {
+      if (flash.by > 1 || stayed > 1) {
         await mkdir(evidence, { recursive: true })
         for (const [name, frame] of [["before", around[0]], ["flash", flash.frame], ["settled", around.at(-1)]])
           await writeFile(join(evidence, `crossing ${up} px up ${name}.png`), Buffer.from(frame.data, "base64"))
       }
       assert.ok(flash.by <= 1, `a narrow window, ${up} px up: the crossing paints a frame ${flash.by.toFixed(2)}% unlike both what was there and what settled, ${flash.at} ms from it`)
-      assert.ok(stayed <= 10, `a narrow window, ${up} px up: the crossing leaves the screen ${stayed.toFixed(2)}% changed`)
+      assert.ok(stayed <= 1, `a narrow window, ${up} px up: the crossing leaves the screen ${stayed.toFixed(2)}% changed`)
     }
+    // Away from the page first: zoomed back under it, the page lays out again inside its resize observers.
+    await window.loadURL("about:blank")
+    page.setZoomFactor(1)
 
     // A finger, or a fling, in a tall turn as the crossing comes: what's read goes with the gesture, and never leaps. Turns
     // here run past 5,000 px on a phone, and only a tall one shows a reader sent to its top.

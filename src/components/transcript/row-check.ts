@@ -126,7 +126,7 @@ export function rowChecker<Row extends RowElement = Element>(): RowChecker<Row> 
         mounted.set(index, element)
         if (only && !only.has(element)) continue
         const key = keyOf(index)
-        const real = Math.round(element.getBoundingClientRect().height)
+        const real = element.getBoundingClientRect().height
         const stale = rows.itemSizeCache.get(key) ?? rows.options.estimateSize(index)
         const registered = rows.elementsCache.get(key) === element
         // The virtualizer places only the rows it has, and a row it lost is observed again here.

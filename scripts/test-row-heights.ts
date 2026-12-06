@@ -18,7 +18,7 @@ const row = (chars: number, pxPerChar: number, tools = 0, lines = 0): KeptRow =>
   const unseen = { chars: 4000, lines: 20, tools: 3 }
   const real = row(4000, 0.45, 3, 20).size
   assert.ok(Math.abs(estimateRow(unseen, learned) - real) < Math.abs(360 - real) / 10, "An unseen row's estimate is far nearer than a constant")
-  assert.ok(!Number.isInteger(estimateRow(unseen, learned)), "An estimate is never a measurement's whole number")
+  assert.ok(!Number.isInteger(estimateRow(unseen, learned) * 64), "An estimate is never a size a row measures, in 64ths of a pixel")
   assert.ok(estimateRow({ chars: 0, lines: 0, tools: 40 }, learned) > estimateRow({ chars: 0, lines: 0, tools: 2 }, learned), "Tool rows count")
   assert.ok(sameFacts(unseen, { ...unseen }) && !sameFacts(unseen, { ...unseen, chars: 4001 }))
 }
