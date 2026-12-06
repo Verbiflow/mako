@@ -448,8 +448,8 @@ export function MendLine({ mend, className }: { mend: Mend; className?: string }
 }
 
 /**
- * Horizontal usage bar — context window, diff ratio, anything 0..1. `children` draw over it, unclipped: a plan window's
- * pace tick (`PaceTick`).
+ * Horizontal usage bar — context window, diff ratio, anything 0..1. `children` draw over it, unclipped. A plan window's
+ * meter is its own (`UsageMeter`).
  */
 export function Meter({
   value,
