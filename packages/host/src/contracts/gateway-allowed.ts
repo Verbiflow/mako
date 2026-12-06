@@ -137,6 +137,12 @@ const ALLOWED: readonly string[] = [
   // cloud machine refuses it: its harnesses run on the account's sign-ins.
   "mako:place-sign-in",
   "mako:place-sign-in-wait",
+  // What another device weighs before it moves a Thread here (`CloudMoves.check`): whether this device's Git reaches
+  // the Thread's remote, by a look that clones nothing.
+  "mako:place-reach",
+  // The place picker of a Thread a Mac runs, on the web app, the phone and another Mac's desk: what a move of it to
+  // another device would meet, weighed by the host that runs it before anything moves.
+  "mako:thread-move-check",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

@@ -352,14 +352,14 @@ async function checkWindow() {
     await evaluate(`([...document.querySelectorAll('[data-thread-row]')].filter((each) => /Rebuild the search index|Bisect the upload timeout|Reproduce the flaky upload/.test(each.innerText)).forEach((each) => each.setAttribute('data-place-row', '')), true)`)
     await both("rail-machine", ["[data-place-row]"])
 
-    // Opened, its composer says where it runs: the machine's name under the same server, and no way to move it yet.
+    // Opened, its composer says where it runs: the machine's name under the same server, which opens where it can move.
     await evaluate(`([...document.querySelectorAll('[data-thread-row]')].find((each) => each.innerText.includes('Rebuild the search index')).click(), true)`)
     await until(`Boolean(document.querySelector('[data-run-place="device"]'))`, "the open Thread's place")
     // Its name folds away in a narrow composer, so it's read as written, and from the chip's tip.
     assert.equal(await evaluate(`document.querySelector('[data-run-place="device"]').textContent.trim()`), "build-box")
     assert.equal(await evaluate(`document.querySelector('[data-run-place="device"]').title`), "Runs on build-box")
     assert.equal(await evaluate(`document.querySelector('[data-run-place="device"] [data-place]').dataset.place`), "machine")
-    assert.equal(await evaluate(`document.querySelector('[data-run-place="device"]').tagName`), "SPAN", "it says where, and offers no move")
+    assert.equal(await evaluate(`document.querySelector('[data-run-place="device"]').tagName`), "BUTTON", "it says where, and offers its moves (test-thread-move-ui.mjs)")
     await both("thread-machine", ['[data-run-place="device"]', "[data-place-row]"])
   }
 

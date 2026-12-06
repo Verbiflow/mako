@@ -158,6 +158,12 @@ export type MoveArrivalDeps = {
   /** Clones a repository at `path` as the agent clones the Thread's: its blobs fetched as read, whole or not at all. */
   clone?(repository: { path: string; url: string; branch?: string }): Promise<void>
   /**
+   * A path the carry names at the device it came from, as this host has it: on another of the person's devices the
+   * Thread's folder isn't at the same path (`DeviceArrivals`), so its other repositories and its project folder's files
+   * land at the same place inside the folder here. Absent: the same path, as on a cloud machine.
+   */
+  here?(path: string): string
+  /**
    * By folder, the records pulled ahead as the machine got ready for a move (`readyForMove`), which its stage and
    * arrival wait for rather than read again.
    */
@@ -189,9 +195,15 @@ export const MoveReadyInputSchema = z.lazy(() => z.object({
   /**
    * A move to a device rather than a cloud machine (`DeviceArrivals`, docs/device-network.md): the device it comes
    * from, which keeps its bytes in its originals, the move and the Thread, and the repository this device finds its
-   * checkout of, or clones, for the Thread's worktree here. A cloud machine refuses it.
+   * checkout of, or clones, for the Thread's worktree here. `project`: a project folder of several repositories: the
+   * Thread's at the device's path (`folder`), inside which the move's `folder` and each of `repositories` are, and the
+   * name of the project it mirrors, which a clone of the whole project here is named for (device moves version 2). A
+   * cloud machine refuses it.
    */
-  from: z.object({ device: z.uuid(), move: z.uuid(), thread: z.uuid(), repository: CloudRepositorySchema }).strict().optional(),
+  from: z.object({
+    device: z.uuid(), move: z.uuid(), thread: z.uuid(), repository: CloudRepositorySchema,
+    project: z.object({ folder: z.string().min(1).max(4_096), name: z.string().min(1).max(255) }).strict().optional(),
+  }).strict().optional(),
 }).strict())
 export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
 
@@ -458,7 +470,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -541,13 +553,14 @@ export async function applyArrivalCheckout(
  */
 async function applyRepositories(deps: ArrivalCheckoutDeps, link: RecordsLink, repositories: ReadonlyArray<Pick<QuietRepository, "path" | "checkpoint"> & { url?: string; branch?: string }>, scratch: string): Promise<void> {
   for (const repository of repositories) {
-    if (!existsSync(repository.path)) {
-      if (!repository.url || !deps.clone) throw new Error(`${repository.path} isn't on this machine, and it can't be cloned here.`)
-      await deps.clone({ path: repository.path, url: repository.url, ...repository.branch && { branch: repository.branch } })
+    const path = deps.here?.(repository.path) ?? repository.path
+    if (!existsSync(path)) {
+      if (!repository.url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
+      await deps.clone({ path, url: repository.url, ...repository.branch && { branch: repository.branch } })
     }
     const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
     await readCheckpoint(link, repository.checkpoint.sha256, bundle)
-    await applyMoveCheckpoint(deps.git, repository.path, bundle, repository.checkpoint, { replace: true })
+    await applyMoveCheckpoint(deps.git, path, bundle, repository.checkpoint, { replace: true })
   }
 }
 
@@ -577,7 +590,7 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
     if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
     // A project folder's own instruction files, beside its repositories, where the folder is.
     if (opened.project) {
-      const project = await placeProjectFiles(carry.folder, opened.project)
+      const project = await placeProjectFiles(deps.here?.(carry.folder) ?? carry.folder, opened.project)
       hostLog("moves", "a project folder's instruction files came with it", { move: input.move, placed: project.placed.length, ...project.failed.length && { failed: project.failed.join(", ") } })
     }
     // The person's own instruction files, which they said go to cloud machines: under this machine's home.

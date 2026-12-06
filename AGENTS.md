@@ -7065,8 +7065,8 @@ refusal after a claim never stands. The ready answer names the device's store
 and goes on after a restart (`DeviceArrivals.resume`); the owner follows the
 Thread as the device's (`CloudConversations.adoptAway`), and the device stops
 following it (`arrived`). A move is refused before the release, with its fix,
-when the device lacks the harness, can't resume it in another folder, isn't
-connected, or the Thread spans several repositories (not yet); the desk's
+when the device lacks the harness or hasn't signed it in, can't resume it in
+another folder, or isn't connected; the desk's
 notice of a harness it lacks offers Install there in place of Retry, read from
 that device (`weighDeviceFix`, `fixFailedMove`, `test:moves-ui`). A host call's
 arguments to another device are read as the wire carries them before they go
@@ -7080,6 +7080,21 @@ stores through the generated wire schemas. The live proof is
 `scripts/prove-device-moves.ts` (`prove-device-moves-linux.ts` for a container
 of the Linux device image), driven on a throwaway staging account by the
 cloud's own proof driver (`linux-device-proof.ts --proof moves`).
+A project folder of several repositories
+moves at version 2 (`from.project`): the device clones the whole project
+(`PlacedCheckouts.findProject`), mirrors the Thread's folder in it with each
+repository's worktree inside, and maps the carry's paths there
+(`MoveArrivalDeps.here`). `CloudMoves.check` (`mako:thread-move-check`,
+`DeviceMoveCheck`) weighs all of it before anything is made, asking the device
+its `moves`, `mako:place-harnesses` and `mako:place-reach` (a `git ls-remote`,
+nothing cloned); the place picker's rows and `thread_move` say its answer with
+its fix. `test-device-moves.ts` (in `test:moves`) moves one Thread and a project
+of two repositories both ways between two stores through the generated wire
+schemas. On the desk an open Thread's chip lists the account's devices
+(`ThreadMovePlaces`), each weighed by that check as it opens; a Thread another
+device runs is moved by that device: `CloudConversations` relays
+`mako:thread-move` and `mako:thread-move-check` to the device that owns the
+conversation (`test-thread-move-ui.mjs` 16–17, `test-cloud-conversations.ts`).
 An agent moves its Thread there with `thread_move` `to: device` and the device's
 name (`mako thread move device <name>`), found among the account's devices as a
 Fin's place is (`deviceNamed`): on full access at once, below it once the person

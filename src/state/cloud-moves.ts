@@ -177,7 +177,7 @@ export async function checkMoveAgain(conversationId: string): Promise<ThreadMove
 /** Only the owner's answer establishes a refusal. A transport error leaves the location unconfirmed. */
 async function askMove(conversationId: string, move: string, handOff: boolean, to?: MoveTo): Promise<ThreadMoveOutcome> {
   try {
-    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined, to && { device: to.device })
+    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined, to && { device: to.device, ...to.name && { name: to.name } })
     // Early refusals need not have emitted a step. A late reply must not replace a newer attempt.
     let owner = currentMove(move)
     if (owner?.origin === conversationId) {
