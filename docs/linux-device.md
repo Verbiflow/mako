@@ -104,7 +104,7 @@ later. Build it from a checkout:
 ```sh
 npm ci && npm run build:control-runtime
 node scripts/linux-host/prepare.mjs --output /tmp/mako-device-context
-docker build -f runtime/host/Dockerfile --target device -t mako-device /tmp/mako-device-context
+docker build --platform linux/amd64 -f runtime/host/Dockerfile --target device -t mako-device /tmp/mako-device-context
 ```
 
 Run it with a volume for its data, which holds its sign-in and its key, so a
@@ -121,10 +121,8 @@ On its first start the container joins and then runs the host; after that it
 starts as the device it joined as. A code that runs out before it's confirmed
 ends the join, and the container stops and keeps its name, so `docker run`
 can't run again; `docker start mako-device` starts it with a new code, which
-`docker logs` shows. The image builds for x64 and arm64, as Docker's own
-system is unless `--platform` says otherwise. On x64 the host runs on Node's
-pointer-compressed build, which Node publishes for x64 only; on arm64 it runs
-Node's own build, as a machine set up over SSH does.
+`docker logs` shows. The image is x64: Node's pointer-compressed
+build, which the host runs on, is published for x64 only.
 
 ## As a service
 
