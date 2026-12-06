@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, wheelIntoView } from "./lib/test-window.mjs"
 
 async function check() {
 app.setPath('userData', join(process.env.MAKO_HISTORY_ROOT, 'browser'))
@@ -84,7 +84,8 @@ try {
   await evaluate(`${toolRow}.click()`)
   await until("historyState().blocks.some(b=>b.type==='tool' && b.id==='tool-299' && !b.historyRest && b.output.length>120000)")
   await until("document.body.textContent.includes('Fixture output 299')")
-  await evaluate("Array.from(document.querySelectorAll('article')).find(e=>e.textContent.includes('Finding 299')).scrollIntoView({block:'start',behavior:'instant'})")
+  // With the wheel, as a reader goes there: moved by script, the transcript would still follow its end, and go back there.
+  await wheelIntoView(page, "Array.from(document.querySelectorAll('article')).find(e=>e.textContent.includes('Finding 299'))", { block: 'start' })
   await capture('complete-tool-output.png')
   const refresh = await evaluate(`(async () => {
     const before = {...window.historyReadCounts};

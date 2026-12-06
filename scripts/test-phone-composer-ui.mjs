@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`, the dock, the composer) on the mock bridge
@@ -356,10 +356,12 @@ async function checkPhone() {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
     await until("!document.querySelector('[data-reply-menu]')", "the sheet closing")
+    // With the wheel, as a reader goes there (`wheelIntoView`): moved by script, the transcript would still follow its
+    // end, and go back there before the picture.
+    await wheelIntoView(page, "[...[...document.querySelectorAll('[data-answer]')].at(-1).querySelectorAll('p')].find(node => node.textContent.startsWith('The retry fix holds'))")
     await evaluate(`(() => {
       const host = [...document.querySelectorAll('[data-answer]')].at(-1)
       const block = [...host.querySelectorAll('p')].find(node => node.textContent.startsWith('The retry fix holds'))
-      block.scrollIntoView({ block: 'center' })
       const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
       const nodes = []
       while (walker.nextNode()) nodes.push(walker.currentNode)

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { bringIntoView, capturedPage, navigate } from "./lib/test-window.mjs"
 
 // The Apex surfaces on the mock bridge: Between Apexes in an Apex's Overview (below its Fins, a row a message, which
 // way, with whom, the kind, its first words or task and where it stands, no borders and no Retry); a message from
@@ -68,7 +68,8 @@ async function shoot() {
   const capture = async (name, selector) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
-    if (selector) await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" }); true`)
+    // In the transcript with the wheel (`bringIntoView`): moved by script, it would still follow its end, and go back there.
+    if (selector) await bringIntoView(page, `document.querySelector(${JSON.stringify(selector)})`)
     await pause(150)
     const rect = selector ? await box(selector) : undefined
     if (rect && (rect.width <= 0 || rect.height <= 0)) throw new Error(`${selector} isn't on screen: ${JSON.stringify(rect)}`)
@@ -105,7 +106,6 @@ async function shoot() {
     await until("Boolean(document.querySelector('[data-apex-mail]')?.innerText.trim())", "the mail line, shown")
     assert.match(await text("[data-apex-mail]"), /^From Mobile · handoff task github:acme\/app#431 .*\/v2\/orders returns 100× prices/)
     assert.equal(await evaluate("document.querySelector('[data-apex-mail]').innerText.includes('[mako')"), false, "the header the agent read stays out of it")
-    await evaluate("document.querySelector('[data-apex-mail]').scrollIntoView({ block: 'center' }); true")
     await capture(`handoff-line-${theme}.png`, "[data-apex-mail]")
 
     // 3. The phone: Apexes first, then the New Apex sheet.

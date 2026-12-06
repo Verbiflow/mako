@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, wheelUntil } from "./lib/test-window.mjs"
 
 // A fork's view, against the mock bridge's fork-opening scene
 // (`?mock&app=fork-opening`), light and dark: the parent's turns are its
@@ -109,9 +109,11 @@ async function check() {
       await evaluate("document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(b => b.click())")
 
       // A sent message lands at the top of the view with room under it for the answer, so the parent's turns are
-      // above it, and the transcript draws only the rows near what's on screen: read from its top, they're there.
-      await evaluate("(() => { document.querySelectorAll('main, main *').forEach((node) => { if (node.scrollTop) node.scrollTop = 0 }); return true })()")
-      await until(`(document.querySelector('main') ?? document.body).innerText.includes(${JSON.stringify(first)})`, "the parent's turns, read from the top")
+      // above it, and the transcript draws only the rows near what's on screen: read from its top, they're there. The
+      // top is reached with the wheel (`wheelUntil`): moved there by script, the transcript would still follow its end
+      // and go back there at its next change.
+      const scroller = "document.querySelector('main [data-transcript-viewport]')"
+      await wheelUntil(page, scroller, `${scroller}.scrollTop <= 0 && (document.querySelector('main') ?? document.body).innerText.includes(${JSON.stringify(first)})`)
       const text = await transcript()
       const history = text.indexOf(first)
       const prompt = text.indexOf(asked)

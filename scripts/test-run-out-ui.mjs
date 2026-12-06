@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // When a plan runs out mid-work, on the mock bridge (`docs/multiple-accounts.md`): Mako never moves work by itself and
 // never asks up front. A window with nothing chosen and two harnesses signed in asks nothing and reads no Fin defaults
@@ -120,8 +120,10 @@ async function shoot() {
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
     await until("Boolean(document.querySelector('[data-limit-back]'))", "the way back offered")
     assert.match(await text("[data-limit-back]"), /Claude has room again.*Back to Claude/)
-    await evaluate(`(() => { const nodes = [...document.querySelectorAll('*')].filter((n) => n.children.length <= 3 && /^(Continued on Codex|Back on Claude)/.test(n.innerText ?? '')); nodes.forEach((n, i) => n.setAttribute('data-run-out-line', String(i))); nodes[0]?.scrollIntoView({ block: 'center' }); return nodes.length })()`)
+    await evaluate(`(() => { const nodes = [...document.querySelectorAll('*')].filter((n) => n.children.length <= 3 && /^(Continued on Codex|Back on Claude)/.test(n.innerText ?? '')); nodes.forEach((n, i) => n.setAttribute('data-run-out-line', String(i))); return nodes.length })()`)
     await until("document.querySelectorAll('[data-run-out-line]').length >= 2", "the two transcript lines")
+    // With the wheel, as a reader goes there: moved by script, the transcript would still follow its end, and go back there.
+    await wheelIntoView(page, "document.querySelector('[data-run-out-line=\"0\"]')")
     await capture(`thread-lines-${theme}.png`, "[data-run-out-line='0']")
     await capture(`back-offer-${theme}.png`, "[data-limit-back]")
     if (theme === "dark") {

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Appshots in the production desk with the fixture bridge (`?mock`): the
@@ -301,20 +301,11 @@ async function check() {
   await evaluate(`document.querySelector("[data-composer] textarea").value.includes("Why did") && window.dispatchEvent(new Event("mako:composer-send")); true`)
   await until(`Boolean(document.querySelector('[data-context-chip="window"]'))`, "the window chip in the sent prompt", 20_000)
   // The message draws its capture below its words, as the host sends it (`LiveDispatch`), and the reply is long. The
-  // transcript follows its end while the picture loads, which it does once it's scrolled into view: the chip is
-  // brought into view until it stays there, its picture loaded, before it's opened.
-  const chipStays = `(() => {
-    const chip = document.querySelector('[data-context-chip="window"]')
-    const box = chip.getBoundingClientRect()
-    const pictures = [...chip.closest('[class~="group/prompt"]').querySelectorAll('img')]
-    if (box.top >= 0 && box.bottom <= innerHeight && pictures.every(image => image.complete)) return true
-    chip.scrollIntoView({ block: "center" })
-    return false
-  })()`
-  for (let still = 0; still < 3; ) {
-    still = await evaluate(chipStays) ? still + 1 : 0
-    await new Promise((done) => setTimeout(done, 200))
-  }
+  // transcript follows its end while the picture loads, until the reader leaves it: the chip is brought into view with
+  // the wheel (`wheelIntoView`), which leaves it, and stays there while its picture loads, before it's opened. Brought
+  // there by script, the transcript went back to its end at the next change, and it took a loop of tries.
+  await wheelIntoView(page, `document.querySelector('[data-context-chip="window"]')`)
+  await until(`(() => { const chip = document.querySelector('[data-context-chip="window"]'); const box = chip.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight && [...chip.closest('[class~="group/prompt"]').querySelectorAll('img')].every(image => image.complete) })()`, "the chip in view, its picture loaded")
   await click('[data-context-chip="window"]')
   await until(`Boolean(document.querySelector('[aria-label="Capture of Electron"] img'))`, "the chip's preview")
   await toggleElements()

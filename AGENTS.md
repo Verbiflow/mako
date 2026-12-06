@@ -3394,7 +3394,12 @@ Four rules hold this together, and each has a specific failure it prevents:
   with no `scrollend`: left standing, the next layout shift would read as the
   reader's. Focus resting in a turn keeps that turn, and only a selection or
   moving input postpones what's released; `test-follow-ui.mjs` holds all of it
-  through bursts of reports on every form. A message the person just sent is
+  through bursts of reports on every form. So a UI check that brings something
+  in the transcript into view to hover, press, read as drawn or picture it does
+  so with the wheel (`wheelIntoView`, `wheelUntil` in
+  `scripts/lib/test-window.mjs`): moved by script (`scrollIntoView`,
+  `scrollTop`), the transcript still follows its end and goes back there at its
+  next change, from under the pointer (#1974). A message the person just sent is
   placed 24 px below the pane's top with its answer growing under it
   (`sentTurn`): still the end being followed, over room kept after the
   column (`data-send-room`) that is as tall as it takes and shorter by every

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // An Apex's Fins on the desk and the phone, through production components on the mock bridge (`?mock&app=apex&apexes=none`):
 // the rail lists only the Fins that need the person, under the Apex's row and its pips; a Fin's tab opens it in place with its brief and its
@@ -170,7 +170,9 @@ async function check() {
   assert.equal(door.note, undefined, "no hint line over the composer: @ and the Reply on a routing line say who a message goes to")
   assert.match(door.line, /^Passed your message to Sheet motion on iPad at its next step/)
   assert.equal(door.elsewhere, true)
-  await evaluate("document.querySelector('[data-routed]').scrollIntoView({ block: 'center' }); true")
+  // Lines in the transcript are brought into view with the wheel (`wheelIntoView`): moved by script, the transcript would
+  // still follow its end, and go back there before the picture.
+  await wheelIntoView(page, "document.querySelector('[data-routed]')")
   await both("apex", "orch-front-door-")
   await click("[data-routed-elsewhere]")
   await until("[...document.querySelectorAll('[data-slot=popover-content]')].some((node) => node.innerText.startsWith('Move your message to'))", "Send elsewhere's list")
@@ -180,9 +182,9 @@ async function check() {
 
   // What the person wrote to a Fin straight stands apart from the Apex's turn: their words, then the routing line,
   // marked direct. Reply on a line writes the next message to that Fin; × takes it back to the Apex.
+  await wheelIntoView(page, "document.querySelector('[data-direct-exchange]')")
   const directLine = await evaluate(`(() => {
     const exchange = document.querySelector('[data-direct-exchange]')
-    exchange?.scrollIntoView({ block: 'center' })
     return exchange ? { text: exchange.innerText.replace(/\\s+/g, ' '), reply: Boolean(exchange.querySelector('[data-routed-reply]')) } : null
   })()`)
   console.log("DIRECT LINE", JSON.stringify(directLine))
@@ -225,7 +227,7 @@ async function check() {
   await until(`document.querySelectorAll('[data-direct-exchange]').length === ${lines + 1}`, "its routing line")
   await until("!document.querySelector('[data-child-note=direct]')", "the next message going to the Apex")
   assert.equal(await evaluate("window.apexScene.asked()"), asked, "no turn of the Apex's")
-  await evaluate("[...document.querySelectorAll('[data-direct-exchange]')].at(-1).scrollIntoView({ block: 'center' }); true")
+  await wheelIntoView(page, "[...document.querySelectorAll('[data-direct-exchange]')].at(-1)")
   await both("direct-sent", "orch-names-")
 
   // The composer's chip opens the Agents panel: the Apex's Fins by group, above what its harness runs in the turn.
@@ -280,7 +282,8 @@ async function check() {
   assert.equal(child.lit, "Sheet motion on iPad", "the panel keeps the Apex's Fins, the open one lit")
   await both("child")
   // The message the Apex passed on reads as the person's own, with what the Apex added under it.
-  const passed = await evaluate(`(() => { const card = document.querySelector('[data-agent-words="Passed on"]'); if (!card) return null; card.scrollIntoView({ block: 'center' }); return card.innerText.replace(/\\s+/g, ' ') })()`)
+  await wheelIntoView(page, `document.querySelector('[data-agent-words="Passed on"]')`)
+  const passed = await evaluate(`(() => { const card = document.querySelector('[data-agent-words="Passed on"]'); if (!card) return null; return card.innerText.replace(/\\s+/g, ' ') })()`)
   console.log("PASSED ON", JSON.stringify(passed))
   assert.match(passed ?? "", /^Your message, passed on by Mobile polish/)
   assert.match(passed ?? "", /The sheet still jumps when the keyboard opens in split view\./)
@@ -369,7 +372,7 @@ async function check() {
   console.log("PHONE FRONT DOOR", JSON.stringify(phoneDoor))
   assert.equal(phoneDoor.note, undefined, "no hint line over the phone's composer")
   assert.match(phoneDoor.line, /^Passed your message to Sheet motion on iPad/)
-  await evaluate("document.querySelector('[data-routed]').scrollIntoView({ block: 'center' }); true")
+  await wheelIntoView(page, "document.querySelector('[data-routed]')")
   await both("phone-apex", "orch-front-door-")
   // On the phone, Reply on a routing line writes the next message to that Fin, straight.
   await click("[data-routed] [data-routed-reply]")
