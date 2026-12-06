@@ -14,12 +14,12 @@ const boundedFactSchema = z.json().superRefine((value, context) => {
   })
 })
 
-const factsSchema = z
+const factsSchema = z.lazy(() => z
   .record(z.string().min(1).max(120), boundedFactSchema)
   .refine((facts) => Object.keys(facts).length <= MAX_FACTS, {
     message: `Task state keeps at most ${String(MAX_FACTS)} named facts`,
-  })
-const itemsSchema = z.array(z.string().min(1).max(500)).max(MAX_ITEMS)
+  }))
+const itemsSchema = z.lazy(() => z.array(z.string().min(1).max(500)).max(MAX_ITEMS))
 
 export const TaskMemorySchema = z.lazy(() => z.object({
   revision: z.number().int().nonnegative(),

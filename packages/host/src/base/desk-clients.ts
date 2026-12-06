@@ -24,11 +24,11 @@ export const NOTE_EVERY_MS = 5 * 60_000
 export const DeskBrowserFamilySchema = z.enum(["chromium", "electron", "firefox", "safari", "other"])
 export type DeskBrowserFamily = z.infer<typeof DeskBrowserFamilySchema>
 
-const DeskClientsSchema = z.object({
+const DeskClientsSchema = z.lazy(() => z.object({
   version: z.literal(1),
   since: z.number(),
   browsers: z.record(z.string(), z.object({ firstSeen: z.number(), lastSeen: z.number(), origins: z.array(z.string()) })),
-})
+}))
 export type DeskClientsRecord = z.infer<typeof DeskClientsSchema>
 
 const MAX_ORIGINS = 32

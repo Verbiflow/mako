@@ -101,19 +101,19 @@ export interface MachineSetupStopped {
 /*
  * What the machine's script says, each line parsed where it arrives (`machine-setup-script.ts`).
  */
-const ProbeSchema = z.object({ os: z.string(), arch: z.string(), glibc: z.string(), systemd: z.boolean(), build: z.string(), node: z.string(), host: z.string(), user: z.string() })
-const StartedSchema = z.object({ service: z.enum(["systemd", "process"]), linger: z.boolean() })
-const LeftSchema = z.object({ left: z.boolean() })
+const ProbeSchema = z.lazy(() => z.object({ os: z.string(), arch: z.string(), glibc: z.string(), systemd: z.boolean(), build: z.string(), node: z.string(), host: z.string(), user: z.string() }))
+const StartedSchema = z.lazy(() => z.object({ service: z.enum(["systemd", "process"]), linger: z.boolean() }))
+const LeftSchema = z.lazy(() => z.object({ left: z.boolean() }))
 /** `mako-host join --json`: each code, then the device it joined as, or why it didn't. */
-const JoinSaidSchema = z.union([
+const JoinSaidSchema = z.lazy(() => z.union([
   z.object({ code: z.string(), page: z.string(), expiresAt: z.string() }),
   z.object({ joined: z.object({ id: z.string(), name: z.string() }), already: z.boolean() }),
   z.object({ failed: z.string() }),
-])
+]))
 /** `mako-host harness install --json`, or the script's own line for one that didn't answer. */
-const AgentSaidSchema = z.object({ harness: z.string(), outcome: z.string() })
-const ManifestSchema = z.object({ name: z.string().optional(), files: z.array(z.string()).optional() })
-const KnownMachinesSchema = z.record(z.string(), z.string())
+const AgentSaidSchema = z.lazy(() => z.object({ harness: z.string(), outcome: z.string() }))
+const ManifestSchema = z.lazy(() => z.object({ name: z.string().optional(), files: z.array(z.string()).optional() }))
+const KnownMachinesSchema = z.lazy(() => z.record(z.string(), z.string()))
 /** The setups that finished, by device, so a later removal knows how to reach each machine. */
 const MACHINES_FILE = "machines.json"
 

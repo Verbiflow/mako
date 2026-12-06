@@ -11,7 +11,7 @@ export interface OpenCodeAsk {
   config(): Promise<object>
 }
 
-const PluginList = z.object({
+const PluginList = z.lazy(() => z.object({
   data: z.array(z.object({
     source: z.union([
       z.object({ type: z.literal("builtin") }).loose(),
@@ -20,17 +20,17 @@ const PluginList = z.object({
     ]),
     state: z.object({ status: z.string() }).loose(),
   }).loose()),
-}).loose()
-const ServerList = z.object({ data: z.array(z.object({ name: z.string() }).loose()) }).loose()
+}).loose())
+const ServerList = z.lazy(() => z.object({ data: z.array(z.object({ name: z.string() }).loose()) }).loose())
 /**
  * Its config, as documents and the folders they came from. OpenCode 1 ran shell commands a config named under
  * `experimental.hook` (`file_edited`, `session_completed`); OpenCode 2's schema has no such key, but one a config still
  * carries counts, in case a build honours it.
  */
-const ConfigEntries = z.array(z.union([
+const ConfigEntries = z.lazy(() => z.array(z.union([
   z.object({ type: z.literal("document"), info: z.object({ experimental: z.object({ hook: z.json().optional() }).loose().optional() }).loose() }).loose(),
   z.object({ type: z.literal("directory") }).loose(),
-]))
+])))
 
 /** What Mako itself gave this launch: its plugin, by the file OpenCode names it by, and the MCP servers it added, by name, each a process or not. */
 export interface OpenCodeLaunch {
@@ -38,8 +38,8 @@ export interface OpenCodeLaunch {
   servers: readonly { name: string; process: boolean }[]
 }
 
-const HookTable = z.record(z.string(), z.json())
-const HookList = z.array(z.json())
+const HookTable = z.lazy(() => z.record(z.string(), z.json()))
+const HookList = z.lazy(() => z.array(z.json()))
 
 /** Whether a config's `experimental.hook` names any command: anything but nothing, or an empty table or list. */
 function hasHooks(hook: JsonValue | undefined): boolean {

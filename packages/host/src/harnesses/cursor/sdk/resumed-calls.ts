@@ -33,11 +33,11 @@ export type StreamedCall = z.infer<typeof StreamedCallSchema>
 
 /** Arguments named by one field are told by it: a command, a path, a pattern. */
 const NAMED_INPUT = ["command", "path", "file_path", "filePath", "pattern", "query", "url"] as const
-const ArgsSchema = z.record(z.string(), z.json())
-const ResultSchema = z.object({ status: z.string().optional(), value: z.json().optional(), error: z.json().optional() })
-const DiffSchema = z.object({ diffString: z.string() })
-const OutputSchema = z.object({ exitCode: z.number().nullable().optional(), stdout: z.string().optional(), stderr: z.string().optional() })
-  .refine((output) => output.exitCode !== undefined || output.stdout !== undefined || output.stderr !== undefined)
+const ArgsSchema = z.lazy(() => z.record(z.string(), z.json()))
+const ResultSchema = z.lazy(() => z.object({ status: z.string().optional(), value: z.json().optional(), error: z.json().optional() }))
+const DiffSchema = z.lazy(() => z.object({ diffString: z.string() }))
+const OutputSchema = z.lazy(() => z.object({ exitCode: z.number().nullable().optional(), stdout: z.string().optional(), stderr: z.string().optional() })
+  .refine((output) => output.exitCode !== undefined || output.stdout !== undefined || output.stderr !== undefined))
 
 function inputText(message: StreamedCall): string | undefined {
   if (message.args === undefined) return undefined

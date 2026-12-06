@@ -80,7 +80,7 @@ function principals(credentials: Map<string, OpenCodeCredential>): string[] {
   })
 }
 
-const CredentialRow = z.object({ provider: z.string(), value: z.string() })
+const CredentialRow = z.lazy(() => z.object({ provider: z.string(), value: z.string() }))
 
 /** OpenCode 2's active login per provider: one row each in the database that also holds its sessions. */
 function databaseCredentials(stores: NativeStores, env: NodeJS.ProcessEnv): { path: string; credentials: Map<string, OpenCodeCredential> } | null {
@@ -194,17 +194,17 @@ interface CloudCredential {
 }
 
 /** OpenCode 1's `auth.json` entry, by type. */
-const LegacyEntrySchema = z.discriminatedUnion("type", [
+const LegacyEntrySchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("api"), key: z.string(), metadata: z.json().optional() }),
   z.object({ type: z.literal("wellknown"), token: z.string() }),
   z.object({ type: z.literal("oauth"), access: z.string(), refresh: z.json().optional(), expires: z.json().optional(), accountId: z.string().optional().catch(undefined) }),
-])
+]))
 
 /** OpenCode 2's login, by type. */
-const LoginSchema = z.discriminatedUnion("type", [
+const LoginSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("key"), key: z.string(), metadata: z.json().optional() }),
   z.object({ type: z.literal("oauth"), access: z.string(), expires: z.json().optional(), metadata: z.object({ accountID: z.string() }).optional().catch(undefined) }),
-])
+]))
 
 /** OpenCode 1's entry as OpenCode 2's: what its import of `auth.json` writes. */
 function fromLegacy(provider: string, value: JsonValue | undefined): Record<string, JsonValue> | null {
@@ -259,7 +259,7 @@ async function openLogins(path: string): Promise<DatabaseSync> {
   return db
 }
 
-const CredentialRowsSchema = z.array(z.object({ provider: z.string(), label: z.string(), value: z.string() }))
+const CredentialRowsSchema = z.lazy(() => z.array(z.object({ provider: z.string(), label: z.string(), value: z.string() })))
 const ACTIVE_CREDENTIALS = "SELECT integration_id AS provider, label, value FROM credential WHERE active = 1 AND integration_id IS NOT NULL ORDER BY integration_id"
 
 /** Each provider's active login in an open OpenCode database, whole. */
@@ -289,11 +289,11 @@ async function databaseLogins(env: NodeJS.ProcessEnv): Promise<{ path: string; c
   return null
 }
 
-const SecretSchema = z.union([
+const SecretSchema = z.lazy(() => z.union([
   z.object({ type: z.literal("oauth"), refresh: z.string() }).loose(),
   z.object({ type: z.literal("key"), key: z.string() }).loose(),
   z.object({ type: z.string() }).loose(),
-])
+]))
 
 /**
  * What names OpenCode's logins as one sign-in for Mako Cloud: each provider's refresh token or key, in provider order.

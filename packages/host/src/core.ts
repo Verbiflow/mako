@@ -126,22 +126,22 @@ const HEAD_ASK_AGAIN_MS = 60_000
 const CATALOGUED_FRESH_MS = 10 * 60_000
 /** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
 /** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
-const OPENED_PATH = z.tuple([z.string()]).rest(z.unknown())
+const OPENED_PATH = z.lazy(() => z.tuple([z.string()]).rest(z.unknown()))
 const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to the Thread that started it", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
 const AUTOMATIONS_TICK_MS = 30_000
-const SavedOrderSchema = z.array(z.string()).catch([])
+const SavedOrderSchema = z.lazy(() => z.array(z.string()).catch([]))
 /** What a failed command leaves on its error: its exit code, or that it was stopped for time. */
-const CommandExitSchema = z.object({ code: z.number().int(), stdout: z.string().default(""), stderr: z.string().default("") }).loose()
-const CommandKilledSchema = z.object({ killed: z.literal(true) }).loose()
+const CommandExitSchema = z.lazy(() => z.object({ code: z.number().int(), stdout: z.string().default(""), stderr: z.string().default("") }).loose())
+const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).loose())
 /** A proof's Apex call's answer, as the device it reached gave it (`mako:device-trust-proof-call`). */
 const ProofAnswer = z.json()
 /** A return another device answered (`ThreadReturnOutcome`), read only as far as its kind and why. */
-const RelayedReturnSchema = z.discriminatedUnion("kind", [
+const RelayedReturnSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("back") }).loose(),
   z.object({ kind: z.literal("stayed"), reason: z.string() }).loose(),
   z.object({ kind: z.literal("unsettled"), reason: z.string(), waitsOn: z.enum(["cloud", "here"]) }).loose(),
-])
+]))
 
 /** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 /** When a stop still running says where it is: well before the 15 s a machine's agent or a test waits for it. */
@@ -4305,7 +4305,7 @@ function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summari
 }
 
 /** Each harness's installed version as `mako:harness-updates` reads it, for a machine set up from here. */
-const InstalledHarnessesSchema = z.record(z.string(), z.object({ installed: z.string().optional() }).loose())
+const InstalledHarnessesSchema = z.lazy(() => z.record(z.string(), z.object({ installed: z.string().optional() }).loose()))
 
 /** The slot's folder from the agent's word: where the clone is, and the folder moves name for it, when it said one. */
 function slotFolderOf(made: { path: string; asked?: string } | undefined): SlotFolder | undefined {

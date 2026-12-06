@@ -69,7 +69,7 @@ export const CommitTriggerSchema = z.lazy(() => z.object({
 export const ManualTriggerSchema = z.lazy(() => z.object({ kind: z.literal("manual") }))
 
 /** Filters on an external event's fields, each a value or any of several. */
-const EventFiltersSchema = z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.array(z.string().max(400)).max(40)]))
+const EventFiltersSchema = z.lazy(() => z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.array(z.string().max(400)).max(40)])))
 
 /** A GitHub repository's event, delivered by the cloud account's receiver (a later slice). */
 export const GithubTriggerSchema = z.lazy(() => z.object({
@@ -500,7 +500,7 @@ export type AutomationDiffEntry = {
 }
 
 /** A JSON object, as a definition or a gate's output is one. */
-const JsonRecordSchema = z.record(z.string(), z.json())
+const JsonRecordSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 /** What changes between two definitions, part by part; every part for a create or a delete. */
 export function automationDiff(before: JsonValue | undefined, after: JsonValue | undefined): AutomationDiffEntry[] {

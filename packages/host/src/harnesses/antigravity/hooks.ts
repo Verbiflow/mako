@@ -141,10 +141,10 @@ export function routeAgyCalls(servers: readonly McpServer[], env: NodeJS.Process
   env[AGY_CALLS_AUTHORIZATION] = gate.authorization
 }
 
-const HookEvents = z.record(z.string(), z.unknown())
+const HookEvents = z.lazy(() => z.record(z.string(), z.unknown()))
 /** A `hooks.json`: hooks by name, each its events (an event a list), maybe `enabled: false`. */
-const HooksFile = z.record(z.string(), z.object({ enabled: z.boolean().optional() }).catchall(z.unknown()))
-const McpConfig = z.object({ mcpServers: z.record(z.string(), z.object({ command: z.string().optional(), disabled: z.boolean().optional() }).loose()).optional() }).loose()
+const HooksFile = z.lazy(() => z.record(z.string(), z.object({ enabled: z.boolean().optional() }).catchall(z.unknown())))
+const McpConfig = z.lazy(() => z.object({ mcpServers: z.record(z.string(), z.object({ command: z.string().optional(), disabled: z.boolean().optional() }).loose()).optional() }).loose())
 
 /** A file read as `schema`; undefined when it isn't there. Any other failure throws. */
 async function read<Read>(path: string, schema: z.ZodType<Read>): Promise<Read | undefined> {

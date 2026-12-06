@@ -145,7 +145,7 @@ export function serveHandedControlSession(
 export { refuseControlConnection } from "./control-refusal.js"
 
 /** A js report without the cell's returned value, which can be page content. */
-const JsAuditSchema = z.object({
+const JsAuditSchema = z.lazy(() => z.object({
   _meta: z.object({
     [JS_REPORT_META]: z.object({
       status: z.enum(["completed", "failed"]),
@@ -154,7 +154,7 @@ const JsAuditSchema = z.object({
       valueArtifact: z.json().optional(),
     }),
   }),
-})
+}))
 
 /** What a journal line says of a request's program: never its source, which can hold typed secrets. */
 function programAudit(operation: SessionOperation | undefined, value: JsonValue | undefined): JsonObject | undefined {

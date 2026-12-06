@@ -10,9 +10,9 @@ import type { MethodTable } from "../base/methods.js"
  * A choice as it's kept or said, its tier read leniently: one a newer Mako chose, on a tier this build doesn't know,
  * still names its mode. A mangled one is no choice.
  */
-const SaidChoiceSchema = z.object({ mode: z.string().min(1).max(64), access: z.string().optional() })
+const SaidChoiceSchema = z.lazy(() => z.object({ mode: z.string().min(1).max(64), access: z.string().optional() }))
 type SaidChoice = z.infer<typeof SaidChoiceSchema>
-const SaidChoicesSchema = z.record(z.string(), SaidChoiceSchema.optional().catch(undefined))
+const SaidChoicesSchema = z.lazy(() => z.record(z.string(), SaidChoiceSchema.optional().catch(undefined)))
 type SaidChoices = Readonly<Record<string, SaidChoice | undefined>>
 
 /** One account's choices at a revision, which each change raises: an older one is never taken over a newer. */
@@ -42,7 +42,7 @@ export interface AccessChoiceDeps {
   log?(message: string, fields?: Record<string, string | number | boolean>): void
 }
 
-const StoredSchema = z.object({
+const StoredSchema = z.lazy(() => z.object({
   version: z.literal(1),
   /** As the account last said them, and at which of its revisions; each made here since is laid over them. */
   choices: SaidChoicesSchema.default({}),
@@ -52,7 +52,7 @@ const StoredSchema = z.object({
   unsent: SaidChoicesSchema.default({}),
   /** A window's own copy from before (`providerModes`): the account takes each only where it has no choice yet. */
   offered: SaidChoicesSchema.default({}),
-})
+}))
 type Stored = { choices: AccessChoices; account?: string; revision?: number; unsent: AccessChoices; offered: AccessChoices }
 
 /** Each choice as this build reads it: a tier it doesn't know is left out, the mode kept. */

@@ -23,9 +23,9 @@ export const SiteSchema = z.string().min(1).max(253).regex(/^[a-z0-9]([a-z0-9-]*
 const ProfileSchema = z.string().min(1).max(64).regex(/^[\w.+-]+$/)
 const GhHostSchema = z.string().min(1).max(253).regex(/^[a-z0-9.-]+$/i)
 
-const SecretCookiesSchema = z.object({ action: z.literal("secret-cookies"), site: SiteSchema, browser: z.string().max(200).optional() }).strict()
-const SecretCredentialSchema = z.object({ action: z.literal("secret-credential"), aws: ProfileSchema.optional(), gh: GhHostSchema.optional() }).strict()
-  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: aws or gh.")
+const SecretCookiesSchema = z.lazy(() => z.object({ action: z.literal("secret-cookies"), site: SiteSchema, browser: z.string().max(200).optional() }).strict())
+const SecretCredentialSchema = z.lazy(() => z.object({ action: z.literal("secret-credential"), aws: ProfileSchema.optional(), gh: GhHostSchema.optional() }).strict()
+  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: aws or gh."))
 
 /** The default and longest time a copy is kept. */
 export const COPY_DEFAULT_MS = 60 * 60_000
@@ -35,7 +35,7 @@ const STORAGE_CHARS = 1024 * 1024
 /** How long a device's CLI may take to answer. */
 const CLI_MS = 30_000
 
-const CookieSchema = z.object({
+const CookieSchema = z.lazy(() => z.object({
   name: z.string(),
   value: z.string(),
   domain: z.string(),
@@ -44,13 +44,13 @@ const CookieSchema = z.object({
   secure: z.boolean().optional(),
   httpOnly: z.boolean().optional(),
   sameSite: z.string().nullable().optional(),
-})
+}))
 export type CopiedCookie = z.infer<typeof CookieSchema>
 
-const OpenedSchema = z.object({ browser: z.string(), tab: z.string(), generation: z.string(), lease: z.string() }).loose()
-const CookiesListedSchema = z.object({ cookies: z.array(CookieSchema) }).loose()
-const EvaluatedSchema = z.object({ result: z.object({ value: z.string().optional() }).loose() }).loose()
-const StorageSchema = z.array(z.tuple([z.string(), z.string()]))
+const OpenedSchema = z.lazy(() => z.object({ browser: z.string(), tab: z.string(), generation: z.string(), lease: z.string() }).loose())
+const CookiesListedSchema = z.lazy(() => z.object({ cookies: z.array(CookieSchema) }).loose())
+const EvaluatedSchema = z.lazy(() => z.object({ result: z.object({ value: z.string().optional() }).loose() }).loose())
+const StorageSchema = z.lazy(() => z.array(z.tuple([z.string(), z.string()])))
 export const SiteCopySchema = z.lazy(() => z.object({ site: z.string(), cookies: z.array(CookieSchema), localStorage: z.array(z.tuple([z.string(), z.string()])) }))
 export type SiteCopy = z.infer<typeof SiteCopySchema>
 export const CredentialCopySchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -99,7 +99,7 @@ async function cli(name: string, args: readonly string[]): Promise<string> {
   }
 }
 
-const AwsExportSchema = z.object({ AccessKeyId: z.string(), SecretAccessKey: z.string(), SessionToken: z.string().optional(), Expiration: z.string().optional() }).loose()
+const AwsExportSchema = z.lazy(() => z.object({ AccessKeyId: z.string(), SecretAccessKey: z.string(), SessionToken: z.string().optional(), Expiration: z.string().optional() }).loose())
 
 /**
  * The device's side of a credential's copy, as the person's own CLI gives it: an AWS profile's credentials as

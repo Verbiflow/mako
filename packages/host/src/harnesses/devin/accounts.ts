@@ -191,7 +191,7 @@ function accountCredentials(root: AccountRoot, name: string, folder = accountRoo
 function renewalRoot(root: AccountRoot, name: string): string {
   return join(accountRoot(root, name), "renewal")
 }
-const IdentitySchema = z.object({ email: z.string() })
+const IdentitySchema = z.lazy(() => z.object({ email: z.string() }))
 function identityPath(root: AccountRoot, name: string): string {
   return join(accountRoot(root, name), "identity.json")
 }
@@ -356,7 +356,7 @@ async function usageFor(readings: Readings, path: string): Promise<AccountUsage>
   }
 }
 
-const DevinSignInSchema = z.object({ credentials: z.string() })
+const DevinSignInSchema = z.lazy(() => z.object({ credentials: z.string() }))
 
 /** Devin's `credentials.toml` as it is: a long-lived key and the servers it's for, nothing to refresh. */
 export const devinCloudSignIn: CloudSignInCapability = {

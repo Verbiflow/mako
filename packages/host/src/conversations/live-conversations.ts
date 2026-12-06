@@ -111,7 +111,7 @@ import { suggestionTurn, type PromptSuggestion } from "../contracts/prompt-sugge
 import { holdSwitches, LiveTransfers, withdrawGone } from "./live-transfers.js"
 
 /** A fork point made from just before a prompt (`ForkInput.point`, as a journal keeps it). */
-const BeforeRunSchema = z.object({ kind: z.literal("before-run"), requestId: z.string() })
+const BeforeRunSchema = z.lazy(() => z.object({ kind: z.literal("before-run"), requestId: z.string() }))
 
 /** How long after the host starts it moves journals' copies of their history onto records (`LiveSources.settleBases`). */
 const SETTLE_AFTER_START_MS = 60_000

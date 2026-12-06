@@ -1,9 +1,9 @@
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk"
 import { z } from "zod"
 
-const commandMetadata = z.object({
+const commandMetadata = z.lazy(() => z.object({
   "cognition.ai/editableCommand": z.string().trim().min(1).max(8192).optional(),
-})
+}))
 
 /** Devin omits the ACP title but supplies the shell command in native metadata. */
 export function devinPermissionTitle(request: RequestPermissionRequest) {

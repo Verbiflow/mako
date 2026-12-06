@@ -182,7 +182,7 @@ export interface RepackReport {
   skipped: { group: boolean; compact: boolean }
 }
 
-const SettledSchema = z.object({ dropped: z.string(), units: z.string(), packs: z.string().nullable(), options: z.string(), quietAt: z.number().nullable(), laidOutAt: z.number().optional() })
+const SettledSchema = z.lazy(() => z.object({ dropped: z.string(), units: z.string(), packs: z.string().nullable(), options: z.string(), quietAt: z.number().nullable(), laidOutAt: z.number().optional() }))
 type Settled = z.infer<typeof SettledSchema>
 
 /** How a session's chunks lie: how many there are, and in how many contiguous runs a read in order takes them. */
@@ -201,11 +201,11 @@ export interface RepackParts {
 }
 
 const PlaceSchema = z.object({ hash: z.instanceof(Uint8Array), pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
-const ChunksSchema = z.object({ chunks: z.instanceof(Uint8Array) })
-const SessionSchema = z.object({ id: z.number(), versions: z.number(), newest: z.number(), grouped: z.string().nullable() })
-const PackLiveSchema = z.object({ pack: z.number(), live: z.number() })
-const ScrubSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number() })
-const ValueSchema = z.object({ value: z.string() })
+const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
+const SessionSchema = z.lazy(() => z.object({ id: z.number(), versions: z.number(), newest: z.number(), grouped: z.string().nullable() }))
+const PackLiveSchema = z.lazy(() => z.object({ pack: z.number(), live: z.number() }))
+const ScrubSchema = z.lazy(() => z.object({ pack: z.number(), offset: z.number(), stored: z.number() }))
+const ValueSchema = z.lazy(() => z.object({ value: z.string() }))
 
 export async function repackStore(parts: RepackParts, options: RepackOptions = {}): Promise<RepackReport> {
   const started = Date.now()

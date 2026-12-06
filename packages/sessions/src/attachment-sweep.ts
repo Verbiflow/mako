@@ -209,16 +209,16 @@ interface Source {
   stamp: string
 }
 
-const PartsSchema = z.record(z.string(), z.object({ token: z.string(), names: z.array(z.string()) }))
+const PartsSchema = z.lazy(() => z.record(z.string(), z.object({ token: z.string(), names: z.array(z.string()) })))
 type Parts = z.infer<typeof PartsSchema>
-const StateSchema = z.object({
+const StateSchema = z.lazy(() => z.object({
   version: z.number(),
   sources: z.record(z.string(), z.object({ stamp: z.string(), names: z.array(z.string()), parts: PartsSchema.optional() })).catch({}),
   /** Each trashed file's path in the trash, and when it went there. */
   trashed: z.record(z.string(), z.number()).catch({}),
   /** What the last full pass found, for a pass that finds nothing moved. */
   quiet: z.object({ key: z.string(), due: z.number(), report: z.json() }).optional().catch(undefined),
-}).loose()
+}).loose())
 type State = z.infer<typeof StateSchema>
 
 /** A file of a swept folder. */
@@ -252,7 +252,7 @@ interface Marks {
 }
 
 /** An error that says the file is gone: it names nothing. */
-const Gone = z.object({ code: z.enum(["ENOENT", "ENOTDIR"]) })
+const Gone = z.lazy(() => z.object({ code: z.enum(["ENOENT", "ENOTDIR"]) }))
 const Text = z.string()
 const HASH = /^([0-9a-f]{64})-/
 const UUID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/
@@ -751,20 +751,20 @@ export class AttachmentSweep {
   }
 }
 
-const FilesAndBytesSchema = z.object({ files: z.number(), bytes: z.number() })
-const FolderSchema = z.object({
+const FilesAndBytesSchema = z.lazy(() => z.object({ files: z.number(), bytes: z.number() }))
+const FolderSchema = z.lazy(() => z.object({
   kind: z.enum(KINDS), path: z.string(), files: z.number(), bytes: z.number(),
   named: FilesAndBytesSchema, held: FilesAndBytesSchema, young: FilesAndBytesSchema, reclaimable: FilesAndBytesSchema, kept: FilesAndBytesSchema,
   trashed: FilesAndBytesSchema, restored: z.number(), deleted: FilesAndBytesSchema, trash: FilesAndBytesSchema,
-})
-const ReportSchema = z.object({
+}))
+const ReportSchema = z.lazy(() => z.object({
   ran: z.boolean(), swept: z.boolean(), stopped: z.string().optional(),
   folders: z.record(z.string(), FolderSchema), owners: z.record(z.string(), FilesAndBytesSchema),
   sources: z.object({ total: z.number(), read: z.number(), cached: z.number(), unreadable: z.number() }),
   unreadable: z.array(z.object({ path: z.string(), why: z.string() })),
   holds: z.array(z.object({ why: z.string(), through: z.number() })),
   ms: z.number(), yieldedMs: z.number(), slowest: z.array(z.object({ path: z.string(), ms: z.number() })), childPeakRss: z.number().optional(),
-})
+}))
 
 /** A reading child holding more than this after a source is let go, and the next source starts a fresh one. */
 const CHILD_RSS_LIMIT = 128 * 1024 * 1024
@@ -933,7 +933,7 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
-const FirefoxRowSchema = z.object({ value: z.instanceof(Uint8Array).or(z.string()), compression_type: z.number().nullable().optional() })
+const FirefoxRowSchema = z.lazy(() => z.object({ value: z.instanceof(Uint8Array).or(z.string()), compression_type: z.number().nullable().optional() }))
 
 /** Firefox's localStorage for one origin (`ls/data.sqlite`): each value, Snappy-compressed where its row says so. */
 async function firefoxNames(path: string, tails: readonly Tail[], into: Set<string>): Promise<void> {
@@ -970,7 +970,7 @@ async function everyValueNames(path: string, tails: readonly Tail[], into: Set<s
   }
 }
 
-const ArchiveRowSchema = z.object({ path: z.string(), token: z.string().nullable() })
+const ArchiveRowSchema = z.lazy(() => z.object({ path: z.string(), token: z.string().nullable() }))
 
 /**
  * The archive a row at a time: a row whose capture token (`archive_captures`,
@@ -1025,7 +1025,7 @@ async function sqliteNames(path: string, tails: readonly Tail[], into: Set<strin
   }
 }
 
-const TableSchema = z.object({ name: z.string(), sql: z.string().nullable() })
+const TableSchema = z.lazy(() => z.object({ name: z.string(), sql: z.string().nullable() }))
 
 function tablesOf(database: DatabaseSync): { name: string; virtual: boolean; withoutRowid: boolean }[] {
   return TableSchema.array().parse(database.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all())
@@ -1059,8 +1059,8 @@ async function databaseNames(database: DatabaseSync, tails: readonly Tail[], int
 
 /** A value comes over whole up to this many bytes, and a larger one in pieces this large (as many characters), so no value reaches the heap whole past it. */
 const PIECE = 4 * 1024 * 1024
-const PickedSchema = z.object({ id: z.bigint().nullable(), size: z.bigint().nullable(), length: z.bigint().nullable(), zstd: z.bigint(), small: z.instanceof(Uint8Array).nullable() })
-const PieceSchema = z.object({ piece: z.union([z.instanceof(Uint8Array), z.string()]).nullable() })
+const PickedSchema = z.lazy(() => z.object({ id: z.bigint().nullable(), size: z.bigint().nullable(), length: z.bigint().nullable(), zstd: z.bigint(), small: z.instanceof(Uint8Array).nullable() }))
+const PieceSchema = z.lazy(() => z.object({ piece: z.union([z.instanceof(Uint8Array), z.string()]).nullable() }))
 
 /**
  * The names a column holds in the rows `where` picks. SQLite finds the

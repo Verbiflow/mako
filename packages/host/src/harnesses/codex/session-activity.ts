@@ -6,10 +6,10 @@ import type { ProviderActivitySession } from "../../threads/index.js"
 const CHUNK_BYTES = 64 * 1024
 const RECORD_BYTES = 1024 * 1024
 const SCAN_BYTES = 64 * 1024 * 1024
-const lifecycle = z.object({
+const lifecycle = z.lazy(() => z.object({
   type: z.literal("event_msg"),
   payload: z.object({ type: z.string() }),
-})
+}))
 interface Checkpoint {
   identity: string
   offset: number

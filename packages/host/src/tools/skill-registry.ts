@@ -26,7 +26,7 @@ const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024
 const MAX_SCAN_DEPTH = 5
 const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const FRONTMATTER = /^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
-const frontmatterSchema = z
+const frontmatterSchema = z.lazy(() => z
   .object({
     name: z.string().min(1).max(64),
     description: z.string().min(1).max(1024),
@@ -37,7 +37,7 @@ const frontmatterSchema = z
       .optional(),
     "disable-model-invocation": z.boolean().optional(),
   })
-  .passthrough()
+  .passthrough())
 
 export interface SkillRoot {
   provider: SkillProvider

@@ -30,7 +30,7 @@ const INSTALL_POLL_MS = 2_000
 /** A claim, its move and an install starting or ending each take well under a second. */
 const HOLD_WAIT_MS = 60_000
 
-const SpareSchema = z.object({
+const SpareSchema = z.lazy(() => z.object({
   id: z.string().uuid(),
   repoRoot: z.string(),
   path: z.string(),
@@ -54,7 +54,7 @@ const SpareSchema = z.object({
     /** The host that records how it ends. */
     host: z.number(),
   }).optional(),
-})
+}))
 export type Spare = z.infer<typeof SpareSchema>
 
 /** The commit a start wants a repository's worktree at. */
@@ -747,7 +747,7 @@ async function sameInputs(git: Git, spare: Spare, targets: readonly SpareTarget[
 
 /** Beside a trash folder being moved or emptied: the process doing it, for every process sharing the trash. */
 const CLAIM = ".claim"
-const ClaimSchema = z.object({ pid: z.number().int().positive(), at: z.number() })
+const ClaimSchema = z.lazy(() => z.object({ pid: z.number().int().positive(), at: z.number() }))
 /** A claim older than this claims nothing, whoever has its pid now: a move or an emptying takes minutes, and a pid is reused. */
 const CLAIM_MAX_AGE_MS = 24 * 60 * 60_000
 const claimFile = (folder: string) => `${folder}${CLAIM}`

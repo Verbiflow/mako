@@ -15,8 +15,8 @@ import { chromiumProfileRoots } from "../base/chromium-profiles.js"
 import type { BrowserExtensionSetup } from "../contracts/browser-extension.js"
 import { registerWindowsNativeHosts, removeWindowsNativeHosts } from "./browser-extension-windows.js"
 
-const manifestSchema = z.object({ key: z.string().min(1) })
-const nativeHostManifestSchema = z.object({ path: z.string() })
+const manifestSchema = z.lazy(() => z.object({ key: z.string().min(1) }))
+const nativeHostManifestSchema = z.lazy(() => z.object({ path: z.string() }))
 
 /** Electron can read ASAR entries, but fs.cp cannot traverse virtual directories. */
 async function extensionFiles(source: string) {

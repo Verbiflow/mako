@@ -25,7 +25,7 @@ const apiKeySchema = z
 const storedSchema = connectionSchema.extend({ apiKey: apiKeySchema })
 const choiceSchema = z.string().min(1).max(400)
 const harnessIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
-const harnessOrderSchema = z.array(harnessIdSchema).max(HARNESS_ORDER_LIMIT)
+const harnessOrderSchema = z.lazy(() => z.array(harnessIdSchema).max(HARNESS_ORDER_LIMIT))
 const choicesSchema = z.object({ commit: choiceSchema.optional(), order: harnessOrderSchema.optional(), titles: z.boolean().optional(), suggestions: z.boolean().optional() })
 type StoredChoices = z.infer<typeof choicesSchema>
 
@@ -55,11 +55,11 @@ async function readChoices(path: string): Promise<{ raw: JsonObject; stored: Sto
   if (raw["suggestions"] === false) stored.suggestions = false
   return { raw, stored }
 }
-const credentialSchema = z.object({
+const credentialSchema = z.lazy(() => z.object({
   provider: utilityProviderSchema,
   baseUrl: z.string().max(2_048).optional(),
   apiKey: apiKeySchema.optional(),
-})
+}))
 
 /** A connection is the saved key `utility/<provider>`. */
 const SECRET_PREFIX = "utility/"

@@ -30,7 +30,7 @@ export const AUTOMATIONS_PATH = "/v1/automations"
 /** As an automation's id in its file. */
 export const CloudAutomationIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/)
 const RunWhenSchema = z.string().trim().min(1).max(500)
-const FiltersSchema = z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.array(z.string().max(400)).max(40)]))
+const FiltersSchema = z.lazy(() => z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.array(z.string().max(400)).max(40)])))
 
 export const GITHUB_EVENTS = ["release", "push", "pull_request", "check_failed", "issue_comment", "issues", "workflow_run"] as const
 export const SLACK_EVENTS = ["message", "mention", "reaction"] as const

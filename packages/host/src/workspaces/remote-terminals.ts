@@ -38,7 +38,7 @@ function answer<Value>(value: Value): RemoteAnswer {
 }
 
 /** A shell as the machine's daemon describes it; this host adds its conversation and ID here. */
-const SessionSchema = z.object({
+const SessionSchema = z.lazy(() => z.object({
   id: z.string(),
   title: z.string(),
   cwd: z.string(),
@@ -50,19 +50,19 @@ const SessionSchema = z.object({
   sequence: z.number(),
   exitCode: z.number().optional(),
   foreground: z.string().optional(),
-})
-const SessionsSchema = z.array(SessionSchema)
-const SnapshotSchema = z.object({ session: SessionSchema, data: z.string(), sequence: z.number() })
+}))
+const SessionsSchema = z.lazy(() => z.array(SessionSchema))
+const SnapshotSchema = z.lazy(() => z.object({ session: SessionSchema, data: z.string(), sequence: z.number() }))
 /** What a machine's `mako:terminal-read` answers (`TerminalRead`). */
-const ReadSchema = z.discriminatedUnion("kind", [
+const ReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("snapshot"), snapshot: SnapshotSchema }),
   z.object({ kind: z.literal("output"), session: SessionSchema, output: z.array(z.object({ sequence: z.number(), data: z.string() })) }),
   z.object({ kind: z.literal("removed") }),
-])
+]))
 /** A new shell's arguments, as `mako:terminal-create`'s schema took them. */
-const CreateArgsSchema = z.tuple([z.object({ cwd: z.string(), title: z.string().optional(), cols: z.number(), rows: z.number(), conversation: z.string().optional() })])
+const CreateArgsSchema = z.lazy(() => z.tuple([z.object({ cwd: z.string(), title: z.string().optional(), cols: z.number(), rows: z.number(), conversation: z.string().optional() })]))
 /** Any other terminal call's: a shell's ID first, then its own arguments, which its schema took. */
-const ShellArgsSchema = z.tuple([z.string()]).rest(z.unknown())
+const ShellArgsSchema = z.lazy(() => z.tuple([z.string()]).rest(z.unknown()))
 
 /** Refusals a machine from before shells there answers: it has no such call, or it keeps shells to its own windows. */
 const OLDER_MACHINE = /no such call|own windows make this call/i

@@ -328,7 +328,7 @@ function largeTool(block: { input?: string; output?: string; details?: unknown; 
  * large conversation's snapshot held the host's loop for a tenth of a second
  * a read, all of it on the loop.
  */
-const JsonTop = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.unknown()), z.record(z.string(), z.unknown())])
+const JsonTop = z.lazy(() => z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.unknown()), z.record(z.string(), z.unknown())]))
 const HistoryJsonSchema = z.custom<JsonValue>((value) => JsonTop.safeParse(value).success)
 
 /** Serialize trusted JSON-shaped history without allocating an entire giant

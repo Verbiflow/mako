@@ -45,10 +45,10 @@ export function grokChildSpend(): AcpChildSpend {
 }
 
 const count = z.number().nonnegative()
-const ResponseCompleted = z.object({ usage: GrokCallUsage })
-const TurnCompleted = z.object({ usage: GrokTurnUsage })
-const CompactStarted = z.object({ tokens_used: count, context_window: count })
-const CompactCompleted = z.object({ tokens_after: count })
+const ResponseCompleted = z.lazy(() => z.object({ usage: GrokCallUsage }))
+const TurnCompleted = z.lazy(() => z.object({ usage: GrokTurnUsage }))
+const CompactStarted = z.lazy(() => z.object({ tokens_used: count, context_window: count }))
+const CompactCompleted = z.lazy(() => z.object({ tokens_after: count }))
 
 /** What one of Grok's session updates says about usage; `undefined` for one that says nothing. */
 export function grokUsage(sessionUpdate: string, update: JsonObject): UsageObservation[] | undefined {
@@ -81,13 +81,13 @@ export function grokUsage(sessionUpdate: string, update: JsonObject): UsageObser
 }
 
 const window = z.number().int().positive()
-const ModelList = z.object({
+const ModelList = z.lazy(() => z.object({
   currentModelId: z.string(),
   availableModels: z.array(z.object({
     modelId: z.string(),
     _meta: z.object({ totalContextTokens: window, contextWindow: window, contextWindows: z.array(window) }).partial().nullish(),
   })),
-})
+}))
 
 /**
  * The current model's window in Grok's model list (`models` in the reply that

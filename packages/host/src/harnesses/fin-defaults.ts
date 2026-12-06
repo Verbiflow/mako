@@ -29,11 +29,11 @@ type Synced = { chosen: FinDefaults; rules: Pick<FinPolicy, "rules" | "otherwise
 
 const HarnessSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
 /** One entry a newer Mako wrote in a shape this build doesn't read is left out, never a reason the others aren't. */
-const SettingsByHarness = z.record(z.string(), SessionSettingsSchema.optional().catch(undefined))
+const SettingsByHarness = z.lazy(() => z.record(z.string(), SessionSettingsSchema.optional().catch(undefined)))
 const RoleRulesText = z.string().trim().max(ROLE_RULES_CHARS)
 /** What a newer Mako wrote that this build doesn't read (each device's Fin limit, say), kept as JSON and written back as it was. */
 const Unread = z.json()
-const StoredSchema = z
+const StoredSchema = z.lazy(() => z
   .object({
     version: z.literal(1),
     chosen: SettingsByHarness.default({}),
@@ -62,7 +62,7 @@ const StoredSchema = z
      */
     preferencesMirror: z.string().optional().catch(undefined),
   })
-  .catchall(Unread)
+  .catchall(Unread))
 const ROLES = z.enum(ROLE_RULES)
 
 /** The roles' standing rules that have words, by role. */
@@ -386,7 +386,7 @@ export class FinDefaultsStore {
   }
 }
 
-const SyncedSchema = z.object({
+const SyncedSchema = z.lazy(() => z.object({
   chosen: FinDefaultsSchema.catch({}),
   rules: z.object({ rules: z.array(FinRuleSchema).catch([]), otherwise: FinTargetSchema.optional().catch(undefined) }).catch({ rules: [] }),
   forFins: z.string().optional().catch(undefined),
@@ -394,7 +394,7 @@ const SyncedSchema = z.object({
   ceiling: z.number().optional().catch(undefined),
   onRunOut: RunOutSchema.optional().catch(undefined),
   moveOnLimit: z.literal(false).optional().catch(undefined),
-})
+}))
 
 /** The synced settings a mirror wrote (`preferencesMirror`), or undefined for a mark this build can't read. */
 function parseSynced(text: string): Synced | undefined {

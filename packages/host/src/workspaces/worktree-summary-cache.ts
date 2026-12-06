@@ -31,7 +31,7 @@ const PullSchema: z.ZodType<WorktreeBranchPull> = z.looseObject({
   head: z.string(),
   checks: z.enum(["passed", "failed", "running"]).nullable(),
 })
-const PullsSchema = z.array(PullSchema)
+const PullsSchema = z.lazy(() => z.array(PullSchema))
 const SummarySchema: z.ZodType<WorktreeSummary> = z.looseObject({
   path: z.string(),
   into: z.string().nullable(),
@@ -41,7 +41,7 @@ const SummarySchema: z.ZodType<WorktreeSummary> = z.looseObject({
   pull: PullSchema.nullable(),
   behind: z.looseObject({ from: z.string(), commits: z.number() }).nullable(),
 })
-const HeldSchema = z.looseObject({
+const HeldSchema = z.lazy(() => z.looseObject({
   summary: SummarySchema,
   /** When the summary was last read, and when its `status` was; 0 from a build that didn't say, which reads it again. */
   at: z.number().default(0),
@@ -50,7 +50,7 @@ const HeldSchema = z.looseObject({
   index: z.number().default(0),
   /** The commits the summary was read at (`summaryRefs`). */
   refs: z.string().default(""),
-})
+}))
 export type HeldSummary = z.infer<typeof HeldSchema>
 
 const StandingSchema: z.ZodType<WorktreeStartPoint["standing"]> = z.union([
@@ -61,7 +61,7 @@ const StandingSchema: z.ZodType<WorktreeStartPoint["standing"]> = z.union([
   z.object({ kind: z.literal("ahead"), ahead: z.number() }),
   z.object({ kind: z.literal("diverged"), ahead: z.number(), behind: z.number() }),
 ])
-const PointSchema = z.looseObject({
+const PointSchema = z.lazy(() => z.looseObject({
   /** What the point was read at: the main checkout's HEAD, its branch's and upstream's commits, its configuration files' stamps. */
   key: z.string(),
   point: z.looseObject({
@@ -72,20 +72,20 @@ const PointSchema = z.looseObject({
     standing: StandingSchema,
   }),
   tracked: z.looseObject({ remote: z.string(), ref: z.string() }).nullable(),
-})
+}))
 export type HeldPoint = z.infer<typeof PointSchema>
 
 const CountSchema = z.number()
 const TreeSchema = z.string()
 
-const FileSchema = z.object({
+const FileSchema = z.lazy(() => z.object({
   landings: JsonObjectSchema.default({}),
   counts: JsonObjectSchema.default({}),
   trees: JsonObjectSchema.default({}),
   worktrees: JsonObjectSchema.default({}),
   pulls: JsonObjectSchema.default({}),
   points: JsonObjectSchema.default({}),
-})
+}))
 
 /** Answers kept by the commits they depend on: a few per worktree, for far more worktrees than a Mac holds. */
 const COMMIT_ANSWERS = 4096

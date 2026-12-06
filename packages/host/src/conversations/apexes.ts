@@ -163,11 +163,11 @@ export interface ApexesDeps {
 }
 
 /** A message waiting to post, as the outbox keeps it (`apex-mail.ts`): its message, read here for the Overview. */
-const MailOutSchema = z.object({
+const MailOutSchema = z.lazy(() => z.object({
   mail: z.lazy(() => ApexMailSchema),
   /** The account took it, and how its recipient stood then (`ThreadStore.settleMailOut`). */
   admitted: z.object({ at: z.number(), owner: z.lazy(() => ApexMailHeldSchema).optional() }).optional(),
-})
+}))
 
 /** The account's other devices as the briefing last read them, and whether it's reading them again. */
 interface KnownDevices {
@@ -186,7 +186,7 @@ interface ConversationReading {
 }
 
 /** `rule-layers.json`: the person's own layers, by folder, and the lessons agents saved. Unknown fields stay. */
-const RuleLayersFileSchema = z.looseObject({
+const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
   /** When each layer was last saved (absent from a build before Settings › Memory): what that page says of it. */
@@ -198,7 +198,7 @@ const RuleLayersFileSchema = z.looseObject({
     sharedAt: z.number().optional().catch(undefined),
   })).catch({}),
   memories: z.array(z.unknown()).catch([]),
-})
+}))
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile

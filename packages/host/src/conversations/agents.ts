@@ -777,14 +777,14 @@ interface AfterStand {
 }
 
 /** Whose a queued start is: the Apex that asked, by Session, Thread and conversation. */
-const QueuedByApexSchema = z.object({
+const QueuedByApexSchema = z.lazy(() => z.object({
   session: z.string(),
   thread: z.string(),
   conversation: z.string().optional(),
   source: CommittedFinSourceSchema.optional(),
   sourceRoot: z.string().optional(),
   away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional() }).optional(),
-})
+}))
 const QueuedStartSchema = z.object({
   lead: QueuedByApexSchema,
   input: hostCallSchema("mako:agents-start").def.items[1],
@@ -837,12 +837,12 @@ function cloudWords(reason: string): string {
 }
 
 /** What a queued start's record still says when it no longer parses whole (an older Mako's): whose it is, and its name. */
-const QueuedLeadSchema = z.object({
+const QueuedLeadSchema = z.lazy(() => z.object({
   lead: QueuedByApexSchema,
   input: z.object({ name: z.string().optional(), title: z.string().optional() }).optional().catch(undefined),
   harness: z.string().optional().catch(undefined),
   wake: z.string().optional().catch(undefined),
-})
+}))
 
 /** Where a Fin runs, as its limit counts it: `here` (this device), `device:<name>` or `cloud`. */
 const HERE = "here"

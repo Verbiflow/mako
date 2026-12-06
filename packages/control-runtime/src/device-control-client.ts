@@ -2,10 +2,10 @@ import { z } from "zod"
 import { BrowserFault, BrowserFaultSchema } from "./contracts/browser-control.js"
 import type { JsonObject, JsonValue } from "./json.js"
 
-const reply = z.discriminatedUnion("ok", [
+const reply = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), value: z.json() }),
   z.object({ ok: z.literal(false), fault: BrowserFaultSchema }),
-])
+]))
 
 /** The person's other devices through the host that lent this session its control (`/devices`, `/device`). */
 export type DeviceCall = (route: "devices" | "device", body: JsonObject, signal: AbortSignal) => Promise<JsonValue>

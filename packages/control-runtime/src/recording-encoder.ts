@@ -2,13 +2,13 @@ import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import type { RecordingRender } from "./recording-render.js"
 
-const resultSchema = z.object({
+const resultSchema = z.lazy(() => z.object({
   path: z.string(),
   durationMs: z.number().positive(),
   retainedFrames: z.number().int().positive().optional(),
   error: z.string().optional(),
-})
-const replySchema = z.discriminatedUnion("kind", [
+}))
+const replySchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ready") }),
   z.object({ kind: z.literal("initialized"), id: z.number().int() }),
   z.object({
@@ -27,7 +27,7 @@ const replySchema = z.discriminatedUnion("kind", [
     id: z.number().int(),
     result: resultSchema,
   }),
-])
+]))
 type Reply = z.infer<typeof replySchema>
 
 /** Two bounded frame requests let rendering overlap pipe consumption. Repeats

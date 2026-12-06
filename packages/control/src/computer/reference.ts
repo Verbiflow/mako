@@ -10,10 +10,10 @@ import { normalizeDriverSchema } from "./driver-schema.js"
  * (docs/audits/2026-09-14, F8).
  */
 
-const schemaObjectSchema = z.looseObject({
+const schemaObjectSchema = z.lazy(() => z.looseObject({
   properties: z.record(z.string(), z.json()).optional(),
   required: z.array(z.string()).optional(),
-})
+}))
 
 /** The shape of a driver tool this module reads; MCP's `Tool` satisfies it. */
 export interface DriverTool {
@@ -81,10 +81,10 @@ export const MAKO_ACTION_FLAGS = {
   },
 } satisfies Readonly<Record<string, Readonly<Record<string, JsonObject>>>>
 
-const flagTable = z.record(
+const flagTable = z.lazy(() => z.record(
   z.string(),
   z.record(z.string(), z.record(z.string(), z.json()))
-)
+))
 
 function makoFlagsOf(action: string): Readonly<Record<string, JsonObject>> {
   return flagTable.parse(MAKO_ACTION_FLAGS)[action] ?? {}

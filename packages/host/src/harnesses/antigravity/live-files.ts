@@ -40,12 +40,12 @@ const RETRY = /\brun\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in (
 const unitMs = (unit: string) => unit === "ms" ? 1 : unit === "s" ? 1_000 : unit === "m" ? 60_000 : 3_600_000
 const TASK = /^task-(\d+)\.log$/
 /** A call that goes on in the background once it has run `WaitMsBeforeAsync` (`run_command`, `run_workflow`). */
-const Backgrounding = z.looseObject({ WaitMsBeforeAsync: z.number() })
-const NamedCall = z.looseObject({ name: z.string() })
+const Backgrounding = z.lazy(() => z.looseObject({ WaitMsBeforeAsync: z.number() }))
+const NamedCall = z.lazy(() => z.looseObject({ name: z.string() }))
 /** The calls whose result agy writes only to the step's output file. */
 const FILED_RESULTS = new Set(["search_web", "swarm", "run_workflow", "schedule"])
 /** A timer that ends early when a background task does: `TimerCondition` names it as `<session>/task-<n>`. */
-const TaskTimer = z.looseObject({ TimerCondition: z.string().regex(/(?:^|\/)task-\d+$/) })
+const TaskTimer = z.lazy(() => z.looseObject({ TimerCondition: z.string().regex(/(?:^|\/)task-\d+$/) }))
 /** How many reads a finished call's result file is looked for before Mako stops looking. */
 const RESULT_READS = 20
 /** The most of a result read: a search's answer and its sources, a workflow's logs. */

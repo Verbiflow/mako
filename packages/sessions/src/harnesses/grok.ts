@@ -118,7 +118,7 @@ export const GrokToolMeta = z.lazy(() => z.object({ "x.ai/tool": z.object({ name
 export type GrokToolMeta = z.infer<typeof GrokToolMeta>
 
 /** Undefined for any other call's output, rather than a failed `safeParse`, which builds an `Error`. */
-const GrokCommandOutput = z.object({ type: z.literal("Bash"), exit_code: z.number().nullish() }).optional().catch(undefined)
+const GrokCommandOutput = z.lazy(() => z.object({ type: z.literal("Bash"), exit_code: z.number().nullish() }).optional().catch(undefined))
 
 /**
  * A shell command that exited non-zero, live or saved. Grok reports it
@@ -136,7 +136,7 @@ export function grokToolName(meta: GrokToolMeta | undefined, title: string | und
 }
 
 const RawOutput = z.json().optional().catch(undefined)
-const Stamped = z.object({ eventId: z.string() }).loose()
+const Stamped = z.lazy(() => z.object({ eventId: z.string() }).loose())
 
 /**
  * Grok's plan mode, recorded 2026-09-30 from grok 1.0.44 against a scripted
@@ -147,16 +147,16 @@ const Stamped = z.object({ eventId: z.string() }).loose()
  * reloaded session replays. The request that asks to build it is the live
  * client's (`packages/host/src/harnesses/grok/plans.ts`).
  */
-const ExitPlanCallSchema = z.object({
+const ExitPlanCallSchema = z.lazy(() => z.object({
   toolCallId: z.string(),
   rawInput: z.object({ planContent: z.string() }),
   _meta: z.object({ "x.ai/tool": z.object({ name: z.literal("exit_plan_mode") }) }),
-}).optional().catch(undefined)
+}).optional().catch(undefined))
 /* This and `ExitPlanCallSchema` read every call but a plan's as undefined, rather than failing a `safeParse`, which builds an `Error` each time. */
-const PlanReadySchema = z.object({
+const PlanReadySchema = z.lazy(() => z.object({
   toolCallId: z.string(),
   rawOutput: z.object({ type: z.literal("ExitPlanMode"), PlanReady: z.object({ plan_content: z.string() }) }),
-}).optional().catch(undefined)
+}).optional().catch(undefined))
 
 export const grokPlanId = (sessionId: string, toolCallId: string): string => `grok:${sessionId}:${toolCallId}`
 
@@ -195,7 +195,7 @@ export function backgroundReminderLabel(text: string): string | undefined {
   return backgroundReminderTurn(text)?.reason
 }
 
-const GrokInstant = z.object({ secs_since_epoch: z.number(), nanos_since_epoch: z.number().optional() })
+const GrokInstant = z.lazy(() => z.object({ secs_since_epoch: z.number(), nanos_since_epoch: z.number().optional() }))
 
 /**
  * The snapshot Grok sends live (`_x.ai/task_completed`) and keeps in
@@ -405,8 +405,8 @@ export function grokHostCommand(text: string): boolean {
   return /^\/[a-z][\w-]*(?:\s|$)/i.test(text.trim())
 }
 
-const GrokUserMeta = z.looseObject({ hostTurn: z.boolean().optional(), interjection: z.boolean().optional() }).nullish().catch(undefined)
-const GrokDisplayText = z.looseObject({ displayText: z.string() })
+const GrokUserMeta = z.lazy(() => z.looseObject({ hostTurn: z.boolean().optional(), interjection: z.boolean().optional() }).nullish().catch(undefined))
+const GrokDisplayText = z.lazy(() => z.looseObject({ displayText: z.string() }))
 
 /**
  * How Mako reads each of Grok's session updates beyond ACP's own (the kinds
@@ -507,12 +507,12 @@ export function grokUpdateReading(kind: string): GrokUpdateReading | undefined {
  */
 export const GROK_TOOL_READING: AcpToolReading = { output: grokToolOutput }
 
-const RawOutputKind = z.object({ type: z.string() })
-const GrepOutput = z.object({ stdout: z.array(z.number().int().min(0).max(255)) })
-const ListOutput = z.object({ Content: z.object({ content: z.string() }) })
-const McpOutput = z.object({ output: z.union([z.object({ OkayOutput: z.string() }), z.object({ Error: z.string() })]) })
-const EditOutput = z.object({ EditsApplied: z.object({ tool_output_for_prompt: z.string() }) })
-const TodoOutput = z.object({ TodosUpdated: z.object({ summary_for_prompt: z.string() }) })
+const RawOutputKind = z.lazy(() => z.object({ type: z.string() }))
+const GrepOutput = z.lazy(() => z.object({ stdout: z.array(z.number().int().min(0).max(255)) }))
+const ListOutput = z.lazy(() => z.object({ Content: z.object({ content: z.string() }) }))
+const McpOutput = z.lazy(() => z.object({ output: z.union([z.object({ OkayOutput: z.string() }), z.object({ Error: z.string() })]) }))
+const EditOutput = z.lazy(() => z.object({ EditsApplied: z.object({ tool_output_for_prompt: z.string() }) }))
+const TodoOutput = z.lazy(() => z.object({ TodosUpdated: z.object({ summary_for_prompt: z.string() }) }))
 
 function grokToolOutput(update: AcpToolUpdate): string | undefined {
   // Most updates carry no `rawOutput`; nothing is parsed for them.
@@ -672,7 +672,7 @@ export function grokWakingChild(update: z.core.util.JSONType | undefined): strin
   return finished?.will_wake ? finished.child_session_id ?? finished.subagent_id : undefined
 }
 
-const GrokWakingFinish = z.object({ sessionUpdate: z.literal("subagent_finished"), subagent_id: z.string(), child_session_id: z.string().nullish(), will_wake: z.boolean().nullish() })
+const GrokWakingFinish = z.lazy(() => z.object({ sessionUpdate: z.literal("subagent_finished"), subagent_id: z.string(), child_session_id: z.string().nullish(), will_wake: z.boolean().nullish() }))
 
 /**
  * The `turn_completed` records in a Grok session's `updates.jsonl` text that
@@ -707,8 +707,8 @@ function lineMillis(timestamp: number | undefined, agentTimestampMs: number | un
 }
 
 const LineSeconds = z.number().positive().optional().catch(undefined)
-const LineMeta = z.object({ agentTimestampMs: z.number().optional().catch(undefined) }).loose().nullish().catch(undefined)
-const GrokLineTime = z.object({ timestamp: LineSeconds, params: z.object({ _meta: LineMeta }).loose().optional().catch(undefined) }).loose()
+const LineMeta = z.lazy(() => z.object({ agentTimestampMs: z.number().optional().catch(undefined) }).loose().nullish().catch(undefined))
+const GrokLineTime = z.lazy(() => z.object({ timestamp: LineSeconds, params: z.object({ _meta: LineMeta }).loose().optional().catch(undefined) }).loose())
 
 /** When a line of a Grok session's `updates.jsonl` was written (`lineMillis`), from the line as JSON. */
 export function grokLineMillis(line: z.core.util.JSONType | undefined): number | undefined {

@@ -79,12 +79,12 @@ const persistedInfoSchema = z.object({
   result: HarnessUpdateResultSchema.optional(),
   theirs: z.literal(true).optional(),
 })
-const signatureSchema = z.object({
+const signatureSchema = z.lazy(() => z.object({
   binary: z.string(),
   mtimeMs: z.number(),
   size: z.number(),
   installed: z.string(),
-})
+}))
 /**
  * The file's format: `version` to write it and, when a newer Mako sets it,
  * `reads`, the oldest that can read it (`jsonStoreAccess`). A host between
@@ -92,13 +92,13 @@ const signatureSchema = z.object({
  * format it writes back every field and entry it doesn't know as it found it.
  */
 const FORMAT = 2
-const fileSchema = z.object({
+const fileSchema = z.lazy(() => z.object({
   version: z.number().int(),
   updates: z.record(z.string(), persistedInfoSchema),
   signatures: z.record(z.string(), signatureSchema),
-})
+}))
 /** What harnesses remember of their installations, by provider: another harness's, or a newer build's, is written back as found. */
-const rememberedSchema = z.object({ remembered: z.record(z.string(), JsonObjectSchema) })
+const rememberedSchema = z.lazy(() => z.object({ remembered: z.record(z.string(), JsonObjectSchema) }))
 type PersistedFile = z.infer<typeof fileSchema> & Partial<z.infer<typeof rememberedSchema>>
 /** What a newer Mako added that this build doesn't name: kept and written back untouched. */
 interface Carried {

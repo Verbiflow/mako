@@ -31,25 +31,25 @@ const SILENT_UPDATES = ["available_commands_update"]
 const PERMISSION = "session/request_permission"
 const OPENINGS = ["session/new", "session/load"] as const
 const OBSERVED_SPEND = "observed/spent"
-const TokensSchema = z.object({
+const TokensSchema = z.lazy(() => z.object({
   input: z.number().nonnegative(), output: z.number().nonnegative(), cacheRead: z.number().nonnegative(), cacheWrite: z.number().nonnegative(),
   reasoning: z.number().nonnegative().optional(),
-})
+}))
 
-const RecordedSchema = z.union([
+const RecordedSchema = z.lazy(() => z.union([
   z.object({ method: z.string(), params: RecordedObjectSchema }),
   z.object({ request: z.string(), params: RecordedObjectSchema }),
   z.object({ response: z.enum([...OPENINGS, "session/prompt", STORE_COMPACTED.response]), result: RecordedObjectSchema }),
   z.object({ observed: z.literal("spent"), tokens: TokensSchema }),
-])
-const NotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) })
-const PermissionSchema = z.looseObject({
+]))
+const NotificationSchema = z.lazy(() => z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) }))
+const PermissionSchema = z.lazy(() => z.looseObject({
   sessionId: z.string(),
   toolCall: z.looseObject({ toolCallId: z.string() }),
   options: z.array(z.looseObject({ optionId: z.string(), name: z.string(), kind: z.string() })),
-})
+}))
 /** Undefined for a recording with no session, rather than a failed `safeParse`, which builds an `Error`. */
-const SessionSchema = z.object({ settings: z.object({ model: z.string().optional() }).optional() }).optional().catch(undefined)
+const SessionSchema = z.lazy(() => z.object({ settings: z.object({ model: z.string().optional() }).optional() }).optional().catch(undefined))
 
 export interface AcpAskEffect extends DecoderEffect {
   type: "ask"

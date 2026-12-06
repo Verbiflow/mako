@@ -7,7 +7,7 @@ import type { UtilityWork } from "./utility-work.js"
  * same path commit drafts take, never a harness, which would start a whole agent for a yes or no.
  */
 
-const VerdictSchema = z.object({ run: z.boolean(), why: z.string() })
+const VerdictSchema = z.lazy(() => z.object({ run: z.boolean(), why: z.string() }))
 const VERDICT_JSON_SCHEMA = {
   type: "object",
   properties: { run: { type: "boolean" }, why: { type: "string" } },

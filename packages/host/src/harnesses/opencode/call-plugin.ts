@@ -58,7 +58,7 @@ async function pluginFolder(): Promise<string> {
   return folder
 }
 
-const Config = z.looseObject({ plugins: z.array(z.json()).optional() })
+const Config = z.lazy(() => z.looseObject({ plugins: z.array(z.json()).optional() }))
 
 /**
  * Names Mako's plugin in the launch's inline config, after the person's own

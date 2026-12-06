@@ -32,8 +32,8 @@ const CLAIM_MS = 10 * 60_000
 /** The folders handed to each host's launches (`hostStopping`), by name, until their agy exits (`release`). */
 const claimsOf = new WeakMap<object, Map<string, { at: number }>>()
 const NO_HOST = Object.freeze({})
-const Interrupted = z.array(z.object({ conversation_id: z.string() }))
-const Columns = z.array(z.object({ name: z.string() }))
+const Interrupted = z.lazy(() => z.array(z.object({ conversation_id: z.string() })))
+const Columns = z.lazy(() => z.array(z.object({ name: z.string() })))
 
 function hostClaims(): Map<string, { at: number }> {
   const scope = hostStopping() ?? NO_HOST

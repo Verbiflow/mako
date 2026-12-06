@@ -208,11 +208,11 @@ const CompactionRecoveryBaseSchema = z.object({
   createdAt: z.number(),
   epoch: z.string(),
 })
-const CompactionFinalStateSchema = z.discriminatedUnion("kind", [
+const CompactionFinalStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("replace"), transferId: z.string().uuid() }),
   z.object({ kind: z.literal("completed"), bindingId: z.string().uuid(), waiting: z.array(z.string().uuid()).optional() }),
   z.object({ kind: z.literal("withdrawn"), reason: z.enum(["stop", "close", "archive", "restart-off", "superseded"]) }),
-])
+]))
 const ActionCompactionRecoverySchema = CompactionRecoveryBaseSchema.extend({
   origin: z.literal("action").optional(),
   actionId: z.string().uuid(),

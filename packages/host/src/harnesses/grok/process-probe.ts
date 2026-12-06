@@ -11,15 +11,15 @@ import type {
 } from "../../threads/index.js"
 
 const MAX_REGISTRY_BYTES = 1024 * 1024
-const GrokActiveSessionSchema = z.object({
+const GrokActiveSessionSchema = z.lazy(() => z.object({
   session_id: z.string().min(1).max(160).optional(),
   sessionId: z.string().min(1).max(160).optional(),
   id: z.string().min(1).max(160).optional(),
   opened_at: z.union([z.number(), z.string()]).optional(),
   openedAt: z.union([z.number(), z.string()]).optional(),
   pid: z.number().int().positive(),
-})
-const GrokActiveSessionsSchema = z.array(GrokActiveSessionSchema).max(4_096)
+}))
+const GrokActiveSessionsSchema = z.lazy(() => z.array(GrokActiveSessionSchema).max(4_096))
 
 export function parseGrokActiveSessions<Value>(
   value: Value,

@@ -6,7 +6,7 @@ import { z } from "zod"
 
 type ToolArguments = NonNullable<CallToolRequest["params"]["arguments"]>
 const pathValue = z.string().min(1)
-const pathList = z.array(pathValue)
+const pathList = z.lazy(() => z.array(pathValue))
 
 /** Driver arguments that name one local filesystem path. */
 const PATH_FIELDS = [

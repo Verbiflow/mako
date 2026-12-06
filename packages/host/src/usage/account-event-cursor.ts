@@ -24,7 +24,7 @@ export interface AccountEventCursors {
   write(scope: AccountEventScope, seen: number): Promise<void>
 }
 
-const CursorSchema = z.object({ version: z.number().int().positive(), reads: z.number().int().nonnegative().optional(), scope: z.string(), seen: z.number().int().nonnegative() }).loose()
+const CursorSchema = z.lazy(() => z.object({ version: z.number().int().positive(), reads: z.number().int().nonnegative().optional(), scope: z.string(), seen: z.number().int().nonnegative() }).loose())
 const MAX_BYTES = 16 * 1024
 
 function scopeKey(scope: AccountEventScope): string {

@@ -16,14 +16,14 @@ import { hostHistoryPaging } from "../base/host-client.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import { ownerFileRead } from "../workspaces/index.js"
 
-const snapshotIdentity = z.object({
+const snapshotIdentity = z.lazy(() => z.object({
   session: z.object({ id: z.string(), harness: z.string(), nativeId: z.string().optional(), status: z.string(), connection: z.string().optional() }),
   control: z.object({
     activeBindingId: z.string(),
     bindings: z.array(z.object({ id: z.string(), provider: z.string(), nativeId: z.string().optional() })),
   }).optional(),
-})
-const shutdownRequest = z.object({ type: z.literal("app-shutdown"), requestId: z.string() })
+}))
+const shutdownRequest = z.lazy(() => z.object({ type: z.literal("app-shutdown"), requestId: z.string() }))
 type WireValue = z.infer<ReturnType<typeof z.json>>
 type SharedSnapshot = LiveSnapshot | WireValue
 /** A routed call's value comes as its owner encoded it, and goes on to the caller unread. */

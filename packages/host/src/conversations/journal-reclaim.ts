@@ -10,7 +10,7 @@ import { topic } from "../base/topic.js"
 export const RECLAIM_MIN_BYTES = 8 * 1024 * 1024
 const RECLAIM_TIMEOUT_MS = 60_000
 
-const ReclaimedSchema = z.union([z.object({ before: z.number(), after: z.number() }), z.object({ skipped: z.literal(true) })])
+const ReclaimedSchema = z.lazy(() => z.union([z.object({ before: z.number(), after: z.number() }), z.object({ skipped: z.literal(true) })]))
 
 export type Reclaimed = { before: number; after: number; ms: number } | { error: string } | { skipped: true }
 

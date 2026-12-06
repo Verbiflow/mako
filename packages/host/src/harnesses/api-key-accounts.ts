@@ -16,7 +16,7 @@ export const apiKeyAccountName = () => `key.${randomUUID()}`
  * A key as a cloud machine is given it, in every key-taking harness's one shape: the key the account's selected key
  * account runs on, which the machine hands that harness the way the Mac does (`configure`), not a harness's own file.
  */
-const CloudKeyPayloadSchema = z.object({ savedApiKey: z.string().min(1).max(4096) }).strict()
+const CloudKeyPayloadSchema = z.lazy(() => z.object({ savedApiKey: z.string().min(1).max(4096) }).strict())
 export const cloudKeyPayload = (key: string): CloudSignInPayload => ({ savedApiKey: key })
 const isCloudKey = (payload: CloudSignInPayload) => CloudKeyPayloadSchema.safeParse(payload).success
 

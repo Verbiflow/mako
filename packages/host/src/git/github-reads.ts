@@ -18,13 +18,13 @@ const CHECK_QUERY = `query($owner:String!,$name:String!,$number:Int!) { reposito
  __typename ... on StatusContext { context state targetUrl }
  ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
  } } } } } } } } }`
-const GraphPull = z.looseObject({
+const GraphPull = z.lazy(() => z.looseObject({
   number: z.number(), headRefName: z.string(), state: z.string(),
   latestReviews: z.object({ pageInfo: z.object({ hasNextPage: z.literal(false) }), nodes: z.array(z.unknown()) }).nullable().optional(),
   commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({ pageInfo: z.object({ hasNextPage: z.literal(false) }), nodes: z.array(z.looseObject({
     checkSuite: z.object({ workflowRun: z.object({ workflow: z.object({ name: z.string() }).nullable() }).nullable() }).nullable().optional(),
   })) }) }).nullable() }) })) }).optional(),
-})
+}))
 function graphPull(output: string): string {
   const response = z.object({ errors: z.never().optional(), data: z.object({ repository: z.object({ pullRequest: GraphPull }) }) }).parse(JSON.parse(output))
   const pull = response.data.repository.pullRequest
@@ -34,7 +34,7 @@ function graphPull(output: string): string {
     statusCheckRollup: (pull.commits?.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(check => ({ ...check, workflowName: check.checkSuite?.workflowRun?.workflow?.name })),
   })
 }
-const RepositoryIdentity = z.object({ nameWithOwner: z.string().regex(/^[^/]+\/[^/]+$/), url: z.string().url() })
+const RepositoryIdentity = z.lazy(() => z.object({ nameWithOwner: z.string().regex(/^[^/]+\/[^/]+$/), url: z.string().url() }))
 type RepositoryIdentity = z.infer<typeof RepositoryIdentity>
 const REPO_FIELDS = "url,nameWithOwner,defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
 const FRESH_MS = 60_000
@@ -52,11 +52,11 @@ const ENDED_CHECKS_FRESH_MS = 15 * 60_000
  */
 const REFUSED_HERE_MS = 10 * 60_000
 const REFUSED_HERE = /no git remotes found|none of the git remotes.*known GitHub host/i
-const CommandOutput = z.object({ stdout: z.string() })
-const CommandFailure = z.object({ stderr: z.string() })
-const EndedChecks = z.object({ data: z.object({ repository: z.object({ pullRequest: z.object({ commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({
+const CommandOutput = z.lazy(() => z.object({ stdout: z.string() }))
+const CommandFailure = z.lazy(() => z.object({ stderr: z.string() }))
+const EndedChecks = z.lazy(() => z.object({ data: z.object({ repository: z.object({ pullRequest: z.object({ commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({
   nodes: z.array(z.looseObject({ status: z.string().nullish(), state: z.string().nullish() })),
-}) }).nullable() }) })) }) }) }) }) })
+}) }).nullable() }) })) }) }) }) }) }))
 
 /** A checks reading whose every check ended stands `ENDED_CHECKS_FRESH_MS`; one with none, or one still going, a minute. */
 function checksHeld(output: string): number | undefined {

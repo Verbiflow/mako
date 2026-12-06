@@ -635,7 +635,7 @@ function toolBlock(update: Extract<LiveUpdate, { kind: "tool" | "tool-update" }>
  * without ever being held.
  */
 /** What a rollout's translator knew at a turn's start (`TurnPoint.state`). */
-const CodexTurnStateSchema = z.object({ records: CodexCarrySchema, model: z.string().optional() })
+const CodexTurnStateSchema = z.lazy(() => z.object({ records: CodexCarrySchema, model: z.string().optional() }))
 
 /**
  * A rollout's translator; one begun at a `ResumePoint` takes the id of the

@@ -19,7 +19,7 @@ import type { ThreadRef } from "../format.js"
  * call's result names the child (`rawOutput.subagent_id`).
  */
 
-const Meta = z.object({
+const Meta = z.lazy(() => z.object({
   child_session_id: z.string().optional(),
   subagent_id: z.string().optional(),
   parent_session_id: z.string().optional(),
@@ -30,14 +30,14 @@ const Meta = z.object({
   started_at: z.string().optional(),
   completed_at: z.string().nullish(),
   child_cwd: z.string().optional(),
-})
+}))
 type Meta = z.infer<typeof Meta>
 const META_BYTES = 512 * 1024
 const ENDED = new Set(["completed", "failed", "cancelled", "stopped"])
 const TRANSCRIPTS = ["updates.jsonl", "chat_history.jsonl"]
 
 const Named = { child_session_id: z.string().optional(), subagent_id: z.string().optional() }
-const Update = z.object({
+const Update = z.lazy(() => z.object({
   params: z.object({
     update: z.union([
       z.object({ sessionUpdate: z.literal("subagent_spawned"), ...Named, description: z.string().optional(), subagent_type: z.string().nullish(), model: z.string().nullish() }),
@@ -50,7 +50,7 @@ const Update = z.object({
       }),
     ]),
   }),
-})
+}))
 
 /** What the parent's updates say about its subagents. */
 interface ParentLinks {

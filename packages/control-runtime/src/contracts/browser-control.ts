@@ -84,7 +84,7 @@ const ref = z
     "Element ref from this tab's latest observe result. Refs are replaced by the next observation and by navigation."
   )
 const browser = z.string().describe("Browser ID from status.")
-const VisualRegionSchema = z
+const VisualRegionSchema = z.lazy(() => z
   .object({
     x: z.number().finite().nonnegative().describe("Viewport CSS pixel X."),
     y: z.number().finite().nonnegative().describe("Viewport CSS pixel Y."),
@@ -99,7 +99,7 @@ const VisualRegionSchema = z
       .positive()
       .describe("Region height in CSS pixels."),
   })
-  .strict()
+  .strict())
 /** Where an input lands: an observed element or exact viewport CSS pixels. */
 const PointerTargetSchema = z
   .union([

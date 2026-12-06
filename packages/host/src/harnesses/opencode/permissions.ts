@@ -3,9 +3,9 @@ import { z } from "zod"
 import type { AccessTier } from "../../contracts/access.js"
 import { ruleFolder } from "../../base/host-environment.js"
 
-const Rule = z.looseObject({ action: z.string(), resource: z.string(), effect: z.enum(["ask", "allow", "deny"]) })
-const Agent = z.looseObject({ permissions: z.array(Rule).optional() })
-const Config = z.looseObject({ agents: z.record(z.string(), z.unknown()).optional() })
+const Rule = z.lazy(() => z.looseObject({ action: z.string(), resource: z.string(), effect: z.enum(["ask", "allow", "deny"]) }))
+const Agent = z.lazy(() => z.looseObject({ permissions: z.array(Rule).optional() }))
+const Config = z.lazy(() => z.looseObject({ agents: z.record(z.string(), z.unknown()).optional() }))
 
 function inlineConfig(env: NodeJS.ProcessEnv): z.infer<typeof Config> {
   const errors: ParseError[] = []

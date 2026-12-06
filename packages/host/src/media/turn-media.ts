@@ -28,7 +28,7 @@ const HEADER_BYTES = 512 * 1024
 /** The answers' database in the media's root, beside the copies (its `-wal` and `-shm` too). */
 export const MEDIA_DATABASE = "media.db"
 
-const KeptSchema = z.object({
+const KeptSchema = z.lazy(() => z.object({
   path: z.string(),
   file: z.string(),
   digest: z.string().optional(),
@@ -37,12 +37,12 @@ const KeptSchema = z.object({
   bytes: z.number(),
   width: z.number().optional(),
   height: z.number().optional(),
-})
-const VersionRow = z.object({ version: z.number(), files: z.string() })
-const AnswerSchema = z.discriminatedUnion("kind", [
+}))
+const VersionRow = z.lazy(() => z.object({ version: z.number(), files: z.string() }))
+const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("kept"), media: KeptSchema }),
   z.object({ kind: z.literal("dropped"), reason: z.string() }),
-])
+]))
 
 /**
  * The media turns made, confirmed against the disk and kept: each file a

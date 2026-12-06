@@ -3,10 +3,10 @@ import { z } from "zod"
 import type { ProviderBinding } from "../../contracts/conversation-control.js"
 import { NativeQuestionHistorySchema, type NativeQuestionHistory } from "../../contracts/live-questions.js"
 
-const reply = z.union([
+const reply = z.lazy(() => z.union([
   z.object({ id: z.number().int(), entries: NativeQuestionHistorySchema }),
   z.object({ id: z.number().int(), error: z.string() }),
-])
+]))
 
 interface Request {
   resolve(value: NativeQuestionHistory): void

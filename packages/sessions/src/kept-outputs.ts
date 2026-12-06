@@ -40,14 +40,14 @@ export interface KeptOutput {
 /** Where a body came from: the harness's own file, or the copy kept of it. */
 export type OutputOrigin = "output-file" | "kept-copy"
 
-const KeptOutputSchema = z.object({
+const KeptOutputSchema = z.lazy(() => z.object({
   output: z.string().optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),
-})
-const ValueRow = z.object({ value: z.string() })
-const DataVersionSchema = z.object({ data_version: z.number() })
-const TotalsRow = z.object({ count: z.number(), bytes: z.number() })
+}))
+const ValueRow = z.lazy(() => z.object({ value: z.string() }))
+const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
+const TotalsRow = z.lazy(() => z.object({ count: z.number(), bytes: z.number() }))
 
 /** The most one copy holds; a tail is at most 8 KB of text, but three bytes a character is possible. */
 const MAX_COPY_BYTES = 32 * 1024

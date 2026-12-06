@@ -194,9 +194,9 @@ const REUSED: CloudSignedOutNotice = {
   message: localWords("This Mac's sign-in was used from somewhere else, so Mako signed it out to keep your account safe. Sign in again, then check Devices for any you don't know."),
 }
 
-const ConnectionSchema = z.object({ token: z.string().min(1), expiresAt: z.number() })
+const ConnectionSchema = z.lazy(() => z.object({ token: z.string().min(1), expiresAt: z.number() }))
 /** A number a stream's object may have given out but never kept, which it says in its place (`{"type":"lost"}`). */
-const LostEventSchema = z.object({ type: z.literal("lost") }).loose()
+const LostEventSchema = z.lazy(() => z.object({ type: z.literal("lost") }).loose())
 const EnrollmentSchema = z.object({
   device: CloudDeviceSchema,
   credential: z.string().regex(/^mako_dc_[\w-]{43}$/),
@@ -206,23 +206,23 @@ const EnrollmentSchema = z.object({
 /** `credential`: a successor to this Mac's credential, once it's due to rotate; the old one works until it's used. */
 const RefreshSchema = EnrollmentSchema.omit({ credential: true }).extend({ credential: z.string().regex(/^mako_dc_[\w-]{43}$/).optional() })
 /** RFC 8628 §3.2: the codes a device shows its person, and how often it may ask whether they confirmed. */
-const DeviceAuthorizationSchema = z.object({
+const DeviceAuthorizationSchema = z.lazy(() => z.object({
   device_code: z.string().min(1),
   user_code: z.string().min(1),
   verification_uri: z.url(),
   verification_uri_complete: z.url().optional(),
   expires_in: z.number().int().positive(),
   interval: z.number().int().positive().optional(),
-})
+}))
 /** RFC 8628 §3.5's answer once the person confirmed: the refresh token is the device's credential, as a browser sign-in's is. */
-const DeviceTokenSchema = z.object({
+const DeviceTokenSchema = z.lazy(() => z.object({
   access_token: z.string().min(1),
   expires_in: z.number().int().nonnegative(),
   refresh_token: z.string().regex(/^mako_dc_[\w-]{43}$/),
   device: CloudDeviceSchema,
   account: CloudPersonSchema,
-})
-const OAuthErrorSchema = z.object({ error: z.string(), error_description: z.string().optional() })
+}))
+const OAuthErrorSchema = z.lazy(() => z.object({ error: z.string(), error_description: z.string().optional() }))
 /** What a device signing in with a code shows its person, who confirms it on another device. */
 export type DeviceCode = {
   code: string
@@ -231,23 +231,23 @@ export type DeviceCode = {
   verificationUriComplete: string
   expiresAt: string
 }
-const DevicesSchema = z.object({ devices: z.array(CloudDeviceSchema), current: z.string() })
+const DevicesSchema = z.lazy(() => z.object({ devices: z.array(CloudDeviceSchema), current: z.string() }))
 /** Where on GitHub its person gives the cloud access to a repository: a GitHub page, or nothing. */
 /** What the account says of its registrations: only why one no longer fires (a GitHub trigger whose access went) is read here. */
-const AutomationIssuesSchema = z.object({ automations: z.array(z.object({ project: z.string(), id: z.string(), issue: z.string().max(1000).optional() }).loose()).max(1000) }).loose()
+const AutomationIssuesSchema = z.lazy(() => z.object({ automations: z.array(z.object({ project: z.string(), id: z.string(), issue: z.string().max(1000).optional() }).loose()).max(1000) }).loose())
 const InstallSchema = z.url({ protocol: /^https$/, hostname: /^github\.com$/ }).optional().catch(undefined)
 /** Read leniently: a state this build doesn't know reads as the cloud not saying. */
-const BaseStandingSchema = z.union([
+const BaseStandingSchema = z.lazy(() => z.union([
   z.object({ state: z.literal("ready"), madeAt: z.string() }),
   z.object({ state: z.literal("making"), since: z.string() }),
   z.object({ state: z.literal("waiting"), message: z.string().optional(), retryAt: z.string().optional(), reason: z.literal("no-access").optional().catch(undefined), install: InstallSchema }),
   z.object({ state: z.literal("failed"), message: z.string(), reason: z.literal("no-access").optional().catch(undefined), install: InstallSchema }),
   z.object({ state: z.literal("none") }),
   z.object({ state: z.literal("unknown") }),
-]).catch({ state: "unknown" as const })
-const BaseStandingsSchema = z.object({ bases: z.array(z.object({ repository: CloudRepositorySchema, standing: BaseStandingSchema })) })
+]).catch({ state: "unknown" as const }))
+const BaseStandingsSchema = z.lazy(() => z.object({ bases: z.array(z.object({ repository: CloudRepositorySchema, standing: BaseStandingSchema })) }))
 /** What the account says of a Session's waiting messages after a change to one. */
-const WaitingAnswerSchema = z.object({ messages: z.array(WaitingMessageSchema) })
+const WaitingAnswerSchema = z.lazy(() => z.object({ messages: z.array(WaitingMessageSchema) }))
 /**
  * The account's answers that refuse a claim on a waiting message: this Mac doesn't own its Session (403), it's on its
  * way to the cloud (409), or the message isn't waiting any more (409, from accounts that say so; 404 from none yet).
@@ -258,17 +258,17 @@ const WAITING_REFUSALS = [403, 404, 409]
  * run, once; refused, it never runs here.
  */
 export type WaitingClaim = { granted: true } | { granted: false; status: number; why: string }
-const BrowserSessionsSchema = z.object({ sessions: z.array(CloudBrowserSessionSchema) })
-const EndedSchema = z.object({ ended: z.number().int().nonnegative() })
+const BrowserSessionsSchema = z.lazy(() => z.object({ sessions: z.array(CloudBrowserSessionSchema) }))
+const EndedSchema = z.lazy(() => z.object({ ended: z.number().int().nonnegative() }))
 /** What the cloud answers a Thread made or made again with; only whether its machine is ready is read. */
 /** `ended`: a Thread standing by that the cloud ended unused; the device stands by with a new one. */
-const CreatedThreadSchema = z.object({ ready: z.boolean().optional(), ended: z.boolean().optional() }).loose()
-const ProblemSchema = z.object({ title: z.string(), detail: z.string().optional() }).partial()
+const CreatedThreadSchema = z.lazy(() => z.object({ ready: z.boolean().optional(), ended: z.boolean().optional() }).loose())
+const ProblemSchema = z.lazy(() => z.object({ title: z.string(), detail: z.string().optional() }).partial())
 
 /** Every frame is text; a binary message isn't one. */
 const TextSchema = z.string()
 
-const StoredSchema = z.object({
+const StoredSchema = z.lazy(() => z.object({
   version: z.literal(1),
   /** The cloud it was issued by; another cloud's credential is never sent anywhere. */
   cloud: z.string(),
@@ -277,7 +277,7 @@ const StoredSchema = z.object({
   account: CloudPersonSchema,
   /** The last event of the account's stream this device heard; it follows on from there when it connects again. */
   seen: z.number().int().nonnegative().optional(),
-})
+}))
 type Stored = z.infer<typeof StoredSchema>
 
 /** A restarted stream keeps its cursor through a token rotation, but never through a different enrollment. */
@@ -290,7 +290,7 @@ function hasEventScope(stored: Stored, scope: AccountEventScope): boolean {
 }
 
 /** A sign-out the cloud hasn't heard of yet: the device's credential, kept sealed only to remove the device there. */
-const UnfinishedSignOutSchema = z.object({ version: z.literal(1), cloud: z.string(), credential: z.string(), device: z.string() })
+const UnfinishedSignOutSchema = z.lazy(() => z.object({ version: z.literal(1), cloud: z.string(), credential: z.string(), device: z.string() }))
 type UnfinishedSignOut = z.infer<typeof UnfinishedSignOutSchema>
 /** An unfinished sign-out is asked again this often while it lasts, and at every start and wake. */
 const SIGN_OUT_RETRY_MS = 60_000
@@ -412,29 +412,29 @@ export type CloudAccountOptions = {
 }
 
 /** What the cloud says of a machine's GitHub access to a repository (`githubAccess`): `install` fixes `not-installed`. */
-const GitHubAccessAnswerSchema = z.object({
+const GitHubAccessAnswerSchema = z.lazy(() => z.object({
   state: z.enum(["granted", "not-installed", "denied", "no-github", "none"]),
   install: z.string().regex(/^https:\/\/github\.com\//).optional(),
-})
+}))
 
 /** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
 /** The account's skills as a device reads them (`GET …/skills`). */
-const SkillListSchema = z.object({ skills: z.array(z.object({ name: z.string(), description: z.string(), hash: z.string(), files: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number() })) })), revision: z.number().int() })
+const SkillListSchema = z.lazy(() => z.object({ skills: z.array(z.object({ name: z.string(), description: z.string(), hash: z.string(), files: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number() })) })), revision: z.number().int() }))
 
 /** The person's GitHub token as a desktop takes it (`POST …/github-token/take`). */
-const TakenGitHubTokenSchema = z.object({ token: z.string().min(1), login: z.string().min(1) })
+const TakenGitHubTokenSchema = z.lazy(() => z.object({ token: z.string().min(1), login: z.string().min(1) }))
 
 
-const TakenKeySchema = z.object({
+const TakenKeySchema = z.lazy(() => z.object({
   payload: z.union([
     z.object({ savedApiKey: z.string().min(1).max(4096) }).strict(),
     z.object({ apiKey: z.string().min(1).max(4096), expiresAt: z.string().optional(), email: z.string().optional() }).strict(),
     z.object({ credentials: z.string().min(1).max(16_384) }).strict(),
   ]),
-})
+}))
 
 /** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
-const AutoContinueSchema = z.object({ on: z.boolean() })
+const AutoContinueSchema = z.lazy(() => z.object({ on: z.boolean() }))
 
 export class CloudAccountError extends Error {
   constructor(message: string) {

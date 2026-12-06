@@ -336,7 +336,7 @@ export function newerTreeStanding(said: TreeStandingMark | undefined, next: Tree
  *
  * The start is one of its own Apex's Session's (`apexSessionOfStart`); a record whose start names another isn't one.
  */
-const Edge = z.object({
+const Edge = z.lazy(() => z.object({
   op: z.string().min(1).max(512),
   apex: z.object({ thread: z.uuid(), session: z.uuid() }).strict(),
   child: z.uuid(),
@@ -344,7 +344,7 @@ const Edge = z.object({
     z.object({ kind: z.literal("device"), device: z.uuid() }).strict(),
     z.object({ kind: z.literal("cloud"), thread: z.string().regex(/^t-[0-9a-f]{16}$/) }).strict(),
   ]),
-}).strict()
+}).strict())
 
 const TREE_EDGE_RULE = "A record's start is start:{its Apex's Session}:{clientKey}"
 

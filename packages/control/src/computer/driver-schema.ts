@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { JsonValue } from "../json.js"
 
-const jsonObject = z.record(z.string(), z.json())
+const jsonObject = z.lazy(() => z.record(z.string(), z.json()))
 
 /**
  * Rust schema generators tag integers and floats with formats such as

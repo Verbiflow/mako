@@ -6,13 +6,13 @@ import type { ProviderBinding } from "../../contracts/conversation-control.js"
 import type { NativeQuestionHistory } from "../../contracts/live-questions.js"
 import { codexAnsweredQuestions, codexAsyncQuestion, CodexAsyncQuestionsSchema } from "./questions.js"
 
-const Completed = z.object({
+const Completed = z.lazy(() => z.object({
   type: z.literal("item_completed"), thread_id: z.string(), turn_id: z.string().min(1),
   item: z.object({ type: z.string(), id: z.string().min(1), delivery: z.string().optional(), questions: z.unknown().optional(), content: z.array(z.unknown()).optional() }),
-})
-const Text = z.object({ type: z.enum(["text", "input_text"]), text: z.string() })
-const UserMessage = z.object({ type: z.literal("message"), role: z.literal("user"), content: z.array(z.unknown()) })
-const CompletedTag = z.object({ type: z.literal("item_completed") })
+}))
+const Text = z.lazy(() => z.object({ type: z.enum(["text", "input_text"]), text: z.string() }))
+const UserMessage = z.lazy(() => z.object({ type: z.literal("message"), role: z.literal("user"), content: z.array(z.unknown()) }))
+const CompletedTag = z.lazy(() => z.object({ type: z.literal("item_completed") }))
 function userText(content: unknown[]): string {
   return content.flatMap(part => {
     const text = Text.safeParse(part)

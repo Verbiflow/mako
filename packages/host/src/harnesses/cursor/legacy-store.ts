@@ -3,22 +3,22 @@ import { createHash } from "node:crypto"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 
-const LegacyMetaSchema = z.object({
+const LegacyMetaSchema = z.lazy(() => z.object({
   agentId: z.string().optional(),
   latestRootBlobId: z.string().min(1),
   name: z.string().optional(),
   createdAt: z.union([z.string(), z.number()]).optional(),
   blobEncryptionKey: z.string().optional(),
-})
+}))
 export type LegacyStoreMeta = z.infer<typeof LegacyMetaSchema>
 
-const MetaRowSchema = z.object({
+const MetaRowSchema = z.lazy(() => z.object({
   value: z.union([
     z.string().transform(raw => /^[0-9a-f]+$/i.test(raw) ? Buffer.from(raw, "hex").toString("utf8") : raw),
     z.instanceof(Uint8Array).transform(raw => Buffer.from(raw).toString("utf8")),
   ]),
-})
-const CountSchema = z.object({ n: z.number().int().nonnegative() })
+}))
+const CountSchema = z.lazy(() => z.object({ n: z.number().int().nonnegative() }))
 
 export class CursorImportError extends Error {
   constructor(message: string) {

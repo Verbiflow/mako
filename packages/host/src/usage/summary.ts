@@ -230,15 +230,15 @@ async function scanSource(
 }
 
 /** Mako's built-in sessions: a `session` header names the session and its folder, and each message may carry usage. */
-const BuiltInContextSchema = z.object({ cwd: z.string(), session: z.string() })
+const BuiltInContextSchema = z.lazy(() => z.object({ cwd: z.string(), session: z.string() }))
 /** A built-in message's `usage`, in Mako's own names: `input` leaves out what the cache supplied. */
-const BuiltInUsage = z.object({
+const BuiltInUsage = z.lazy(() => z.object({
   input: tokenCount,
   output: tokenCount,
   cacheRead: tokenCount,
   cacheWrite: tokenCount,
   cost: z.object({ total: z.number().nonnegative() }).nullish().catch(undefined),
-})
+}))
 const BUILT_IN: JsonlReader<z.infer<typeof BuiltInContextSchema>> = {
   needles: ['"usage"', '"type":"session"'],
   start: (file) => ({ cwd: "unknown", session: basename(file.path, ".jsonl") }),
@@ -274,9 +274,9 @@ const BUILT_IN: JsonlReader<z.infer<typeof BuiltInContextSchema>> = {
 }
 
 /** A journal row: one JSON document in `value`. */
-const JournalRowSchema = z.object({ value: z.string() })
+const JournalRowSchema = z.lazy(() => z.object({ value: z.string() }))
 
-const RecordedSpendSchema = z.object({
+const RecordedSpendSchema = z.lazy(() => z.object({
   id: z.string(),
   spend: z.object({
     provider: z.string(),
@@ -288,7 +288,7 @@ const RecordedSpendSchema = z.object({
     billed: z.object({ amount: z.number().nonnegative(), unit: z.enum(BILLING_UNITS) }).optional().catch(undefined),
     unrecorded: z.enum(["tokens", "cost"]).optional(),
   }),
-})
+}))
 
 /**
  * What Mako measured while running harnesses whose own stores keep no token

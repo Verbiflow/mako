@@ -13,9 +13,9 @@ export function devinUsageHistory(stores: NativeStores): ProviderUsageHistory {
   return { provider: "devin", scan: (usage) => scan(stores, usage) }
 }
 
-const RowSchema = z.object({ session_id: z.string(), node_id: z.number(), created_at: z.number().nullable(), call: z.string().nullable() })
-const LastRowSchema = z.object({ last: z.number().nullable() })
-const SessionSchema = z.object({ id: z.string(), model: z.string().nullable(), working_directory: z.string().nullable() })
+const RowSchema = z.lazy(() => z.object({ session_id: z.string(), node_id: z.number(), created_at: z.number().nullable(), call: z.string().nullable() }))
+const LastRowSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
+const SessionSchema = z.lazy(() => z.object({ id: z.string(), model: z.string().nullable(), working_directory: z.string().nullable() }))
 /**
  * Rows read between yields to the host's event loop, where the summary runs: on
  * a 309,000-row month, 2,048 rows held it at most 39 ms, 8,192 rows 312 ms,
@@ -23,7 +23,7 @@ const SessionSchema = z.object({ id: z.string(), model: z.string().nullable(), w
  */
 const ROWS_PER_READ = 2_048
 /** `json_extract`'s array of the call's fields, in the order the query asks for them. */
-const CallFields = z.tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown()])
+const CallFields = z.lazy(() => z.tuple([z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown(), z.unknown()]))
 
 /**
  * Devin's CLI store keeps each call's metrics in its chat message; on this

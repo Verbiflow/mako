@@ -28,19 +28,19 @@ import { diffLines, redactJson, redactToml } from "./authoring-text.js"
  * here runs a hook, a command or a server.
  */
 
-const Target = z.object({ provider: z.string().min(1), family: NativeAuthoringFamilySchema, cwd: z.string().min(1) })
-const Draft = z.discriminatedUnion("kind", [
+const Target = z.lazy(() => z.object({ provider: z.string().min(1), family: NativeAuthoringFamilySchema, cwd: z.string().min(1) }))
+const Draft = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("hook"), event: z.string().min(1).max(80), matcher: z.string().max(1000).optional(), type: z.string().min(1).max(40), run: z.string().max(16 * 1024), timeout: z.number().positive().max(86_400).optional() }),
   z.object({ kind: z.literal("command"), invocation: z.string().min(1).max(200), text: z.string().max(256 * 1024) }),
   z.object({ kind: z.literal("module"), name: z.string().min(1).max(120), text: z.string().max(256 * 1024) }),
-])
-const Change = z.discriminatedUnion("kind", [
+]))
+const Change = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), sourceId: z.string().min(1), draft: Draft }),
   z.object({ kind: z.literal("edit"), entryId: z.string().min(1), draft: Draft }),
   z.object({ kind: z.literal("enable"), entryId: z.string().min(1), enabled: z.boolean() }),
   z.object({ kind: z.literal("remove"), entryId: z.string().min(1) }),
   z.object({ kind: z.literal("trust"), entryId: z.string().min(1) }),
-])
+]))
 const Revision = z.string().regex(/^[a-f0-9]{64}$/).nullable()
 
 const NONE: AuthoringOperations = {

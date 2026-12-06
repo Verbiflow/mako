@@ -10,7 +10,7 @@ import { z } from "zod"
  * its write lock throughout, which no running owner could wait out.
  */
 const { path, minFreeBytes, minFreeShare } = z.object({ path: z.string(), minFreeBytes: z.number(), minFreeShare: z.number() }).parse(workerData)
-const Pragma = z.object({ value: z.number() })
+const Pragma = z.lazy(() => z.object({ value: z.number() }))
 // The connection closes before the answer goes: the host ends this worker as the answer lands and opens the journal
 // itself, and a connection left open then holds the lock VACUUM took ("database is locked" on the owner's open).
 const answer = (() => {

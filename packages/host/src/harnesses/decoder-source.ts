@@ -4,7 +4,7 @@ import type { Decoded } from "../contracts/native-decoding.js"
 import type { ProviderCapability } from "./registry.js"
 
 /** Undefined for anything but an object, rather than a failed `safeParse`, which builds an `Error`. */
-const PlainObjectSchema = z.looseObject({}).optional().catch(undefined)
+const PlainObjectSchema = z.lazy(() => z.looseObject({}).optional().catch(undefined))
 
 /**
  * Parts of a recorded message, which is JSON already

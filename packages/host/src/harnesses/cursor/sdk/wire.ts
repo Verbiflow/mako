@@ -188,13 +188,13 @@ export const SdkImportSourceSchema = z.lazy(() => z.object({
 export type SdkImportSource = z.infer<typeof SdkImportSourceSchema>
 
 /** `CallThread` on the wire. */
-const SdkCallThreadSchema = z.object({
+const SdkCallThreadSchema = z.lazy(() => z.object({
   folder: z.string().optional(),
   worktree: z.string().optional(),
   main: z.string().optional(),
   recipe: z.discriminatedUnion("kind", [z.object({ kind: z.literal("ready"), processes: z.array(z.string()) }), z.object({ kind: z.literal("none") })]).optional(),
   computer: z.boolean().optional(),
-})
+}))
 
 export const SdkOpenParamsSchema = z.object({
   cwd: z.string(),

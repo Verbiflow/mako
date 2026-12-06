@@ -40,7 +40,7 @@ function webParams(context: Uint8Array<ArrayBuffer>): Algorithm {
 }
 
 /** What WebCrypto gives of an ML-DSA private key's JWK (`AKP`): its public half, base64url. */
-const AkpJwkSchema = z.object({ pub: z.string() })
+const AkpJwkSchema = z.lazy(() => z.object({ pub: z.string() }))
 
 /** Whether `spki` is an ML-DSA-65 public key's SPKI: its length and its algorithm. */
 export function isMlDsa65Spki(spki: Uint8Array): boolean {

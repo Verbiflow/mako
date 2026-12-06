@@ -116,7 +116,7 @@ export class OwnedFiles {
 }
 
 const SIGNED_URLS = ["previewUrl", "posterUrl", "thumbnailUrl"] as const
-const OwnerReadSchema = z.looseObject(Object.fromEntries(SIGNED_URLS.map((key) => [key, z.string().optional()])))
+const OwnerReadSchema = z.lazy(() => z.looseObject(Object.fromEntries(SIGNED_URLS.map((key) => [key, z.string().optional()]))))
 
 /**
  * A file read another host answered (`mako:read-live-file` routed to its owner), as this host's windows load it: each
@@ -148,7 +148,7 @@ function keyOf(grant: Extract<FilePreviewGrant, { kind: "owned" }>): string {
 }
 
 /** An owner's signed file as its payload names it (path, expiry, device, inode, size, modification time, folder). */
-const OwnerFieldsSchema = z.tuple([z.string(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
+const OwnerFieldsSchema = z.lazy(() => z.tuple([z.string(), z.number(), z.number(), z.number(), z.number(), z.number(), z.number()]))
 
 /** The file an owner's payload names, without when its signature ends; an owner of another shape, its payload whole. */
 function signedIdentity(payload: string): string {

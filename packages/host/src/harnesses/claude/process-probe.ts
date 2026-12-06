@@ -14,7 +14,7 @@ import { onWindows } from "../../base/platform.js"
 
 const run = hostCommand
 const MAX_REGISTRY_ENTRY_BYTES = 64 * 1024
-const ClaudeAgentSchema = z.object({
+const ClaudeAgentSchema = z.lazy(() => z.object({
   id: z.string().min(1).max(160).optional(),
   pid: z.number().int().positive().optional(),
   sessionId: z.string().min(1).max(160).optional(),
@@ -22,8 +22,8 @@ const ClaudeAgentSchema = z.object({
   state: z.string().max(80).optional(),
   status: z.string().max(80).optional(),
   waitingFor: z.string().max(256).optional(),
-})
-const ClaudeAgentsSchema = z.array(ClaudeAgentSchema).max(1_000)
+}))
+const ClaudeAgentsSchema = z.lazy(() => z.array(ClaudeAgentSchema).max(1_000))
 
 function activity(agent: z.infer<typeof ClaudeAgentSchema>) {
   const waiting =

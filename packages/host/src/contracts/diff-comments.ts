@@ -19,10 +19,10 @@ export const DiffCommentOwnerSchema = z.lazy(() => z.union([
 /** Who wrote a comment or a reply: the person, or an agent, by its harness. */
 export type DiffCommentAuthor = { kind: "person" } | { kind: "agent"; harness: string }
 
-const AuthorSchema = z.discriminatedUnion("kind", [
+const AuthorSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person") }),
   z.object({ kind: z.literal("agent"), harness: z.string().min(1).max(64) }),
-])
+]))
 
 /** The longest comment or reply, in characters. */
 export const DIFF_COMMENT_CHARS = 8_000

@@ -18,7 +18,7 @@ import { RECIPE_REASON_MAX, RecipeProofSchema, recipeRepositoryKey, RecipeProofS
 export const RECIPE_PATH = join(".mako", "recipe.json")
 
 const RECIPE_MAX_BYTES = 64 * 1024
-const MissingFileSchema = z.object({ code: z.literal("ENOENT") })
+const MissingFileSchema = z.lazy(() => z.object({ code: z.literal("ENOENT") }))
 /** Changing any of these in the agent's shell would break the agent itself. */
 const SHELL_OWNED = new Set(["PATH", "HOME", "SHELL", "USER", "LOGNAME", "TMPDIR", "PWD"])
 const PLACEHOLDER = /\{([a-z][a-z0-9 +]*)\}/g
@@ -77,21 +77,21 @@ const processName = /^[a-z][a-z0-9-]{0,31}$/
 /** A process as one place changes it: only the fields that differ there, patched onto the shared process. */
 const processPatchSchema = processSchema.partial().strict()
 
-const stepSchema = z.object({
+const stepSchema = z.lazy(() => z.object({
   /** Such as `typecheck` or `lint`: what the step's result is reported as, and how a rerun names it. */
   name: z.string().regex(processName, "a step name is lowercase letters, digits and hyphens, such as typecheck"),
   command,
   /** Runs at the same time as the steps next to it that also say so; any other step waits for those before it. */
   parallel: z.boolean().optional(),
-}).strict()
+}).strict())
 
-const stepsSchema = z.array(stepSchema).min(1).max(20).superRefine((steps, context) => {
+const stepsSchema = z.lazy(() => z.array(stepSchema).min(1).max(20).superRefine((steps, context) => {
   const seen = new Set<string>()
   steps.forEach((step, index) => {
     if (seen.has(step.name)) context.addIssue({ code: "custom", path: [index, "name"], message: `${step.name} names two steps; each step needs its own name` })
     seen.add(step.name)
   })
-})
+}))
 
 /**
  * A check: one command, or named steps Mako runs, times and reports one by
@@ -114,21 +114,21 @@ export type RecipeCheck = z.infer<typeof checkSchema>
  * for itself, by any means (the app, its logs, Mako's computer control),
  * and reports.
  */
-const verifySchema = z.union([
+const verifySchema = z.lazy(() => z.union([
   z.object({ run: checkSchema }).strict(),
   z.object({ check: z.string().trim().min(1).max(2_000) }).strict(),
-])
+]))
 export type RecipeVerify = z.infer<typeof verifySchema>
 
-const targetSchema = z.object({
+const targetSchema = z.lazy(() => z.object({
   /** The recipe's processes this target runs, such as the API and the desktop app. */
   processes: z.array(z.string().regex(processName, "a process name")).min(1).max(20),
   /** Its own full check, in place of the recipe's. */
   full: checkSchema.optional(),
   verify: verifySchema.optional(),
-}).strict()
+}).strict())
 
-const prepareSchema = z.object({
+const prepareSchema = z.lazy(() => z.object({
   command,
   /** Files or folders in the checkout; the step runs in a fresh copy and again whenever one of them changes. */
   inputs: z.array(z.string().min(1).max(500)).min(1).max(20),
@@ -156,37 +156,37 @@ const prepareSchema = z.object({
 }).strict().refine(
   (step) => step.link === undefined || step.outputs?.length,
   { message: "link is for a step's outputs: name them in outputs, or leave link out", path: ["link"] },
-)
+))
 
 /** A path a recipe names alone is copied. */
 const copiedPath = checkoutPattern.transform((path) => ({ path, link: false }))
 
 /** One of the files Git ignores that a new checkout gets from the main checkout: copied, or linked to the main checkout's. */
-const carryEntrySchema = z.union([
+const carryEntrySchema = z.lazy(() => z.union([
   copiedPath,
   z.object({
     path: checkoutPattern,
     /** Shared with the main checkout instead of copied, for a large folder nothing writes into. */
     link: z.boolean().default(false),
   }).strict(),
-])
+]))
 export type CarryEntry = z.infer<typeof carryEntrySchema>
 
 /** What one place changes of the recipe: its own values, and fields of shared processes; never a process of its own. */
-const placeSchema = z.object({
+const placeSchema = z.lazy(() => z.object({
   /** Values for this place only, such as an `APP_URL` or a database's address; each replaces the shared value of its name. */
   values: named(template, (name) => variableProblem(name) ?? (SHELL_OWNED.has(name) ? "the agent's own shell needs this one; set it on a process instead" : undefined)).optional(),
   /** Fields of the recipe's processes for this place, such as `web`'s command under `xvfb-run`: a patch, never a copy. */
   processes: z.record(z.string(), processPatchSchema).optional(),
-}).strict()
+}).strict())
 
 /** One of the recipe's refresh steps: named, so its log and a failure say which. */
-const refreshStepSchema = z.object({
+const refreshStepSchema = z.lazy(() => z.object({
   name: z.string().regex(processName, "a refresh step's name is lowercase letters, digits and hyphens, such as migrate"),
   command,
   /** How long it may run; five minutes when left out. A refresh is meant to be fast. */
   timeoutSeconds: z.number().int().min(1).max(3_600).optional(),
-}).strict()
+}).strict())
 export type RefreshStep = z.infer<typeof refreshStepSchema>
 /** How long a refresh step runs when its recipe doesn't say. */
 export const REFRESH_DEFAULT_SECONDS = 300
@@ -472,7 +472,7 @@ async function commonDir(git: Git, checkout: string): Promise<string> {
   return (await git.openRepository(checkout).catch(() => null))?.commonDir ?? ""
 }
 
-const ProjectCheckoutSchema = z.object({ project: z.string().min(1) })
+const ProjectCheckoutSchema = z.lazy(() => z.object({ project: z.string().min(1) }))
 
 /** The project folder a Thread's checkout of several repositories mirrors, read from its `PROJECT_CHECKOUT_FILE`. */
 export async function mirroredProject(checkout: string): Promise<string | undefined> {
@@ -679,7 +679,7 @@ export const REASON_MAX = RECIPE_REASON_MAX
 const VersionSchema = RecipeVersionRecordSchema
 export type RecipeVersion = Omit<z.infer<typeof VersionSchema>, "recipe"> & { recipe: Recipe }
 
-const PointerSchema = z.object({ version: z.number().int().positive() }).strict()
+const PointerSchema = z.lazy(() => z.object({ version: z.number().int().positive() }).strict())
 /** A draft nobody has saved over or published in this long is deleted; published versions are kept. */
 const DRAFT_KEEP_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -1010,7 +1010,7 @@ async function mirrorPublished(file: string, record: RecipeVersion): Promise<voi
   if (RecipeSchema.safeParse(record.recipe).success) await writeAtomic(file, recipeText(record.recipe))
 }
 
-const SyncedSchema = z.object({ authority: z.string(), change: z.number().int().nonnegative() }).strict()
+const SyncedSchema = z.lazy(() => z.object({ authority: z.string(), change: z.number().int().nonnegative() }).strict())
 
 /** How a store took its project's versions from the authority: what changed, and what of its own it gave or set aside. */
 /** `pushed`: the authority says each change to the project on the account's stream (`RecipeChanges.pushed`). */

@@ -3,17 +3,19 @@ import { join, relative } from "node:path"
 import ts from "typescript"
 
 /**
- * Exported composite schemas are built on first use: `export const X = z.lazy(() => z.object(…))`. A host builds every
- * schema its modules declare as it imports them, some 25,000, most never parsed while it idles; the lazy ones cost one
- * small schema each until something parses or converts them (2026-11-20: the idle heap 95 → 79 MB on arm64 Linux, the
- * JSON schemas, MCP tool lists and parse results unchanged).
+ * Composite schemas are built on first use: `const X = z.lazy(() => z.object(…))`. A host builds every schema its
+ * modules declare as it imports them, some 25,000, most never parsed while it idles; the lazy ones cost one small
+ * schema each until something parses or converts them (2026-11-20: the idle heap 95 → 79 MB on arm64 Linux, the JSON
+ * schemas, MCP tool lists and parse results unchanged). A module's own schemas too (2026-12-06: the schemas built as the
+ * core imports 18,000 → 7,300): an exported lazy schema whose module builds its parts eagerly saves little.
  *
- * A composite is a top-level exported `const` whose value starts with `z.object`, `strictObject`, `looseObject`,
- * `discriminatedUnion`, `union`, `array`, `record`, `tuple` or `intersection`. One stays eager, and needs no word here,
- * when it's read for what a lazy schema doesn't have (`.shape`, `.extend`, `.options`, `.element`, `.unwrap`, its
- * `_zod`, an index and the like, anywhere in the repository) or its chain ends in `.describe` or `.meta`, whose
- * description a lazy schema wouldn't carry as its own. Any other that stays eager is named in `eager-schemas.json` with
- * why.
+ * A composite is a top-level `const`, exported or the module's own, whose value starts with `z.object`, `strictObject`,
+ * `looseObject`, `discriminatedUnion`, `union`, `array`, `record`, `tuple` or `intersection`. One stays eager, and
+ * needs no word here, when it's read for what a lazy schema doesn't have (`.shape`, `.extend`, `.options`, `.element`,
+ * `.unwrap`, its `_zod`, an index and the like: an exported one anywhere in the repository, a module's own in its
+ * module; a tool's `inputSchema`, which the MCP SDK reads as an object) or its chain ends in `.describe` or `.meta`,
+ * whose description a lazy schema wouldn't carry as its own. Any other that stays eager is named in
+ * `eager-schemas.json` with why.
  *
  *   node scripts/lazy-schemas.mjs          check: exits 1 naming each eager composite that should be lazy
  *   node scripts/lazy-schemas.mjs --fix    wraps each of them in `z.lazy`
@@ -41,7 +43,12 @@ function files(folder, into = []) {
 }
 
 const readers = READERS.flatMap((folder) => files(join(root, folder))).map((path) => readFileSync(path, "utf8")).join("\n")
-const readForStructure = (name) => new RegExp(`\\b${name}\\s*(\\?\\.|\\.)\\s*(${STRUCTURE})\\b|\\b${name}\\s*\\[`).test(readers)
+// The MCP SDK reads a tool's `inputSchema`/`outputSchema` and a prompt's `argsSchema` as an object schema and lists a lazy
+// one as no schema at all.
+const structureRead = (name) => new RegExp(`\\b${name}\\s*(\\?\\.|\\.)\\s*(${STRUCTURE})\\b|\\b${name}\\s*\\[|\\b(inputSchema|outputSchema|argsSchema)\\s*:\\s*${name}\\b`)
+const readForStructure = (name) => structureRead(name).test(readers)
+/** A module's own schema is read only where it's declared. */
+const readForStructureIn = (name, text) => structureRead(name).test(text)
 
 const shouldBeLazy = []
 const eager = { structure: 0, described: 0, named: 0, lazy: 0 }
@@ -53,7 +60,7 @@ for (const path of PACKAGES.flatMap((name) => files(join(root, "packages", name,
   const edits = []
   for (const statement of source.statements) {
     if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue
-    if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
+    const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false
     for (const declaration of statement.declarationList.declarations) {
       const init = declaration.initializer
       if (!ts.isIdentifier(declaration.name) || !init || declaration.type || !ts.isCallExpression(init)) continue
@@ -62,11 +69,13 @@ for (const path of PACKAGES.flatMap((name) => files(join(root, "packages", name,
       if (!KINDS.test(value)) continue
       const name = declaration.name.text
       const last = ts.isPropertyAccessExpression(init.expression) ? init.expression.name.text : ""
+      // A value parsed where it's declared isn't a schema.
+      if (/^(safeParse|safeDecode|safeEncode|parse|decode|encode|spa)(Async)?$/.test(last)) continue
       if (last === "describe" || last === "meta") {
         eager.described++
         continue
       }
-      if (readForStructure(name)) {
+      if (exported ? readForStructure(name) : readForStructureIn(name, text)) {
         eager.structure++
         continue
       }
@@ -89,12 +98,12 @@ for (const path of PACKAGES.flatMap((name) => files(join(root, "packages", name,
 
 const stale = Object.keys(allowlist).filter((key) => !used.has(key))
 if (fix) {
-  console.log(`lazy schemas: ${shouldBeLazy.length} exported composites wrapped in z.lazy`)
+  console.log(`lazy schemas: ${shouldBeLazy.length} composites wrapped in z.lazy`)
 } else if (shouldBeLazy.length || stale.length) {
   for (const where of shouldBeLazy)
-    console.error(`${where}: an exported composite schema is built as its module loads. Build it on first use, \`z.lazy(() => …)\` (\`node scripts/lazy-schemas.mjs --fix\`), or name in scripts/eager-schemas.json why it stays eager.`)
-  for (const key of stale) console.error(`scripts/eager-schemas.json names ${key}, which is no longer an eager exported composite: remove it.`)
+    console.error(`${where}: a composite schema is built as its module loads. Build it on first use, \`z.lazy(() => …)\` (\`node scripts/lazy-schemas.mjs --fix\`), or name in scripts/eager-schemas.json why it stays eager.`)
+  for (const key of stale) console.error(`scripts/eager-schemas.json names ${key}, which is no longer an eager composite: remove it.`)
   process.exit(1)
 } else {
-  console.log(`lazy schemas: ${eager.lazy} exported schemas built on first use; eager, ${eager.structure} read for their structure, ${eager.described} described, ${eager.named} named in scripts/eager-schemas.json`)
+  console.log(`lazy schemas: ${eager.lazy} schemas built on first use; eager, ${eager.structure} read for their structure, ${eager.described} described, ${eager.named} named in scripts/eager-schemas.json`)
 }

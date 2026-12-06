@@ -49,9 +49,9 @@ import { publishFile } from "../../base/published-files.js"
 export const GROK_FOLDER_TRUST_METHOD = "_x.ai/folder_trust/request"
 
 
-const TrustSchema = z.object({
+const TrustSchema = z.lazy(() => z.object({
   folders: z.record(z.string(), z.object({ trusted: z.boolean().catch(false) }).loose().catch({ trusted: false })).catch({}),
-}).loose()
+}).loose())
 
 /** The folders Grok reads a project's settings from, `cwd` up to its repository's root, nearest first; `cwd` alone outside one. */
 export function grokProjectDirs(cwd: string, home: string): string[] {
@@ -138,7 +138,7 @@ function projectOfCopy(folder: string): string | undefined {
 
 
 /** Grok's trust file as a grant rewrites it: every folder's entry and anything else it holds, kept as they are. */
-const TrustFileSchema = z.looseObject({ folders: z.record(z.string(), z.looseObject({})).catch({}) })
+const TrustFileSchema = z.lazy(() => z.looseObject({ folders: z.record(z.string(), z.looseObject({})).catch({}) }))
 
 /** What Grok keeps in its trust file, whole; nothing for a missing or unreadable one, which Grok writes anew too. */
 function readTrustFile(file: string): z.infer<typeof TrustFileSchema> {
@@ -194,13 +194,13 @@ export const GROK_FOLDER_TRUST: AcpFolderTrust = {
 /** The `initialize` capability that makes Grok ask instead of ignoring the project's config. */
 export const GROK_FOLDER_TRUST_CAPABILITY = { "x.ai/folderTrust": { interactive: true } }
 
-const FolderTrustRequestSchema = z.object({
+const FolderTrustRequestSchema = z.lazy(() => z.object({
   sessionId: z.string().min(1),
   cwd: z.string(),
   /** The folder the grant covers: the repository's root, or the working folder outside one. */
   workspace: z.string().min(1),
   configKinds: z.array(z.string()).catch([]),
-})
+}))
 
 /** Grok's `configKinds`, in the order its scan finds them, as the person would name them. */
 const KIND_NAMES = new Map([

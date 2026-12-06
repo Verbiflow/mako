@@ -5,7 +5,7 @@ import { BuildIdentitySchema } from "../contracts/app-lifecycle.js"
 import { RuntimeInfoSchema } from "../contracts/runtime.js"
 import { invokeRuntime, jsonBody, runtimeRequest } from "../transport/index.js"
 
-const installation = z.object({ build: BuildIdentitySchema.nullable() })
+const installation = z.lazy(() => z.object({ build: BuildIdentitySchema.nullable() }))
 
 /** Runs from a private, bundled copy after the app that installed it exits. */
 export async function verifyLocalStartup(input: {

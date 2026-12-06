@@ -5,7 +5,7 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 import type { AcpAgentObserver } from "../acp-source.js"
 
 const id = z.string().min(1).max(512)
-const metadata = z.object({
+const metadata = z.lazy(() => z.object({
   "cognition.ai/subagent_context": z.object({ parentAgentId: id }).optional(),
   "cognition.ai/subagent_started": z.object({
     agentId: id, title: z.string(), profile: z.string().optional(),
@@ -15,8 +15,8 @@ const metadata = z.object({
     agentId: id, success: z.boolean(), summary: z.string().optional(),
   }).optional(),
   "cognition.ai/inferenceToolName": z.string().optional(),
-})
-const resumeInput = z.object({ resume: id, title: z.string().optional() })
+}))
+const resumeInput = z.lazy(() => z.object({ resume: id, title: z.string().optional() }))
 
 interface Child {
   observation: NativeAgentObservation

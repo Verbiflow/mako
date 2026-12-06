@@ -54,7 +54,7 @@ export async function relocateGrokSession(input: { nativeId: string; to: string;
   return join(target, current.slice(folder.length + 1))
 }
 
-const GrokSummary = z.object({ info: z.object({ cwd: z.string() }).loose() }).loose()
+const GrokSummary = z.lazy(() => z.object({ info: z.object({ cwd: z.string() }).loose() }).loose())
 
 /** Each spelling of `path` a macOS process may have written: with and without `/private` before a temporary folder. */
 function spellings(path: string): string[] {

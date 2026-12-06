@@ -3,13 +3,13 @@ import type { DiscoveryStream } from "../profile-transport.js"
 import type { JsonObject } from "../../contracts/json.js"
 
 // Strip every unrelated effective setting here: this response may contain secrets.
-const EffectiveSettingsSchema = z.object({
+const EffectiveSettingsSchema = z.lazy(() => z.object({
   applied: z.object({ effort: z.string().nullable().optional() }),
   effective: z.object({
     fastMode: z.boolean().optional(),
     fastModePerSessionOptIn: z.boolean().optional(),
   }),
-})
+}))
 export const claudeDiscoveryArgs = [
   "-p",
   "--no-session-persistence",
@@ -26,7 +26,7 @@ export const claudeDiscoveryArgs = [
   '{"disableAllHooks":true}',
 ]
 
-const ControlResponseSchema = z.object({
+const ControlResponseSchema = z.lazy(() => z.object({
   type: z.literal("control_response"),
   response: z.object({
     request_id: z.string(),
@@ -34,7 +34,7 @@ const ControlResponseSchema = z.object({
     response: z.json().optional(),
     error: z.string().optional(),
   }),
-})
+}))
 
 export function claudeDiscoveryControl(stream: DiscoveryStream) {
   let sequence = 0
@@ -53,13 +53,13 @@ export function claudeDiscoveryControl(stream: DiscoveryStream) {
   }
 }
 
-const SettingsResponseSchema = z.object({
+const SettingsResponseSchema = z.lazy(() => z.object({
   type: z.literal("control_response"),
   response: z.object({
     subtype: z.literal("success"),
     response: EffectiveSettingsSchema,
   }),
-})
+}))
 /**
  * Why Claude Code refused to switch to a model it listed, in the picker's
  * words, or undefined when only its check with Anthropic's API failed

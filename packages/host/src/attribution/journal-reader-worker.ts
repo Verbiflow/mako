@@ -17,7 +17,7 @@ import { turnOnlyPair, turnWriters, undoPlan } from "./turn-lines.js"
  */
 const { path } = z.object({ path: z.string() }).parse(workerData)
 exitWhenStopped()
-const BlobRow = z.object({ data: z.instanceof(Uint8Array) })
+const BlobRow = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
 
 let db: DatabaseSync | undefined
 let store: JournalStore | undefined

@@ -471,7 +471,7 @@ function notWritten(code: string): string | undefined {
   }
 }
 
-const SystemErrorSchema = z.object({ code: z.string(), message: z.string() })
+const SystemErrorSchema = z.lazy(() => z.object({ code: z.string(), message: z.string() }))
 
 /**
  * Carries out the way back's plan for outside files: placed or removed where this side's copy is the one that left,

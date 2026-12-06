@@ -69,12 +69,12 @@ export interface OrphanChunk extends OrphanJudgement {
   since: number | null
 }
 
-const CandidateSchema = z.object({
+const CandidateSchema = z.lazy(() => z.object({
   hash: z.instanceof(Uint8Array), pack: z.number(), offset: z.number(), stored: z.number(),
   intent: z.number().nullable(), claims: z.string().nullable(), forgotten: z.number(), since: z.number().nullable(),
-})
-const ChunksSchema = z.object({ chunks: z.instanceof(Uint8Array) })
-const CountSchema = z.object({ n: z.number() })
+}))
+const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
+const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 
 export function hasTable(db: DatabaseSync, name: string): boolean {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
@@ -189,7 +189,7 @@ function judge(row: z.infer<typeof CandidateSchema>, members: number[], existing
  * repack finishes the trim and removes it.
  */
 export const TRIM_RECORD = "trim.json"
-const TrimRecordSchema = z.object({ pack: z.number(), length: z.number(), from: z.number(), at: z.number() })
+const TrimRecordSchema = z.lazy(() => z.object({ pack: z.number(), length: z.number(), from: z.number(), at: z.number() }))
 export type TrimRecord = z.infer<typeof TrimRecordSchema>
 
 /** The trim a repack cut short left, if any. */

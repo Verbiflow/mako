@@ -56,12 +56,12 @@ export function cursorForkPoint(run: CursorForkRun | undefined): CursorForkPoint
   return { kind: "root", rootBlobId: run.latest }
 }
 
-const CheckpointRefSchema = z.object({ blobId: z.string().min(1) })
-const RunRowSchema = z.object({
+const CheckpointRefSchema = z.lazy(() => z.object({ blobId: z.string().min(1) }))
+const RunRowSchema = z.lazy(() => z.object({
   status: z.string(),
   start: z.string().nullable(),
   latest: z.string().nullable(),
-})
+}))
 
 function blobIdOf(raw: string | null): string | undefined {
   if (!raw) return undefined
@@ -124,14 +124,14 @@ function cloneFile(from: string, to: string): void {
 }
 
 /** The meta row's JSON and how it was stored: hex text (the SDK's and `cursor-agent`'s), plain text or bytes. */
-const MetaValueSchema = z.union([
+const MetaValueSchema = z.lazy(() => z.union([
   z.string().regex(/^[0-9a-f]+$/i).transform((raw) => ({ encoding: "hex" as const, text: Buffer.from(raw, "hex").toString("utf8") })),
   z.string().transform((raw) => ({ encoding: "text" as const, text: raw })),
   z.instanceof(Uint8Array).transform((raw) => ({ encoding: "bytes" as const, text: Buffer.from(raw).toString("utf8") })),
-])
+]))
 type MetaValue = z.output<typeof MetaValueSchema>
-const MetaSchema = z.looseObject({ agentId: z.string().optional() })
-const WalCheckpointSchema = z.object({ busy: z.number() })
+const MetaSchema = z.lazy(() => z.looseObject({ agentId: z.string().optional() }))
+const WalCheckpointSchema = z.lazy(() => z.object({ busy: z.number() }))
 
 /** The meta row naming `agentId` instead, in the encoding it came in. */
 function metaNaming(value: MetaValue, agentId: string): string | Uint8Array {

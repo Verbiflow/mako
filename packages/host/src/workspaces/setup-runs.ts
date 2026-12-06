@@ -58,7 +58,7 @@ export function logTail(text: string, max = SETUP_LOG_MAX): string {
 
 /** How a failed command comes back from `hostCommand`: its output so far, its exit code, and whether it was stopped. */
 const ExitCodeSchema = z.number().int()
-const FailedSchema = z.object({ message: z.string(), stdout: z.string().optional(), code: z.unknown().optional(), killed: z.boolean().optional() })
+const FailedSchema = z.lazy(() => z.object({ message: z.string(), stdout: z.string().optional(), code: z.unknown().optional(), killed: z.boolean().optional() }))
 
 /** Runs `steps` in order in `cwd`, stopping at the first that fails. */
 export async function runSetupSteps(steps: readonly SetupStepSpec[], options: { cwd: string; env: NodeJS.ProcessEnv; why: string; now?: () => number }): Promise<SetupRun> {

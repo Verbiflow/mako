@@ -21,22 +21,22 @@ import {
  * `{ replay }`, a `thread/resume` result, which names no turns because Mako
  * resumes with `excludeTurns`: saved history draws them.
  */
-const RpcId = z.union([z.string(), z.number()])
-const RolloutRecordSchema = z.object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative(), record: RecordedObjectSchema })
-const RecordedSchema = z.union([
+const RpcId = z.lazy(() => z.union([z.string(), z.number()]))
+const RolloutRecordSchema = z.lazy(() => z.object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative(), record: RecordedObjectSchema }))
+const RecordedSchema = z.lazy(() => z.union([
   z.object({ method: z.string(), params: RecordedObjectSchema.default({}) }),
   z.object({ records: z.array(RolloutRecordSchema) }),
   z.object({ request: z.string(), id: RpcId, params: RecordedValueSchema }),
   z.object({ answered: RpcId, result: RecordedValueSchema }),
   z.object({ replay: RecordedValueSchema }),
-])
+]))
 
-const SessionSchema = z.object({
+const SessionSchema = z.lazy(() => z.object({
   threadId: z.string().nullish(),
   title: z.string().optional(),
-})
+}))
 
-const StartedSchema = z.object({ thread: z.object({ id: z.string() }) })
+const StartedSchema = z.lazy(() => z.object({ thread: z.object({ id: z.string() }) }))
 
 export const REPLAY_KIND = "(thread/resume replay)"
 export const ANSWER_KIND = "(server request answer)"

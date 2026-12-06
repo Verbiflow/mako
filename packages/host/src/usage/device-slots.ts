@@ -47,8 +47,8 @@ const DEPLOYMENT = /^[a-z0-9][a-z0-9-]{0,62}$/
 /** A request's and an answer's body, base64, at most this many bytes. */
 const FETCH_BYTES_MAX = 8 * 1024 * 1024
 
-const SizeSchema = z.object({ vcpu: z.number().positive().max(256), memoryMiB: z.number().int().positive().max(1_048_576) }).strict()
-const LabelsSchema = z.record(z.string().max(128), z.string().max(512)).refine((labels) => Object.keys(labels).length <= 64)
+const SizeSchema = z.lazy(() => z.object({ vcpu: z.number().positive().max(256), memoryMiB: z.number().int().positive().max(1_048_576) }).strict())
+const LabelsSchema = z.lazy(() => z.record(z.string().max(128), z.string().max(512)).refine((labels) => Object.keys(labels).length <= 64))
 
 export const SlotAgentSchema = z.lazy(() => z.object({
   sha256: z.string().regex(SHA256),
@@ -93,10 +93,10 @@ export type DeviceSlot = {
 export type SlotAnswer = { status: number; headers: Record<string, string>; body: string }
 
 /** What a listening socket says of where it listens: its port. */
-const AddressSchema = z.object({ port: z.number().int().positive() })
+const AddressSchema = z.lazy(() => z.object({ port: z.number().int().positive() }))
 
 /** What a slot keeps of itself, beside its agent's folders: `slot.json`. */
-const SlotRecordSchema = z.object({
+const SlotRecordSchema = z.lazy(() => z.object({
   id: z.string().regex(SLOT_ID),
   deployment: z.string().regex(DEPLOYMENT),
   key: z.object({ machine: z.string(), generation: z.number().int() }),
@@ -111,14 +111,14 @@ const SlotRecordSchema = z.object({
   want: z.enum(["running", "paused", "spare"]),
   port: z.number().int().positive(),
   startedAt: z.string().optional(),
-})
+}))
 type SlotRecord = z.infer<typeof SlotRecordSchema>
 
 /** What a host that runs slots says in its `advertise`: that it does, and whether the person has it on (`on`). */
 export const CLOUD_THREADS_CAPABILITY = "cloud-threads"
 
 /** The person's choice, kept beside the slots: absent, the machine's default. */
-const SettingSchema = z.object({ on: z.boolean() }).strict()
+const SettingSchema = z.lazy(() => z.object({ on: z.boolean() }).strict())
 
 /** The person's choice as a machine answers it: on now, and whether that's its default. */
 export const SlotsSettingSchema = z.lazy(() => z.object({ on: z.boolean(), byDefault: z.boolean() }).strict())

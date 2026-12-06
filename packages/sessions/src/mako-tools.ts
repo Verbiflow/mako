@@ -47,10 +47,10 @@ export type HarnessName = (harness: string) => string
 
 const Json = z.json()
 type JsonValue = z.infer<typeof Json>
-const Fields = z.record(z.string(), Json)
+const Fields = z.lazy(() => z.record(z.string(), Json))
 type Fields = z.infer<typeof Fields>
 /** What an `agents_status` answer's counts say of how many Fins there are. */
-const StatusCountSchema = z.looseObject({ total: z.number().int().nonnegative() })
+const StatusCountSchema = z.lazy(() => z.looseObject({ total: z.number().int().nonnegative() }))
 
 interface Read {
   args: Fields
@@ -122,7 +122,7 @@ const STOP = verb("Stop", "Stopping", "Stopped")
 const RESTART = verb("Restart", "Restarting", "Restarted")
 const CHECK = verb("Check", "Checking", "Checked")
 
-const Text = z.union([z.string(), z.number().transform(String)])
+const Text = z.lazy(() => z.union([z.string(), z.number().transform(String)]))
 
 function text(value: JsonValue | undefined): string | undefined {
   return Text.safeParse(value).data?.trim() || undefined
@@ -194,7 +194,7 @@ function aimed(...parts: (string | undefined)[]): string | undefined {
 
 const REPORT_WORDS = new Map([["done", "done"], ["failed", "failed"], ["blocked", "blocked"], ["needs-input", "a question"], ["progress", "progress"]])
 
-const ArtifactsSchema = z.array(z.object({ kind: z.string(), ref: z.string() }).loose())
+const ArtifactsSchema = z.lazy(() => z.array(z.object({ kind: z.string(), ref: z.string() }).loose()))
 
 const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
   ["agents_start", {

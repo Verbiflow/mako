@@ -19,7 +19,7 @@ import { claudeRuntime } from "./runtime.js"
 
 import { z } from "zod"
 
-const ModelsSchema = z.object({
+const ModelsSchema = z.lazy(() => z.object({
   models: z.array(
     z.object({
       value: z.string(),
@@ -31,7 +31,7 @@ const ModelsSchema = z.object({
       supportsFastMode: z.boolean().optional(),
     })
   ),
-})
+}))
 
 type Catalog = ReturnType<typeof normalizeClaudeModels>
 

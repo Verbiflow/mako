@@ -161,16 +161,16 @@ export interface FileEventsServiceDeps {
 }
 
 /** What was degraded, and how badly, when the person said "Not now" or restarted it. */
-const BaselineSchema = z.object({ lag: z.boolean(), memory: z.boolean(), lagMs: z.number().optional(), residentBytes: z.number().optional() })
+const BaselineSchema = z.lazy(() => z.object({ lag: z.boolean(), memory: z.boolean(), lagMs: z.number().optional(), residentBytes: z.number().optional() }))
 type Baseline = z.infer<typeof BaselineSchema>
 
 /** A stretch of degraded readings, until `EPISODE_GAP_MS` healthy ends it; `acknowledged` once said and answered. */
-const EpisodeSchema = z.object({ since: z.number(), lastDegradedAt: z.number(), acknowledged: z.boolean(), baseline: BaselineSchema.optional() })
+const EpisodeSchema = z.lazy(() => z.object({ since: z.number(), lastDegradedAt: z.number(), acknowledged: z.boolean(), baseline: BaselineSchema.optional() }))
 
-const NoticeStateSchema = z.object({
+const NoticeStateSchema = z.lazy(() => z.object({
   episode: EpisodeSchema.optional(),
   snooze: z.object({ until: z.number(), baseline: BaselineSchema }).optional(),
-})
+}))
 type NoticeState = z.infer<typeof NoticeStateSchema>
 
 /** Local midnight after `at`: "Not now" holds for the rest of the day. */

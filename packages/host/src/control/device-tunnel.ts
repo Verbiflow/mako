@@ -20,16 +20,16 @@ const IDLE_MS = 5 * 60_000
 /** The most connections one caller holds open at once. */
 const PER_CALLER = 128
 
-const NetOpenSchema = z.object({
+const NetOpenSchema = z.lazy(() => z.object({
   action: z.literal("net-open"),
   host: z.string().min(1).max(253).default("127.0.0.1"),
   port: z.number().int().min(1).max(65_535),
   /** Bytes to send once connected, base64: a request's first bytes go with the open. */
   data: z.string().max(HELD_BYTES * 2).optional(),
-}).strict()
-const NetReadSchema = z.object({ action: z.literal("net-read"), id: z.string().min(1).max(64), waitMs: z.number().int().min(0).max(READ_WAIT_MS).optional() }).strict()
-const NetWriteSchema = z.object({ action: z.literal("net-write"), id: z.string().min(1).max(64), data: z.string().max(HELD_BYTES * 2), end: z.boolean().optional() }).strict()
-const NetCloseSchema = z.object({ action: z.literal("net-close"), id: z.string().min(1).max(64) }).strict()
+}).strict())
+const NetReadSchema = z.lazy(() => z.object({ action: z.literal("net-read"), id: z.string().min(1).max(64), waitMs: z.number().int().min(0).max(READ_WAIT_MS).optional() }).strict())
+const NetWriteSchema = z.lazy(() => z.object({ action: z.literal("net-write"), id: z.string().min(1).max(64), data: z.string().max(HELD_BYTES * 2), end: z.boolean().optional() }).strict())
+const NetCloseSchema = z.lazy(() => z.object({ action: z.literal("net-close"), id: z.string().min(1).max(64) }).strict())
 
 type Held = {
   id: string
@@ -162,10 +162,10 @@ export class TunnelEnds {
 /** One host call on the far end of a forward: `net-open`, `net-read`, `net-write` or `net-close`, with its command. */
 export type TunnelCall = (command: JsonObject, signal: AbortSignal) => Promise<JsonValue>
 
-const OpenedSchema = z.object({ id: z.string() })
+const OpenedSchema = z.lazy(() => z.object({ id: z.string() }))
 /** Where a listener on the loopback took its port: a TCP server's address is always this shape once it listens. */
-const ListeningSchema = z.object({ port: z.number().int() })
-const ReadSchema = z.object({ data: z.string(), ended: z.literal(true).optional(), error: z.string().optional() })
+const ListeningSchema = z.lazy(() => z.object({ port: z.number().int() }))
+const ReadSchema = z.lazy(() => z.object({ data: z.string(), ended: z.literal(true).optional(), error: z.string().optional() }))
 
 type Forward = { key: string; owner: string; server: Server; to: { host: string; port: number }; listen: number; sockets: Set<Socket>; opened: number; up: number; down: number }
 

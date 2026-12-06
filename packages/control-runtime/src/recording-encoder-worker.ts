@@ -10,7 +10,7 @@ import {
 const port = parentPort
 if (!port) throw new Error("Video encoder must run in its owned worker")
 const settings = z.object({ directory: z.string() }).parse(workerData)
-const command = z.discriminatedUnion("kind", [
+const command = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("initialize"),
     id: z.number().int(),
@@ -30,7 +30,7 @@ const command = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("finish"), id: z.number().int() }),
   z.object({ kind: z.literal("abort"), reason: z.string() }),
-])
+]))
 let encoder: RecordingEncoderProcess | undefined
 const renderer = new RecordingRenderer()
 let frameBytes = 0

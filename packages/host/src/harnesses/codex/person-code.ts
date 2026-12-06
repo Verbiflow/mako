@@ -8,19 +8,19 @@ export interface CodexAsk {
   plugins(cwd: string): Promise<JsonObject>
 }
 
-const HooksList = z.object({ data: z.array(z.object({ hooks: z.array(z.unknown()), errors: z.array(z.unknown()) }).loose()) }).loose()
-const ConfigRead = z.object({
+const HooksList = z.lazy(() => z.object({ data: z.array(z.object({ hooks: z.array(z.unknown()), errors: z.array(z.unknown()) }).loose()) }).loose())
+const ConfigRead = z.lazy(() => z.object({
   config: z.object({ features: z.object({ plugins: z.boolean().nullish() }).loose().nullish() }).loose(),
   layers: z.array(z.object({ config: z.json() }).loose()),
-}).loose()
-const PluginsInstalled = z.object({
+}).loose())
+const PluginsInstalled = z.lazy(() => z.object({
   marketplaces: z.array(z.object({ plugins: z.array(z.object({ installed: z.boolean(), enabled: z.boolean() }).loose()) }).loose()),
   marketplaceLoadErrors: z.array(z.unknown()).optional(),
-}).loose()
-const Table = z.record(z.string(), z.json())
-const List = z.array(z.json())
+}).loose())
+const Table = z.lazy(() => z.record(z.string(), z.json()))
+const List = z.lazy(() => z.array(z.json()))
 /** An MCP server Codex starts as a process: one that names its command. */
-const Process = z.object({ command: z.json() }).loose()
+const Process = z.lazy(() => z.object({ command: z.json() }).loose())
 
 /** Whether an `mcp_servers` table names a server Codex starts as a process; one Mako can't read may. */
 function serversStart(servers: JsonValue): boolean {

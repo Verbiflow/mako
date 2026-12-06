@@ -9,7 +9,7 @@ import { onMac, onWindows } from "./platform.js"
 import { windowsInstalledChromium, windowsLocalBrowsers } from "./browser-installed-windows.js"
 
 const execute = command
-const applicationInfo = z.object({
+const applicationInfo = z.lazy(() => z.object({
   CFBundleDisplayName: z.string().optional(),
   CFBundleName: z.string().optional(),
   ElectronAsarIntegrity: z.unknown().optional(),
@@ -20,7 +20,7 @@ const applicationInfo = z.object({
       })
     )
     .optional(),
-})
+}))
 
 async function directories(root: string): Promise<string[]> {
   return readdir(root, { withFileTypes: true })

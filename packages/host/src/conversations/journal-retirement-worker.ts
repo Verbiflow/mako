@@ -7,7 +7,7 @@ import { readRetirement } from "./journal-retirements.js"
  * A reader of journals' retirement states (`JournalRetirements`): each journal it's given is opened read-only, read as
  * `storedRetirementState` reads it and closed, and posted back as it's read; then `done`.
  */
-const DataSchema = z.object({ paths: z.array(z.string()) })
+const DataSchema = z.lazy(() => z.object({ paths: z.array(z.string()) }))
 
 exitWhenStopped()
 const asked = DataSchema.safeParse(workerData)

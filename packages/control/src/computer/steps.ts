@@ -40,13 +40,13 @@ export type Actions = Readonly<Record<string, Action>>
 
 export type Target = WindowTarget
 
-const windowStateSchema = z.looseObject({ elements: z.array(z.json()) })
-const windowListSchema = z.looseObject({ windows: z.array(z.json()) })
-const jsonObjectSchema = z.record(z.string(), z.json())
-const pageRoutesSchema = z.record(
+const windowStateSchema = z.lazy(() => z.looseObject({ elements: z.array(z.json()) }))
+const windowListSchema = z.lazy(() => z.looseObject({ windows: z.array(z.json()) }))
+const jsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
+const pageRoutesSchema = z.lazy(() => z.record(
   z.string(),
   z.looseObject({ browser: z.string() })
-)
+))
 /** What an action's result says about its own delivery; the rest is the window's to show. */
 const RESULT_KEYS = [
   "route",

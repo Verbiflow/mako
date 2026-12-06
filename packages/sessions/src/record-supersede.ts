@@ -48,11 +48,11 @@ export interface SupersedePlan {
   ms: number
 }
 
-const UnitSeqSchema = z.object({ unit: z.number(), seq: z.number() })
-const ChunksSchema = z.object({ chunks: z.instanceof(Uint8Array) })
-const DroppedSchema = z.object({ unit: z.number(), chunks: z.instanceof(Uint8Array), bytes: z.number() })
-const ChunkSchema = z.object({ hash: z.instanceof(Uint8Array), pack: z.number(), stored: z.number() })
-const PragmaSchema = z.object({ n: z.number() })
+const UnitSeqSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
+const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
+const DroppedSchema = z.lazy(() => z.object({ unit: z.number(), chunks: z.instanceof(Uint8Array), bytes: z.number() }))
+const ChunkSchema = z.lazy(() => z.object({ hash: z.instanceof(Uint8Array), pack: z.number(), stored: z.number() }))
+const PragmaSchema = z.lazy(() => z.object({ n: z.number() }))
 
 /**
  * The superseded versions of the store in `folder`, read on `db` (open it read-only to plan without writing): which

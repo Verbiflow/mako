@@ -43,14 +43,14 @@ export type TurnOnReading = {
 }
 
 /** When each step was first seen done, for one account; what makes `at`, `since`, `readyAt` and `onAt`. */
-const KeptSchema = z.object({
+const KeptSchema = z.lazy(() => z.object({
   since: z.number(),
   done: z.record(z.string(), z.number()),
   readyAt: z.number().optional(),
   onAt: z.number().optional(),
-})
+}))
 type Kept = z.infer<typeof KeptSchema>
-const FileSchema = z.object({ version: z.literal(1), accounts: z.record(z.string(), KeptSchema) })
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), accounts: z.record(z.string(), KeptSchema) }))
 
 /** Once seen done, these stay done: what follows is the Sync section's, the base's own life, the person's own Threads. */
 const STAYS_DONE: readonly TurnOnStepId[] = ["projects", "history", "thread"]

@@ -298,10 +298,10 @@ export type ThreadReturnOutcome =
   | { kind: "unsettled"; reason: string; waitsOn: ReturnWaitsOn }
 
 /** What a start reads of the cloud host's boot: the folder of its tab in front, which is the clone. */
-const BootTabsSchema = z.object({
+const BootTabsSchema = z.lazy(() => z.object({
   activeTabId: z.string(),
   tabs: z.array(z.object({ id: z.string(), session: z.object({ meta: z.object({ cwd: z.string() }).loose() }).loose() }).loose()),
-}).loose()
+}).loose())
 
 /** The folder a cloud host works in, read from its boot: its tab in front, which is the clone. */
 export function bootFolder(boot: EncodedValue): string {

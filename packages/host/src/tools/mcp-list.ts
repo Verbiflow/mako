@@ -30,7 +30,7 @@ function secretName(server: string, secret: string, prefix = ""): string {
   return `${prefix}${server}/${secret.toLowerCase()}`
 }
 
-const FileSchema = z.object({ version: z.literal(1), servers: z.array(z.unknown()) })
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.array(z.unknown()) }))
 
 export function mcpListPath(userRoot: string): string {
   return join(userRoot, "mcp-servers.json")

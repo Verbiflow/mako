@@ -98,10 +98,10 @@ export function ownedFilePreviewUrl(owner: FileOwner, url: string, options: { no
 }
 
 /** A signed payload: path, expiry, device, inode, size, modification time, and whether it grants the folder. */
-const SignedFields = z.tuple([z.string().min(1), z.number(), z.number(), z.number(), z.number(), z.number(), z.union([z.literal(0), z.literal(1)])])
+const SignedFields = z.lazy(() => z.tuple([z.string().min(1), z.number(), z.number(), z.number(), z.number(), z.number(), z.union([z.literal(0), z.literal(1)])]))
 const OWNED = "owned"
 /** An owned file's payload: its owner, the owner's own payload and signature, the file's name, and the expiry. */
-const OwnedFields = z.tuple([z.literal(OWNED), z.enum(["thread", "device", "socket"]), z.string().min(1), z.string().min(1), z.string().min(1), z.number()])
+const OwnedFields = z.lazy(() => z.tuple([z.literal(OWNED), z.enum(["thread", "device", "socket"]), z.string().min(1), z.string().min(1), z.string().min(1), z.number()]))
 
 type Signed =
   | { kind: "file"; path: string; expires: number; identity: FileIdentity; folder: boolean; rest: string[] }

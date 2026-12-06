@@ -198,7 +198,7 @@ exit 0
 
 const wrapper = (name: string) => `#!/bin/sh\nexec "$(dirname "$0")/mako-hook" ${name} "$@"\n`
 
-const SettingsSchema = z.object({ version: z.literal(1), on: z.boolean() })
+const SettingsSchema = z.lazy(() => z.object({ version: z.literal(1), on: z.boolean() }))
 
 export interface CommitAttributionSettings {
   /** Whether agents' commits and pull requests credit Mako. Off, they credit nobody: harness credits go either way. */

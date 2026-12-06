@@ -21,11 +21,11 @@ import { TranscriptNotificationSchema } from "./transcript-tail.js"
  * which once made decoding six times slower. The kind keeps only `type`
  * and `subtype`; copying the whole message cost more than decoding it.
  */
-const KindSchema = z.object({ type: z.string(), subtype: z.string().optional() })
+const KindSchema = z.lazy(() => z.object({ type: z.string(), subtype: z.string().optional() }))
 /** A capture records each message exactly as the SDK's query yielded it, which its kind identifies. */
 const SdkMessageSchema = z.custom<SDKMessage>((message) => KindSchema.safeParse(message).success)
-const TranscriptRead = z.object({ transcript: z.array(TranscriptNotificationSchema) })
-const SessionSchema = z.object({ settings: z.object({ model: z.string().nullish() }).optional() })
+const TranscriptRead = z.lazy(() => z.object({ transcript: z.array(TranscriptNotificationSchema) }))
+const SessionSchema = z.lazy(() => z.object({ settings: z.object({ model: z.string().nullish() }).optional() }))
 
 function kind(message: z.infer<typeof KindSchema>): string {
   return message.type === "system" ? `system/${message.subtype ?? "(none)"}` : message.type

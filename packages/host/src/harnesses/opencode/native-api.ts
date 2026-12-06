@@ -13,16 +13,16 @@ import { openCodeLegacyFetch } from "./legacy-api.js"
 import { configuredListenPort } from "../../base/listen-port.js"
 import type { OpenCodeServers } from "./servers.js"
 
-const Ready = z.object({ url: z.string().url() }).transform(({ url }) => {
+const Ready = z.lazy(() => z.object({ url: z.string().url() }).transform(({ url }) => {
   const endpoint = new URL(url)
   if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)
     || endpoint.username || endpoint.password || endpoint.pathname !== "/" || endpoint.search || endpoint.hash)
     throw new Error("OpenCode reported an invalid local API endpoint")
   return endpoint.href
-})
-const Info = z.object({ version: z.string(), pid: z.number().int().positive() })
+}))
+const Info = z.lazy(() => z.object({ version: z.string(), pid: z.number().int().positive() }))
 type Info = z.infer<typeof Info>
-const NotFound = z.object({ status: z.literal(404) })
+const NotFound = z.lazy(() => z.object({ status: z.literal(404) }))
 
 /** Whether OpenCode answered that it has no such route, as servers before a route was added do. */
 export function openCodeLacksRoute(error: ClientError): boolean {

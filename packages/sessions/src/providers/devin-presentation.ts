@@ -94,11 +94,11 @@ export function devinPromptFiles(text: string) {
   return { text: text.slice(0, end), attachments }
 }
 
-const McpCall = z.object({
+const McpCall = z.lazy(() => z.object({
   server_name: z.string(),
   tool_name: z.string(),
   arguments: z.record(z.string(), z.json()),
-})
+}))
 export function devinMcpCall(
   input: string | undefined
 ): { name: string; input: string } | undefined {

@@ -35,7 +35,7 @@ export function onDevice(path: string): string {
   return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path)
 }
 
-const ExecSchema = z.object({
+const ExecSchema = z.lazy(() => z.object({
   action: z.literal("exec"),
   cmd: z.string().min(1).max(64 * 1024),
   cwd: z.string().max(4096).optional(),
@@ -46,18 +46,18 @@ const ExecSchema = z.object({
   waitMs: z.number().int().min(0).max(WAIT_MS).optional(),
   /** Ends the command past this long; none by default. */
   timeoutMs: z.number().int().positive().max(JOB_MOST_MS).optional(),
-}).strict()
+}).strict())
 
-const ExecReadSchema = z.object({
+const ExecReadSchema = z.lazy(() => z.object({
   action: z.literal("exec-read"),
   job: z.string().min(1).max(64),
   /** The offset in the job's output to read from: the `next` of the last read. */
   after: z.number().int().min(0),
   waitMs: z.number().int().min(0).max(WAIT_MS).optional(),
-}).strict()
+}).strict())
 
-const ExecWriteSchema = z.object({ action: z.literal("exec-write"), job: z.string().min(1).max(64), data: z.string().max(4 * 1024 * 1024), end: z.boolean().optional() }).strict()
-const ExecStopSchema = z.object({ action: z.literal("exec-stop"), job: z.string().min(1).max(64) }).strict()
+const ExecWriteSchema = z.lazy(() => z.object({ action: z.literal("exec-write"), job: z.string().min(1).max(64), data: z.string().max(4 * 1024 * 1024), end: z.boolean().optional() }).strict())
+const ExecStopSchema = z.lazy(() => z.object({ action: z.literal("exec-stop"), job: z.string().min(1).max(64) }).strict())
 
 /** What a read answers: output from `from` to `next`, whether some was dropped before it, and the exit once it ended. */
 export type JobRead = {

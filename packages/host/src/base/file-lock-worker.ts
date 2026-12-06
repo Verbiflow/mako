@@ -12,10 +12,10 @@ import { exitWhenStopped } from "./worker-stop.js"
  * takes them, so another process and another connection here are kept out alike. Asked to `take`, it tries once and
  * says whether it took it; asked to `release`, it ends the transaction and closes the connection.
  */
-const AskSchema = z.discriminatedUnion("op", [
+const AskSchema = z.lazy(() => z.discriminatedUnion("op", [
   z.object({ op: z.literal("take"), id: z.number(), path: z.string() }),
   z.object({ op: z.literal("release"), id: z.number(), held: z.number() }),
-])
+]))
 const SQLITE_BUSY = 5
 const busy = (cause: unknown) => cause instanceof Error && "errcode" in cause && cause.errcode === SQLITE_BUSY
 

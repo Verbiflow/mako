@@ -21,14 +21,14 @@ export function cursorUsageHistory(stores: NativeStores): ProviderUsageHistory {
   return { provider: "cursor", scan: (usage) => scan(stores, usage) }
 }
 
-const UsageSchema = z.object({
+const UsageSchema = z.lazy(() => z.object({
   inputTokens: z.number(),
   outputTokens: z.number(),
   cacheReadTokens: z.number(),
   cacheWriteTokens: z.number(),
   reasoningTokens: z.number().optional(),
-})
-const RunSchema = z.object({
+}))
+const RunSchema = z.lazy(() => z.object({
   run_id: z.string(),
   agent_id: z.string(),
   model: z.string().nullable(),
@@ -36,7 +36,7 @@ const RunSchema = z.object({
   updated_at: z.string(),
   finished_at: z.string().nullable(),
   workspace_ref: z.string().nullable(),
-})
+}))
 /** Runs read between yields to the summary's event loop. */
 const RUNS_PER_READ = 1_024
 

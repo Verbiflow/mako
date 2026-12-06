@@ -33,7 +33,7 @@ function sdkPackages(): string[] {
   return ["@cursor/sdk", `@cursor/sdk-${nodePlatform()}-${process.arch}`]
 }
 
-const PackageVersion = z.object({ name: z.string(), version: z.string() }).loose()
+const PackageVersion = z.lazy(() => z.object({ name: z.string(), version: z.string() }).loose())
 const PATCHED_MARK = ".mako-patched"
 /** What the mark holds: the pins the copy was checked against, so a Mako that pins another build installs its own. */
 const pinsMark = () => createHash("sha256").update(JSON.stringify(CURSOR_SDK_PINS)).digest("hex")
@@ -85,7 +85,7 @@ export interface CursorSdkInstall {
   readonly fetch?: (name: string, version: string, folder: string) => Promise<string>
 }
 
-const PackedTarball = z.array(z.object({ filename: z.string() }).loose()).min(1)
+const PackedTarball = z.lazy(() => z.array(z.object({ filename: z.string() }).loose()).min(1))
 
 /**
  * The tarball as the person's npm serves it, registry and sign-in theirs: `npm pack` downloads and runs nothing of

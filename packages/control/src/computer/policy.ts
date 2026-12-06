@@ -101,10 +101,10 @@ export const KEY_ROUTE_ADVICE = {
   },
 } as const
 
-const keyOutcomeSchema = z.object({
+const keyOutcomeSchema = z.lazy(() => z.object({
   effect: z.string().optional(),
   escalation: z.looseObject({ reason: z.string().optional() }).optional(),
-})
+}))
 
 /**
  * Mako's reading of a keyboard result the driver could not confirm: not
@@ -124,7 +124,7 @@ export function keyRouteAdvice(
   return undefined
 }
 
-const escalationSchema = z.looseObject({ reason: z.string().optional() })
+const escalationSchema = z.lazy(() => z.looseObject({ reason: z.string().optional() }))
 
 /**
  * The driver's `escalation` names a target ("foreground") and, in prose,
@@ -148,12 +148,12 @@ export interface Refusal {
 
 const CMD_KEYS: ReadonlySet<string> = new Set(["cmd", "command", "meta"])
 
-const keysSchema = z.array(z.string())
-const chordArgsSchema = z.object({
+const keysSchema = z.lazy(() => z.array(z.string()))
+const chordArgsSchema = z.lazy(() => z.object({
   keys: keysSchema.optional(),
   modifiers: keysSchema.optional(),
   delivery_mode: z.string().optional(),
-})
+}))
 
 function isBackgroundCmdChord(action: string, args: JsonObject): boolean {
   if (action !== "hotkey" && action !== "press_key") return false
@@ -199,10 +199,10 @@ export function refusalFor(
   return undefined
 }
 
-const deliverySchema = z.object({
+const deliverySchema = z.lazy(() => z.object({
   delivery: z.looseObject({ mode: z.string().optional() }).optional(),
   actual_delivery: z.string().optional(),
-})
+}))
 
 /** Whether a result says the driver delivered through the foreground. */
 export function deliveredForeground(

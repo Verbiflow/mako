@@ -7,14 +7,14 @@ import type { NativeApprovalDecision, NativeApprovalIdentity } from "../../contr
 import type { LivePermissionRequest, LivePermissionResponse } from "../../contracts/providers-acp.js"
 import { approvalAnswerDigest } from "../approval-evidence.js"
 
-const resultSchema = z.object({ answers: z.record(z.string(), z.string()), questions: z.array(z.object({ question: z.string() })).min(1) })
-const contentSchema = z.array(z.object({ type: z.string(), id: z.string().optional(), name: z.string().optional(), tool_use_id: z.string().optional(), is_error: z.boolean().optional() }))
-const savedSchema = z.object({
+const resultSchema = z.lazy(() => z.object({ answers: z.record(z.string(), z.string()), questions: z.array(z.object({ question: z.string() })).min(1) }))
+const contentSchema = z.lazy(() => z.array(z.object({ type: z.string(), id: z.string().optional(), name: z.string().optional(), tool_use_id: z.string().optional(), is_error: z.boolean().optional() })))
+const savedSchema = z.lazy(() => z.object({
   type: z.string(), sessionId: z.string().optional(), isSidechain: z.boolean().optional(),
   uuid: z.string().optional(), parentUuid: z.string().nullable().optional(), leafUuid: z.string().optional(),
   message: z.object({ content: z.unknown() }).optional(), toolUseResult: z.unknown().optional(),
-})
-const liveSchema = z.object({ type: z.literal("user"), session_id: z.string(), parent_tool_use_id: z.null(), message: z.object({ content: contentSchema }), tool_use_result: resultSchema })
+}))
+const liveSchema = z.lazy(() => z.object({ type: z.literal("user"), session_id: z.string(), parent_tool_use_id: z.null(), message: z.object({ content: contentSchema }), tool_use_result: resultSchema }))
 
 function resultDigest({ questions, answers }: z.infer<typeof resultSchema>): string | undefined {
   if (new Set(questions.map(q => q.question)).size !== questions.length || Object.keys(answers).length !== questions.length || questions.some(q => !Object.hasOwn(answers, q.question))) return

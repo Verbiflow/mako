@@ -5,17 +5,17 @@ export interface FailureBoundary {
   error: unknown
 }
 
-const RpcErrorSchema = z
+const RpcErrorSchema = z.lazy(() => z
   .object({
     data: z
       .object({ message: z.string().optional(), details: z.string().optional() })
       .loose()
       .optional(),
   })
-  .loose()
+  .loose())
 
 /** A rejection that is not an Error but says what went wrong, as OpenCode's tagged errors do. */
-const ThrownMessageSchema = z.object({ message: z.string().min(1) })
+const ThrownMessageSchema = z.lazy(() => z.object({ message: z.string().min(1) }))
 
 /**
  * What went wrong, in words. A JSON-RPC error carries its reason in `data`,

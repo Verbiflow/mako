@@ -15,15 +15,15 @@ import {
 /** A value of Codex's wire or rollout, parsed as JSON, before its schema reads it. */
 type CodexJson = string | number | boolean | null | CodexJson[] | { [key: string]: CodexJson | undefined }
 
-const QuestionReplies = z
+const QuestionReplies = z.lazy(() => z
   .array(z.object({ question: z.string(), answer: z.string() }))
-  .min(1)
-const ReviewComment = z.object({
+  .min(1))
+const ReviewComment = z.lazy(() => z.object({
   title: z.string(),
   body: z.string(),
   file: z.string().min(1),
   start: z.coerce.number().int().positive().optional(),
-})
+}))
 const IMAGE_APPENDIX =
   /(?:\s*<image name=\[Image #\d+\] path="[^"\n]+"><\/image>)+\s*$/
 
@@ -152,10 +152,10 @@ const ERROR_CLASSES = new Map([
 const USAGE_LIMITS = new Set(["usagelimitexceeded", "ratelimitexceeded"])
 const MAX_DETAIL = 160
 const COMPACTION_ERROR = /^Error running (?:remote |local )?compact task:\s*/
-const EmbeddedError = z.union([
+const EmbeddedError = z.lazy(() => z.union([
   z.object({ error: z.object({ message: z.string().min(1) }) }),
   z.object({ message: z.string().min(1) }),
-])
+]))
 
 /** The `CodexErrorInfo` variant named by `variant` in plain words. */
 export function codexErrorClass(variant: string | undefined): string | undefined {
@@ -235,7 +235,7 @@ export function codexPromptImages(text: string): AttachmentContent[] {
   return [...appendix.matchAll(/path="([^"\n]+)"/g)].map((match) => codexImageFile(match[1]!))
 }
 
-const GeneratedImageSchema = z.object({ savedPath: z.string().min(1).nullish(), result: z.string().nullish(), fileId: z.string().min(1).nullish() })
+const GeneratedImageSchema = z.lazy(() => z.object({ savedPath: z.string().min(1).nullish(), result: z.string().nullish(), fileId: z.string().min(1).nullish() }))
 
 /** An image Codex generated: the file it saved, else the PNG it returned; since 0.164.0 it may return only the id of a file its model provider keeps. */
 export function codexGeneratedImage(item: CodexJson | undefined): AttachmentContent {
@@ -340,12 +340,12 @@ export const CodexFunctionOutputSchema = z.lazy(() => z.union([z.string(), z.arr
   z.object({ type: z.literal("encrypted_content") }).loose(),
 ])).transform((parts) => parts.map((part) => part.type === "input_text" ? part.text : FUNCTION_OUTPUT_PLACEHOLDERS[part.type]).join("\n"))]))
 
-const SearchActionSchema = z.object({
+const SearchActionSchema = z.lazy(() => z.object({
   query: z.string().nullish(),
   queries: z.array(z.string()).nullish(),
   url: z.string().nullish(),
-})
-const SearchResultSchema = z.object({ title: z.string().optional(), url: z.string().min(1) })
+}))
+const SearchResultSchema = z.lazy(() => z.object({ title: z.string().optional(), url: z.string().min(1) }))
 
 /** What a web search looked for: its query, its queries, or the page it opened. */
 export function codexSearchTarget(action: CodexJson | undefined): string | undefined {

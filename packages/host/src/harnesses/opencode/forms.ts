@@ -3,14 +3,14 @@ import type { LiveInputQuestion, LivePermissionResponse } from "../../contracts/
 import { approvalAnswerDigest } from "../approval-evidence.js"
 import { activeInputQuestions } from "../../contracts/live-questions.js"
 
-const Option = z.object({ value: z.string(), label: z.string(), description: z.string().optional() })
-const Field = z.object({
+const Option = z.lazy(() => z.object({ value: z.string(), label: z.string(), description: z.string().optional() }))
+const Field = z.lazy(() => z.object({
   key: z.string(), title: z.string().optional(), description: z.string().optional(), required: z.boolean().optional(),
   type: z.enum(["string", "number", "integer", "boolean", "multiselect"]),
   options: z.array(Option).optional(), custom: z.boolean().optional(),
   default: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
   when: z.array(z.object({ key: z.string(), op: z.enum(["eq", "neq"]), value: z.union([z.string(), z.number(), z.boolean()]) })).optional(),
-})
+}))
 export const NativeForm = z.lazy(() => z.object({ id: z.string().min(1).max(512), sessionID: z.string().min(1).max(512), title: z.string(), fields: z.array(Field).min(1).max(100) }))
 export const NativeFormAnswer = z.lazy(() => z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean(), z.array(z.string())])))
 export function openCodeQuestions(form: z.infer<typeof NativeForm>): LiveInputQuestion[] {

@@ -4,7 +4,7 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostWarn } from "../base/host-log.js"
 
-const TargetsFileSchema = z.object({ targets: z.record(z.string(), z.string().min(1).max(256)) })
+const TargetsFileSchema = z.lazy(() => z.object({ targets: z.record(z.string(), z.string().min(1).max(256)) }))
 
 /**
  * The branch each Thread worktree goes into when it isn't the one new Threads start from (`worktree_update {base}`):

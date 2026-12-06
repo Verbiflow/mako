@@ -22,23 +22,23 @@ export interface SettingsToolDeps {
   gate: AgentAskGate
 }
 
-const HandOffSchema = z.object({ onSleep: z.boolean(), unavailable: z.string().optional() }).loose()
-const ContinuingSchema = z.object({ continueAfterRestart: z.boolean() }).loose()
-const OrderSchema = z.array(z.string())
-const CommitAttributionSchema = z.object({ on: z.boolean() }).loose()
-const ThemeSchema = z.object({ theme: z.enum(["system", "light", "dark"]) }).loose()
-const SavedListSchema = z.object({ "models.order": ModelOrderSchema.optional().catch(undefined) }).loose()
-const RunOutReadingSchema = z.object({ onRunOut: RunOutSchema }).loose()
-const KeepAwakeSchema = z.object({ settings: z.object({ on: z.boolean(), lidClosed: z.boolean() }), unavailable: z.string().optional() }).loose()
-const RetentionSchema = z.object({ settings: z.object({ days: z.number() }).loose() }).loose()
-const StorageSchema = z.object({
+const HandOffSchema = z.lazy(() => z.object({ onSleep: z.boolean(), unavailable: z.string().optional() }).loose())
+const ContinuingSchema = z.lazy(() => z.object({ continueAfterRestart: z.boolean() }).loose())
+const OrderSchema = z.lazy(() => z.array(z.string()))
+const CommitAttributionSchema = z.lazy(() => z.object({ on: z.boolean() }).loose())
+const ThemeSchema = z.lazy(() => z.object({ theme: z.enum(["system", "light", "dark"]) }).loose())
+const SavedListSchema = z.lazy(() => z.object({ "models.order": ModelOrderSchema.optional().catch(undefined) }).loose())
+const RunOutReadingSchema = z.lazy(() => z.object({ onRunOut: RunOutSchema }).loose())
+const KeepAwakeSchema = z.lazy(() => z.object({ settings: z.object({ on: z.boolean(), lidClosed: z.boolean() }), unavailable: z.string().optional() }).loose())
+const RetentionSchema = z.lazy(() => z.object({ settings: z.object({ days: z.number() }).loose() }).loose())
+const StorageSchema = z.lazy(() => z.object({
   disk: z.object({ freeBytes: z.number(), totalBytes: z.number() }).nullable(),
   parts: z.array(z.object({ bytes: z.number() }).loose()),
   plan: z.object({ at: z.string(), items: z.array(z.object({ id: z.string(), class: z.enum(["now", "approve", "keep"]), bytes: z.number().nullable() }).loose()) }).nullable(),
   planning: z.boolean(),
   reclaiming: z.boolean(),
   reclaims: z.array(z.object({ freedBytes: z.number(), removed: z.array(z.unknown()), kept: z.array(z.unknown()) }).loose()),
-}).loose()
+}).loose())
 type StorageReading = z.infer<typeof StorageSchema>
 /** How long freeing space waits for Settings › Storage's look at each store, and then for its removal. */
 const STORAGE_WAIT_MS = 5 * 60_000

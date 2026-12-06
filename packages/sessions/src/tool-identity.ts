@@ -241,12 +241,12 @@ const ACP_KINDS: ReadonlyMap<string, ToolKind> = new Map([
 
 const Json = z.json()
 type JsonValue = z.infer<typeof Json>
-const Arguments = z.record(z.string(), Json)
+const Arguments = z.lazy(() => z.record(z.string(), Json))
 type JsonRecord = z.infer<typeof Arguments>
 /** A call's arguments as an object of JSON values. */
 export type ToolArguments = JsonRecord
-const Text = z.union([z.string(), z.number().transform(String)])
-const Texts = z.array(z.string())
+const Text = z.lazy(() => z.union([z.string(), z.number().transform(String)]))
+const Texts = z.lazy(() => z.array(z.string()))
 
 function parseArguments(input: string | undefined): JsonRecord | undefined {
   if (!input) return undefined
@@ -553,7 +553,7 @@ export function toolFacts(identity: Pick<ToolIdentity, "kind">, args: ToolArgume
   return { added: lines.added, removed: lines.removed, ...lines.files > 1 && { files: lines.files } }
 }
 
-const Whole = z.union([z.number().int(), z.string().trim().regex(/^-?\d+$/).transform(Number)])
+const Whole = z.lazy(() => z.union([z.number().int(), z.string().trim().regex(/^-?\d+$/).transform(Number)]))
 
 function numberOf(value: JsonValue | undefined): number | undefined {
   return Whole.safeParse(value).data
@@ -709,7 +709,7 @@ function targetFor(kind: ToolKind, identity: ToolIdentity, args: JsonRecord | un
   }
 }
 
-const Questions = z.array(z.object({ question: z.string().optional(), title: z.string().optional(), header: z.string().optional() }).loose())
+const Questions = z.lazy(() => z.array(z.object({ question: z.string().optional(), title: z.string().optional(), header: z.string().optional() }).loose()))
 
 function firstQuestion(args: JsonRecord | undefined): string | undefined {
   const parsed = Questions.safeParse(args?.["questions"])

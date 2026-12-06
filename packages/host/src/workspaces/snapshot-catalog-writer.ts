@@ -4,10 +4,10 @@ import { hostWarn } from "../base/host-log.js"
 import { StoppableWorker } from "../base/worker-stop.js"
 import type { CatalogWrite, CatalogWriter } from "./snapshot-catalog.js"
 
-const ReplySchema = z.union([
+const ReplySchema = z.lazy(() => z.union([
   z.object({ id: z.number(), before: z.number(), after: z.number() }),
   z.object({ id: z.number(), error: z.string() }),
-])
+]))
 
 /**
  * The checkpoint catalog's writes, committed on a worker's own connection (`snapshot-catalog-worker.ts`) in the order

@@ -83,7 +83,7 @@ const integer = z.number().int().finite()
 const boundedText = (max: number) =>
   z.string().refine((value) => Buffer.byteLength(value) <= max)
 const sessionIdSchema = boundedText(128).min(1)
-const terminalSessionSchema = z.object({
+const terminalSessionSchema = z.lazy(() => z.object({
   id: sessionIdSchema,
   title: z.string(),
   cwd: z.string(),
@@ -95,13 +95,13 @@ const terminalSessionSchema = z.object({
   sequence: integer,
   exitCode: integer.optional(),
   foreground: boundedText(256).optional(),
-})
-const terminalSnapshotSchema = z.object({
+}))
+const terminalSnapshotSchema = z.lazy(() => z.object({
   session: terminalSessionSchema,
   data: z.string(),
   sequence: integer,
-})
-const terminalResultSchema = z.discriminatedUnion("kind", [
+}))
+const terminalResultSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("hello"),
     daemonVersion: z.string(),
@@ -113,8 +113,8 @@ const terminalResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("session"), session: terminalSessionSchema }),
   z.object({ kind: z.literal("snapshot"), snapshot: terminalSnapshotSchema }),
   z.object({ kind: z.literal("ok") }),
-])
-const requestFrameSchema = z.discriminatedUnion("type", [
+]))
+const requestFrameSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({
     protocol: integer,
     id: integer,
@@ -176,8 +176,8 @@ const requestFrameSchema = z.discriminatedUnion("type", [
     id: integer,
     type: z.literal("replace"),
   }),
-])
-const responseSchema = z.object({
+]))
+const responseSchema = z.lazy(() => z.object({
   protocol: z.literal(TERMINAL_PROTOCOL_VERSION),
   type: z.literal("response"),
   id: integer,
@@ -187,8 +187,8 @@ const responseSchema = z.object({
   code: z
     .enum(["protocol-mismatch", "invalid-request", "not-found", "limit"])
     .optional(),
-})
-const daemonEventSchema = z.discriminatedUnion("type", [
+}))
+const daemonEventSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({
     protocol: z.literal(TERMINAL_PROTOCOL_VERSION),
     type: z.literal("output"),
@@ -206,7 +206,7 @@ const daemonEventSchema = z.discriminatedUnion("type", [
     type: z.literal("removed"),
     sessionId: sessionIdSchema,
   }),
-])
+]))
 
 export function clampTerminalSize(cols: number, rows: number) {
   return {

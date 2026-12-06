@@ -94,11 +94,11 @@ function untyped<const Kinds extends Record<string, "shown" | "state" | "ignored
   return kinds
 }
 
-const CommandLifecycleSchema = z.object({
+const CommandLifecycleSchema = z.lazy(() => z.object({
   type: z.literal("command_lifecycle"),
   command_uuid: z.string(),
   state: z.string(),
-})
+}))
 
 /** A prompt's progress through Claude Code's queue, from a CLI newer than the SDK's types. */
 export function claudeCommandLifecycle(message: SDKMessage): z.infer<typeof CommandLifecycleSchema> | undefined {

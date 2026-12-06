@@ -17,7 +17,7 @@ import { readLegacyStoreSnapshot } from "./legacy-store.js"
  * mode, so new turns sit in `store.db-wal` while `store.db` is unchanged,
  * and hashing a 45 MB file per turn is a cost with no information in it.
  */
-const CountSchema = z.object({ n: z.number() })
+const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 
 function blobCount(db: DatabaseSync): number | null {
   const blobs = CountSchema.safeParse(db.prepare("SELECT count(*) AS n FROM blobs").get())
@@ -42,7 +42,7 @@ export function cursorLegacyCheckpoint(stores: NativeStores, path: string, id: s
 
 /** An SDK agent's head as its agent and root alone. */
 const SDK_HEAD = "sdk-head:"
-const RowidSchema = z.object({ rowid: z.number().nullable() })
+const RowidSchema = z.lazy(() => z.object({ rowid: z.number().nullable() }))
 
 /**
  * The head of an SDK agent, named by its `agent-<hash>` directory. The SDK

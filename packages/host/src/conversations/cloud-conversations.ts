@@ -89,48 +89,48 @@ const PROJECTS_OFFERED = 5
  * repository, the newest first), which turning the cloud on follows the bases of. An older build rewrites the file only
  * on offering another account, and keeps `accounts`.
  */
-const OfferedSchema = z.object({
+const OfferedSchema = z.lazy(() => z.object({
   accounts: z.array(z.string()),
   projects: z.record(z.string(), z.array(z.object({ folder: z.string(), repository: CloudRepositorySchema }))).optional(),
-})
+}))
 type Offered = z.infer<typeof OfferedSchema>
 
-const SummaryIdentitySchema = z.object({ session: z.object({ id: z.string(), status: z.string() }).loose(), revision: z.number(), createdAt: z.number() }).loose()
+const SummaryIdentitySchema = z.lazy(() => z.object({ session: z.object({ id: z.string(), status: z.string() }).loose(), revision: z.number(), createdAt: z.number() }).loose())
 /** A cloud host's own `LiveSummary`, checked for the identity and revision this router reads. */
 const LiveSummarySchema = z.custom<LiveSummary>((value) => SummaryIdentitySchema.safeParse(value).success)
 /** A cloud host's own `LiveBatch`, whole or compact, checked for the revision a summary follows. */
-const RevisionSchema = z.object({ revision: z.number() }).loose()
+const RevisionSchema = z.lazy(() => z.object({ revision: z.number() }).loose())
 const LiveBatchSchema = z.custom<HeardLiveBatch>((value) => RevisionSchema.safeParse(value).success)
-const ThreadIdSchema = z.object({ threadId: z.string() }).partial()
-const LooseObjectSchema = z.object({}).loose()
+const ThreadIdSchema = z.lazy(() => z.object({ threadId: z.string() }).partial())
+const LooseObjectSchema = z.lazy(() => z.object({}).loose())
 /**
  * A live line's payload, made once: a zod schema built per batch compiles anew each time, and every batch a cloud
  * Thread or another device streams is read here, on the host's loop.
  */
-const LiveBatchLineSchema = z.object({ batch: LiveBatchSchema })
+const LiveBatchLineSchema = z.lazy(() => z.object({ batch: LiveBatchSchema }))
 
-const AppProcessSchema = z.object({
+const AppProcessSchema = z.lazy(() => z.object({
   name: z.string(),
   state: z.enum(["starting", "running", "exited", "stopped"]),
   port: z.number().int().optional(),
   exit: z.object({ code: z.number(), afterMs: z.number(), at: z.number() }).optional(),
-})
+}))
 
 /**
  * A cloud app as a window's look last found it, kept only as far as a sleeping machine's app is shown: its project,
  * and when it was set up, its phase, its processes (their memory isn't, which a pause holds still) and the port on the
  * machine its address was at. Written when that changes, never for a look that found the same.
  */
-const KeptReadySchema = z.object({
+const KeptReadySchema = z.lazy(() => z.object({
   phase: z.enum(["stopped", "preparing", "starting", "running", "crashed", "waiting"]),
   processes: z.array(AppProcessSchema),
   startedAt: z.number().optional(),
   port: z.number().int().optional(),
-})
-const KeptAppSchema = z.object({ project: z.string(), ready: KeptReadySchema.optional() })
+}))
+const KeptAppSchema = z.lazy(() => z.object({ project: z.string(), ready: KeptReadySchema.optional() }))
 type KeptApp = z.infer<typeof KeptAppSchema>
 
-const EntrySchema = z.object({
+const EntrySchema = z.lazy(() => z.object({
   conversationId: z.string(),
   threadId: z.string(),
   harness: z.string(),
@@ -170,19 +170,19 @@ const EntrySchema = z.object({
    * start repeated after that never lays it again over what its agent did since.
    */
   brought: z.string().optional(),
-})
+}))
 
 type Entry = z.infer<typeof EntrySchema>
 
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
-const LookedAppSchema = z.object({
+const LookedAppSchema = z.lazy(() => z.object({
   kind: z.string(),
   project: z.string(),
   phase: z.string().optional(),
   processes: z.array(z.object({ name: z.string(), state: z.string(), port: z.number().optional(), exit: z.unknown().optional() }).loose()).optional(),
   startedAt: z.number().optional(),
   address: z.object({ port: z.number().int() }).loose().optional(),
-}).loose()
+}).loose())
 type LookedApp = z.infer<typeof LookedAppSchema>
 
 /** The part of a look's view a sleeping machine's app is shown from. */
@@ -224,10 +224,10 @@ type Prepared = {
  */
 type StartedAhead = { conversationId: string; key: string; cwd: string | undefined; starting: Promise<boolean> }
 
-const StoredSchema = z.object({ conversations: z.array(EntrySchema) })
+const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema) }))
 
 
-const ControlActivityEventSchema = z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema })
+const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
 
 export type CloudConversationsOptions = {
   /** The Mako account, once its domain is loaded. */
@@ -342,7 +342,7 @@ export type AwayThreads = {
 }
 
 /** What a fork's answer names: the conversation it made, and the Session its host put it in. */
-const ForkAnswerSchema = z.object({ session: z.object({ id: z.string(), harness: z.string() }).loose(), sessionId: z.string().optional() }).loose()
+const ForkAnswerSchema = z.lazy(() => z.object({ session: z.object({ id: z.string(), harness: z.string() }).loose(), sessionId: z.string().optional() }).loose())
 
 /**
  * A cloud conversation's folder on its machine, as a window reads it: each call answered where the conversation runs
@@ -359,7 +359,7 @@ export type ElsewhereFolderRoute = {
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
 
 /** An app's view with an address, as `mako:thread-app` answers for a running one. */
-const ReadyAddressSchema = z.object({ kind: z.literal("ready"), address: z.object({ host: z.string(), port: z.number().int() }) }).loose()
+const ReadyAddressSchema = z.lazy(() => z.object({ kind: z.literal("ready"), address: z.object({ host: z.string(), port: z.number().int() }) }).loose())
 
 /** The host log's line as a cloud Thread's machine changes, as this Mac knows it. */
 const MACHINE_WORDS = {

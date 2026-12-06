@@ -56,10 +56,10 @@ export const RuntimeCapabilitySchema = z.lazy(() => z.object({
 export type RuntimeCapability = z.infer<typeof RuntimeCapabilitySchema>
 export const PreparationBindingSchema = ProjectRequestSchema.extend({ runtime: RuntimeCapabilitySchema }).strict()
 const CompletedSlot = z.object({ slot: SlotId, repositoryId: Label, path: ProjectPathSchema }).strict()
-const ReadySlot = z.discriminatedUnion("state", [
+const ReadySlot = z.lazy(() => z.discriminatedUnion("state", [
   CompletedSlot.extend({ state: z.literal("clone-ready") }).strict(),
   CompletedSlot.extend({ state: z.literal("preview-checkpoint-applied"), checkpoint: Digest }).strict(),
-])
+]))
 export const ReadyReceiptSchema = z.lazy(() => z.object({
   phase: z.literal("ready-for-arrival"), binding: PreparationBindingSchema, operation: z.uuid(), slots: z.array(ReadySlot).min(1).max(32),
 }).strict())

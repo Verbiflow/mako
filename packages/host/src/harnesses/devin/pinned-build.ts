@@ -11,7 +11,7 @@ const DEVIN_TARGETS = {
   "win32-x64": "x86_64-pc-windows",
   "win32-arm64": "aarch64-pc-windows",
 } as const satisfies Record<BuildTarget, string>
-const ManifestSchema = z.object({ version: z.string(), platforms: z.record(z.string(), z.object({ url: z.url(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })) })
+const ManifestSchema = z.lazy(() => z.object({ version: z.string(), platforms: z.record(z.string(), z.object({ url: z.url(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })) }))
 
 /**
  * Mako's own Devin CLI: the archive Devin's per-version manifest names for the target, with the sha256 it gives.

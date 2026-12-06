@@ -27,7 +27,7 @@ import { topic } from "./topic.js"
  * terminates it, after checking that the pid still runs the same executable
  * and started when the record says it did. A reused pid is never killed.
  */
-const RecordSchema = z.object({
+const RecordSchema = z.lazy(() => z.object({
   pid: z.number().int().positive(),
   startedAt: z.number(),
   processStartedAt: z.number().optional(),
@@ -41,8 +41,8 @@ const RecordSchema = z.object({
    * discovery probe, a start ahead, a session not yet made). Absent where unknown, as in an older build's records.
    */
   session: z.string().nullable().optional(),
-}).loose()
-const RegistrySchema = z.object({ children: z.array(RecordSchema) })
+}).loose())
+const RegistrySchema = z.lazy(() => z.object({ children: z.array(RecordSchema) }))
 export type ProviderChildRecord = z.infer<typeof RecordSchema>
 
 export class ProviderChildren {

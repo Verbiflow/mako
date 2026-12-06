@@ -10,7 +10,7 @@ import { z } from "zod"
  * desk opened in that browser.
  */
 
-const chromiumLocalStateSchema = z
+const chromiumLocalStateSchema = z.lazy(() => z
   .object({
     browser: z
       .object({
@@ -23,7 +23,7 @@ const chromiumLocalStateSchema = z
       })
       .loose(),
   })
-  .loose()
+  .loose())
 
 async function childDirectories(
   directory: string,

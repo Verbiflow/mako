@@ -47,19 +47,19 @@ export function safariPages(targets: readonly InspectorTarget[], pids: ReadonlyS
 type Pending = { resolve: (value: Json) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 
 /** A message from the page's inspector: an answer to a call (`id`), or an event (`method`). */
-const CdpMessageSchema = z.object({
+const CdpMessageSchema = z.lazy(() => z.object({
   id: z.number().optional(),
   method: z.string().optional(),
   params: z.json().optional(),
   result: z.json().optional(),
   error: z.object({ message: z.string().optional() }).loose().optional(),
-})
-const ConsoleCallSchema = z.object({ type: z.string().optional(), args: z.array(z.object({ value: z.json().optional(), description: z.string().optional() }).loose()).optional() }).loose()
-const ExceptionSchema = z.object({ exceptionDetails: z.object({ text: z.string().optional(), url: z.string().optional(), exception: z.object({ description: z.string().optional() }).loose().optional() }).loose().optional() }).loose()
-const EvaluatedSchema = z.object({
+}))
+const ConsoleCallSchema = z.lazy(() => z.object({ type: z.string().optional(), args: z.array(z.object({ value: z.json().optional(), description: z.string().optional() }).loose()).optional() }).loose())
+const ExceptionSchema = z.lazy(() => z.object({ exceptionDetails: z.object({ text: z.string().optional(), url: z.string().optional(), exception: z.object({ description: z.string().optional() }).loose().optional() }).loose().optional() }).loose())
+const EvaluatedSchema = z.lazy(() => z.object({
   result: z.object({ value: z.json().optional() }).loose().optional(),
   exceptionDetails: z.object({ text: z.string().optional(), exception: z.object({ description: z.string().optional() }).loose().optional() }).loose().optional(),
-}).loose()
+}).loose())
 
 /** A Chrome DevTools Protocol session to one page, over the hub. */
 export class CdpSession {

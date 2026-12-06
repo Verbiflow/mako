@@ -10,7 +10,7 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
  * names itself (`task_id`, `command`, `description`, `kind` `bash` or
  * `monitor`), as the updates Grok 1.0.46 keeps in its own store do.
  */
-const GrokBackgroundTask = z.object({
+const GrokBackgroundTask = z.lazy(() => z.object({
   status: z.string(),
   task_id: z.string().nullish(),
   command: z.string().nullish(),
@@ -19,7 +19,7 @@ const GrokBackgroundTask = z.object({
   kind: z.string().nullish(),
   exit_code: z.number().nullish(),
   signal: z.string().nullish(),
-})
+}))
 export const GrokBackgroundTasksSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   update: z.object({

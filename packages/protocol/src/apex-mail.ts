@@ -113,7 +113,7 @@ export type ApexMailChain = z.infer<typeof ApexMailChainSchema>
  * account holds to the credential that posted it; `to` the recipient's Session. `team` is refused until shared accounts
  * exist. `steer` asks to join the recipient's running turn and needs `why`.
  */
-const Mail = z.object({
+const Mail = z.lazy(() => z.object({
   id: MailId,
   /** The account it's sent in: a device's host says it, a machine's knows none. The account refuses another's. */
   account: Uuid.optional(),
@@ -129,7 +129,7 @@ const Mail = z.object({
   by: Ms.optional(),
   deliver: z.enum(["queue", "steer"]).optional(),
   why: z.string().min(1).max(400).optional(),
-}).strict()
+}).strict())
 
 const MAIL_RULES = "A message's ID names its sender's Session, an answer answers a message, and steer says why"
 

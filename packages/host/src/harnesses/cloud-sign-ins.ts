@@ -153,7 +153,7 @@ export interface CloudSignInStore {
  * The person's choice, and for each sign-in this Mac shares the refresh token both sides last had, by fingerprint:
  * what tells a sign-in signed out here apart from one a stale refresh cleared while this Mac was behind.
  */
-const ChoiceSchema = z.union([
+const ChoiceSchema = z.lazy(() => z.union([
   z.object({
     version: z.literal(2),
     sharing: z.boolean().optional(),
@@ -174,7 +174,7 @@ const ChoiceSchema = z.union([
   }),
   // Version 1 shared access only; a choice of "off" then was a choice about that, so it isn't carried over.
   z.object({ version: z.literal(1), sharing: z.boolean() }).transform(({ sharing }) => ({ version: 2 as const, sharing: sharing ? true : undefined, inStep: {} })),
-])
+]))
 type InStep = { token: string; at: string }
 
 type Sent = { fingerprint: string; at: string }

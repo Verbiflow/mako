@@ -88,19 +88,19 @@ const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole", "unit-changes"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
-const LastCaptureSchema = z.object({ last: z.number().nullable() })
+const LastCaptureSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
 /** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
-const PushStateSchema = z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional()
+const PushStateSchema = z.lazy(() => z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional())
 /**
  * Where a session stands for a push to one remote: its change count, whether the remote was found holding it whole at
  * that count, and when it was found whole at an earlier count, which (`wholeAt`): only units changed past it can send.
  */
 export type PushState = { changes: number; whole: boolean; wholeAt?: number }
-const ChangedUnitsSchema = z.object({ unit: z.number() }).array()
+const ChangedUnitsSchema = z.lazy(() => z.object({ unit: z.number() }).array())
 /** The most changed units a push looks at by the log (`changedUnits`); past it, it reads the session through. */
 const CHANGED_UNITS_MOST = 50_000
 /** A capture's time, as `lastCaptureAt` reads it. */
-const CaptureAtSchema = z.object({ at: z.number() }).optional()
+const CaptureAtSchema = z.lazy(() => z.object({ at: z.number() }).optional())
 /** Each session's newest capture by `<harness>\n<native id>` (`RecordStore.captureHeads`), and the newest capture of all. */
 export type CaptureHeads = { heads: Map<string, number>; through: number }
 /**
@@ -116,25 +116,25 @@ const EXPORT_VERSION_COLUMNS = {
   digest: z.instanceof(Uint8Array).nullable(), tail: z.instanceof(Uint8Array).nullable(), chunks: z.instanceof(Uint8Array),
   detail: z.string().nullable(), writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable(),
 }
-const ExportVersionSchema = z.object(EXPORT_VERSION_COLUMNS)
+const ExportVersionSchema = z.lazy(() => z.object(EXPORT_VERSION_COLUMNS))
 /** A version and its unit, as one batch of `RecordStore.exportFor` reads them together. */
 /** `PRAGMA table_info`'s columns, by name. */
-const TableColumnsSchema = z.object({ name: z.string() }).array()
+const TableColumnsSchema = z.lazy(() => z.object({ name: z.string() }).array())
 /** Each unit's offset from its local numbering to the account's. */
-const UnitShiftsSchema = z.object({ key: z.string(), shift: z.number() }).array()
-const UnitShiftSchema = z.object({ shift: z.number() }).optional()
+const UnitShiftsSchema = z.lazy(() => z.object({ key: z.string(), shift: z.number() }).array())
+const UnitShiftSchema = z.lazy(() => z.object({ shift: z.number() }).optional())
 /** One side of a version where two copies part: what a conflict names. */
-const VersionSideSchema = z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional()
+const VersionSideSchema = z.lazy(() => z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional())
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
 /** A unit's current version as `RecordStore.heldContentSteps` reads it, its head in the remote's numbers. */
-const HeldContentRowSchema = z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) })
+const HeldContentRowSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) }))
 /** What forgetting a session dropped (`RecordStore.forget`). */
 type DroppedSession = { units: number; versions: number }
 /** A cold mark's row (`RecordStore.evictCold`). */
-const ColdRowSchema = z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: z.string(), children: z.string(), bytes: z.number(), at: z.number() })
-const PathListSchema = z.array(z.string())
-const CaptureHeadSchema = z.object({ capture: z.number(), bytes: z.number() })
-const VersionCountSchema = z.object({ versions: z.number() })
+const ColdRowSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: z.string(), children: z.string(), bytes: z.number(), at: z.number() }))
+const PathListSchema = z.lazy(() => z.array(z.string()))
+const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number() }))
+const VersionCountSchema = z.lazy(() => z.object({ versions: z.number() }))
 /**
  * A session whose records went from the store once the account held them whole (`RecordStore.evictCold`): the
  * capture they stood at, the stamp of its harness's files then, where it was read and its children were, and the bytes
@@ -143,9 +143,9 @@ const VersionCountSchema = z.object({ versions: z.number() })
 export type ColdMark = { harness: string; nativeId: string; capture: number; fingerprint: string; paths: string[]; children: string[]; bytes: number; at: number }
 const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, paths: PathListSchema.parse(JSON.parse(row.paths)), children: PathListSchema.parse(JSON.parse(row.children)) })
 /** A capture's stored bytes and its session (`RecordStore.capturedBytes`). */
-const CapturedBytesRowSchema = z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() })
+const CapturedBytesRowSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() }))
 /** The last unit of one read of `RecordStore.heldContentSteps`, when there are more. */
-const HeldThroughSchema = z.object({ unit: z.number() }).optional()
+const HeldThroughSchema = z.lazy(() => z.object({ unit: z.number() }).optional())
 /** Units `RecordStore.heldContentSteps` reads at once. */
 const HELD_UNITS_A_READ = 2_000
 /**
@@ -210,7 +210,7 @@ const FETCH_ROWS = 128
 const VERSIONS_LISTED = 1_000
 /** The mark (`marks`) that keeps `CaptureInput.stamp`. */
 const HELD_STAMP = "held stamp"
-const StoredRowSchema = z.object({ stored: z.number() })
+const StoredRowSchema = z.lazy(() => z.object({ stored: z.number() }))
 /** The mark (`marks`) that keeps `CaptureInput.listing`. */
 const LISTING = "listing"
 /** The mark (`marks`) that keeps every version that wrote the session (`SessionWriters`), as its versions' `writer` columns say. */
@@ -438,7 +438,7 @@ export interface RestoreFork {
 
 const Blob = z.instanceof(Uint8Array)
 
-const SessionSummarySchema = z.object({ harness: z.string(), nativeId: z.string(), units: z.number(), bytes: z.number() })
+const SessionSummarySchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), units: z.number(), bytes: z.number() }))
 export type SessionSummary = z.infer<typeof SessionSummarySchema>
 const SessionAtSchema = z.object({ harness: z.string(), nativeId: z.string() })
 const RecordedPathSchema = SessionAtSchema.extend({ path: z.string(), capturedAt: z.number().nullable() })
@@ -587,31 +587,31 @@ interface LookupSession {
   bound?: WriterEvidence["bound"]
 }
 
-const WriterVersionSchema = z.object({ kind: VersionKindSchema, at: z.number(), size: z.number(), writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable() })
+const WriterVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, at: z.number(), size: z.number(), writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable() }))
 
-const UnitSummarySchema = z.object({
+const UnitSummarySchema = z.lazy(() => z.object({
   id: z.number(), key: z.string(), role: UnitRoleSchema, path: z.string().nullable(), versions: z.number(), size: z.number(), kind: VersionKindSchema,
-})
+}))
 export type UnitSummary = z.infer<typeof UnitSummarySchema>
 
-const CaptureSummarySchema = z.object({
+const CaptureSummarySchema = z.lazy(() => z.object({
   harness: z.string(), nativeId: z.string(), at: z.number(), versions: z.number(), newBytes: z.number(), storedBytes: z.number(), ms: z.number(),
   waitedMs: z.number(), reads: z.number(), longestReadMs: z.number(), rowsRead: z.number(), rowsMatched: z.number(),
-})
+}))
 export type CaptureSummary = z.infer<typeof CaptureSummarySchema>
 
-const SchemaSnapshotSchema = z.object({ statements: z.array(z.string()), userVersion: z.number() })
+const SchemaSnapshotSchema = z.lazy(() => z.object({ statements: z.array(z.string()), userVersion: z.number() }))
 /** A database's schema as one unit holds it. */
 export type SchemaSnapshot = z.infer<typeof SchemaSnapshotSchema>
 
 /** Where a session's records were when it was last captured: the machine's home, each root's folder, and the columns of each database that name a path in a root. */
-const SessionLayoutSchema = z.object({
+const SessionLayoutSchema = z.lazy(() => z.object({
   home: z.string(),
   roots: z.record(z.string(), z.string()),
   paths: z.record(z.string(), z.record(z.string(), z.array(z.string()))),
-})
+}))
 type SessionLayout = z.infer<typeof SessionLayoutSchema>
-const SessionRowSchema = z.object({ id: z.number(), layout: z.string().nullable() })
+const SessionRowSchema = z.lazy(() => z.object({ id: z.number(), layout: z.string().nullable() }))
 
 const UnitRowSchema = z.object({
   id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(),
@@ -624,51 +624,51 @@ type UnitRow = z.infer<typeof UnitRowSchema>
 const PinnedUnitSchema = UnitRowSchema.extend({ kind: VersionKindSchema, size: z.number() })
 
 /** A unit's newest version, as far as capture and restore compare it. */
-const UnitKeySchema = z.object({ id: z.number(), key: z.string() })
-const CapturedAtSchema = z.object({ captured_at: z.number() })
-const UnitHeadSchema = z.object({ id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() })
-const ChunkSizeSchema = z.object({ size: z.number() })
-const HeadRowSchema = z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() })
-const VersionRowSchema = z.object({
+const UnitKeySchema = z.lazy(() => z.object({ id: z.number(), key: z.string() }))
+const CapturedAtSchema = z.lazy(() => z.object({ captured_at: z.number() }))
+const UnitHeadSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() }))
+const ChunkSizeSchema = z.lazy(() => z.object({ size: z.number() }))
+const HeadRowSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() }))
+const VersionRowSchema = z.lazy(() => z.object({
   seq: z.number(), kind: VersionKindSchema, at: z.number(), size: z.number(), chunkBytes: z.number(), captured_at: z.number(), digest: Blob.nullable(),
   writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable(),
-})
+}))
 const ContentVersionSchema = z.object({ seq: z.number(), kind: VersionKindSchema, chunks: Blob })
 /** A unit's whole version a newest-only store keeps (`dropVersion`). */
-const WholeVersionSchema = z.object({ seq: z.number(), chunks: Blob }).optional()
+const WholeVersionSchema = z.lazy(() => z.object({ seq: z.number(), chunks: Blob }).optional())
 /** What a remote is known to hold of a unit (`remoteHeadOf`). */
-const RemoteUnitHeadSchema = z.object({ unit: z.number(), head: z.number() }).optional()
+const RemoteUnitHeadSchema = z.lazy(() => z.object({ unit: z.number(), head: z.number() }).optional())
 /** A unit this store wrote past what a remote holds of it: `held` and `shift` as `remote_session_units` has them, -1 and 0 where it holds none. */
-const AheadUnitSchema = z.object({ id: z.number(), key: z.string(), head: z.number(), held: z.number(), shift: z.number() })
+const AheadUnitSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), head: z.number(), held: z.number(), shift: z.number() }))
 /** Where a version was read from, as its `detail` says. */
-const VersionDetailSchema = z.object({ path: z.string() })
+const VersionDetailSchema = z.lazy(() => z.object({ path: z.string() }))
 /** A unit gone, as `setAside` takes one back to a remote that never held it. */
 const EMPTY_VERSION: Omit<z.infer<typeof ExportVersionSchema>, "at"> = { seq: 0, kind: "delete", size: 0, digest: null, tail: null, chunks: new Uint8Array(0), detail: null, writer: null, writer_source: null }
 /** Units a remote numbers apart from this store (`rebased`, `setAside`): what it's known to hold, in this store's numbers, and the shift. */
-const ShiftedUnitSchema = z.object({ key: z.string(), head: z.number(), shift: z.number() })
-const RemoteHeadSchema = z.object({ head: z.number() }).optional()
-const SizedVersionSchema = z.object({ kind: VersionKindSchema, size: z.number() })
+const ShiftedUnitSchema = z.lazy(() => z.object({ key: z.string(), head: z.number(), shift: z.number() }))
+const RemoteHeadSchema = z.lazy(() => z.object({ head: z.number() }).optional())
+const SizedVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number() }))
 const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
-const CountSchema = z.object({ n: z.number() })
-const IdSchema = z.object({ id: z.number() })
-const NewestSeqSchema = z.object({ seq: z.number().nullable() })
-const DataVersionSchema = z.object({ data_version: z.number() })
-const MetaValueSchema = z.object({ value: z.string() })
-const HeldChunkSchema = z.object({ intent: z.number().nullable(), stored: z.number(), unnamed: z.number() })
-const WriterRowSchema = z.object({ writer: z.string() })
-const FingerprintSchema = z.object({ fingerprint: z.string() })
-const PathRowSchema = z.object({ path: z.string() })
+const CountSchema = z.lazy(() => z.object({ n: z.number() }))
+const IdSchema = z.lazy(() => z.object({ id: z.number() }))
+const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
+const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
+const MetaValueSchema = z.lazy(() => z.object({ value: z.string() }))
+const HeldChunkSchema = z.lazy(() => z.object({ intent: z.number().nullable(), stored: z.number(), unnamed: z.number() }))
+const WriterRowSchema = z.lazy(() => z.object({ writer: z.string() }))
+const FingerprintSchema = z.lazy(() => z.object({ fingerprint: z.string() }))
+const PathRowSchema = z.lazy(() => z.object({ path: z.string() }))
 /** A table's mark: the session's highest rowid and the digest of its keys, when the capture that set it took every row it listed. */
-const KeysMarkSchema = z.object({ through: z.string().regex(/^-?\d+$/).transform((value) => BigInt(value)), keys: z.string() })
+const KeysMarkSchema = z.lazy(() => z.object({ through: z.string().regex(/^-?\d+$/).transform((value) => BigInt(value)), keys: z.string() }))
 type KeysMark = z.infer<typeof KeysMarkSchema>
-const KeyDigestRowSchema = z.object({ digests: z.string().nullable(), through: z.bigint().nullable() })
-const PlacesSchema = z.array(z.string())
-const LinesKeySchema = z.record(z.string(), z.string())
-const SchemaStatementSchema = z.object({ sql: z.string() })
-const UserVersionSchema = z.object({ user_version: z.union([z.number(), z.bigint()]) })
-const TableNameSchema = z.object({ name: z.string() })
-const SchemaObjectSchema = z.object({ name: z.string(), sql: z.string().nullable() })
+const KeyDigestRowSchema = z.lazy(() => z.object({ digests: z.string().nullable(), through: z.bigint().nullable() }))
+const PlacesSchema = z.lazy(() => z.array(z.string()))
+const LinesKeySchema = z.lazy(() => z.record(z.string(), z.string()))
+const SchemaStatementSchema = z.lazy(() => z.object({ sql: z.string() }))
+const UserVersionSchema = z.lazy(() => z.object({ user_version: z.union([z.number(), z.bigint()]) }))
+const TableNameSchema = z.lazy(() => z.object({ name: z.string() }))
+const SchemaObjectSchema = z.lazy(() => z.object({ name: z.string(), sql: z.string().nullable() }))
 
 /**
  * The object a schema statement creates, as `sqlite_master` names it. SQLite keeps each statement normalized
@@ -739,7 +739,7 @@ function withoutAbsent(db: DatabaseSync, table: string, row: RecordRow): RecordR
   if (!columns.size || Object.keys(row).every((column) => columns.has(column))) return row
   return Object.fromEntries(Object.entries(row).filter(([column]) => columns.has(column)))
 }
-const ColumnNameSchema = z.object({ name: z.string() })
+const ColumnNameSchema = z.lazy(() => z.object({ name: z.string() }))
 
 /**
  * A captured schema written into the database a restore opened: each object the database lacks, by name, and
@@ -770,11 +770,11 @@ function applySchema(db: DatabaseSync, snapshot: SchemaSnapshot): void {
   const current = Number(UserVersionSchema.parse(db.prepare("PRAGMA user_version").get()).user_version)
   if (current === 0 && snapshot.userVersion !== 0) db.exec(`PRAGMA user_version = ${Math.trunc(snapshot.userVersion)}`)
 }
-const KeySchema = z.object({ key: z.string() })
-const HeldStampSchema = z.object({ harness: z.string(), nativeId: z.string(), stamp: z.string() })
-const SeqSchema = z.object({ seq: z.number() })
+const KeySchema = z.lazy(() => z.object({ key: z.string() }))
+const HeldStampSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), stamp: z.string() }))
+const SeqSchema = z.lazy(() => z.object({ seq: z.number() }))
 const BigIntSchema = z.bigint()
-const ForkSeedSchema = z.object({ key: z.string(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() })
+const ForkSeedSchema = z.lazy(() => z.object({ key: z.string(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() }))
 
 export interface StoreStats {
   sessions: number

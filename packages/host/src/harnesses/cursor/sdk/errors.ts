@@ -13,10 +13,10 @@ export function cursorLocalSteerOutcome(outcome: SteerAckOutcome): "complete_del
   throw new ConfigurationError("Cursor returned a cloud follow-up receipt for a local run; delivery is uncertain")
 }
 
-const CauseSchema = z.object({
+const CauseSchema = z.lazy(() => z.object({
   code: CursorNetworkCauseSchema.optional().catch(undefined),
   cause: z.unknown().optional(),
-})
+}))
 
 function networkCauses(error: Error): NonNullable<SdkWireError["networkCauses"]> {
   const codes = new Set<NonNullable<SdkWireError["networkCauses"]>[number]>()
@@ -43,15 +43,15 @@ const CONNECT_CODES = [
   "unauthenticated",
 ]
 
-const CrashCodeSchema = z.object({
+const CrashCodeSchema = z.lazy(() => z.object({
   code: z.union([
     z.string(),
     z.number().int().transform((code) => CONNECT_CODES[code] ?? `code ${code}`),
   ]).optional().catch(undefined),
-})
+}))
 
 /** A failed process launch names the executable (`spawn /bin/zsh`); Node's message adds nothing more. */
-const CrashSyscallSchema = z.object({ syscall: z.string().max(200) })
+const CrashSyscallSchema = z.lazy(() => z.object({ syscall: z.string().max(200) }))
 
 /** Says where a fatal error was thrown, never what it said: a message can quote provider input. */
 export function crashSummary(cause: unknown): string {

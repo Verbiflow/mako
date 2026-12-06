@@ -3,7 +3,7 @@ import { dirname } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 
-const choice = z.object({
+const choice = z.lazy(() => z.object({
   id: z.string().min(1).max(100),
   product: z.string().max(80).optional(),
   applicationPath: z.string().max(4096).optional(),
@@ -11,7 +11,7 @@ const choice = z.object({
   profileName: z.string().max(100).optional(),
   name: z.string().min(1).max(100),
   transport: z.enum(["extension", "direct"]).optional(),
-})
+}))
 export type BrowserPreference = z.infer<typeof choice>
 
 /** One host owns this profile file. Failed writes never publish a new choice. */

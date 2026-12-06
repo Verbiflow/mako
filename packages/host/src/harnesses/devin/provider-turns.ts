@@ -2,12 +2,12 @@ import { z } from "zod"
 import { subagentTurn } from "@mako/sessions"
 import type { AcpProviderTurnObserver } from "../acp-source.js"
 
-const SubagentMeta = z.object({
+const SubagentMeta = z.lazy(() => z.object({
   "cognition.ai/subagent_started": z.object({ agentId: z.string(), title: z.string(), depth: z.number().optional(), isBackground: z.boolean().optional() }).optional(),
   "cognition.ai/subagent_completed": z.object({ agentId: z.string(), success: z.boolean(), summary: z.string().optional(), depth: z.number().optional() }).optional(),
-})
+}))
 
-const AgentStoppedSchema = z.object({ sessionId: z.string(), cause: z.string() })
+const AgentStoppedSchema = z.lazy(() => z.object({ sessionId: z.string(), cause: z.string() }))
 
 /**
  * Verified 2026-09-27 against devin 3000.6.14: when a background subagent of

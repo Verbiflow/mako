@@ -26,7 +26,7 @@ export interface McpAccountDeps {
   file: string
 }
 
-const SeenSchema = z.object({ version: z.literal(1), names: z.array(z.string()) })
+const SeenSchema = z.lazy(() => z.object({ version: z.literal(1), names: z.array(z.string()) }))
 
 /** This Mac's servers that may follow: user scope in a harness's own file, portable, one definition. */
 export function portableUserServers(snapshot: McpRegistrySnapshot): AccountMcpServer[] {

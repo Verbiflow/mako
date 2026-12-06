@@ -10,9 +10,9 @@ import { normalizeToolOutput } from "./tool-output.js"
 const JsonSchema = z.json()
 type JsonValue = z.infer<typeof JsonSchema>
 
-const Todo = z.object({ todos: z.array(z.object({ content: z.string(), status: z.string() })) })
-const Titled = z.object({ command: z.string().optional(), path: z.string().optional(), filePath: z.string().optional(), pattern: z.string().optional(), url: z.string().optional(), query: z.string().optional(), description: z.string().optional(),
-  questions: z.array(z.object({ question: z.string() })).optional() })
+const Todo = z.lazy(() => z.object({ todos: z.array(z.object({ content: z.string(), status: z.string() })) }))
+const Titled = z.lazy(() => z.object({ command: z.string().optional(), path: z.string().optional(), filePath: z.string().optional(), pattern: z.string().optional(), url: z.string().optional(), query: z.string().optional(), description: z.string().optional(),
+  questions: z.array(z.object({ question: z.string() })).optional() }))
 const MAX_OPEN_TOOLS = 4096
 const MAX_OPEN_STEPS = 64
 const MAX_REPLIES = 4096

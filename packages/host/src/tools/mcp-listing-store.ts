@@ -26,15 +26,15 @@ const ENTRY_FIELDS = ["stamp", "listing", "listedAt", "declared"] as const
  * `declared` carries the stamp it was read at: a build from before it rewrites an entry with a new listing and keeps
  * the fields it doesn't name, so a `declared` of another stamp is an older listing's and the entry is listed again.
  */
-const DeclaredSchema = z.object({ stamp: z.string(), user: z.array(z.string()), workspace: z.array(z.string()) })
-const EntrySchema = z.object({ stamp: z.string(), listing: z.string(), listedAt: z.number(), declared: DeclaredSchema.optional() })
+const DeclaredSchema = z.lazy(() => z.object({ stamp: z.string(), user: z.array(z.string()), workspace: z.array(z.string()) }))
+const EntrySchema = z.lazy(() => z.object({ stamp: z.string(), listing: z.string(), listedAt: z.number(), declared: DeclaredSchema.optional() }))
 
 /** An entry as this build keeps it, or nothing for one without what it declares as of its stamp. */
 function keptEntry(entry: z.infer<typeof EntrySchema> | undefined): KeptListing<CliListing> | undefined {
   if (!entry?.declared || entry.declared.stamp !== entry.stamp) return undefined
   return { stamp: entry.stamp, listedAt: entry.listedAt, listing: { listing: entry.listing, user: entry.declared.user, workspace: entry.declared.workspace } }
 }
-const FileSchema = z.object({ listings: JsonObjectSchema })
+const FileSchema = z.lazy(() => z.object({ listings: JsonObjectSchema }))
 
 /** Where a user root (`HostEnvironment.userRoot`) keeps its harnesses' MCP listings, one file for every host on it. */
 export function mcpListingsPath(userRoot: string): string {

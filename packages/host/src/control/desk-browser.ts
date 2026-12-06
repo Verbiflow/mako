@@ -38,16 +38,16 @@ export interface DeskBrowserOptions {
   jobs: HostJobs
 }
 
-const commandSchema = z.object({
+const commandSchema = z.lazy(() => z.object({
   id: z.number().int(),
   method: z.string().max(200),
   params: z.record(z.string(), z.json()).default({}),
   sessionId: z.string().optional(),
-})
-const targetIdParam = z.object({ targetId: z.string() })
-const sessionIdParam = z.object({ sessionId: z.string() })
-const createParams = z.object({ url: z.string().optional() })
-const navigateParams = z.object({ url: z.string() })
+}))
+const targetIdParam = z.lazy(() => z.object({ targetId: z.string() }))
+const sessionIdParam = z.lazy(() => z.object({ sessionId: z.string() }))
+const createParams = z.lazy(() => z.object({ url: z.string().optional() }))
+const navigateParams = z.lazy(() => z.object({ url: z.string() }))
 const DEFAULT_MAX_PAGES = 4
 const DEFAULT_IDLE_MS = 30 * 60_000
 const REAP_INTERVAL_MS = 60_000

@@ -23,8 +23,8 @@ export interface HookDialect {
   ownsFile: boolean
 }
 
-const ObjectSchema = z.record(z.string(), z.json())
-const ArraySchema = z.array(z.json())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
+const ArraySchema = z.lazy(() => z.array(z.json()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 const asArray = (value: JsonValue | undefined): JsonValue[] => { const parsed = ArraySchema.safeParse(value); return parsed.success ? parsed.data : [] }
 const text = (value: JsonValue | undefined): string | undefined => z.string().safeParse(value).data

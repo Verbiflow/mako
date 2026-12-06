@@ -103,7 +103,7 @@ export class ExecutionIdentityMismatch extends HostFailureError {
 const SUGGEST_THROTTLE_MS = 60 * 60 * 1000
 /** How long a warning counts for a window with no reset to read: a day. */
 const WARNED_UNREAD_RESET_MS = 24 * 60 * 60_000
-const WarnedSchema = z.record(z.string(), z.number())
+const WarnedSchema = z.lazy(() => z.record(z.string(), z.number()))
 
 /** What's kept of a provider's warnings: nothing, should it not read, which at worst warns once more. */
 function readWarned(text: string | null): Record<string, number> {

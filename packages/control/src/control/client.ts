@@ -97,8 +97,8 @@ export type ElementSelector = z.infer<typeof selectorSchema>
 
 // Program values may come from another realm: Zod's checks hold across
 // realms, and a RegExp is detected by its tag.
-const ProgramObjectSchema = z.looseObject({})
-const ProgramListSchema = z.array(z.unknown())
+const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
+const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
 const RegExpNameSchema = z
   .custom<RegExp>((value) => Object.prototype.toString.call(value) === "[object RegExp]")
   .transform((pattern) => {
@@ -136,11 +136,11 @@ function nearNames(nodes: readonly PageObservationNode[], role: string, name: Na
 }
 
 /** The CSS and text selector spellings callers reach for instead of `{role,name}`. */
-const textSelectorSchema = z.union([
+const textSelectorSchema = z.lazy(() => z.union([
   z.string(),
   z.object({ css: z.string() }).transform((input) => input.css),
   z.object({ selector: z.string() }).transform((input) => input.selector),
-])
+]))
 
 /** Quotes a CSS or text selector back to the caller: the stock example alone
  * does not show that accessible names can differ from visible labels. */
@@ -178,7 +178,7 @@ const expectationSchema = selectorSchema
   )
 export type ElementExpectation = z.input<typeof expectationSchema>
 /** What a tab can wait for without naming an element. */
-const pageConditionSchema = z
+const pageConditionSchema = z.lazy(() => z
   .object({
     text: z.string().optional(),
     selector: z.string().optional(),
@@ -188,7 +188,7 @@ const pageConditionSchema = z
     networkIdle: z.boolean().optional(),
   })
   .strict()
-  .refine((condition) => [condition.text, condition.selector, condition.url, condition.title, condition.networkIdle].some((value) => value !== undefined && value !== false))
+  .refine((condition) => [condition.text, condition.selector, condition.url, condition.title, condition.networkIdle].some((value) => value !== undefined && value !== false)))
 export type PageCondition = z.input<typeof pageConditionSchema>
 export type PageWaitResult = { satisfied: boolean; elapsedMs: number }
 
@@ -232,7 +232,7 @@ function visibleTextHint(nodes: readonly PageObservationNode[], role: string, na
   return `${JSON.stringify(name)} is ${relation} of ${named}. A string name matches the accessible name exactly, so use locator({role:${JSON.stringify(role)},name:${JSON.stringify(shown[0]!.name ?? "")}}) or name:{contains:${JSON.stringify(name)}}; nothing was dispatched.`
 }
 
-const inspectionSchema = z.looseObject({
+const inspectionSchema = z.lazy(() => z.looseObject({
   tag: z.string(),
   text: z.string(),
   textLength: z.number().optional(),
@@ -244,7 +244,7 @@ const inspectionSchema = z.looseObject({
   value: z.string().optional(),
   checked: z.boolean().optional(),
   disabled: z.boolean().optional(),
-})
+}))
 
 /** What was asked for first: the element, its place, then requested styles.
  * Attributes print when requested or when no styles were; the default set
@@ -568,13 +568,13 @@ export type ObserveOptions = ControlReadScope & {
   max?: number
 }
 export type NativeObserveOptions = ObserveOptions & { maxDepth?: number }
-const pointSchema = z
+const pointSchema = z.lazy(() => z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
     view: z.string().min(1),
   })
-  .strict()
+  .strict())
 const clickOptionsSchema = pointerOperationSchema.omit({ kind: true, at: true })
 const SaySchema = StepSaySchema.optional()
 /**
@@ -603,7 +603,7 @@ export function keyChord(key: string): { key: string; modifiers: string[] } {
     : { key, modifiers: [] }
 }
 const StringSchema = z.string()
-const RefAtSchema = z.object({ ref: z.string() })
+const RefAtSchema = z.lazy(() => z.object({ ref: z.string() }))
 function pointerAt(at: string | Point) {
   const ref = StringSchema.safeParse(at)
   return ref.success
@@ -1218,10 +1218,10 @@ export class TabNavigationError extends Error {
     this.name = "TabNavigationError"
   }
 }
-const DeviceListSchema = z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() }))
-const FileMovedSchema = z.object({ path: z.string(), bytes: z.number() })
+const DeviceListSchema = z.lazy(() => z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() })))
+const FileMovedSchema = z.lazy(() => z.object({ path: z.string(), bytes: z.number() }))
 
-const JobReadSchema = z.object({
+const JobReadSchema = z.lazy(() => z.object({
   job: z.string(),
   from: z.number(),
   next: z.number(),
@@ -1231,15 +1231,15 @@ const JobReadSchema = z.object({
   exitCode: z.number().nullable().optional(),
   signal: z.string().nullable().optional(),
   ms: z.number(),
-})
+}))
 type JobRead = z.infer<typeof JobReadSchema>
-const TransferResultSchema = z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() })
-const TransferRunningSchema = z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() })
-const TransferAnswerSchema = z.union([TransferResultSchema, TransferRunningSchema])
-const ForwardResultSchema = z.object({ local: z.string(), port: z.number(), to: z.string() })
-const ClosedSchema = z.object({ closed: z.boolean() })
-const ForgotSchema = z.object({ forgot: z.number() })
-const CopySummarySchema = z.object({
+const TransferResultSchema = z.lazy(() => z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() }))
+const TransferRunningSchema = z.lazy(() => z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() }))
+const TransferAnswerSchema = z.lazy(() => z.union([TransferResultSchema, TransferRunningSchema]))
+const ForwardResultSchema = z.lazy(() => z.object({ local: z.string(), port: z.number(), to: z.string() }))
+const ClosedSchema = z.lazy(() => z.object({ closed: z.boolean() }))
+const ForgotSchema = z.lazy(() => z.object({ forgot: z.number() }))
+const CopySummarySchema = z.lazy(() => z.object({
   name: z.string(),
   kind: z.enum(["cookies", "aws", "gh"]),
   from: z.string(),
@@ -1250,11 +1250,11 @@ const CopySummarySchema = z.object({
   cookieNames: z.array(z.string()).optional(),
   localStorage: z.number().optional(),
   use: z.string(),
-})
-const CopySummariesSchema = z.array(CopySummarySchema)
+}))
+const CopySummariesSchema = z.lazy(() => z.array(CopySummarySchema))
 /** A copy of a device's sign-in kept for this Thread, as it describes itself: names, counts and paths, never values. */
 export type CopySummary = z.infer<typeof CopySummarySchema>
-const ForwardListSchema = z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() }))
+const ForwardListSchema = z.lazy(() => z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() })))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
 export interface RunOptions {
