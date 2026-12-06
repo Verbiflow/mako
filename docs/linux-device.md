@@ -181,3 +181,15 @@ Each harness signs in on the machine as it does on a Mac: through the
 harness's own login, or a key in the environment it reads (such as
 `ANTHROPIC_API_KEY` for OpenCode's Anthropic models). In a container, pass
 keys with `-e` or an env file.
+
+## Reaching it directly
+
+Your other devices reach the machine through Mako's cloud. When they're on
+its network, or on your tailnet, they also reach it directly: it listens on
+its private network addresses with its own certificate, and with Tailscale
+running and HTTPS certificates on, it serves itself on your tailnet at
+port 47443. Nothing is open without a token Mako's cloud signed for your
+account. In a container on Docker's default bridge network, the address it
+listens on isn't one your other devices can reach, so they stay on the cloud
+path unless it runs with `--network host` or has Tailscale inside. `MAKO_DIRECT_ROUTES=0` turns this off. See
+[direct-routes.md](direct-routes.md).

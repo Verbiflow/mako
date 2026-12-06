@@ -33,7 +33,7 @@ import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAc
 import type { GitHubPerson } from "../contracts/github-person.js"
 import { AgentMessageSchema, DESKTOP_AGENT_OLDER, DESKTOP_OFF, MACHINE_AGENT_PROTOCOL, type AgentMessage, type MachineDesktopAnswer, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
+import { CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type DirectSink, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
@@ -115,6 +115,8 @@ export type SessionPublishing = {
   /** The link is up and served: watched conversations go out on it at once, not from the next report. */
   linked(current: { link: RuntimeLink; served: Pick<ServedRuntime, "version" | "sessions" | "live" | "ephemeral"> }): void
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms?: Readonly<Record<string, LiveForm>>): void
+  /** Where the device's direct watchers are (`DirectSink`), or none: a Mac's and a Linux machine's, never a cloud machine's. */
+  direct?(sink: DirectSink | undefined): void
 }
 
 /** A stream's frames come as often as its acks; they change nothing the agent hears about. */

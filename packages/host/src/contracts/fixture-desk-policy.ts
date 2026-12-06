@@ -20,6 +20,9 @@ const fixtureReads = [
   "mako:sync-status",
   /** Answers from memory: a fixture desk follows nothing. */
   "mako:sync-readings",
+  /** Answers from memory: a fixture desk listens on no network, so it says no direct route. */
+  "mako:direct-routes",
+  "mako:direct-routes-reading",
   /** Reads `ps` and memory: a fixture desk watches and writes nothing of its own. */
   "mako:mako-footprint",
   /** Answers from memory; the restart stays refused. */

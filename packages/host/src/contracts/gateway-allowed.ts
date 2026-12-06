@@ -89,6 +89,9 @@ const ALLOWED: readonly string[] = [
   "mako:worktrees",
   "mako:harness-tuning",
   "mako:harness-order-saved",
+  // Another of the account's devices asks how else this one is reached, to talk to it directly on their network
+  // (`@mako/protocol/direct-routes`): its listeners' addresses and its own certificate, nothing secret.
+  "mako:direct-routes",
   "mako:fin-defaults",
   "mako:fin-limit-set",
   "mako:resolve-file-references",

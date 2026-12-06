@@ -20,7 +20,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { gatewayCompactLine, gatewayEventLine, historyChangedNotice } from "../transport/index.js"
+import { gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
@@ -744,6 +744,11 @@ export class SessionPublisher {
   #after: { link: RuntimeLink; after: Readonly<Record<string, number>> } | undefined
   /** Each watched conversation's running js call's steps on their way out (`#relaySteps`): the newest not yet sent. */
   readonly #steps = new Map<string, { pending?: ToolSteps; last: number; armed: boolean }>()
+  /**
+   * The device's direct watchers (`transport/direct-server.ts`), on its local network or tailnet: they hear a watched
+   * conversation's updates as the gateway does, numbered with the same `n`, whether or not the gateway watches it too.
+   */
+  #direct: DirectSink | undefined
   /** Updates sent again on a new link, and notices to read a conversation again sent in their place, for Diagnostics. */
   #resent = 0
   #notices = 0
@@ -1095,6 +1100,16 @@ export class SessionPublisher {
     this.#reportAfter(0)
   }
 
+  /** Where the device's direct watchers are, or none once its direct routes are off. */
+  direct(sink: DirectSink | undefined): void {
+    this.#direct = sink
+  }
+
+  /** Whether anyone elsewhere watches `conversation`: through the gateway, or directly. */
+  #watchedAnywhere(conversation: string): boolean {
+    return this.#watching?.conversations.has(conversation) === true || this.#direct?.watches(conversation) === true
+  }
+
   /**
    * The gateway says which of this host's conversations another device watches, on `link`: the whole set, from link
    * version 9 the number of the last update it relayed of each (`after`), so a new link sends what came after, and from
@@ -1124,11 +1139,15 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same hint goes there too.
     this.#threadPassing?.({ type: hint.type, conversation: hint.conversationId, payload: JSON.stringify(hint) })
     const current = this.#watched(hint.conversationId)
+    const direct = this.#direct?.watches(hint.conversationId) ? this.#direct : undefined
     // Older gateways would keep a normal live frame. Send none: the preview keeps polling until real delivery proves
     // the hint path. Passing state takes neither the host's n nor a gateway tail slot, including the ready handshake.
-    if (!current || current.served.version < EPHEMERAL_LIVE_VERSION) return
+    const gateway = current && current.served.version >= EPHEMERAL_LIVE_VERSION ? current : undefined
+    if (!gateway && !direct) return
     const line = gatewayEventLine("event", { type: hint.type, conversation: hint.conversationId, payload: JSON.stringify(hint) })
-    if (line.fit === "whole" && current.served.ephemeral(hint.conversationId, Payload.encoded(line.text))) this.#sent?.()
+    if (line.fit !== "whole") return
+    direct?.ephemeral(hint.conversationId, line.text)
+    if (gateway?.served.ephemeral(hint.conversationId, Payload.encoded(line.text))) this.#sent?.()
   }
 
   /** Once the link the gateway's `after` was said on is the one served: what each watched conversation missed, in order. */
@@ -1196,13 +1215,17 @@ export class SessionPublisher {
     if (event.type === "live-batch") this.#touch(event.conversation)
     const conversation = event.conversation
     // Watched on the last link the gateway named it on: numbered and kept, sent now if that link is the one up.
-    if (!conversation || !this.#watching?.conversations.has(conversation)) return
+    if (!conversation || !this.#watchedAnywhere(conversation)) return
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
     const n = ++this.#n
     const correlationId = event.trace
     const compact = gatewayCompactLine(event)
     const update: KeptUpdate = { n, event, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
+    // Direct watchers get it whole and compact alike: the listener picks the form they read, as the gateway would.
+    if (this.#direct?.watches(conversation)) this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }) })
+    // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
+    if (!this.#watching?.conversations.has(conversation)) return
     this.#keep(conversation, update)
     const current = this.#watched(conversation)
     if (!current) return
@@ -1252,14 +1275,14 @@ export class SessionPublisher {
     // has it open follows the move as it goes, each upload's bytes included. The way back's too, to a device that
     // follows this host for the conversation coming back.
     if (event.type === "thread-move-step" || event.type === "thread-return-step") {
-      if (this.#watching?.conversations.has(event.conversationId)) this.event("event", { type: event.type, conversation: event.conversationId, payload: JSON.stringify(event) })
+      if (this.#watchedAnywhere(event.conversationId)) this.event("event", { type: event.type, conversation: event.conversationId, payload: JSON.stringify(event) })
       return
     }
     if (event.type === "tool-steps") return this.#relaySteps(event.conversationId, event.steps)
     if (event.type !== "live-batch") return
     this.#touch(event.batch.id)
     this.#sawBatch(event.batch.id, event.batch.trace)
-    if (this.#watching?.conversations.has(event.batch.id)) this.event("event", encodeRuntimeEvent(event))
+    if (this.#watchedAnywhere(event.batch.id)) this.event("event", encodeRuntimeEvent(event))
   }
 
   /** A batch of `conversation` came: its row alone is worked out again, or the whole list for a batch of none. */
@@ -1343,9 +1366,12 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same steps go there too.
     this.#threadPassing?.(routed)
     const current = this.#watched(conversation)
-    if (!current) return
+    const direct = this.#direct?.watches(conversation) ? this.#direct : undefined
+    if (!current && !direct) return
     const line = gatewayEventLine("event", routed)
-    if (line.fit === "whole") current.served.ephemeral(conversation, Payload.encoded(line.text))
+    if (line.fit !== "whole") return
+    direct?.ephemeral(conversation, line.text)
+    current?.served.ephemeral(conversation, Payload.encoded(line.text))
   }
 
   /** The current link, when another device watches `conversation` on it. */

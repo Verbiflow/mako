@@ -57,7 +57,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * a second) are in every run. `--once` skips the second run; past a budget it exits 1, unless `--report-only`. A run
  * that fails to finish exits 2 either way. Every check goes to the job's summary (`GITHUB_STEP_SUMMARY`).
  *
- *   npm run bench:sync-latency [-- --report-only] [--once] [--out <file>] [--quiet] [--trace <file>] [--messages <file>]
+ * The hosts reach each other through the gateway alone unless `--direct`: then each listens on loopback as on a local
+ * network (`MAKO_DIRECT_ADDRESSES`), B reaches A directly, and the report says what A's direct listener carried.
+ *
+ *   npm run bench:sync-latency [-- --report-only] [--once] [--direct] [--out <file>] [--quiet] [--trace <file>] [--messages <file>]
  *   npm run bench:sync-latency -- --cloud <url> [--presence]   with a helper on stdin and stdout
  */
 const { values } = parseArgs({
@@ -76,8 +79,10 @@ const { values } = parseArgs({
     turns: { type: "string", default: "5" },
     sends: { type: "string", default: "6" },
     keep: { type: "boolean", default: false },
+    direct: { type: "boolean", default: false },
   },
 })
+const DirectReadingSchema = z.object({ lan: z.array(z.string()), server: z.object({ accepted: z.number(), refused: z.number(), calls: z.number(), watched: z.number(), updates: z.number() }).optional() })
 const PACE = Number(values.pace)
 /** Messages sent one at a time from each of the phone and B (`sent` in the report). */
 const SENDS = Number(values.sends)
@@ -428,7 +433,7 @@ const CheckSchema = z.object({ name: z.string(), kind: z.enum(["count", "time"])
 /** This bench again, in a process of its own on the same settings, judged alone: what it measured, or why it didn't finish. */
 async function secondRun(): Promise<{ checks: Check[] } | { error: string }> {
   const out = join(tmpdir(), `mako-sync-bench-again-${randomUUID()}.json`)
-  const args = ["--once", "--report-only", "--out", out, "--pace", values.pace, "--words", values.words, "--turns", values.turns]
+  const args = ["--once", "--report-only", "--out", out, "--pace", values.pace, "--words", values.words, "--turns", values.turns, ...(values.direct ? ["--direct"] : [])]
   const env = { ...process.env }
   delete env.GITHUB_STEP_SUMMARY
   const child = spawn(process.execPath, [...process.execArgv, process.argv[1]!, ...args], { env, stdio: ["ignore", "ignore", "inherit"] })
@@ -465,7 +470,7 @@ const cloud: BenchCloud = values.cloud ? helperCloud(values.cloud, values.presen
 const proxied = new URL(cloud.url).protocol === "http:"
 const budgets = cloud.local ? BUDGETS.local : BUDGETS.remote
 const root = mkdtempSync(join(tmpdir(), "mako-sync-bench-"))
-const head = { version: 1, at: new Date().toISOString(), gateway: cloud.name, local: cloud.local, pace: PACE, words: WORDS, turns: TURNS }
+const head = { version: 1, at: new Date().toISOString(), gateway: cloud.name, local: cloud.local, pace: PACE, words: WORDS, turns: TURNS, direct: values.direct }
 /** The report as printed: the run's settings, then what it measured against the budgets, or why it stopped. */
 let report = JSON.stringify(head, null, 2)
 const checks: Check[] = []
@@ -520,7 +525,7 @@ async function startHost(name: string): Promise<Host> {
   const own = proxied ? link(name, new URL(cloud.url)) : undefined
   const reach = own ? await own.listen() : cloud.url
   const { socket } = runtimeLocation(dataRoot)
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1" }
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
   for (const variable of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
   const command = hostCommand({ executable: electron, args: [process.cwd()], env })
   const child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
@@ -1117,7 +1122,9 @@ try {
     }]
   }))
 
-  const measured = { ...head, live, paint, status, sent, reconnect, quiet: values.quiet && cloud.presence ? quiet : undefined, cost, skipped, seconds: Math.round((now() - started) / 1000) }
+  // What A's direct listener carried for B: its calls and its live stream of C, never the gateway's.
+  const direct = values.direct ? DirectReadingSchema.parse(await A.call("mako:direct-routes-reading", [])) : undefined
+  const measured = { ...head, live, paint, status, sent, reconnect, quiet: values.quiet && cloud.presence ? quiet : undefined, cost, directListener: direct, skipped, seconds: Math.round((now() - started) / 1000) }
 
   const check = (kind: Check["kind"]) => (name: string, value: number | null | undefined, limit: number) =>
     checks.push({ name, kind, value: value ?? null, limit, ok: value !== null && value !== undefined && value <= limit })
@@ -1134,7 +1141,8 @@ try {
       time(`status.${kind}.${device}.p50`, measured.p50, budgets.statusMs)
     }
   for (const [name, measured] of Object.entries(reconnect)) {
-    if ("stallNoticedMs" in measured) time(`reconnect.${name}.stallNoticedMs`, measured.stallNoticedMs, STALL_MS)
+    // Reaching A directly, B follows nothing on its own gateway link, so a stall there has nothing to notice.
+    if ("stallNoticedMs" in measured && !(values.direct && measured.link === "B")) time(`reconnect.${name}.stallNoticedMs`, measured.stallNoticedMs, STALL_MS)
     for (const [device, seenThere] of Object.entries(measured.devices)) {
       time(`reconnect.${name}.${device}.timeToCurrentMs`, seenThere.timeToCurrentMs, BUDGETS.reconnect.currentMs)
       // Caught up, it stays up: a word late after that by as much as a reconnect may take is a device falling behind again.
@@ -1150,6 +1158,7 @@ try {
     time("quiet.freeze.ms", quiet.freeze?.ms, BUDGETS.quiet.freezeMs)
     time("quiet.quit.ms", quiet.quit?.ms, BUDGETS.quiet.quitMs)
   }
+  if (direct) count("direct.secondMac.notCarried", direct.server && direct.server.calls > 0 && direct.server.updates > 0 ? 0 : 1, 0)
   for (const [hop, measured] of Object.entries(cost)) {
     count(`cost.${hop}.beyondFrames`, measured.beyondFrames, TURN_BATCHES * TURNS)
     count(`cost.${hop}.bytesPerTokenAtPlan`, measured.bytesPerTokenAtPlan, BUDGETS.cost.bytesPerToken)

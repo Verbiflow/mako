@@ -8,8 +8,9 @@ import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type Cloud
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
+import { heavy } from "../base/heavy-packages.js"
 import { stoppingSignal } from "../base/host-stopping.js"
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createReadStream, createWriteStream } from "node:fs"
@@ -118,6 +119,10 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { directRoutedSession, type DirectRoute, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { Agent as HttpsAgent } from "node:https"
+import type WebSocketClient from "ws"
+import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
@@ -348,6 +353,8 @@ export interface CloudThreadMaking {
 export type CloudAccountOptions = {
   /** `MAKO_CLOUD_URL`: https, or http on this Mac's loopback. */
   url: string | undefined
+  /** False: every call to another device goes through the gateway, never a direct route (`MAKO_DIRECT_ROUTES=0`, a fixture desk). */
+  direct?: boolean
   /** Where the device credential is kept: a `mako-sign-in` record, one per data root. */
   secrets: Secrets
   secretName: string
@@ -2257,7 +2264,7 @@ export class CloudAccounts {
 
   session(): ClientSessionOverSockets {
     const cloud = this.#require()
-    const session = clientSessionOverSockets(
+    const gateway = clientSessionOverSockets(
       // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
       async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM), cloud), subprotocols(await this.#connectionToken())),
       {
@@ -2270,6 +2277,18 @@ export class CloudAccounts {
         },
       }
     )
+    // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
+    const session = this.#options.direct === false ? gateway : directRoutedSession(gateway, {
+      learn: async (runtimeId) => {
+        const deviceId = await this.deviceId()
+        return deviceId ? askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId }) : undefined
+      },
+      // A host trusts a device's own certificate on its local-network route, having learned it from the device.
+      usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
+      open: async (route, endpoint) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken()),
+      session: { credential: this.#credential(), heartbeatMs: PING_MS },
+      changed: (runtimeId, state) => this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) }),
+    })
     this.#sessions.add(session)
     return {
       ...session,
@@ -2665,4 +2684,21 @@ function messageOf(error: Error | undefined, fallback: string): string {
 
 function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/**
+ * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
+ * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
+ */
+async function directSocket(route: DirectRoute, url: URL, token: string): Promise<WebSocketClient> {
+  const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")
+  if (!route.cert) return new WebSocketClient(url, subprotocols(token), { handshakeTimeout: 5_000 })
+  const pinned = new X509Certificate(route.cert).fingerprint256
+  // Its own certificate is the route's only trust anchor, and the one certificate it may present, at any address.
+  const agent = new HttpsAgent({ ca: route.cert, checkServerIdentity: (_host, cert) => (cert.fingerprint256 === pinned ? undefined : new Error("Not the device's certificate")) })
+  return new WebSocketClient(url, subprotocols(token), { handshakeTimeout: 5_000, agent })
+}
+
+function routeFields(state: DirectRouteState): Record<string, string | number> {
+  return state.via === "direct" ? { via: "direct", kind: state.kind } : { via: "gateway", why: state.why, failures: state.failures }
 }

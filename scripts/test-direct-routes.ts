@@ -1,0 +1,432 @@
+import assert from "node:assert/strict"
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createServer, type Server } from "node:http"
+import { Agent as HttpsAgent } from "node:https"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, test } from "node:test"
+import WebSocket from "ws"
+import {
+  COMPACT_LIVE_FORM,
+  Inbox,
+  PING,
+  PONG,
+  PROTOCOL_VERSION,
+  Payload,
+  WHOLE_LIVE_FORM,
+  decodeGatewayClientFrame,
+  encodeClientFrame,
+  sessionStream,
+  subprotocols,
+  type ClientSessionOverSockets,
+  type EventFrame,
+  type LiveForm,
+  type MessageSocket,
+  type Operation,
+  type Reply,
+  type Subscription,
+} from "@mako/protocol"
+import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
+import { DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { readStreamNotice } from "@mako/protocol/live-tail"
+import { certificateFingerprint } from "@mako/host/transport/direct-cert"
+import { DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAILNET_PORT, DirectRoutesHost, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
+import { CarriedOperations } from "@mako/host/transport/gateway"
+import { SessionPublisher } from "@mako/host/conversations/session-report"
+
+/*
+ * Direct routes, end to end in one process: a device's listener (`DirectRoutesHost`) on loopback with its own
+ * certificate, tokens signed as a gateway signs them and checked against its published keys, and a client's routed
+ * session (`directRoutedSession`) reaching it directly, falling back to a stand-in gateway when it stops, and coming
+ * back when it starts again.
+ */
+
+const account = randomUUID()
+const phone = randomUUID()
+const mac = randomUUID()
+const runtimeId = `d-${mac}`
+const signing = generateKeyPairSync("ed25519")
+const other = generateKeyPairSync("ed25519")
+
+function token(device: string, options: { user?: string; seconds?: number; key?: typeof signing; issuer?: string } = {}): string {
+  const iat = Math.floor(Date.now() / 1000)
+  const issuer = options.issuer ?? "mako:test"
+  const head = Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "k1", typ: "JWT" })).toString("base64url")
+  const body = Buffer.from(JSON.stringify({ sub: options.user ?? account, did: device, dkd: "browser", ent: ["cloud"], iat, exp: iat + (options.seconds ?? 300), iss: issuer, aud: `${issuer}:connect` })).toString("base64url")
+  return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), (options.key ?? signing).privateKey).toString("base64url")}`
+}
+
+/** The cloud: its published keys, and nothing else. */
+const cloud: Server = createServer((request, response) => {
+  if (request.url === "/.well-known/jwks.json") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "k1", alg: "EdDSA" }] }))
+  response.writeHead(404).end()
+})
+await new Promise<void>((resolve) => cloud.listen(0, "127.0.0.1", resolve))
+// SAFETY: a server listening on a TCP port answers `address()` with its AddressInfo.
+const cloudUrl = new URL(`http://127.0.0.1:${(cloud.address() as AddressInfo).port}`)
+const dataRoot = await mkdtemp(join(tmpdir(), "mako-direct-"))
+
+/** What the device ran, by operation ID. */
+const ran: string[] = []
+const operations = new CarriedOperations()
+const handler = async (operation: Operation): Promise<Reply> => {
+  ran.push(operation.id)
+  return { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.encoded(JSON.stringify({ ran: operation.op })) }
+}
+let sink: Parameters<NonNullable<ConstructorParameters<typeof DirectRoutesHost>[0]["sink"]>>[0]
+const tailscaleSaid: string[][] = []
+let tailscale: TailscaleRun = async (args) => {
+  tailscaleSaid.push(args)
+  return { code: 127, stdout: "" }
+}
+const host = new DirectRoutesHost({
+  dataRoot,
+  cloud: () => cloudUrl,
+  ownToken: async () => token(mac),
+  handle: (operation) => operations.run(operation, handler),
+  sink: (given) => (sink = given),
+  tailscale: (args) => tailscale(args),
+  addresses: () => ["127.0.0.1"],
+  webSockets: () => import("ws"),
+})
+after(async () => {
+  await host.stop("the test ended")
+  cloud.close()
+  await rm(dataRoot, { recursive: true, force: true })
+})
+
+/** A socket to the device's local-network route, trusting its certificate alone, as a host's client does. */
+function connect(route: DirectRoute, path: string, offered?: string): WebSocket {
+  const pinned = certificateFingerprint(route.cert!)
+  const agent = new HttpsAgent({ ca: route.cert, checkServerIdentity: (_host, cert) => (cert.fingerprint256 === pinned ? undefined : new Error("not its certificate")) })
+  return new WebSocket(`${route.url}${path}`, offered === undefined ? [] : subprotocols(offered), { agent })
+}
+
+const clientsPath = `/v1/runtimes/${runtimeId}/clients`
+
+/** How a connection attempt ended: open, or the HTTP status it was turned away with. */
+function outcome(socket: WebSocket): Promise<"open" | number> {
+  return new Promise((resolve) => {
+    socket.once("open", () => resolve("open"))
+    socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
+    socket.once("error", () => resolve(0))
+  })
+}
+
+function frames(socket: WebSocket): Inbox<string> {
+  const inbox = new Inbox<string>()
+  socket.on("message", (data) => inbox.push(String(data)))
+  socket.on("close", () => inbox.close())
+  return inbox
+}
+
+await host.start({ runtimeId, account })
+const lan = (): DirectRoute => {
+  const route = host.routes().routes.find((each) => each.kind === "lan")
+  assert.ok(route, "the device says its local-network route")
+  return route
+}
+
+test("the device listens only on its own network's addresses, never a tunnel, a bridge or a public one", () => {
+  const entry = (address: string, internal = false) => ({ address, netmask: "255.255.255.0", family: "IPv4" as const, mac: "00:00:00:00:00:00", internal, cidr: `${address}/24` })
+  const found = localNetworkAddresses({
+    en0: [entry("192.168.1.69")],
+    en7: [entry("10.0.0.4"), { ...entry("fe80::1"), family: "IPv6" as const, scopeid: 4 }],
+    lo0: [entry("127.0.0.1", true)],
+    utun7: [entry("10.8.0.3")],
+    bridge100: [entry("192.168.139.3")],
+    tailscale0: [entry("100.101.1.2")],
+    docker0: [entry("172.17.0.1")],
+    eth1: [entry("8.8.8.8"), entry("100.64.0.9"), entry("169.254.3.3")],
+  })
+  assert.deepEqual(found, ["10.0.0.4", "192.168.1.69"])
+})
+
+test("only a token the account's cloud signed for this account opens a connection", async () => {
+  const route = lan()
+  assert.equal(route.url.startsWith("wss://127.0.0.1:"), true)
+  assert.equal(await outcome(connect(route, clientsPath)), 401, "no token")
+  assert.equal(await outcome(connect(route, clientsPath, token(phone, { user: randomUUID() }))), 403, "another account's")
+  assert.equal(await outcome(connect(route, clientsPath, token(phone, { key: other }))), 401, "signed by another key")
+  assert.equal(await outcome(connect(route, clientsPath, token(phone, { seconds: -10 }))), 401, "run out")
+  assert.equal(await outcome(connect(route, clientsPath, token(phone, { issuer: "mako:elsewhere" }))), 401, "another cloud's")
+  assert.equal(await outcome(connect(route, `/v1/runtimes/d-${randomUUID()}/clients`, token(phone))), 404, "another runtime's route")
+  const socket = connect(route, clientsPath, token(phone))
+  assert.equal(await outcome(socket), "open")
+  const heard = frames(socket)
+  socket.send(PING)
+  assert.equal(await heard.next(2_000), PONG)
+  socket.close()
+})
+
+test("a token is checked as the gateway signs it now, with ML-DSA-65, and as it signed it before, with Ed25519", async () => {
+  const quantum = generateKeyPairSync("ml-dsa-65")
+  const head = Buffer.from(JSON.stringify({ alg: "ML-DSA-65", kid: "q1", typ: "JWT" })).toString("base64url")
+  const iat = Math.floor(Date.now() / 1000)
+  const body = Buffer.from(JSON.stringify({ sub: account, did: phone, dkd: "browser", ent: [], iat, exp: iat + 300, iss: "mako:test", aud: ["mako:test:connect"] })).toString("base64url")
+  const signed = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), quantum.privateKey).toString("base64url")}`
+  const keys = ConnectionKeysSchema.parse({ keys: [{ ...quantum.publicKey.export({ format: "jwk" }), kid: "q1" }, { ...signing.publicKey.export({ format: "jwk" }), kid: "k1" }, { kty: "RSA", kid: "r1" }] })
+  assert.equal(keys.length, 2, "a key of a kind this build doesn't know is left out")
+  assert.equal((await verifyConnectionToken(signed, keys, { issuer: "mako:test" })).deviceId, phone)
+  assert.equal((await verifyConnectionToken(token(phone), keys, { issuer: "mako:test" })).userId, account)
+  await assert.rejects(verifyConnectionToken(`${signed.slice(0, -8)}AAAAAAAA`, keys), (error) => error instanceof ConnectionTokenError && error.reason === "invalid")
+  // The header can't pick another algorithm for a key: an Ed25519 signature under the ML-DSA key's kid doesn't verify.
+  const swapped = token(phone).replace(/^[^.]+/, Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "q1" })).toString("base64url"))
+  await assert.rejects(verifyConnectionToken(swapped, keys), (error) => error instanceof ConnectionTokenError && error.reason === "invalid")
+  await assert.rejects(verifyConnectionToken(token(phone).replace(/^[^.]+/, Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "gone" })).toString("base64url")), keys), (error) => error instanceof ConnectionTokenError && error.reason === "unknown-key")
+})
+
+test("a connection acts only as its own device, and a renewal for anyone else ends it", async () => {
+  const socket = connect(lan(), clientsPath, token(phone))
+  assert.equal(await outcome(socket), "open")
+  const heard = frames(socket)
+  const call = (actorDevice: string): Operation => ({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "web", deviceId: actorDevice }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  socket.send(encodeClientFrame({ type: "call", operation: call(mac) }))
+  const refused = decodeGatewayClientFrame(await heard.next(2_000))
+  assert.equal(refused.type === "reply" && !refused.reply.ok && refused.reply.problem.type, "urn:mako:problem:forbidden")
+  const mine = call(phone)
+  socket.send(encodeClientFrame({ type: "call", operation: mine }))
+  const answered = decodeGatewayClientFrame(await heard.next(2_000))
+  assert.equal(answered.type === "reply" && answered.reply.ok, true)
+  // The same operation again, as its repeat through the gateway would come: joined, not run twice.
+  assert.ok(operations.joined(mine))
+  assert.equal(ran.filter((id) => id === mine.id).length, 1)
+  socket.send(encodeClientFrame({ type: "renew", token: token(randomUUID()) }))
+  const closing = decodeGatewayClientFrame(await heard.next(2_000))
+  assert.equal(closing.type, "closing")
+  await new Promise((resolve) => socket.once("close", resolve))
+})
+
+test("a watched conversation is numbered from far above any gateway's, kept, and passing state goes only to who reads it", async () => {
+  const conversation = randomUUID()
+  const stream = sessionStream(runtimeId, conversation)
+  const plain = connect(lan(), clientsPath, token(phone))
+  const reads = connect(lan(), `${clientsPath}?ephemeral=1`, token(phone))
+  assert.equal(await outcome(plain), "open")
+  assert.equal(await outcome(reads), "open")
+  const [heardPlain, heardReads] = [frames(plain), frames(reads)]
+  assert.equal(sink?.watches(conversation), false)
+  plain.send(encodeClientFrame({ type: "subscribe", stream, after: 0 }))
+  reads.send(encodeClientFrame({ type: "subscribe", stream, after: 0 }))
+  const notice = decodeGatewayClientFrame(await heardPlain.next(2_000))
+  assert.ok(notice.type === "event")
+  const said = readStreamNotice(notice.event.event.text)
+  assert.equal(said?.streamNotice, "head")
+  assert.ok(notice.event.seq > DIRECT_SEQ_BASE, "above every number a gateway gives")
+  await heardReads.next(2_000)
+  assert.equal(sink?.watches(conversation), true)
+  sink!.live(conversation, "{\"one\":1}", { n: 7 })
+  sink!.live(conversation, "{\"one\":1}", { n: 7 })
+  sink!.ephemeral(conversation, "{\"steps\":1}")
+  sink!.live(conversation, "{\"two\":2}", { n: 8 })
+  const first = decodeGatewayClientFrame(await heardPlain.next(2_000))
+  const second = decodeGatewayClientFrame(await heardPlain.next(2_000))
+  assert.ok(first.type === "event" && second.type === "event")
+  assert.equal(first.event.seq, notice.event.seq + 1)
+  assert.equal(first.event.event.text, "{\"one\":1}")
+  assert.equal(second.event.seq, notice.event.seq + 2, "an update sent twice under one n is relayed once")
+  const readsFrames = [await heardReads.next(2_000), await heardReads.next(2_000), await heardReads.next(2_000)].map((text) => decodeGatewayClientFrame(text).type)
+  assert.deepEqual(readsFrames, ["event", "ephemeral", "event"])
+  // A watcher back after a drop picks up from the tail.
+  plain.close()
+  const again = connect(lan(), clientsPath, token(phone))
+  assert.equal(await outcome(again), "open")
+  const heardAgain = frames(again)
+  again.send(encodeClientFrame({ type: "subscribe", stream, after: first.event.seq }))
+  const resumed = [await heardAgain.next(2_000), await heardAgain.next(2_000)].map((text) => decodeGatewayClientFrame(text))
+  assert.equal(resumed[0]!.type === "event" && readStreamNotice(resumed[0]!.event.event.text)?.streamNotice, "head")
+  assert.equal(resumed[1]!.type === "event" && resumed[1]!.event.event.text, "{\"two\":2}")
+  // One that subscribes with a gateway's number reads the conversation again rather than take it for this stream's.
+  again.send(encodeClientFrame({ type: "subscribe", stream, after: Date.now() }))
+  const reread = decodeGatewayClientFrame(await heardAgain.next(2_000))
+  assert.equal(reread.type === "event" && readStreamNotice(reread.event.event.text)?.streamNotice, "reread")
+  again.close()
+  reads.close()
+})
+
+test("direct watchers get an update in the compact form only while every one of them reads it", () => {
+  const got: Array<[string, string]> = []
+  const forms = new Map<string, LiveForm>([["phone", COMPACT_LIVE_FORM], ["old", WHOLE_LIVE_FORM]])
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  watchers.watch("c", "phone", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.live("c", "whole 2", { n: 2 })
+  watchers.watch("c", "old", 0)
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3" })
+  assert.deepEqual(got, [["phone", "compact 1"], ["phone", "whole 2"], ["phone", "whole 3"], ["old", "whole 3"]])
+  watchers.close()
+})
+
+test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
+  const live: Array<{ conversation: string; n: number }> = []
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n }) => live.push({ conversation, n }), ephemeral: () => undefined })
+  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
+  publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
+  assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])
+  publisher.direct(undefined)
+  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
+  assert.equal(live.length, 1)
+  publisher.close()
+})
+
+/** A stand-in gateway session: what went through it, and a device that says its routes when asked. */
+function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes: Array<{ kind: string; url: string }> }) {
+  const calls: string[] = []
+  const subscribed: string[] = []
+  const streams = new Set<Inbox<EventFrame>>()
+  const session: ClientSessionOverSockets = {
+    async call(operation) {
+      calls.push(operation.op)
+      if (operation.op === "host.direct-routes") return { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.encoded(JSON.stringify(routes())) }
+      return { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.encoded("\"gateway\"") }
+    },
+    subscribe(request): Subscription {
+      subscribed.push(request.stream)
+      const inbox = new Inbox<EventFrame>()
+      streams.add(inbox)
+      return { next: (ms) => inbox.next(ms), close: () => inbox.close() }
+    },
+    watch: () => { throw new Error("no media here") },
+    ssh: () => { throw new Error("no ssh here") },
+    close: () => undefined,
+    wake: () => undefined,
+    probe: () => undefined,
+  }
+  return { session, calls, subscribed }
+}
+
+test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", async () => {
+  const gateway = standInGateway(() => host.routes())
+  const routed = directRoutedSession(gateway.session, {
+    learn: async (asked) => {
+      const reply = await gateway.session.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.direct-routes", target: { kind: "runtime", runtimeId: asked }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+      return reply.ok ? JSON.parse(reply.value!.text) : undefined
+    },
+    usable: (route) => route.cert !== undefined,
+    open: (route, endpoint) => {
+      assert.equal(endpoint.kind, "runtime")
+      const socket: MessageSocket = connect(route, clientsPath, token(phone))
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  const call = (): Operation => ({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  // The first call goes through the gateway while the device is asked how else it's reached.
+  const firstReply = await routed.call(call())
+  assert.equal(firstReply.ok && firstReply.value?.text, "\"gateway\"")
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const direct = call()
+  const reply = await routed.call(direct)
+  assert.equal(reply.ok && reply.value?.text, JSON.stringify({ ran: "host.boot" }))
+  assert.ok(ran.includes(direct.id), "the device ran it")
+  // A conversation followed directly.
+  const conversation = randomUUID()
+  const stream = sessionStream(runtimeId, conversation)
+  let subscription = routed.subscribe({ stream, after: 0 })
+  const head = await subscription.next(2_000)
+  assert.ok(head.seq > DIRECT_SEQ_BASE)
+  sink!.live(conversation, "{\"word\":1}", { n: 101 })
+  assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
+  // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
+  await host.stop("a network change")
+  await assert.rejects(subscription.next(3_000))
+  await until(() => routed.routeOf(runtimeId)?.via === "gateway", "back on the gateway")
+  subscription = routed.subscribe({ stream, after: head.seq })
+  assert.deepEqual(gateway.subscribed, [stream])
+  const meanwhile = await routed.call(call())
+  assert.equal(meanwhile.ok && meanwhile.value?.text, "\"gateway\"")
+  // A call made directly whose answer was lost goes again through the gateway, never directly to a route that's down.
+  // The device listens again, on the same port: the route comes back by itself, and the follower is moved onto it.
+  await host.start({ runtimeId, account })
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
+  await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
+  subscription = routed.subscribe({ stream, after: head.seq })
+  const back = await subscription.next(2_000)
+  assert.equal(readStreamNotice(back.event.text)?.streamNotice, "reread", "a number from before reads the conversation again")
+  subscription.close()
+  routed.close()
+})
+
+test("a repeat of a call that went through the gateway stays on the gateway", async () => {
+  const gateway = standInGateway(() => host.routes())
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => host.routes(),
+    usable: () => true,
+    open: (route) => connect(route, clientsPath, token(phone)),
+  })
+  const operation: Operation = { v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") }
+  await routed.call(operation)
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const repeat = await routed.call({ ...operation, attempt: 2 })
+  assert.equal(repeat.ok && repeat.value?.text, "\"gateway\"")
+  assert.equal(ran.includes(operation.id), false)
+  routed.close()
+})
+
+test("a browser takes a tailnet route and never a local network's", async () => {
+  const gateway = standInGateway(() => ({ runtimeId, routes: [...host.routes().routes, { kind: "lan", url: "wss://192.168.1.2:1" }, { kind: "warp", url: "wss://x" }] }))
+  let opened = 0
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => (await gateway.session.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.direct-routes", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "web", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") }).then((reply) => (reply.ok ? JSON.parse(reply.value!.text) : undefined))),
+    usable: (route) => route.kind === "tailnet",
+    open: () => {
+      opened += 1
+      throw new Error("not opened")
+    },
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "web", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => {
+    const state = routed.routeOf(runtimeId)
+    return state?.via === "gateway" && state.why === "none"
+  }, "no route a browser takes")
+  assert.equal(opened, 0)
+  routed.close()
+})
+
+test("Tailscale: the device's name with HTTPS on, Serve only on its own port and only where nothing else holds it", async () => {
+  type Status = { BackendState?: string; CertDomains?: string[] | null }
+  const status = (fields: Status) => async () => ({ code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { DNSName: "studio.tail1234.ts.net." }, CertDomains: ["studio.tail1234.ts.net"], ...fields }) })
+  assert.deepEqual(await tailnetName(status({})), { name: "studio.tail1234.ts.net" })
+  assert.deepEqual(await tailnetName(status({ CertDomains: null })), { why: "tailnet HTTPS off" })
+  assert.deepEqual(await tailnetName(status({ BackendState: "NeedsLogin" })), { why: "tailscale needslogin" })
+  assert.deepEqual(await tailnetName(async () => ({ code: 127, stdout: "" })), { why: "no tailscale" })
+  const served = (proxy: string) => JSON.stringify({ TCP: { [DIRECT_TAILNET_PORT]: { HTTPS: true } }, Web: { [`studio.tail1234.ts.net:${DIRECT_TAILNET_PORT}`]: { Handlers: { "/": { Proxy: proxy } } } } })
+  assert.equal(serveHolder("{}", "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, undefined), "none")
+  assert.equal(serveHolder("No serve config", "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, undefined), "none")
+  assert.equal(serveHolder(served("http://127.0.0.1:5000"), "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, undefined), "ours")
+  assert.equal(serveHolder(served("http://127.0.0.1:4000"), "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, 4000), "stale")
+  assert.equal(serveHolder(served("http://127.0.0.1:4000"), "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, undefined), "other")
+  assert.equal(serveHolder(served("http://localhost:3000"), "studio.tail1234.ts.net", DIRECT_TAILNET_PORT, 5000, 3000), "other")
+
+  // Serve is set to the device's loopback listener; the route is said only once the device reached itself through it,
+  // which this name can't, so it isn't. Stopping takes the Serve route off.
+  tailscaleSaid.length = 0
+  tailscale = async (args) => {
+    tailscaleSaid.push(args)
+    if (args[0] === "status") return status({})()
+    if (args.join(" ") === "serve status --json") return { code: 0, stdout: "{}" }
+    return { code: 0, stdout: "" }
+  }
+  await host.check()
+  const set = tailscaleSaid.find((args) => args[0] === "serve" && args[1] === "--bg")
+  assert.ok(set, "Serve was set")
+  assert.equal(set[2], `--https=${DIRECT_TAILNET_PORT}`)
+  assert.match(set[3] ?? "", /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.equal(host.routes().routes.some((route) => route.kind === "tailnet"), false)
+  assert.equal(host.reading().why, "not reached through Serve")
+  await host.stop("signed out")
+  assert.deepEqual(tailscaleSaid.at(-1), ["serve", `--https=${DIRECT_TAILNET_PORT}`, "off"])
+  await host.start({ runtimeId, account })
+  tailscale = async () => ({ code: 127, stdout: "" })
+})
+
+async function until(check: () => boolean, what: string, ms = 5_000): Promise<void> {
+  for (const deadline = Date.now() + ms; !check(); await new Promise((resolve) => setTimeout(resolve, 25)))
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+}
+
