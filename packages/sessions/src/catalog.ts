@@ -20,7 +20,7 @@
 import type { InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
-import { existsSync, realpathSync, statSync, watch, watchFile, unwatchFile, type FSWatcher, type Stats } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
@@ -135,6 +135,8 @@ const PREVIEW_MIN_BYTES = 4 * 1024 * 1024
 const PREVIEW_WINDOWS = [2, 8, 24].map((mb) => mb * 1024 * 1024)
 
 const WATCH_DEBOUNCE_MS = 24
+/** How long a missing root's watch on a busy folder rests after hearing a write that wasn't the root (`awaitRoot`). */
+const AWAIT_REST_MS = 5_000
 const POLL_FILES_MS = 1000
 /** How often a followed session's files are looked at, besides directory events (`observeFollow`). */
 const OBSERVE_MS = 500
@@ -359,7 +361,7 @@ export class SessionCatalog {
    * `archived_sessions` at its first archive; waiting for the next discovery
    * sweep showed that session as lost for up to half a minute.
    */
-  private awaited = new Map<string, FSWatcher>()
+  private awaited = new Map<string, { close(): void }>()
   private polls = new Map<string, (current: Stats, previous: Stats) => void>()
   private discovering: Promise<void> | null = null
   private watching = false
@@ -1497,7 +1499,7 @@ export class SessionCatalog {
       this.awaited.delete(root)
     }
     for (const root of roots) {
-      if (!existsSync(root)) {
+      if (!existsSync(root) && !this.makeOwnRoot(root)) {
         this.awaitRoot(root)
         continue
       }
@@ -1520,16 +1522,60 @@ export class SessionCatalog {
     }
   }
 
+  /**
+   * Makes a missing root that is Mako's own folder (the record store's streams, a store Mako places for a harness in its
+   * user root) rather than waiting for it, and says whether it's there now. Waiting watches the folder above it, and
+   * Mako's own folders sit in the user root beside its databases: every write to a database or its log there woke this
+   * thread to hear it wasn't the root, about once a second on a host that did nothing (`awaitRoot`). An empty folder's
+   * watch hears nothing until a session is written into it. A read-only catalog makes nothing.
+   */
+  private makeOwnRoot(root: string): boolean {
+    if (this.readOnly) return false
+    const place = this.readerPlace
+    const under = (folder: string) => root.startsWith(folder + sep)
+    // A scratch home inside its data root is the harnesses' own, never Mako's to make.
+    const own = place && under(place.userRoot) && !(place.home.startsWith(place.userRoot + sep) && under(place.home))
+    if (root !== this.streams && !own) return false
+    try {
+      mkdirSync(root, { recursive: true })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Waits for a missing root by watching the folder it will appear in. That folder is often busy (a harness's own
+   * folder, where it keeps its logs and databases beside the sessions folder it hasn't made yet), and each of its writes
+   * wakes this thread, so a write that isn't the root rests the watch for `AWAIT_REST_MS` and the root is looked for
+   * again then: a busy folder costs a wake every few seconds, not one a write, and a root that appears is watched
+   * within that.
+   */
   private awaitRoot(root: string): void {
     const parent = dirname(root)
     if (this.awaited.has(root) || !existsSync(parent)) return
+    const appeared = () => {
+      if (!existsSync(root)) return false
+      this.refreshWatchRoots()
+      void this.reconcileDiscovery()
+      return true
+    }
     try {
       const waiting = watch(parent, { persistent: false }, (_event, name) => {
         if (this.stopped || this.awaited.get(root) !== waiting) return
-        if (name !== null && name !== basename(root)) return
-        if (!existsSync(root)) return
-        this.refreshWatchRoots()
-        void this.reconcileDiscovery()
+        if (name === null || name === basename(root)) {
+          appeared()
+          return
+        }
+        waiting.close()
+        const resting = setTimeout(() => {
+          if (this.stopped || this.awaited.get(root) !== rest) return
+          this.awaited.delete(root)
+          if (!appeared()) this.awaitRoot(root)
+        }, AWAIT_REST_MS)
+        resting.unref?.()
+        const rest = { close: () => clearTimeout(resting) }
+        this.awaited.set(root, rest)
       })
       waiting.on("error", () => {
         waiting.close()
