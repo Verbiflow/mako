@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises"
+import { basename, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -143,17 +143,7 @@ const ReturnPlanSchema = z.object({
    * checkout `repoRoot` of `repository`. `forward` is then the handoff this device claims, built from the account's
    * list and the moving device's own handoff the cloud kept (`ThreadTaking`); `folder` the machine's, which it packs.
    */
-  take: z.object({
-    repository: z.object({ url: z.string(), branch: z.string().optional() }),
-    here: z.string(),
-    repoRoot: z.string(),
-    /**
-     * A project folder of several repositories, as its carry says once it's released: `folder`, the folder here
-     * mirroring the machine's project folder, made in this device's checkout of the whole project (`root`); each
-     * repository's worktree at its place inside (`members`, the first the Thread's own, `here`), `from` the machine's.
-     */
-    project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string() })).min(2) }).optional(),
-  }).optional(),
+  take: z.object({ repository: z.object({ url: z.string(), branch: z.string().optional() }), here: z.string(), repoRoot: z.string() }).optional(),
 })
 type ReturnPlan = z.infer<typeof ReturnPlanSchema>
 /** A conversation's ID as a Session's journals name it in a handoff. */
@@ -229,13 +219,8 @@ export type CloudReturnsOptions = {
     rows(cloudThread: string): ListedSession[]
     checkout(remote: string): Promise<{ folder: string } | { refused: string }>
     arrivalFolder(repoRoot: string, name: string): string
-    attachWorktree(input: { path: string; thread: ThreadId; repoRoot: string; project: string; branch: string; base: string }, repositories?: ReadonlyArray<{ path: string; repoRoot: string; base: string }>): void
+    attachWorktree(input: { path: string; thread: ThreadId; repoRoot: string; project: string; branch: string; base: string }): void
     arrived(conversationIds: readonly string[]): Promise<void>
-    /**
-     * This device's checkout of a project folder of several repositories, each at its path inside
-     * (`PlacedCheckouts.findProject`): one it has, else one cloned whole. Absent, such a Thread is given back.
-     */
-    projectCheckout?(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }>
   }
 }
 
@@ -592,44 +577,8 @@ export class CloudReturns {
   /** A take's worktree, made for it and holding nothing of the person's, removed once the Thread stays in the cloud. */
   async #dropTakeWorktree(plan: ReturnPlan): Promise<void> {
     const take = plan.take
-    if (!take) return
-    for (const { path, repoRoot } of take.project?.members ?? [{ path: take.here, repoRoot: take.repoRoot }]) {
-      if (!existsSync(path)) continue
-      await this.#options.git.output(repoRoot, ["worktree", "remove", "--force", path]).catch((error: Error) => hostWarn("returns", "a worktree made for a Thread that stayed in the cloud couldn't be removed", { move: plan.move, folder: path, error: error.message }))
-    }
-    // The folder mirroring the project, once nothing of it is left.
-    if (take.project) await rmdir(take.project.folder).catch(() => undefined)
-  }
-
-  /**
-   * A take's project of several repositories, as the machine's carry names them: a folder here mirroring the machine's
-   * project folder (the one holding them all), made in this device's checkout of the whole project, cloned whole if it
-   * has none, each repository's worktree at its place inside. Replaces the one worktree the plan made, which then goes.
-   */
-  async #makeTakeProject(plan: ReturnPlan, repositories: readonly MoveCarryRepository[]): Promise<NonNullable<NonNullable<ReturnPlan["take"]>["project"]>> {
-    const take = plan.take
-    const finder = this.#options.take
-    if (!take || !finder?.projectCheckout) throw new Error(localWords("A project of several repositories doesn't move to this device yet. Bring it back to the device it came from."))
-    const paths = repositories.map((repository) => repository.path)
-    const project = commonFolder(paths)
-    const members = repositories.map((repository, at) => {
-      const inside = relative(project, repository.path)
-      const remote = at === 0 ? take.repository.url : repository.url
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`${repository.path} isn't inside the Thread's project folder, ${project}.`)
-      if (!remote) throw new Error(`The cloud didn't say which repository ${inside} is, so the project can't be cloned here.`)
-      return { path: inside, remote, from: repository.path }
-    })
-    const found = await finder.projectCheckout(basename(project), members.map(({ path, remote }) => ({ path, remote })))
-    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${basename(project)}'s repositories: ${found.refused}`))
-    const here = finder.arrivalFolder(found.folder, basename(project))
-    const made: Array<{ path: string; repoRoot: string; from: string }> = []
-    for (const member of members) {
-      const repoRoot = join(found.folder, member.path)
-      await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
-      await reattachWorktree(this.#options.git, repoRoot, join(here, member.path), undefined)
-      made.push({ path: join(here, member.path), repoRoot, from: member.from })
-    }
-    return { folder: here, root: found.folder, members: made }
+    if (!take || !existsSync(take.here)) return
+    await this.#options.git.output(take.repoRoot, ["worktree", "remove", "--force", take.here]).catch((error: Error) => hostWarn("returns", "a worktree made for a Thread that stayed in the cloud couldn't be removed", { move: plan.move, folder: take.here, error: error.message }))
   }
 
   /** The native session a conversation begun in the cloud runs there, as its machine says; undefined if it never started. */
@@ -1058,8 +1007,6 @@ export class CloudReturns {
     try {
       let carried: OpenedCarry | undefined
       const outsideBytes = new Map<string, Buffer>()
-      /** The project's other repositories, each by its own checkpoint, laid at its place in the folder here. */
-      const others: Array<{ path: string; file: string; checkpoint: MoveCheckpoint }> = []
       const scratch = await mkdtemp(join(this.#options.folder, `${plan.move}-take-`))
       try {
         const file = join(scratch, "checkpoint.bundle")
@@ -1068,30 +1015,10 @@ export class CloudReturns {
           const carryFile = join(scratch, "carry.bundle")
           await account.readCheckpoint(plan.cloudThread, departure.carry.sha256, carryFile)
           carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
-          // A project of several: its folder made here now, as the carry names it, and the one worktree planned goes.
-          const repositories = carried.carry.repositories
-          if (repositories.length > 1 && !take.project) {
-            const project = await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#makeTakeProject(plan, repositories))
-            await this.#dropTakeWorktree(plan)
-            const first = project.members[0]!
-            take.project = project
-            take.here = first.path
-            take.repoRoot = first.repoRoot
-            await this.#write(plan)
-          }
-          for (const repository of repositories.slice(1)) {
-            const member = take.project?.members.find((each) => each.from === repository.path)
-            if (!member) throw new Error(`the cloud's carry named ${repository.path}, which this device's project doesn't hold`)
-            const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
-            await account.readCheckpoint(plan.cloudThread, repository.checkpoint.sha256, bundle)
-            others.push({ path: member.path, file: bundle, checkpoint: repository.checkpoint })
-          }
+          if (carried.carry.repositories.length > 1) throw new Error(localWords("A project of several repositories doesn't move to another device yet. Bring it back to the device it came from."))
           for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
         }
-        await this.#options.worktrees.returnWrite(plan.cloudThread, async () => {
-          await applyMoveCheckpoint(this.#options.git, take.here, file, departure.checkpoint, { replace: true })
-          for (const other of others) await applyMoveCheckpoint(this.#options.git, other.path, other.file, other.checkpoint, { replace: true })
-        })
+        await this.#options.worktrees.returnWrite(plan.cloudThread, () => applyMoveCheckpoint(this.#options.git, take.here, file, departure.checkpoint, { replace: true }))
       } finally {
         await rm(scratch, { recursive: true, force: true })
       }
@@ -1157,23 +1084,11 @@ export class CloudReturns {
     const take = plan.take
     if (!take || !this.#options.take) return
     const git = this.#options.git
-    const read = async (path: string) => {
-      const [base, branch] = await Promise.all([
-        git.output(path, ["rev-parse", "HEAD"]).then((text) => text.trim()),
-        git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
-      ])
-      return { base, branch }
-    }
-    if (!take.project) {
-      const { base, branch } = await read(take.here)
-      this.#options.take.attachWorktree({ path: take.here, thread: plan.thread, repoRoot: take.repoRoot, project: take.repoRoot, branch, base })
-      return
-    }
-    // A project of several, kept as a start in one keeps it: one row for the folder mirroring the project, and each
-    // repository's worktree inside it.
-    const members = await Promise.all(take.project.members.map(async (member) => ({ ...member, ...await read(member.path) })))
-    const first = members[0]!
-    this.#options.take.attachWorktree({ path: take.project.folder, thread: plan.thread, repoRoot: take.project.root, project: take.project.root, branch: first.branch, base: first.base }, members.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })))
+    const [base, branch] = await Promise.all([
+      git.output(take.here, ["rev-parse", "HEAD"]).then((text) => text.trim()),
+      git.output(take.here, ["symbolic-ref", "-q", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
+    ])
+    this.#options.take.attachWorktree({ path: take.here, thread: plan.thread, repoRoot: take.repoRoot, project: take.repoRoot, branch, base })
   }
 
   /**
@@ -1320,17 +1235,6 @@ export class CloudReturns {
     // Beside it under a name of its own, so two writers never rename one half-written file.
     await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(ReturnPlanSchema.parse(plan)))
   }
-}
-
-/** The deepest folder holding every one of `paths`. */
-function commonFolder(paths: readonly string[]): string {
-  let common = dirname(paths[0] ?? sep)
-  while (!paths.every((path) => path === common || path.startsWith(common.endsWith(sep) ? common : `${common}${sep}`))) {
-    const up = dirname(common)
-    if (up === common) break
-    common = up
-  }
-  return common
 }
 
 /** Every copy of the worktree a plan keeps: its first repository's and each other's. */

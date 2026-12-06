@@ -2251,17 +2251,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
           return worktrees.arrivalFolder(repoRoot, name)
         },
-        attachWorktree: (input, repositories) => {
+        attachWorktree: (input) => {
           const store = threads.store
           if (!store) throw new Error("The Thread store closed.")
-          store.attachWorktree(input, repositories)
+          store.attachWorktree(input)
         },
         arrived: (conversationIds) => cloudConversations.arrived(conversationIds),
-        projectCheckout: (name, members) => {
-          const checkouts = late.conversations?.checkouts
-          if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-          return checkouts.findProject(name, members)
-        },
       },
     },
   })

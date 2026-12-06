@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { literal } from "./lib/page-code.mjs"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Wake, wherever a quiet device shows (`@/lib/wake-device`, `WakeAction`), on fixtures with no host:
@@ -107,7 +107,7 @@ async function check() {
   // The web fixtures draw their theme from `?theme=`; each state is loaded once for each.
   const webBoth = async (name, url, ready) => {
     for (const theme of ["dark", "light"]) {
-      await navigate(window, `${url}&theme=${theme}`)
+      await window.loadURL(`${url}&theme=${theme}`)
       await until(ready, `${name} (${theme})`)
       await capture(`${name}-${theme}`)
     }
@@ -117,24 +117,24 @@ async function check() {
   await pointer(true)
   const phone = (wake) => `${new URL("scripts/phone-apex.html", base).href}?app=apex&listed=off&open=${APEX_THREAD}&why=sleep${wake ? `&wake=${wake}` : ""}`
   const LINE = "[data-quiet-device]"
-  await navigate(window, `${phone("ready")}&theme=dark`)
+  await window.loadURL(`${phone("ready")}&theme=dark`)
   await until(`Boolean(document.querySelector('${LINE} [data-wake="ready"]'))`, "the phone's Wake")
   assert.equal(await text(`${LINE} [data-quiet-title]`), "Studio is asleep")
   assert.equal(await text(`${LINE} [data-wake-press]`), "Wake Studio", "Wake in the fix's place")
   await webBoth("phone-wake", phone("ready"), `Boolean(document.querySelector('${LINE} [data-wake="ready"]'))`)
-  await navigate(window, `${phone("ready")}&theme=dark`)
+  await window.loadURL(`${phone("ready")}&theme=dark`)
   await until(`Boolean(document.querySelector('${LINE} [data-wake-press]'))`)
   await press(`${LINE} [data-wake-press]`)
   await until(`document.querySelector('${LINE} [data-wake="waking"]')?.innerText === 'Waking Studio…'`, "Waking Studio…")
   await until(`!document.querySelector('${LINE}')`, "the line gone once Studio answers")
   console.log("Phone: Wake in the quiet line's fix, Waking Studio… while it's sent, the line gone once it answers")
   for (const theme of ["dark", "light"]) {
-    await navigate(window, `${phone("slow")}&theme=${theme}`)
+    await window.loadURL(`${phone("slow")}&theme=${theme}`)
     await until(`Boolean(document.querySelector('${LINE} [data-wake-press]'))`)
     await press(`${LINE} [data-wake-press]`)
     await until(`Boolean(document.querySelector('${LINE} [data-wake="waking"]'))`)
     await capture(`phone-waking-${theme}`)
-    await navigate(window, `${phone("fail")}&theme=${theme}`)
+    await window.loadURL(`${phone("fail")}&theme=${theme}`)
     await until(`Boolean(document.querySelector('${LINE} [data-wake-press]'))`)
     await press(`${LINE} [data-wake-press]`)
     await until(`Boolean(document.querySelector('${LINE} [data-wake="failed"]'))`, "why it didn't wake")
@@ -145,7 +145,7 @@ async function check() {
   assert.match(failed, /Press a key on Studio or open its lid; Mako reconnects by itself\./)
   assert.match(failed, /Wake again/)
   // No device that can wake it: the fix on the device itself, as before.
-  await navigate(window, `${phone("")}&theme=dark`)
+  await window.loadURL(`${phone("")}&theme=dark`)
   await until(`Boolean(document.querySelector('${LINE}'))`)
   assert.equal(await evaluate(`Boolean(document.querySelector('${LINE} [data-wake]'))`), false)
   assert.equal(await text(`${LINE} [data-quiet-fix]`), "Wake Studio: press a key or open its lid. Mako reconnects by itself.")
@@ -155,7 +155,7 @@ async function check() {
   const webDevices = (wake) => `${new URL("scripts/web-devices.html", base).href}?why=sleep&wake=${wake}`
   const gpuRow = `[...document.querySelectorAll('[data-device-name]')].find((each) => each.textContent === 'gpu-rig')?.closest('[data-device-row]')`
   await webBoth("devices-phone-wake", webDevices("ready"), `Boolean(${gpuRow}?.querySelector('[data-wake="ready"]'))`)
-  await navigate(window, `${webDevices("ready")}&theme=dark`)
+  await window.loadURL(`${webDevices("ready")}&theme=dark`)
   await until(`Boolean(${gpuRow}?.querySelector('[data-wake-press]'))`)
   await evaluate(`${gpuRow}.querySelector('[data-wake-press]').click(), true`)
   await until(`Boolean(${gpuRow}?.querySelector('[data-wake="waking"]'))`, "gpu-rig waking")
@@ -167,7 +167,7 @@ async function check() {
   window.setContentSize(1280, 1000)
   const deskBoth = async (name, query, ready) => {
     for (const theme of ["dark", "light"]) {
-      await navigate(window, `${base}?mock&cloud=signed-in&${query}`)
+      await window.loadURL(`${base}?mock&cloud=signed-in&${query}`)
       await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: ${literal(theme)}}))`)
       await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
       await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "devices" })), true`)
