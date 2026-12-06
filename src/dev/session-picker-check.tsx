@@ -165,7 +165,7 @@ store.set({ messages: [], stream: null })
 accountListStore.set({
   phase: "live",
   rows: SCENES.map(rowOf),
-  devices: new Map([[STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin" }]]),
+  devices: new Map([[STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false } }]]),
 })
 
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {

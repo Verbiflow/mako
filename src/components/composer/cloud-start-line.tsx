@@ -1,4 +1,4 @@
-import { useEffect, type ComponentType } from "react"
+import { useEffect } from "react"
 import { accessWords, awayWords, LEFT_HERE_WORDS, staysWords, type CloudStartPlan } from "@mako/host/contracts/cloud-start"
 import { LockIcon, SparklesIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
@@ -9,6 +9,8 @@ import { cloudSetupNeed, giveStartAccess, noteSettingUp, readCloudStartPlan, use
 import { readEnvironmentSetup, rebuildSetup, useEnvironmentSetup } from "@/state/environment-setup"
 import { startProjectSetup } from "@/state/project-setup"
 import { runPlaceStore, useRunPlace } from "@/state/run-place"
+import { chooseRunPlace } from "@/state/place-choice"
+import { HERE_PLACE } from "@mako/host/contracts/run-places"
 import { useSession } from "@/state/session"
 import { useThreads } from "@/state/thread-store"
 import { useHarnessOrder } from "@/state/harness-order"
@@ -16,14 +18,18 @@ import { cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness
 import { setComposerHarness } from "@/state/thread-tuning"
 import { harnessLabel } from "@/lib/harness-label"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
+import { NewThreadPicker } from "./new-thread-picker"
 
 /**
- * Local or Cloud for a new Thread in `folder`, and beside Cloud what its start starts from and leaves here
- * (`CloudStartLine`). A folder no machine can clone (no remote, or one not on GitHub) keeps the choice on this Mac and
- * says why on the chip, with nothing to press. `Toggle` is the chip itself (`RunPlaceToggle`), handed in rather than
- * imported so this code shares no module with the composer's that would split the desk's first paint.
+ * The place picker for a new Thread in `folder` (`NewThreadPicker`), and beside Cloud once it's chosen what its start
+ * starts from and leaves here (`CloudStartLine`). A folder no machine can clone (no remote, or one not on GitHub) can't
+ * choose the cloud, its row saying why. `cloud`: the account has the cloud; without it there's nothing of it to read.
  */
-export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: ComponentType<{ cloud: boolean; away?: string; blocked?: string }> }) {
+export function NewThreadRunPlace({ folder, cloud }: { folder: string; cloud: boolean }) {
+  return cloud ? <CloudNewThreadRunPlace folder={folder} /> : <NewThreadPicker folder={folder} cloud={false} />
+}
+
+function CloudNewThreadRunPlace({ folder }: { folder: string }) {
   const cloud = useRunPlace((state) => state.cloud)
   // The composer's harness as the host declares it for the cloud: one a machine doesn't run is said beside Cloud.
   const harness = useThreads((state) => state.composerHarness)
@@ -36,11 +42,11 @@ export function NewThreadRunPlace({ folder, Toggle }: { folder: string; Toggle: 
   })
   useEffect(() => void readCloudStartPlan(folder), [folder])
   useEffect(() => {
-    if (away && runPlaceStore.get().cloud) runPlaceStore.set({ cloud: false, bring: false })
+    if (away && runPlaceStore.get().cloud) chooseRunPlace(HERE_PLACE)
   }, [away])
   return (
     <>
-      <Toggle cloud={cloud} {...away && { away }} {...block && { blocked: `${block.line}: ${block.reason}` }} />
+      <NewThreadPicker folder={folder} cloud away={away} blocked={block ? `${block.line}: ${block.reason}` : undefined} />
       {cloud && !away ? block ? <CloudHarnessLine block={block} /> : <CloudStartLine folder={folder} /> : null}
     </>
   )
@@ -65,7 +71,7 @@ export function CloudHarnessLine({ block }: { block: CloudHarnessBlock }) {
           {cloudSwitchLabel(harnessLabel(instead))}
         </Action>
       ) : (
-        <Action size="xs" className={actClass} data-cloud-start-act="run-here" onClick={() => runPlaceStore.set({ cloud: false, bring: false })}>
+        <Action size="xs" className={actClass} data-cloud-start-act="run-here" onClick={() => chooseRunPlace(HERE_PLACE)}>
           {localWords("Run on this Mac")}
         </Action>
       )}
@@ -151,7 +157,7 @@ function AccessLine({ folder, plan, words, action }: { folder: string; plan: Ext
           Give access
         </Action>
       ) : (
-        <Action size="xs" className={actClass} data-cloud-start-act="run-here" onClick={() => runPlaceStore.set({ cloud: false, bring: false })}>
+        <Action size="xs" className={actClass} data-cloud-start-act="run-here" onClick={() => chooseRunPlace(HERE_PLACE)}>
           {localWords("Run on this Mac")}
         </Action>
       )}

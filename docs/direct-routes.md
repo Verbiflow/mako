@@ -105,9 +105,22 @@ is open on it:
   person's tailnet, and only where its ACLs allow.
 - **Bounded.** At most 64 connections at once and 4 MiB a frame. A client too
   slow to follow is closed and follows again.
-- **Revocation.** A removed device's tokens stop renewing, so its direct
-  connections end within the token's 5-minute lifetime. Its gateway
-  connections are closed at once.
+- **Revocation.** When a device is removed from the account or signs out,
+  the account says so on its stream (`device-removed`), and every direct
+  connection to or from it ends at once, as its gateway connections do:
+  - each other device's listener closes the removed device's connections,
+    saying `closing forbidden` first, with code 4003, and refuses its tokens
+    from then on, though they're good for minutes yet
+    (`DirectRoutesHost.revoke`);
+  - each other device's clients drop their direct connection to it and reach
+    it only through the gateway, which refuses it
+    (`DirectRoutedSession.removed`), on a Mac and in a browser alike;
+  - the removed device itself is signed out, which stops its listener and
+    closes every session it holds.
+
+  A device that signs in again is a new device, so a removed one is never
+  let back. A device that was offline hears of the removal when its account
+  stream catches up.
 
 ## Who can use which route
 
@@ -222,6 +235,8 @@ loopback (`npm run bench:sync-latency -- --direct`).
   - stream numbering, the tail and passing state;
   - a client going direct, falling back when the listener stops, and coming
     back when it starts;
+  - a removed device cut off at once on both sides, and its still-good token
+    refused;
   - repeats staying on the gateway;
   - the browser's tailnet-only rule;
   - Tailscale's status and Serve parsing.

@@ -95,7 +95,7 @@ accountListStore.set({
     row(10, "Make the pricing table responsive", SITE, 23 * 60, status("done", 20 * 60 * MINUTE)),
     row(11, "What does the probe read?", undefined, 3 * 60, { harness: "codex" }),
   ],
-  devices: new Map([[DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin" }]]),
+  devices: new Map([[DEVICE, { id: DEVICE, kind: "desktop", name: "Studio", platform: "darwin", link: { up: true, at: new Date().toISOString(), quiet: false } }]]),
 })
 
 /** Every call made of an owner, as `conversations.call` would have sent it. */

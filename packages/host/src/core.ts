@@ -1609,6 +1609,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (!shell.closing()) web()?.conversationEvent(event)
         },
         repositoryOf: (cwd) => folderRepository(git, cwd),
+        folderRemote: (folder) => git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined),
         startPlan: (folder) => cloudStartPlans.plan(folder),
         capture: async (folder) => {
           const scratch = await mkdtemp(join(tmpdir(), "mako-bring-"))

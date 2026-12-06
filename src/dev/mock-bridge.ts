@@ -472,6 +472,10 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 /** The MCP servers' values the mock was given, by name (`provideMcpSecret`), never a value. */
 const mcpSecretsGiven: string[] = []
 
+/** Each start on another device the mock was asked for, on `window.__mockDeviceStarts` for a check to read. */
+const mockDeviceStarts: Array<{ device: string; cwd: string; worktree: boolean; cloud: boolean }> = []
+Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
+
 export function installMockBridge() {
   // The UI checks read which names were given (`test-agent-ask-ui.mjs`).
   Object.assign(globalThis, { mockMcpSecrets: mcpSecretsGiven })
@@ -2389,7 +2393,7 @@ export function installMockBridge() {
     ...mockGlobalInstructions(),
     ...mockProjectVariables(),
     ...mockEnvironmentSetup(),
-    cloudStartPlan: mockCloudStart().cloudStartPlan,
+    ...mockCloudStart(),
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),
@@ -2970,6 +2974,19 @@ export function installMockBridge() {
         permissions: reply?.permission ? [reply.permission] : [],
         requests: request ? [request] : [],
         blocks: request && reply ? reduceLiveUpdates([], withHarness(session.harness, framed(session.id, session.harness, reply.updates))) : [],
+      }
+      // Started on another device (`LiveStartOptions.device`): in its checkout there, named as that device's, as the
+      // host's start on a device answers. What was asked is kept for a check to read (`__mockDeviceStarts`).
+      if (options.device) {
+        const listed = await window.mako?.cloudDevices().catch(() => undefined)
+        const device = listed?.devices.find((each) => each.id === options.device)
+        if (!device) throw new Error("That device isn't on your account.")
+        mockDeviceStarts.push({ device: device.id, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined })
+        const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
+        const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
+        acpSessions.set(session.id, there.session)
+        liveSnapshots.set(session.id, there)
+        return presented(there)
       }
       acpSessions.set(session.id, snapshot.session)
       liveSnapshots.set(session.id, snapshot)

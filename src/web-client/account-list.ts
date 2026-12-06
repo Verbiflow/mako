@@ -285,6 +285,8 @@ export class AccountList {
           // signing in for the first time shows up as it does.
           if (parsed.success && (parsed.data.type === "device-joined" || parsed.data.type === "device-removed")) {
             if (parsed.data.type === "device-joined") heardDeviceJoined(parsed.data.device)
+            // A removed device's direct connection ends now, not when its token runs out (`DirectRoutedSession.removed`).
+            else this.#gateway.session.removed(`d-${parsed.data.deviceId}`)
             void this.refreshDevices().catch((error) => this.#failed({ error }))
             continue
           }

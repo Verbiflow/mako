@@ -14,10 +14,12 @@ import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
  * that holds a secret offers nothing to bring; a clean folder says only where it starts; a private repository Mako's
  * GitHub App can't read offers Give access before the send, and reads again on coming back; one the person's GitHub
  * account can't read offers Run on this Mac; a folder whose remote isn't on GitHub keeps the choice on this Mac and
- * says why on the chip, with nothing to press; and a project the cloud has no setup for, or whose last build failed,
+ * says why on the cloud's row in the chip's list, which can't be chosen; and a project the cloud has no setup for, or whose last build failed,
  * offers Let an agent set it up, which starts the setup Thread at once, while a snapshot behind its published version
  * is built again; and a harness a cloud machine doesn't run (Cursor) says so beside Cloud with the switch to the nearest
- * that does, and a send on it is refused before anything starts. Each state is photographed dark and light.
+ * that does, and a send on it is refused before anything starts. The chip's place picker lists the account's other
+ * devices, a machine that's online choosable and a quiet one or one behind on Mako saying why; one chosen starts the
+ * Thread there, and a project with no remote can't start elsewhere. Each state is photographed dark and light.
  *
  *   node scripts/test-cloud-start-ui.mjs [--shots <dir>]
  */
@@ -120,17 +122,34 @@ async function checkWindow() {
   const text = async (selector) => (await evaluate(`document.querySelector('${selector}')?.innerText ?? ''`)).replace(/\s+/g, " ").trim()
   const click = (selector) => evaluate(`document.querySelector('${selector}').click(), true`)
   /** The desk on `scene`, a new Thread in the mock's project, and Cloud chosen unless asked not to. */
-  const open = async (scene, choose = true) => {
+  const open = async (scene, inCloud = true) => {
     await window.loadURL(`${base}?mock&cloud=signed-in&invited${scene}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
-    await until(`Boolean(document.querySelector('[data-run-place]'))`, "the Local/Cloud choice")
-    if (!choose) return
-    await click('[data-run-place="local"]')
+    await until(`Boolean(document.querySelector('[data-run-place]'))`, "the place picker's chip")
+    if (!inCloud) return
+    await choose("cloud")
     await until(`Boolean(document.querySelector('[data-run-place="cloud"]'))`, "Cloud chosen")
   }
-  const runPlace = () => evaluate(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => runPlaceStore.get())`)
+  /** The chip's list opened, as a press opens it. */
+  const openPicker = async () => {
+    // Pressed again while it hasn't opened: a chip drawn again as the page settles can drop the first press.
+    for (let tries = 0; tries < 20 && !(await evaluate(`Boolean(document.querySelector('[data-place-picker] [data-place-option]'))`)); tries += 1) {
+      if (!(await evaluate(`Boolean(document.querySelector('[data-place-picker]'))`))) await click("[data-run-place]")
+      await new Promise((resolveWait) => setTimeout(resolveWait, 250))
+    }
+    await until(`Boolean(document.querySelector('[data-place-picker] [data-place-option]'))`, "the places, listed")
+  }
+  /** A place chosen from the chip's list, by its key: `here`, `cloud` or a device's ID. */
+  const choose = async (key) => {
+    await openPicker()
+    await click(`[data-place-option="${key}"]`)
+  }
+  /** Each place the list offers: its key, name, line and whether it can be chosen, in order. */
+  const listed = () =>
+    evaluate(`[...document.querySelectorAll('[data-place-picker] [data-place-option]')].map((row) => [row.dataset.placeOption, row.innerText.replace(/\\s+/g, ' ').trim(), row.getAttribute('aria-disabled') !== 'true', row.getAttribute('aria-checked') === 'true'])`)
+  const runPlace = () => evaluate(`import('/src/state/run-place.ts').then(({ runPlaceStore }) => { const { cloud, device, bring } = runPlaceStore.get(); return { cloud, bring, ...(device ? { device } : {}) } })`)
 
   // 1. Changes stay unless brought: the line says what, Bring them carries them on the next start, Leave them doesn't.
   await open("&cloud-start=changes")
@@ -146,7 +165,7 @@ async function checkWindow() {
   await both("cloud-start-02-brings")
   await click('[data-cloud-start-act="leave"]')
   assert.deepEqual(await runPlace(), { cloud: true, bring: false })
-  await click('[data-run-place="cloud"]')
+  await choose("here")
   await until(`!document.querySelector('[data-cloud-start]')`, "nothing said for a start on this Mac")
 
   // 1b. An unpushed commit holding a secret keeps every change here, as it keeps a cloud checkpoint: nothing to bring,
@@ -200,15 +219,17 @@ async function checkWindow() {
   assert.deepEqual(await evaluate("window.__opened"), ["https://github.com/login/device"], "GitHub's own page, opened")
   await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'stays'`, "linked, the line as for any other")
 
-  // 5. A remote not on GitHub: the choice stays on this Mac and says why, with nothing to press.
+  // 5. A remote not on GitHub: the cloud is listed, its line says why, and choosing it changes nothing.
   await open("&cloud-start=away", false)
-  await until(`document.querySelector('[data-run-place]')?.hasAttribute('data-run-place-away')`, "the reason on the chip")
-  assert.equal(await evaluate(`document.querySelector('[data-run-place]').title`), "This project's remote is on gitlab.com, not GitHub, so a cloud machine can't clone it yet.")
-  await click("[data-run-place]")
+  await openPicker()
+  const cloudRow = `document.querySelector('[data-place-option="cloud"]')`
+  await until(`${cloudRow}?.getAttribute('aria-disabled') === 'true'`, "the cloud, listed but not choosable")
+  assert.equal(await text('[data-place-option="cloud"]'), "Cloud This project's remote is on gitlab.com, not GitHub, so a cloud machine can't clone it yet.")
+  await both("cloud-start-06-away", [...composer, "[data-place-picker]"])
+  await click('[data-place-option="cloud"]')
   await frames()
   assert.equal(await evaluate(`document.querySelector('[data-run-place]').dataset.runPlace`), "local", "pressing it changes nothing")
   assert.equal((await runPlace()).cloud, false)
-  await both("cloud-start-06-away")
 
   // 6. A project the cloud has no setup for: one press starts the setup Thread; the line says it's setting up.
   await open("&cloud-start=clean&setup=none")
@@ -254,6 +275,48 @@ async function checkWindow() {
   const sent = await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('cursor', '/Users/you/mako', 'look into the flaky login test', []))`)
   assert.equal(sent, false, "a cloud send on Cursor is refused before anything starts")
   assert.deepEqual(await runPlace(), { cloud: true, bring: false }, "and Cloud stays chosen, the message kept")
+  await setHarness("claude")
+
+  // 8. The account's other devices: this Mac first, then those that can take a Thread, then those that can't, each
+  // saying why, then the cloud. A machine chosen starts the Thread there, in its checkout of the folder's remote, and
+  // the chip names it.
+  await open("", false)
+  await openPicker()
+  await until(`document.querySelectorAll('[data-place-picker] [data-place-option]').length >= 6`, "every device that runs Threads")
+  const places = await listed()
+  assert.deepEqual(places.map(([key, , can]) => [key === "here" || key === "cloud" ? key : places.find((row) => row[0] === key)[1].split(" ")[0], can]), [["here", true], ["build-box", true], ["gpu-rig", false], ["nas", false], ["Studio", false], ["cloud", true]], "the online machine first, the rest after, never a terminal")
+  const line = (name) => places.find(([, said]) => said.startsWith(`${name} `))?.[1]
+  assert.equal(line("build-box"), "build-box Online")
+  assert.match(line("gpu-rig"), /^gpu-rig Asleep or off since /)
+  assert.equal(line("nas"), "nas Needs Mako's update")
+  assert.equal(places[0][3], true, "this Mac, checked")
+  await both("cloud-start-13-places", [...composer, "[data-place-picker]"])
+  const quiet = places.find(([, said]) => said.startsWith("gpu-rig "))[0]
+  await click(`[data-place-option="${quiet}"]`)
+  await frames()
+  assert.equal((await runPlace()).device, undefined, "a quiet machine isn't chosen")
+  const box = places[1][0]
+  await click(`[data-place-option="${box}"]`)
+  await until(`document.querySelector('[data-run-place]')?.dataset.runPlace === 'device'`, "the machine chosen")
+  assert.deepEqual(await runPlace(), { cloud: false, bring: false, device: box })
+  assert.equal(await text("[data-run-place]"), "build-box")
+  assert.equal(await evaluate(`document.querySelector('[data-run-place]').title`), "Runs on build-box, in its checkout of this project")
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-cloud-start]'))`), false, "no cloud line for a machine")
+  await both("cloud-start-14-on-machine")
+  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
+  const onBox = await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'rebuild the search index', []))`)
+  assert.equal(onBox, true, "started")
+  await until(`window.__mockDeviceStarts.length === 1`, "the start sent to the machine")
+  const [start] = await evaluate("window.__mockDeviceStarts")
+  assert.equal(start.device, box)
+  assert.equal(start.cwd, "/Users/you/mako", "this Mac's folder: its host finds the machine's checkout from the folder's remote")
+
+  // 9. A project with no remote can't start elsewhere: each device's row says so, and the choice comes back here.
+  await open("&remote=none", false)
+  await choose(box)
+  await until(`document.querySelector('[data-place-option="${box}"]')?.getAttribute('aria-disabled') === 'true'`, "no remote to clone")
+  assert.equal(await text(`[data-place-option="${box}"]`), "build-box This project has no remote build-box can clone")
+  await both("cloud-start-15-no-remote", [...composer, "[data-place-picker]"])
 
   clearTimeout(watchdog)
   console.log(`Cloud start UI passed. Screenshots: ${shots}`)

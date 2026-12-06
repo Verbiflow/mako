@@ -525,6 +525,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     // to the account's Threads goes to what lists them, which tells windows of the conversations it changes.
     onAccountEvent: (heard) => {
       const { event } = heard
+      // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
+      if (event.type === "device-removed" && !heard.mine) direct?.revoke(event.deviceId)
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
         return

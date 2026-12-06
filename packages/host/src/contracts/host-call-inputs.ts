@@ -2527,6 +2527,7 @@ const inputs = {
       ]),
       z.string(),
     ]),
+  "mako:folder-remote": () => z.tuple([z.string()]),
   "mako:folders-browse": () =>
     z.tuple([
       z.object({ partialPath: z.string(), base: z.string().optional() }),
@@ -3140,6 +3141,7 @@ const inputs = {
             desktop: z.literal(true).optional(),
           })
           .optional(),
+        device: z.string().optional(),
         parent: z
           .object({
             op: z.string(),
@@ -4106,6 +4108,7 @@ const inputs = {
   "mako:pause-all-resume": () => z.tuple([z.array(z.string()).optional()]),
   "mako:pause-all-state": () => z.tuple([]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
+  "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:plan-build-claim": () =>
     z.tuple([
       z.string(),
@@ -5281,6 +5284,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:fin-on-run-out", "harnesses"],
   ["mako:fin-policy-save", "harnesses"],
   ["mako:fin-role-rules-save", "harnesses"],
+  ["mako:folder-remote", "conversations"],
   ["mako:folders-browse", "workspaces"],
   ["mako:folders-found", "workspaces"],
   ["mako:fork", "workspaces"],
@@ -5480,6 +5484,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pause-all-resume", "conversations"],
   ["mako:pause-all-state", "conversations"],
   ["mako:pick-folder", "workspaces"],
+  ["mako:place-checkout", "conversations"],
   ["mako:plan-build-claim", "workspaces"],
   ["mako:plan-build-record", "workspaces"],
   ["mako:plan-build-release", "workspaces"],

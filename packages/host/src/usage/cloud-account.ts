@@ -119,7 +119,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { directRoutedSession, type DirectRoute, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
@@ -515,6 +515,8 @@ export class CloudAccounts {
   /** The runtime link this Mac serves on now, and what serves there: where its Sessions are reported. */
   #served: { link: RuntimeLink; served: ServedRuntime } | undefined
   readonly #sessions = new Set<ClientSessionOverSockets>()
+  /** The sessions that reach other devices directly where they can, told when one is removed (`removed`). */
+  readonly #routed = new Set<DirectRoutedSession>()
   /**
    * Calls to the cloud go through a pool of this Mac's own, replaced at every wake: Node's timers stop while the Mac
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
@@ -2279,7 +2281,7 @@ export class CloudAccounts {
       }
     )
     // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
-    const session = this.#options.direct === false ? gateway : directRoutedSession(gateway, {
+    const routed = this.#options.direct === false ? undefined : directRoutedSession(gateway, {
       learn: async (runtimeId) => {
         const deviceId = await this.deviceId()
         return deviceId ? askDirectRoutes(gateway, runtimeId, { kind: "client", client: "desktop", deviceId }) : undefined
@@ -2290,11 +2292,14 @@ export class CloudAccounts {
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) }),
     })
+    const session = routed ?? gateway
     this.#sessions.add(session)
+    if (routed) this.#routed.add(routed)
     return {
       ...session,
       close: () => {
         this.#sessions.delete(session)
+        if (routed) this.#routed.delete(routed)
         session.close()
       },
     }
@@ -2522,6 +2527,9 @@ export class CloudAccounts {
     }
     const event = parsed.data
     const mine = event.type === "device-joined" ? event.device.id === stored.device.id : event.type === "device-removed" ? event.deviceId === stored.device.id : false
+    // Another device removed or signed out: this Mac's direct connections to it end now, and it's reached only through
+    // the gateway, which refuses it. Its own removal closes every session as it signs out.
+    if (event.type === "device-removed" && !mine) for (const session of this.#routed) session.removed(`d-${event.deviceId}`)
     if (event.type === "device-joined" && Date.parse(frame.at) < Date.parse(stored.device.createdAt)) return
     this.#options.onAccountEvent?.({ seq: frame.seq, at: frame.at, event, mine })
   }
@@ -2603,6 +2611,7 @@ export class CloudAccounts {
     this.#agreed = undefined
     for (const session of this.#sessions) session.close()
     this.#sessions.clear()
+    this.#routed.clear()
   }
 
   // State.
