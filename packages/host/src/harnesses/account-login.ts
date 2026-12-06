@@ -21,7 +21,7 @@ import { hostLog } from "../base/host-log.js"
 import { randomUUID } from "node:crypto"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { homedir } from "node:os"
-import type { AccountHarness, AccountLogin, AccountLoginResult } from "../contracts/accounts.js"
+import type { AccountHarness, AccountLogin, AccountLoginKind, AccountLoginResult } from "../contracts/accounts.js"
 import type { HarnessAccounts } from "./accounts.js"
 import { SignInRecoveryWriteError } from "./account-sign-ins.js"
 import { environmentForExecutable } from "../base/executable.js"
@@ -226,9 +226,9 @@ export class AccountLogins {
    * its sign-in page (or has had time to), with what the card needs to show;
    * `wait` resolves when it ends.
    */
-  start(harness: AccountHarness, renew?: string): Promise<AccountLogin> {
+  start(harness: AccountHarness, renew?: string, kind?: AccountLoginKind): Promise<AccountLogin> {
     if (this.closing) return Promise.reject(signInStopped())
-    const starting = this.begin(harness, renew).catch((error: Error) => { throw this.closing ? signInStopped() : error })
+    const starting = this.begin(harness, renew, kind).catch((error: Error) => { throw this.closing ? signInStopped() : error })
     this.starting.add(starting)
     void starting.finally(() => this.starting.delete(starting)).catch(() => {})
     return starting
@@ -244,12 +244,12 @@ export class AccountLogins {
     return this.stopped
   }
 
-  private async begin(harness: AccountHarness, renew?: string): Promise<AccountLogin> {
+  private async begin(harness: AccountHarness, renew?: string, kind?: AccountLoginKind): Promise<AccountLogin> {
     // One per provider: a second would race the first for the CLI's callback port.
     for (const login of this.logins.values())
       if (login.info.harness === harness && !login.done) await this.cancel(login.info.id)
     const target: AccountLoginTarget = renew === undefined
-      ? { name: `account-${randomUUID().slice(0, 8)}`, renew: false }
+      ? { name: `account-${randomUUID().slice(0, 8)}`, renew: false, ...kind && { kind } }
       : { name: renew, renew: true }
     const { launch, previousEmail } = await this.accounts.prepareLogin(harness, target)
     if (this.closing) {
