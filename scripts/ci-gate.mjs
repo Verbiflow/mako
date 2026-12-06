@@ -380,6 +380,9 @@ export const STEPS = [
   [1, "tsx scripts/test-prompt-clipboard.ts"],
   [1, "tsx scripts/test-provider-access.ts"],
   [2, "tsx scripts/test-provider-failure.ts"],
+  // On Linux every child the host starts asks the kernel to end it before the host, and a provider process the kernel
+  // ends for memory fails its turn in those words, for the person to continue (`test:memory-kills-linux` boots systemd).
+  [2, "npm run -s test:memory-kills"],
   // What Settings › Cloud access hands the person to paste into each cloud: trust policy, commands and template.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
   [1, "tsx scripts/test-pull-request-mentions.ts"],

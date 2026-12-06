@@ -21,6 +21,7 @@ import { onLinux, onMac, onWindows } from "../base/platform.js"
 import { childInput } from "@mako/sessions/child-input"
 import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "../base/process-table.js"
 import { mapLimit } from "@mako/protocol/map-limit"
+import { preferKilledForMemory } from "../base/memory-kills.js"
 
 
 /** Stop asks nicely this long before it kills. */
@@ -1290,6 +1291,8 @@ export class ThreadProcesses {
         windowsHide: true,
         stdio: ["pipe", output.fd, output.fd],
       })
+      // An app or check that fills the memory is ended before the host (`CHILD_OOM_SCORE`).
+      preferKilledForMemory(child.pid)
       const pid = await new Promise<number>((resolve, reject) => {
         child.once("spawn", () => resolve(child.pid!))
         child.once("error", reject)

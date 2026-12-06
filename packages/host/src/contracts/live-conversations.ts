@@ -900,13 +900,17 @@ export function sessionAfter(current: LiveSessionState, batch: Pick<LiveBatch, "
 export function exactFailures<Value extends { failure?: ProviderFailureKind; failureEvidence?: ProviderFailureEvidence }>(value: Value): Value {
   const exactKind = "exactFailure" in value ? PROVIDER_FAILURE_KINDS.find((kind) => kind === value.exactFailure) : undefined
   const evidence = value.failureEvidence
-  const exactEvidence = evidence && "exact" in evidence && JSON.stringify(evidence) === SENT_REFUSAL_EVIDENCE ? { kind: "model-refusal" as const, source: "native-error" as const } : undefined
+  const exactEvidence = evidence && "exact" in evidence ? SENT_NEWER_EVIDENCE.get(JSON.stringify(evidence)) : undefined
   if (!exactKind && !exactEvidence) return value
   return { ...value, ...exactKind && { failure: exactKind }, ...exactEvidence && { failureEvidence: exactEvidence } }
 }
 
-/** A native refusal's evidence as it's sent beside the reading every build knows (`storedFailureEvidence`). */
-const SENT_REFUSAL_EVIDENCE = JSON.stringify({ kind: "unknown", source: "provider-error", exact: { kind: "model-refusal", source: "native-error" } })
+/**
+ * The evidence of kinds older builds don't know, each by its JSON as it's sent beside the reading every build knows
+ * (`storedFailureEvidence`): a native refusal, and a process Linux ended for memory.
+ */
+const SENT_NEWER_EVIDENCE = new Map<string, ProviderFailureEvidence>(([{ kind: "model-refusal", source: "native-error" }, { kind: "out-of-memory", source: "host" }] as const)
+  .map((exact) => [JSON.stringify({ kind: "unknown", source: "provider-error", exact }), exact]))
 
 /** Whether `batch` changed the session at all. */
 export function changesSession(batch: Pick<LiveBatch, "session" | "sessionChanges" | "sessionCleared" | "configCurrents">): boolean {

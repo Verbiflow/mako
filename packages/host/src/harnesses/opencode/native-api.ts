@@ -1,7 +1,7 @@
 import { hostCommand } from "../../base/host-command.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import type { PrefetchLaunch } from "../start-prefetch.js"
-import { closeProviderProcess, spawnProviderProcess } from "../provider-process.js"
+import { closeProviderProcess, killedForMemory, spawnProviderProcess } from "../provider-process.js"
 import { randomBytes } from "node:crypto"
 import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client"
 import { z } from "zod"
@@ -53,7 +53,8 @@ export interface OpenCodeApi {
   info: Info
   /** Aborted when the server exits or the connection closes. */
   signal: AbortSignal
-  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
+  /** `memory`: Linux ended it when the machine ran out of memory (`killedForMemory`). */
+  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>
   stderr(): string
   close(): Promise<void>
 }
@@ -99,8 +100,8 @@ export async function startOpenCodeApi(input: {
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4096) })
   const watch = new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()) })
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
-    child.once("exit", (code, signal) => resolve({ code, signal }))
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>(resolve => {
+    child.once("exit", (code, signal) => resolve({ code, signal, memory: killedForMemory(child) }))
   })
   void exited.then(() => server?.exited())
   const ready = new Promise<string>((resolve, reject) => {

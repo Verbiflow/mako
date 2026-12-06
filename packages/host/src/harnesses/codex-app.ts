@@ -32,7 +32,7 @@ import { CodexSideQuestions } from "./codex/side-questions.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
-import { closeProviderProcess, endProviderProcess, spawnProviderProcess } from "./provider-process.js"
+import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, spawnProviderProcess } from "./provider-process.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { mergeWindows } from "../contracts/account-usage.js"
@@ -911,6 +911,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     })
     live.child.on("exit", (code, signal) => {
       stdout.flush(live)
+      if (killedForMemory(live.child)) return handleProcessEnd(live, MEMORY_KILL.message, MEMORY_KILL.evidence)
       const detail = lastLine(live.stderrBuffer)
       const suffix = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`
       handleProcessEnd(live, detail || `codex app-server exited with ${suffix}`, providerExitEvidence(detail))

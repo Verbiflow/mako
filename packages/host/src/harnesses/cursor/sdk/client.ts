@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { LineAssembler } from "@mako/sessions"
 import { writeChildInput } from "@mako/sessions/child-input"
 import { hostLog, hostWarn } from "../../../base/host-log.js"
-import { closeProviderProcess, endProviderProcess, spawnProviderProcess } from "../../provider-process.js"
+import { closeProviderProcess, endProviderProcess, killedForMemory, spawnProviderProcess } from "../../provider-process.js"
 import { headlessNodeExecutable } from "../../../base/headless-node.js"
 import { reownProviderPid } from "../../../base/provider-children.js"
 import {
@@ -158,6 +158,8 @@ export type CursorSdkExit = {
   code: number | null
   signal: NodeJS.Signals | null
   fatal: (typeof RUNTIME_FATALS)[number]["reason"] | undefined
+  /** Linux ended it when the machine ran out of memory (`killedForMemory`). */
+  memory: boolean
 }
 
 export function cursorSdkChildEntry(): string {
@@ -245,7 +247,7 @@ export class CursorSdkClient {
         this.failPending(new CursorSdkDisconnectedError())
         const drained = new Promise<void>((done) => setTimeout(done, STDERR_DRAIN_MS).unref())
         void Promise.race([stderrEnded, drained]).then(() =>
-          resolve({ code, signal, fatal: RUNTIME_FATALS.find(({ marker }) => fatals.has(marker))?.reason }))
+          resolve({ code, signal, fatal: RUNTIME_FATALS.find(({ marker }) => fatals.has(marker))?.reason, memory: killedForMemory(this.child) }))
       }
       this.child.once("exit", settle)
       this.child.once("error", (error) => {

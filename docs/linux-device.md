@@ -134,6 +134,47 @@ loginctl enable-linger "$USER"
 The unit expects `mako-host` on its `PATH`: from a built checkout,
 `ln -s "$PWD/packages/host/dist/mako-host.js" ~/.local/bin/mako-host`.
 
+## When memory runs out
+
+When agents fill a Linux machine's memory, its kernel ends a process to free
+some. Mako sees to it that it ends an agent's, never the host's, so the
+machine's other Threads go on:
+
+- Every process the host starts asks to be ended first (`oom_score_adj` 800):
+  each harness, the tools and builds it runs, a Thread's apps and checks, and
+  the shells in its terminals.
+- The service asks for the host to be ended last (`OOMScoreAdjust=-900`), and
+  keeps the host running when one of its processes is ended
+  (`OOMPolicy=continue`); systemd's default stops the whole service then. A
+  user's own systemd lowers the host only as far as its own score, usually
+  100, which is still far below every agent's. `machine add` writes the same
+  service.
+- The Thread whose agent was ended says so: "This machine ran out of memory,
+  and Linux stopped Claude Code". What the agent did so far stands, and
+  Continue turn picks it up. Mako doesn't continue it by itself, since the
+  same work would likely fill the memory again.
+
+The machine's administrator can protect the host further, once, for the user
+it runs as: its user's systemd may then give the host -900, and memory the
+kernel takes back from other users and services first (`MemoryLow`). As that
+user:
+
+```sh
+U=$(id -u)
+for unit in "user@$U.service" "user-$U.slice" user.slice; do sudo mkdir -p "/etc/systemd/system/$unit.d"; done
+printf '[Service]\nOOMScoreAdjust=-900\nMemoryLow=1G\n' | sudo tee "/etc/systemd/system/user@$U.service.d/50-mako.conf"
+printf '[Slice]\nMemoryLow=1G\n' | sudo tee "/etc/systemd/system/user-$U.slice.d/50-mako.conf" /etc/systemd/system/user.slice.d/50-mako.conf
+# The user's other services keep the score they had (200), rather than the one the line above gives its systemd.
+mkdir -p ~/.config/systemd/user.conf.d
+printf '[Manager]\nDefaultOOMScoreAdjust=200\n' >~/.config/systemd/user.conf.d/50-mako.conf
+sudo systemctl daemon-reload
+```
+
+It takes effect when the user's systemd starts again: after a restart of the
+machine, or `sudo systemctl restart "user@$U.service"`, which ends that
+user's sessions. `cat /proc/$(systemctl --user show -p MainPID --value mako-host)/oom_score_adj`
+then reads -900.
+
 ## Harnesses
 
 Each harness signs in on the machine as it does on a Mac: through the
