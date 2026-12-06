@@ -272,9 +272,9 @@ function loadSessionRequest(
   return request
 }
 
-const LegacyAcpModelsSchema = z.object({ models: z.object({ currentModelId: z.string() }).nullish() })
+const LegacyAcpModelsSchema = z.lazy(() => z.object({ models: z.object({ currentModelId: z.string() }).nullish() }))
 
-const ReplySchema = z.record(z.string(), z.json())
+const ReplySchema = z.lazy(() => z.record(z.string(), z.json()))
 
 function replyJson(response: NewSessionResponse | LoadSessionResponse): JsonObject {
   return ReplySchema.parse(JSON.parse(JSON.stringify(response)))

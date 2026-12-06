@@ -60,7 +60,7 @@ export function storeAccess(found: StoreFormat | undefined, build: number): Stor
 }
 
 const KEYS = ["schema", "reads", "schema_by", "reads_by"] as const
-const MetaRowSchema = z.object({ key: z.enum(KEYS), value: z.string() })
+const MetaRowSchema = z.lazy(() => z.object({ key: z.enum(KEYS), value: z.string() }))
 
 /**
  * The numbers a store keeps in its key-value `table`; undefined for a store
@@ -232,7 +232,7 @@ export interface SharedWrites {
   delete?: readonly string[]
 }
 
-const ColumnNamesSchema = z.object({ name: z.string() }).array()
+const ColumnNamesSchema = z.lazy(() => z.object({ name: z.string() }).array())
 
 /** Whether a write failed on a newer build's guard: this build declared an older format, or none. */
 export function guardRefused(error: Error): boolean {
@@ -246,7 +246,7 @@ export type JsonValue = z.infer<typeof JsonValueSchema>
 export const JsonObjectSchema = z.lazy(() => z.record(z.string(), JsonValueSchema))
 export type JsonObject = z.infer<typeof JsonObjectSchema>
 
-const JsonFormatSchema = z.object({ version: z.number().int().nonnegative(), reads: z.number().int().nonnegative().optional() })
+const JsonFormatSchema = z.lazy(() => z.object({ version: z.number().int().nonnegative(), reads: z.number().int().nonnegative().optional() }))
 
 /**
  * The same rule for a JSON file several builds rewrite: `version` is the

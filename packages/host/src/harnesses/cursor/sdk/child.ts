@@ -77,7 +77,7 @@ import { CURSOR_TRANSCRIPT_LOCK } from "./transcript-lock.js"
 import { resumeAccountText } from "../../../contracts/resume-account.js"
 import { checkoutSince } from "../../../base/checkout-since.js"
 
-const PackageSchema = z.object({ name: z.string(), version: z.string() })
+const PackageSchema = z.lazy(() => z.object({ name: z.string(), version: z.string() }))
 
 interface OpenAgent {
   agentId: string
@@ -190,7 +190,7 @@ function configureRipgrep(): void {
 
 let exiting = false
 
-const SpawnFailureSchema = z.object({ syscall: z.string().startsWith("spawn") })
+const SpawnFailureSchema = z.lazy(() => z.object({ syscall: z.string().startsWith("spawn") }))
 
 /**
  * Rejections the SDK leaves unobserved that say nothing about this process's
@@ -290,9 +290,9 @@ function handleOptions(open: Omit<OpenAgent, "handle">): Partial<AgentOptions> {
 type OpenParams = Extract<SdkRequest, { method: "open" }>["params"]
 type SendParams = Extract<SdkRequest, { method: "send" }>["params"]
 
-const ImportRecordSchema = z.object({
+const ImportRecordSchema = z.lazy(() => z.object({
   [CURSOR_SDK_IMPORT_METADATA_KEY]: z.object({ path: z.string(), revision: z.string().min(1).optional() }).optional(),
-})
+}))
 
 /** Every agent the index knows, with the legacy store each was imported from. */
 async function knownAgents(store: SqliteLocalAgentStore): Promise<KnownAgent[]> {
@@ -641,7 +641,7 @@ function forwardMessage(turn: string, message: SDKMessage): void {
 }
 
 /** A tool result's `status` alone; the rest of a result can be large and isn't read here. */
-const ResultStatusSchema = z.object({ status: z.string().optional().catch(undefined) }).catch({})
+const ResultStatusSchema = z.lazy(() => z.object({ status: z.string().optional().catch(undefined) }).catch({}))
 
 /** How often a run looks for the result of a call it moved past, until the call settles or the stream ends. */
 const SETTLE_POLL_MS = 250
@@ -739,17 +739,17 @@ const unknownDeltas = new Set<string>()
 const SHELL_OUTPUT_INTERVAL_MS = 100
 const SHELL_OUTPUT_TAIL = 16 * 1024
 
-const ShellChunkSchema = z.object({
+const ShellChunkSchema = z.lazy(() => z.object({
   case: z.enum(["stdout", "stderr"]),
   value: z.object({ data: z.string() }),
-})
+}))
 
 /**
  * SDK 1.0.31's `tool-call-delta`: one update from the subagent a `task` call
  * (`callId`) runs. Its calls' starts and ends are forwarded; its text,
  * thinking, steps and token counts are not.
  */
-const SubagentDeltaSchema = z.object({
+const SubagentDeltaSchema = z.lazy(() => z.object({
   callId: z.string(),
   taskUpdate: z.object({
     type: z.enum(["tool-call-started", "tool-call-completed"]),
@@ -761,7 +761,7 @@ const SubagentDeltaSchema = z.object({
       result: z.looseObject({ status: z.string().optional() }).optional(),
     }),
   }),
-})
+}))
 
 /** Enough of a call's arguments to title it (a command, a path, a pattern), not a file's contents. */
 function clippedArgs(value: JsonValue): JsonValue {
@@ -1241,7 +1241,7 @@ async function dispatch(request: SdkRequest): Promise<SdkResult<SdkRequest["meth
   }
 }
 
-const IdSchema = z.object({ id: z.number() })
+const IdSchema = z.lazy(() => z.object({ id: z.number() }))
 
 function parseLine(line: string): JsonValue | undefined {
   try {

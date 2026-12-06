@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { HelperTally, type RecordHelperRun } from "./helper-tally.js"
 
 const mode = z.enum(["fast", "deep"]).default("fast")
-const commitInput = z.object({ mode, requestId: z.string().uuid(), cwd: z.string().min(1).max(4_096), prompt: z.string().max(12_000).optional(), model: z.string().max(400).optional() })
+const commitInput = z.lazy(() => z.object({ mode, requestId: z.string().uuid(), cwd: z.string().min(1).max(4_096), prompt: z.string().max(12_000).optional(), model: z.string().max(400).optional() }))
 
 /** A whole draft, every summary and inspection round included. */
 const DRAFT_TIMEOUT_MS = 120_000
@@ -19,13 +19,13 @@ const DRAFT_TIMEOUT_MS = 120_000
 const ELSEWHERE_EVIDENCE_BYTES = 4 * 1024 * 1024
 
 /** A machine's answer to `mako:git-draft-evidence` (`CommitEvidenceAnswer`). */
-const EvidenceAnswerSchema = z.object({
+const EvidenceAnswerSchema = z.lazy(() => z.object({
   scope: z.enum(["staged", "working-tree"]),
   files: z.array(z.object({ path: z.string(), change: z.string(), bytes: z.number(), withheld: z.string().optional() })),
   patches: z.array(z.string()),
   inputBytes: z.number(),
   warnings: z.array(z.string()),
-})
+}))
 
 /** A folder on another computer, asked through its conversation's route (`ElsewhereFolder`). */
 export type DraftingElsewhere = {

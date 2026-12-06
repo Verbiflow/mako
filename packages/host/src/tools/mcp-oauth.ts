@@ -36,25 +36,25 @@ const PENDING_MS = 10 * 60_000
 /** A token this close to its expiry is refreshed before it's used. */
 const REFRESH_AHEAD_MS = 60_000
 
-const TokensSchema = z.object({
+const TokensSchema = z.lazy(() => z.object({
   access_token: z.string().min(1),
   token_type: z.string().optional(),
   refresh_token: z.string().optional(),
   scope: z.string().optional(),
   expires_at: z.number().optional(),
-})
+}))
 
 /** Where an authorization server takes a token back (RFC 7009), when its metadata says. */
-const RevocationSchema = z.object({ revocation_endpoint: z.url().optional() }).loose()
+const RevocationSchema = z.lazy(() => z.object({ revocation_endpoint: z.url().optional() }).loose())
 
 /** A server's sign-in as `Secrets` keeps it: its tokens, the client Mako registered, and what issued them for what. */
-const RecordSchema = z.object({
+const RecordSchema = z.lazy(() => z.object({
   issuer: z.string().min(1),
   resource: z.string().min(1),
   redirectUri: z.string().min(1),
   client: z.object({ client_id: z.string().min(1), client_secret: z.string().optional() }).loose(),
   tokens: TokensSchema,
-})
+}))
 type SignIn = z.infer<typeof RecordSchema>
 
 interface Pending {

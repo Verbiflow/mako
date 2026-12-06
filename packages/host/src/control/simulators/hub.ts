@@ -44,7 +44,7 @@ export interface SimulatorHubOptions {
   env?: NodeJS.ProcessEnv
 }
 
-const AxElementSchema = z.object({
+const AxElementSchema = z.lazy(() => z.object({
   id: z.string().optional(),
   label: z.string().optional(),
   value: z.string().optional(),
@@ -52,7 +52,7 @@ const AxElementSchema = z.object({
   type: z.string().optional(),
   enabled: z.boolean().optional(),
   frame: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
-})
+}))
 export const AxSnapshotSchema = z.lazy(() => z.object({ screen: z.object({ width: z.number(), height: z.number() }).optional(), elements: z.array(AxElementSchema) }))
 export type AxSnapshot = z.infer<typeof AxSnapshotSchema>
 export type AxElement = z.infer<typeof AxElementSchema>

@@ -271,7 +271,7 @@ export interface ThreadToolDoor {
   caller(): AgentCaller
 }
 
-const ToolArgumentsSchema = z.record(z.string(), z.json())
+const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 /** What a door says back: the answer as one line of JSON (indentation was a third of its tokens), a refusal's first line naming it. */
 export function threadToolText(answer: ThreadMoveAnswer): string {

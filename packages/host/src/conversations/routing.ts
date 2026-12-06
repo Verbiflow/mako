@@ -55,7 +55,7 @@ export interface ApexRouterDeps {
 
 /** How long a description's draft is waited for: the person is looking at the field. */
 const DESCRIBE_TIMEOUT_MS = 8_000
-const DraftSchema = z.object({ description: z.string() })
+const DraftSchema = z.lazy(() => z.object({ description: z.string() }))
 
 /** How long an answer for the same words in the same folder stands. */
 const CACHE_MS = 10 * 60_000

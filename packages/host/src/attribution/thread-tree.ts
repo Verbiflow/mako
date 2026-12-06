@@ -19,7 +19,7 @@ export interface ThreadTree {
 }
 
 const NO_OBJECT = "0".repeat(40)
-const StagedLine = z.tuple([z.string(), z.string()])
+const StagedLine = z.lazy(() => z.tuple([z.string(), z.string()]))
 
 /**
  * The Thread's side of a partition as one Git tree per repository, written

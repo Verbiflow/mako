@@ -34,7 +34,7 @@ export type FinReportCard = z.infer<typeof FinReportCardSchema>
 
 /** The most cards one wake carries; a digest of more notices than this goes as wakes of this many (`nextBatch`). */
 export const FIN_REPORTS_MAX = 64
-const BlockSchema = z.object({ version: z.literal(1), reports: z.array(FinReportCardSchema).min(1).max(FIN_REPORTS_MAX) }).strict()
+const BlockSchema = z.lazy(() => z.object({ version: z.literal(1), reports: z.array(FinReportCardSchema).min(1).max(FIN_REPORTS_MAX) }).strict())
 const OPEN = "\n\n<mako-reports>\n"
 const CLOSE = "\n</mako-reports>"
 const MAX_BLOCK = 256 * 1024

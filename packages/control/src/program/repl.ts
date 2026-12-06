@@ -42,7 +42,7 @@ const functionNodes = new Set([
   "FunctionExpression",
   "ArrowFunctionExpression",
 ])
-const SyntaxNodeSchema = z.looseObject({ type: z.string() })
+const SyntaxNodeSchema = z.lazy(() => z.looseObject({ type: z.string() }))
 function returnsAtTopLevel(node: z.infer<typeof SyntaxNodeSchema>): boolean {
   if (node.type === "ReturnStatement") return true
   if (functionNodes.has(node.type)) return false
@@ -109,10 +109,10 @@ export function replCell(source: string): ReplCell {
 export type ReplCell = { expression: string; lexical: string[] }
 
 const PRESENT_VALUE = "mako.control.presentValue"
-const shownSchema = z.union([
+const shownSchema = z.lazy(() => z.union([
   z.object({ text: z.string() }).strict(),
   z.object({ json: z.string().optional() }).strict(),
-])
+]))
 /** Receives a cell's value, whatever the program built. */
 const showValue = z.function({ input: [z.unknown()], output: shownSchema }).implement((value) => {
   let text: string | undefined

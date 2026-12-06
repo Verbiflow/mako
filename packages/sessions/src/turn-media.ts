@@ -72,22 +72,22 @@ export function mediaKindOfType(mimeType: string): MediaKind | undefined {
 }
 
 const AbsolutePath = z.string().min(2).max(4_096).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/)
-const MediaFile = z.object({
+const MediaFile = z.lazy(() => z.object({
   path: AbsolutePath,
   caption: z.string().trim().min(1).max(500).optional().catch(undefined),
   digest: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
-})
+}))
 /** The longest name `show` versions what it shows under. */
 export const SHOW_NAME_CHARS = 80
 const ShowName = z.string().trim().min(1).max(SHOW_NAME_CHARS).optional().catch(undefined)
-const MediaReportSchema = z.object({
+const MediaReportSchema = z.lazy(() => z.object({
   via: z.enum(["show", "produced"]),
   title: z.string().trim().min(1).max(200).optional().catch(undefined),
   /** The name `show` was given, and the version of it this is: the same name shown again is its next version. */
   name: ShowName,
   version: z.number().int().positive().optional().catch(undefined),
   files: z.array(MediaFile).min(1).max(64),
-})
+}))
 /** What a tool result states under `MEDIA_META`. */
 export type MediaReport = z.infer<typeof MediaReportSchema>
 /**
@@ -95,7 +95,7 @@ export type MediaReport = z.infer<typeof MediaReportSchema>
  * through it and few state media, so one that states none reads as
  * `undefined` rather than failing a `safeParse`, which builds an `Error`.
  */
-const MediaMetaSchema = z.object({ [MEDIA_META]: MediaReportSchema }).optional().catch(undefined)
+const MediaMetaSchema = z.lazy(() => z.object({ [MEDIA_META]: MediaReportSchema }).optional().catch(undefined))
 /** A result's `_meta` as its decoder kept it: any JSON. */
 export type ResultMeta = z.infer<ReturnType<typeof z.json>> | undefined
 
@@ -152,11 +152,11 @@ export interface MediaCandidate {
 /** The parts of a tool call this reads: a tool entry, or a transcript row drawn from one. */
 export type MediaCall = Pick<EntryOf<"tool">, "id" | "status" | "input" | "details" | "attachments" | "effects" | "at" | "endedAt">
 
-const ShowInput = z.object({
+const ShowInput = z.lazy(() => z.object({
   files: z.array(z.object({ path: AbsolutePath, caption: z.string().trim().min(1).max(500).optional().catch(undefined) })).min(1).max(64),
   title: z.string().trim().min(1).max(200).optional().catch(undefined),
   name: ShowName,
-})
+}))
 
 /** Whether `identity` is Mako's `show`, however the harness named or wrapped it. */
 export function isShowCall(identity: ToolIdentity | undefined): boolean {

@@ -254,7 +254,7 @@ export const sendDatagram: DatagramSend = (packet, from, to, port) =>
   })
 
 /** What a command that failed said on its error stream, as `hostCommand` attaches it to its error. */
-const StderrSchema = z.object({ stderr: z.string() })
+const StderrSchema = z.lazy(() => z.object({ stderr: z.string() }))
 
 /** The ports a proof's listener takes instead of `WAKE_PORTS` (`MAKO_WAKE_PORTS=40009`). */
 export function wakePortsOf(env: NodeJS.ProcessEnv): readonly number[] | undefined {

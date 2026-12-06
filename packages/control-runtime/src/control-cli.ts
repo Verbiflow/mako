@@ -34,7 +34,7 @@ import {
 import { CloudControlConfigSchema } from "./cloud-control-config.js"
 import { BrowserCommandSchema } from "./contracts/browser-control.js"
 
-const object = z.record(z.string(), z.json())
+const object = z.lazy(() => z.record(z.string(), z.json()))
 async function input(path: string) {
   const stream = path === "-" ? process.stdin : createReadStream(resolve(path))
   const chunks: Buffer[] = []

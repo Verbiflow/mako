@@ -40,17 +40,17 @@ import { arriveMove, MoveArrivalInputSchema, readyForMove, stageMove, type MoveA
  */
 
 /** The hand-over as this device keeps it: the device's request, and how far it ran. */
-const HandOverSchema = z.object({
+const HandOverSchema = z.lazy(() => z.object({
   request: MoveHandOverRequestSchema,
   phase: z.enum(["arriving", "running", "done", "refused", "failed"]),
   /** The operations run so far, by id. */
   done: z.array(z.string()).default([]),
   lastError: z.string().optional(),
   since: z.number(),
-})
+}))
 
 /** A move this device got ready for: `<data root>/moves/devices/<move>.json`, written before each step it says. */
-const ArrivalRecordSchema = z.object({
+const ArrivalRecordSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   from: z.uuid(),
   thread: z.uuid(),
@@ -71,7 +71,7 @@ const ArrivalRecordSchema = z.object({
   /** A refusal asked before any hand-over came: none that comes after runs. */
   refused: z.string().optional(),
   handOver: HandOverSchema.optional(),
-})
+}))
 type ArrivalRecord = z.infer<typeof ArrivalRecordSchema>
 
 export const DeviceHandOverInputSchema = z.lazy(() => z.object({ from: z.uuid(), move: z.uuid(), request: MoveHandOverRequestSchema }).strict())

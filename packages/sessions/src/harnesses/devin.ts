@@ -273,7 +273,7 @@ export const DEVIN_TOOL_READING: AcpToolReading = {
   status: (update) => update._meta?.["cognition.ai/canceled"] === true ? "canceled" : undefined,
 }
 
-const PlanFileInputSchema = z.object({ file_path: z.string() })
+const PlanFileInputSchema = z.lazy(() => z.object({ file_path: z.string() }))
 
 /** Devin's words for a call the person stopped, on its end (`cognition.ai/canceled`). */
 const DEVIN_CANCELED = "Canceled due to user interrupt"
@@ -289,12 +289,12 @@ function devinPreview(part: { type: string; content?: { type: string; resource?:
  * them; each reads as `undefined` there rather than failing a `safeParse`,
  * which builds an `Error` each time.
  */
-const InferenceMeta = z.object({ "cognition.ai/inferenceToolName": z.string().trim().min(1).max(512) }).optional().catch(undefined)
+const InferenceMeta = z.lazy(() => z.object({ "cognition.ai/inferenceToolName": z.string().trim().min(1).max(512) }).optional().catch(undefined))
 /** An MCP call (3000.10.23): `mcp_call_tool`, its tool named `mcp__<server>__<tool>`, its `rawInput` the tool's own arguments. */
-const McpCallMeta = z.object({
+const McpCallMeta = z.lazy(() => z.object({
   "cognition.ai/inferenceToolName": z.literal("mcp_call_tool"),
   "cognition.ai/toolName": z.string().regex(/^mcp__.+?__.+$/),
-}).optional().catch(undefined)
+}).optional().catch(undefined))
 
 /**
  * Devin's `todo_write` input. Live, 3000.10.23 sends the list as a `plan`
@@ -324,17 +324,17 @@ export function devinQuietExitShown(code: number): string {
 
 type DevinToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>
 
-const TerminalExitMeta = z.object({ terminal_exit: z.object({ exit_code: z.number().int() }).loose() })
-const ClientMessageMeta = z.object({ "cognition.ai/clientMessageId": z.string().min(1) }).optional().catch(undefined)
+const TerminalExitMeta = z.lazy(() => z.object({ terminal_exit: z.object({ exit_code: z.number().int() }).loose() }))
+const ClientMessageMeta = z.lazy(() => z.object({ "cognition.ai/clientMessageId": z.string().min(1) }).optional().catch(undefined))
 
 /**
  * What a question's last update carries beside its result, live and
  * replayed. The replay sends no result, so the answers are the result.
  */
-const DevinAnsweredMeta = z.object({
+const DevinAnsweredMeta = z.lazy(() => z.object({
   "cognition.ai/answers": z.array(z.object({ question_index: z.number().int().nonnegative(), selected_options: z.array(z.string()) })),
   "cognition.ai/originalQuestions": z.array(z.object({ header: z.string().nullish() }).loose()),
-})
+}))
 
 function devinTodoPlan(update: DevinToolUpdate): SessionUpdate | null | undefined {
   if (update.sessionUpdate === "tool_call_update") return null
@@ -362,7 +362,7 @@ function devinQuietExit(meta: DevinToolUpdate["_meta"]): string | undefined {
   return code === undefined ? undefined : devinQuietExitShown(code)
 }
 
-const CwdMeta = z.object({ "cognition.ai/cwd": z.string() }).optional().catch(undefined)
+const CwdMeta = z.lazy(() => z.object({ "cognition.ai/cwd": z.string() }).optional().catch(undefined))
 
 /** What Devin's updates mean beyond ACP's own fields, read the same live and from its stores. */
 export const DEVIN_ACP_HOOKS = {

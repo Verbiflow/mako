@@ -78,11 +78,11 @@ parentPort.on("message", ({ id, kind, path, lease, pages }) => {
 `
 
 const ReplyId = z.number().int().positive()
-const Reply = z.union([
+const Reply = z.lazy(() => z.union([
   z.object({ id: ReplyId, kind: z.enum(["prime", "checkpoint", "open", "release"]), ok: z.boolean() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(true), bytes: z.number().nonnegative(), log: z.number().int(), checkpointed: z.number().int() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(false) }),
-])
+]))
 type Answer = z.infer<typeof Reply>
 type Ask = { kind: "prime"; path: string } | { kind: "checkpoint"; path: string } | { kind: "open"; lease: number; path: string } | { kind: "check"; lease: number; pages: number } | { kind: "release"; lease: number }
 interface Generation {

@@ -8,7 +8,7 @@ import { ApexPlacesSchema } from "./apex-places.js"
 import { McpListServerSchema } from "./config-kinds.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
-const AccountMcpServerSchema = z.object({
+const AccountMcpServerSchema = z.lazy(() => z.object({
   name: z.string().min(1).max(128),
   transport: z.enum(["stdio", "http", "sse"]),
   command: z.string().max(1024).optional(),
@@ -16,16 +16,16 @@ const AccountMcpServerSchema = z.object({
   url: z.string().max(2048).optional(),
   envNames: z.array(z.string().max(128)).max(64),
   headerNames: z.array(z.string().max(128)).max(64),
-})
+}))
 export type AccountMcpServer = z.infer<typeof AccountMcpServerSchema>
 /** How many texts of one project's committed recipe stay approved: a branch or two that differ from the main one. */
 export const RECIPE_APPROVED_TEXTS = 4
 /** How many projects' approvals the account keeps; the one approved longest ago gives way. */
 export const RECIPE_APPROVED_PROJECTS = 60
-const RecipeApprovedSchema = z.record(z.string().min(1).max(160), z.object({
+const RecipeApprovedSchema = z.lazy(() => z.record(z.string().min(1).max(160), z.object({
   prints: z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(RECIPE_APPROVED_TEXTS),
   at: z.number().int().nonnegative(),
-})).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS)
+})).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS))
 export type RecipeApproved = z.infer<typeof RecipeApprovedSchema>
 
 /** Mako's own MCP list as the account keeps it (`mcp.list`). */

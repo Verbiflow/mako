@@ -60,11 +60,11 @@ const PARALLEL = 16
 const Oid = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
 
 /** One version of a file on disk: its blob id and permission bits; null for no file. */
-const VersionSchema = z.object({ oid: Oid, perm: z.number().int().min(0).max(0o777) }).nullable()
+const VersionSchema = z.lazy(() => z.object({ oid: Oid, perm: z.number().int().min(0).max(0o777) }).nullable())
 export type Version = NonNullable<z.infer<typeof VersionSchema>>
 
 /** One file's part in a move, relative to its repository. */
-const MovePathSchema = z.object({
+const MovePathSchema = z.lazy(() => z.object({
   path: z.string().min(1),
   how: z.enum(["whole", "lines"]),
   /** In the worktree before: the base. */
@@ -79,20 +79,20 @@ const MovePathSchema = z.object({
   unattributed: z.literal(true).optional(),
   /** Of "Bring these": it came, by itself; `MovePlan.brought` once every one has. */
   brought: z.literal(true).optional(),
-})
+}))
 export type MovePath = z.infer<typeof MovePathSchema>
 
 /** An index entry of the main checkout the move changes, as `<mode> <oid>`; null for none. */
-const IndexChangeSchema = z.object({
+const IndexChangeSchema = z.lazy(() => z.object({
   path: z.string().min(1),
   from: z.string().nullable(),
   to: z.string().nullable(),
   /** It was staged in part and some of it stayed, so it is now unstaged. */
   unstaged: z.literal(true).optional(),
-})
+}))
 export type IndexChange = z.infer<typeof IndexChangeSchema>
 
-const RepositoryPlanSchema = z.object({
+const RepositoryPlanSchema = z.lazy(() => z.object({
   repoRoot: z.string(),
   worktree: z.string(),
   head: z.string(),
@@ -104,10 +104,10 @@ const RepositoryPlanSchema = z.object({
   index: z.array(IndexChangeSchema),
   /** The same move with the uncertain and unattributed lines brought: what "Bring these" changes afterwards. */
   bring: z.array(MovePathSchema),
-})
+}))
 export type RepositoryPlan = z.infer<typeof RepositoryPlanSchema>
 
-const MoveShareSchema = z.object({ files: z.number().int().nonnegative(), lines: z.number().int().nonnegative(), paths: z.array(z.string()) })
+const MoveShareSchema = z.lazy(() => z.object({ files: z.number().int().nonnegative(), lines: z.number().int().nonnegative(), paths: z.array(z.string()) }))
 export const MoveOutcomeSchema = z.object({
   came: MoveShareSchema,
   likely: MoveShareSchema.optional(),

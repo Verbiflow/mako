@@ -36,35 +36,35 @@ import { CodexAgentMetaSchema, codexNativeAgent } from "./codex-native-agent.js"
 /** How deep spawned agents of spawned agents are followed. */
 const MAX_DEPTH = 4
 
-const Activity = z.object({
+const Activity = z.lazy(() => z.object({
   type: z.literal("SubAgentActivity"),
   id: z.string(),
   kind: z.string(),
   agent_thread_id: z.string(),
   agent_path: z.string().optional(),
-})
-const Collab = z.object({
+}))
+const Collab = z.lazy(() => z.object({
   type: z.literal("CollabAgentToolCall"),
   id: z.string(),
   tool: z.string(),
   receiver_thread_ids: z.array(z.string()).optional(),
   agents_states: z.record(z.string(), z.object({ status: z.string() }).nullish()).optional(),
-})
-const ItemLine = z.object({ payload: z.object({ item: z.unknown().optional() }) })
-const Spawn = z.object({
+}))
+const ItemLine = z.lazy(() => z.object({ payload: z.object({ item: z.unknown().optional() }) }))
+const Spawn = z.lazy(() => z.object({
   subagent: z.object({ thread_spawn: z.object({ parent_thread_id: z.string(), agent_path: z.string().nullish(), agent_nickname: z.string().nullish(), agent_role: z.string().nullish() }) }),
-})
+}))
 /** A thread another started that no spawn edge names (a review; a `guardian` approval reviewer is `{"other": "guardian"}`), by its meta's `parent_thread_id`. */
-const Started = z.object({ subagent: z.union([z.string(), z.object({ other: z.string() }).transform((value) => value.other)]) })
-  .transform(({ subagent }) => ({ role: subagent, title: subagent === "review" ? "Code review" : subagent }))
-const ReviewEnd = z.object({ type: z.literal("ExitedReviewMode"), id: z.string() })
-const ReviewEndEvent = z.object({ payload: z.object({ type: z.literal("exited_review_mode"), item_id: z.string().optional() }) })
-const TableRow = z.object({ name: z.string() })
+const Started = z.lazy(() => z.object({ subagent: z.union([z.string(), z.object({ other: z.string() }).transform((value) => value.other)]) })
+  .transform(({ subagent }) => ({ role: subagent, title: subagent === "review" ? "Code review" : subagent })))
+const ReviewEnd = z.lazy(() => z.object({ type: z.literal("ExitedReviewMode"), id: z.string() }))
+const ReviewEndEvent = z.lazy(() => z.object({ payload: z.object({ type: z.literal("exited_review_mode"), item_id: z.string().optional() }) }))
+const TableRow = z.lazy(() => z.object({ name: z.string() }))
 /** Empty text in the state database is no value. */
 const Text = z.string().nullable().transform((value) => value || undefined)
 const Stamp = z.number().nullable().transform((value) => (value && value > 0 ? new Date(value).toISOString() : undefined))
-const ReviewRow = z.object({ id: z.string().min(1), rollout: Text, created: Stamp })
-const EdgeRow = z.object({
+const ReviewRow = z.lazy(() => z.object({ id: z.string().min(1), rollout: Text, created: Stamp }))
+const EdgeRow = z.lazy(() => z.object({
   child: z.string().min(1),
   status: z.string().nullable(),
   rollout: Text,
@@ -75,7 +75,7 @@ const EdgeRow = z.object({
   model: Text,
   created: Stamp,
   updated: Stamp,
-})
+}))
 const ENDED = new Set(["completed", "interrupted", "errored", "shutdown"])
 const SPAWNS = new Set(["spawn_agent", "spawnAgent", "resume_agent", "resumeAgent"])
 

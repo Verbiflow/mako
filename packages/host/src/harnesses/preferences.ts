@@ -34,7 +34,7 @@ export interface PreferenceDeps {
   log?(message: string, fields?: Record<string, string | number | boolean>): void
 }
 
-const StoredSchema = z.object({
+const StoredSchema = z.lazy(() => z.object({
   version: z.literal(1),
   /** As the account last said them, at its revision. */
   held: PreferencesSchema.catch({}).default({}),
@@ -44,7 +44,7 @@ const StoredSchema = z.object({
   unsent: PreferencesSchema.catch({}).default({}),
   /** Preferences this device has offered from what it kept before the account kept them: each offered once. */
   offered: z.array(z.string()).catch([]).default([]),
-})
+}))
 type Stored = { held: Preferences; revision?: number; account?: string; unsent: Preferences; offered: string[] }
 
 /** What a device kept of some preferences before the account kept them, by name: undefined where it kept nothing. */

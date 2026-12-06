@@ -16,14 +16,14 @@ export interface BrowserCall {
   close?(): Promise<void>
 }
 
-const imageSchema = z.object({
+const imageSchema = z.lazy(() => z.object({
   data: z.string().max(24 * 1024 * 1024),
   mimeType: z.enum(["image/png", "image/jpeg"]),
   target: z.json(),
   view: z.string(),
   coordinates: z.json().optional(),
   clip: z.json().optional(),
-})
+}))
 
 /** The action literal one member of the wire contract's union answers to. */
 export function actionNameOf(

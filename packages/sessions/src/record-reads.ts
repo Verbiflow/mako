@@ -16,7 +16,7 @@ import type { RecordStore } from "./record-store.js"
 export const RESTORED = "restored"
 const MARK = ".mako-restored.json"
 /** A home's mark: the capture it was restored from, and its children's transcripts not written yet, by their place in it. */
-const MarkSchema = z.object({ capturedAt: z.number(), deferred: z.array(z.string()).optional() })
+const MarkSchema = z.lazy(() => z.object({ capturedAt: z.number(), deferred: z.array(z.string()).optional() }))
 
 /** How to make readers like the catalog's own, over a restored home. */
 export interface ReadBack {

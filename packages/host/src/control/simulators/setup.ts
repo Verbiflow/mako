@@ -54,14 +54,14 @@ const FIX_STEP = {
 /** Steps over in a moment, answered done rather than started. */
 const QUICK: ReadonlySet<SetupFix> = new Set(["get-xcode", "allow-agents"])
 
-const StateSchema = z.object({
+const StateSchema = z.lazy(() => z.object({
   wasReady: z.boolean().default(false),
   waitingSince: z.number().optional(),
   tried: z.object({ at: z.number(), firstFrameMs: z.number().optional() }).optional(),
-})
-const XcodeInfo = z.object({ CFBundleShortVersionString: z.string() })
-const XcodeVersion = z.object({ ProductBuildVersion: z.string() })
-const ConsentSchema = z.object({ projects: z.record(z.string(), z.object({ allowed: z.boolean(), at: z.number() })).default({}) })
+}))
+const XcodeInfo = z.lazy(() => z.object({ CFBundleShortVersionString: z.string() }))
+const XcodeVersion = z.lazy(() => z.object({ ProductBuildVersion: z.string() }))
+const ConsentSchema = z.lazy(() => z.object({ projects: z.record(z.string(), z.object({ allowed: z.boolean(), at: z.number() })).default({}) }))
 
 /** The developer folder inside an Xcode bundle, which every Xcode tool Mako runs is pointed at. */
 export function developerFolder(xcode: XcodeFound): string {

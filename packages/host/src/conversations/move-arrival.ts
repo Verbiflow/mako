@@ -299,9 +299,9 @@ async function pulledAhead(deps: Pick<MoveArrivalDeps, "ahead">, folder: string)
   deps.ahead?.delete(folder)
 }
 
-const ArrivedMarkSchema = z.object({ move: z.uuid(), sha256: z.string(), at: z.number(), start: MoveCheckpointSchema.optional() })
+const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number(), start: MoveCheckpointSchema.optional() }))
 /** The checkout staged ahead of a move's hand-over, by its checkpoint's hash. */
-const StagedMarkSchema = z.object({ move: z.uuid(), sha256: z.string(), at: z.number() })
+const StagedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number() }))
 
 export const MoveStageInputSchema = z.lazy(() => z.object({
   move: z.uuid(),

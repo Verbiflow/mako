@@ -3,7 +3,7 @@ import { HOST_FAILURE_KINDS, PROVIDER_FAILURE_KINDS, type ProviderFailureKind } 
 import { z } from "zod"
 
 /** A verdict with its origin: typed host facts, native protocol facts, or text admitted by a native transport. */
-const CurrentFailureEvidenceSchema = z.union([
+const CurrentFailureEvidenceSchema = z.lazy(() => z.union([
   z.object({ kind: z.literal("rate-limited"), source: z.literal("native-limit") }),
   z.object({ kind: z.enum(PROVIDER_FAILURE_KINDS), source: z.literal("native-error") }),
   z.object({ kind: z.enum(HOST_FAILURE_KINDS), source: z.literal("host") }),
@@ -14,10 +14,10 @@ const CurrentFailureEvidenceSchema = z.union([
     z.object({ kind: z.literal("unknown"), source: z.literal("provider-error") }),
     z.object({ kind: z.literal("provider-unavailable"), source: z.enum(["credential-current", "gateway-response", "unconfirmed-auth"]) }),
   ]),
-])
+]))
 /** Older journals read the fallback; current readers recover its exact origin/kind. */
-const ExactFailureEvidenceSchema = z.object({ exact: CurrentFailureEvidenceSchema })
-const UnknownExactFailureSchema = z.object({ exact: z.unknown().refine(value => value !== undefined) })
+const ExactFailureEvidenceSchema = z.lazy(() => z.object({ exact: CurrentFailureEvidenceSchema }))
+const UnknownExactFailureSchema = z.lazy(() => z.object({ exact: z.unknown().refine(value => value !== undefined) }))
 export const ProviderFailureEvidenceSchema = z.preprocess(value => {
   // Most requests have no evidence and most evidence no `exact`: neither is put to the two schemas below, whose
   // refusals each built an error, a quarter of a cold open's time for a conversation of five thousand requests.
@@ -58,13 +58,13 @@ export function readStoredFailure<Fields extends { failure?: ProviderFailureKind
 }
 
 /** A JSON object as revived, its fields kept. */
-const JsonObjectSchema = z.record(z.string(), z.custom<Json>(() => true))
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.custom<Json>(() => true)))
 /** The kinds older builds don't know, as they're written in JSON: text without one needs no walk. */
 const NEWER_KIND_TEXT = NEWER_KINDS.map((kind) => JSON.stringify(kind))
 /** An object (a request, a failed transfer's state) whose `failure` is a kind older builds don't know. */
-const NewerFailureSchema = z.looseObject({ failure: z.enum(NEWER_KINDS), exactFailure: z.string().optional() })
+const NewerFailureSchema = z.lazy(() => z.looseObject({ failure: z.enum(NEWER_KINDS), exactFailure: z.string().optional() }))
 /** An object (a request, a session) whose evidence names a kind older builds don't know, not yet saved beside one they do. */
-const NewerEvidenceSchema = z.looseObject({ failureEvidence: z.object({ kind: z.enum(NEWER_KINDS), source: z.string() }).loose() })
+const NewerEvidenceSchema = z.lazy(() => z.looseObject({ failureEvidence: z.object({ kind: z.enum(NEWER_KINDS), source: z.string() }).loose() }))
 
 /** One JSON value, as `JSON.parse` revives it from the leaves up: a newer kind or evidence saved as older builds read it. */
 function olderReadableValue(_key: string, value: Json): Json {
@@ -92,9 +92,9 @@ export function olderReadable(text: string | undefined): string | undefined {
 }
 
 /** An object sent with an exact kind beside the reading every build knows (`olderReadable`). */
-const SentExactSchema = z.looseObject({ exactFailure: z.string() })
+const SentExactSchema = z.lazy(() => z.looseObject({ exactFailure: z.string() }))
 /** An object whose evidence was sent beside the reading every build knows (`storedFailureEvidence`). */
-const SentEvidenceSchema = z.looseObject({ failureEvidence: z.looseObject({ exact: z.custom<Json>(() => true) }) })
+const SentEvidenceSchema = z.lazy(() => z.looseObject({ failureEvidence: z.looseObject({ exact: z.custom<Json>(() => true) }) }))
 
 /** One JSON value as `JSON.parse` revives it: a kind and evidence sent for older readers, taken back exactly. */
 function exactValue(_key: string, value: Json): Json {

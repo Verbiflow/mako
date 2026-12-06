@@ -13,9 +13,9 @@ const displayName = z
         character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127
     )
   )
-const preferences = z.object({ profile: z.object({ name: displayName }) })
-const localStateProfiles = z.object({ profile: z.object({ info_cache: z.record(z.string(), z.json()) }) })
-const profileInfo = z.object({ name: displayName })
+const preferences = z.lazy(() => z.object({ profile: z.object({ name: displayName }) }))
+const localStateProfiles = z.lazy(() => z.object({ profile: z.object({ info_cache: z.record(z.string(), z.json()) }) }))
+const profileInfo = z.lazy(() => z.object({ name: displayName }))
 
 /** A unique profile is identifiable; multiple profiles must never use last-used. */
 export async function singleBrowserProfile(

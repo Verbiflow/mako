@@ -191,7 +191,7 @@ export type CloudCheckpointsOptions = {
   afterWriteMs?: number
 }
 
-const KeptSchema = z.object({
+const KeptSchema = z.lazy(() => z.object({
   /** Each bundle the last record named, by hash, and its bytes: sent again only when it changed. */
   sha256: z.array(z.string()),
   bytes: z.number().int().nonnegative(),
@@ -200,9 +200,9 @@ const KeptSchema = z.object({
   sentAt: z.number(),
   /** The last record as sent, but its time: a record with nothing new isn't sent again. */
   record: z.string(),
-})
+}))
 type Kept = z.infer<typeof KeptSchema>
-const FileSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), KeptSchema) })
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.record(z.string(), KeptSchema) }))
 
 export class CloudCheckpoints {
   readonly #options: CloudCheckpointsOptions
@@ -759,7 +759,7 @@ export function checkpointThreads(rows: readonly ReportedSession[], activeReques
  * account may have continued any of them while this Mac was off, whatever stopped it, so none runs here until the
  * account says whose it is (`AwayNotes.hold`).
  */
-const KeptSessionsSchema = z.object({ sessions: z.array(z.object({ session: z.string(), generation: z.number().int().nonnegative() })) })
+const KeptSessionsSchema = z.lazy(() => z.object({ sessions: z.array(z.object({ session: z.string(), generation: z.number().int().nonnegative() })) }))
 
 export function keptSessions(file: string): Array<{ session: string; generation: number }> {
   try {

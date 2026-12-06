@@ -6,22 +6,22 @@ import {
 import { BrowserFault } from "./contracts/browser-control.js"
 import type { JsonObject } from "./json.js"
 
-const rectangle = z.object({
+const rectangle = z.lazy(() => z.object({
   x: z.number(),
   y: z.number(),
   width: z.number().positive(),
   height: z.number().positive(),
-})
-const viewport = z.object({
+}))
+const viewport = z.lazy(() => z.object({
   pageX: z.number(),
   pageY: z.number(),
   clientWidth: z.number().positive(),
   clientHeight: z.number().positive(),
-})
-const LayoutMetricsSchema = z.object({
+}))
+const LayoutMetricsSchema = z.lazy(() => z.object({
   cssContentSize: rectangle,
   cssVisualViewport: viewport,
-})
+}))
 export type LayoutMetrics = z.infer<typeof LayoutMetricsSchema>
 export interface ElementBox {
   x: number

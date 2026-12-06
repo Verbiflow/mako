@@ -243,10 +243,10 @@ function runEnd(status: string | undefined, error: string | undefined): CursorSd
   return undefined
 }
 
-const RunEventSchema = z.object({ type: z.literal("sdk_message"), message: CursorSdkMessageSchema })
-const RunEventRow = z.tuple([z.string().nullable(), z.string().nullable(), z.number().int()])
+const RunEventSchema = z.lazy(() => z.object({ type: z.literal("sdk_message"), message: CursorSdkMessageSchema }))
+const RunEventRow = z.lazy(() => z.tuple([z.string().nullable(), z.string().nullable(), z.number().int()]))
 /** The run's request, which the SDK records ahead of what the run streamed. */
-const RunRequestSchema = z.object({ message: z.object({ type: z.literal("request") }) })
+const RunRequestSchema = z.lazy(() => z.object({ message: z.object({ type: z.literal("request") }) }))
 
 /**
  * Every message a run streamed, as the SDK keeps it in `run_events`: the

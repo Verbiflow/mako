@@ -17,12 +17,12 @@ import type { AcpMcpStartupDecoder, AcpNotificationDecoding } from "../acp-sourc
  * Lines said before the session exists carry an empty `sessionId` (`null` in
  * some builds).
  */
-const Output = z.object({
+const Output = z.lazy(() => z.object({
   sessionId: z.string().nullish(),
   channel: z.string().nullish(),
   message: z.string(),
   level: z.string().nullish(),
-})
+}))
 
 const FAILURES: readonly [RegExp, (reason: string) => string][] = [
   [/^MCP server '(.+?)' connection failed: (.+)$/s, (reason) => reason],

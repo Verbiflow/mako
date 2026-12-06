@@ -43,7 +43,7 @@ export interface DeviceRoutes {
   device(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue>
 }
 
-const DeviceBodySchema = z.object({ device: z.string().min(1).max(200), command: z.record(z.string(), z.json()) })
+const DeviceBodySchema = z.lazy(() => z.object({ device: z.string().min(1).max(200), command: z.record(z.string(), z.json()) }))
 
 export async function startControlService(
   browser: BrowserService,

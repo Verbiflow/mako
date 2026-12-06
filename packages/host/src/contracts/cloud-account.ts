@@ -37,7 +37,7 @@ export const CloudDeviceSchema = z.lazy(() => z.object({
 export type CloudDevice = z.infer<typeof CloudDeviceSchema>
 
 /** Where a request came from, as the cloud read its address: never the address. */
-const CloudPlaceSchema = z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() })
+const CloudPlaceSchema = z.lazy(() => z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() }))
 
 /**
  * A browser signed in to the account on the cloud's pages, where it can connect new devices: how and where it signed

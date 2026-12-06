@@ -166,7 +166,7 @@ const SymbolicHotKey = z.object({
   enabled: z.union([z.boolean(), z.number().transform((value) => value !== 0)]).optional(),
   value: z.object({ parameters: z.array(z.number()).min(3).optional() }).optional(),
 })
-const SymbolicHotKeys = z.object({ AppleSymbolicHotKeys: z.record(z.string(), z.unknown()) })
+const SymbolicHotKeys = z.lazy(() => z.object({ AppleSymbolicHotKeys: z.record(z.string(), z.unknown()) }))
 
 function preferencesOf(json: string): z.infer<typeof SymbolicHotKeys> | null {
   try {

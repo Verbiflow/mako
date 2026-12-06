@@ -361,6 +361,11 @@ conversations?.live`) rather than a domain importing another's files.
   window holds doesn't expire there (`verifyFilePreview`'s `ageless`): a
   gallery opened on a video its transcript read two hours before had only a
   dead URL. A changed file and another host's URL are still refused.
+- **Schemas are built on first use.** A module-level composite schema, exported
+  or the module's own, is `z.lazy(() => z.object(…))` unless something reads
+  its structure (`.shape`, `.options`, `.extend` …): `scripts/lazy-schemas.mjs`
+  (in `npm run lint`, `--fix` wraps them) holds it. A lazy schema parses as
+  the eager one did; a start builds only those it parses.
 - **No module-level state.** What the host holds lives in what `createHost`
   builds, so a test makes the one domain it needs. `check-host-module-state.mjs`
   (in `npm run lint`) fails on any module-level `let` and any empty

@@ -16,9 +16,9 @@ export const MCP_SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const RESERVED = new Set([MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER])
 
 export const McpServerNameSchema = z.string().regex(MCP_SERVER_NAME, "A name is lowercase letters, digits, `_`, `.` and `-`, up to 64").refine((name) => !RESERVED.has(name), "That name is Mako's own")
-const SecretsSchema = z.array(z.string().regex(MCP_SECRET_NAME, "A secret's name is letters, digits, `_` and `-`")).max(16)
+const SecretsSchema = z.lazy(() => z.array(z.string().regex(MCP_SECRET_NAME, "A secret's name is letters, digits, `_` and `-`")).max(16)
   .refine((names) => new Set(names.map((name) => name.toLowerCase())).size === names.length, "Each secret is named once")
-  .default([])
+  .default([]))
 const ProjectSchema = z.string().min(1).max(4096).optional()
 
 /** One server on Mako's list as its file keeps it (`tools/mcp-list.ts`): names its secrets, never holds a value. */
@@ -77,7 +77,7 @@ export const HookChangeSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("remove"), entryId: z.string().min(1).max(400) }).strict(),
 ]))
 
-const DiffLineSchema = z.object({ kind: z.enum(["context", "add", "remove"]), text: z.string().max(4000), before: z.number().optional(), after: z.number().optional() })
+const DiffLineSchema = z.lazy(() => z.object({ kind: z.enum(["context", "add", "remove"]), text: z.string().max(4000), before: z.number().optional(), after: z.number().optional() }))
 
 /**
  * An agent's change to a harness's hooks, previewed through native authoring as Settings previews one: the file it

@@ -11,7 +11,7 @@ const KEPT = 1024
  */
 const OUTPUT_KEPT = 2048
 /** What a tool that starts a task runs: Bash's and Monitor's command, an Agent's prompt. */
-const ToolInputSchema = z.object({ command: z.string(), prompt: z.string() }).partial()
+const ToolInputSchema = z.lazy(() => z.object({ command: z.string(), prompt: z.string() }).partial())
 type ToolInput = z.infer<typeof ToolInputSchema>
 const settledKinds = new Set(["completed", "failed", "canceled", "unknown"])
 

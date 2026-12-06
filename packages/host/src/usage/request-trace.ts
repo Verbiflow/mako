@@ -128,12 +128,12 @@ export class Trace {
  * The client's own request object, as its channels name it: the key every later message about it is found by, so it's
  * checked in place, never copied. Its headers are a flat list of names and values (a value may be several).
  */
-const ClientRequestFieldsSchema = z.object({ headers: z.array(z.union([z.string(), z.array(z.string())])), body: z.unknown() }).loose()
+const ClientRequestFieldsSchema = z.lazy(() => z.object({ headers: z.array(z.union([z.string(), z.array(z.string())])), body: z.unknown() }).loose())
 type ClientRequest = z.infer<typeof ClientRequestFieldsSchema>
 const ClientRequestSchema = z.custom<ClientRequest>((value) => ClientRequestFieldsSchema.safeParse(value).success)
 
 /** A message about a request; `sendHeaders` names the connection it went out on too. */
-const RequestMessageSchema = z.object({ request: ClientRequestSchema, socket: z.instanceof(Socket).optional() })
+const RequestMessageSchema = z.lazy(() => z.object({ request: ClientRequestSchema, socket: z.instanceof(Socket).optional() }))
 type RequestMessage = z.infer<typeof RequestMessageSchema>
 
 /** A channel's listener that reads only messages about requests, and passes over anything else. */

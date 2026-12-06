@@ -122,7 +122,7 @@ export class UnreadIndex {
 }
 
 /** The index at `file`, made if need be; null for one in a newer format this build can't write. */
-const DataVersionSchema = z.object({ data_version: z.number() })
+const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
 
 function open(file: string | null, writer: string | undefined): DatabaseSync | null {
   if (file) mkdirSync(dirname(file), { recursive: true })
@@ -150,10 +150,10 @@ function open(file: string | null, writer: string | undefined): DatabaseSync | n
   }
 }
 
-const RowSchema = z.object({
+const RowSchema = z.lazy(() => z.object({
   path: z.string(), harness: z.string(), nativeId: z.string(), translator: z.string(), id: z.string(), kind: z.string(), reason: z.string(),
   record: z.string().nullable(), at: z.number().nullable(),
-})
+}))
 
 export interface UnreadRow {
   path: string

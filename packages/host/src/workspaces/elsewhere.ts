@@ -91,11 +91,11 @@ function boardOf(channel: string, args: readonly unknown[], folder: string): boo
 }
 
 /** A board's request, as `mako:project-board`'s schema took it: the folders it reads. */
-const BoardArgsSchema = z.tuple([z.looseObject({ folders: z.array(z.string()) })])
+const BoardArgsSchema = z.lazy(() => z.tuple([z.looseObject({ folders: z.array(z.string()) })]))
 /** A board as its machine answered it: its repositories, by key (`repositoryKey`). */
-const BoardAnswerSchema = z.looseObject({ repositories: z.record(z.string(), z.unknown()) })
+const BoardAnswerSchema = z.lazy(() => z.looseObject({ repositories: z.record(z.string(), z.unknown()) }))
 /** One pull request opened from a board, as `mako:board-pull`'s schema took it. */
-const BoardPullArgsSchema = z.tuple([z.looseObject({ repository: z.string() })])
+const BoardPullArgsSchema = z.lazy(() => z.tuple([z.looseObject({ repository: z.string() })]))
 
 /**
  * The repositories each cloud folder's board named, as its machine answered it, so a pull request opened from that

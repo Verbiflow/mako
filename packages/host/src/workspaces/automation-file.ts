@@ -38,14 +38,14 @@ export interface AutomationFileReading {
 }
 
 const JsonSchema = z.json()
-const JsonObjectSchema = z.record(z.string(), z.json())
-const LegacyDocumentSchema = z.object({ automations: z.array(z.json()) })
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
+const LegacyDocumentSchema = z.lazy(() => z.object({ automations: z.array(z.json()) }))
 /** A word where one is expected: a kind's, an id's, a legacy prompt's or trigger's. */
 const TextSchema = z.string()
 /** What tells the first shape apart: a plain prompt, or a `trigger`. */
-const LegacyMarkSchema = z.union([z.object({ prompt: z.string() }).loose(), z.object({ trigger: z.json() }).loose()])
-const KindSchema = z.object({ kind: z.string() }).loose()
-const IdSchema = z.object({ id: z.string() }).loose()
+const LegacyMarkSchema = z.lazy(() => z.union([z.object({ prompt: z.string() }).loose(), z.object({ trigger: z.json() }).loose()]))
+const KindSchema = z.lazy(() => z.object({ kind: z.string() }).loose())
+const IdSchema = z.lazy(() => z.object({ id: z.string() }).loose())
 
 export function automationsFile(project: string): string {
   return join(project, AUTOMATIONS_FILE)

@@ -28,7 +28,7 @@ export const OriginalValueSchema = z.lazy(() => z.discriminatedUnion("type", [
 ]))
 export type OriginalValue = z.infer<typeof OriginalValueSchema>
 
-const Key = z.record(z.string(), z.union([z.string(), z.number()]))
+const Key = z.lazy(() => z.record(z.string(), z.union([z.string(), z.number()])))
 
 export const OriginalPartSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** A run of a file's plain bytes, `[from, to)`. */

@@ -10,8 +10,8 @@ import { catalogGeneration, readGeneration } from "./snapshot-catalog.js"
  * host's (`synchronous=FULL`), committing each write it's given in turn, in one transaction, and answering with the
  * catalog's generation before and after it.
  */
-const DataSchema = z.object({ path: z.string() })
-const WriteSchema = z.object({ id: z.number(), statements: z.array(z.object({ sql: z.string(), values: z.array(z.union([z.string(), z.number(), z.null()])) })) })
+const DataSchema = z.lazy(() => z.object({ path: z.string() }))
+const WriteSchema = z.lazy(() => z.object({ id: z.number(), statements: z.array(z.object({ sql: z.string(), values: z.array(z.union([z.string(), z.number(), z.null()])) })) }))
 
 const asked = DataSchema.safeParse(workerData)
 // Imported anywhere but a writer's thread, it does nothing.

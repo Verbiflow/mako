@@ -389,7 +389,7 @@ export const SECRET_READ_FORMATS = [1, 2] as const
  */
 export const SECRET_WRITE_FORMAT: (typeof SECRET_READ_FORMATS)[number] = 1
 
-const FileRecordSchema = z.object({
+const FileRecordSchema = z.lazy(() => z.object({
   format: z.union([z.literal(1), z.literal(2)]),
   sealer: z.enum(["aes-256-gcm", "plain"]),
   kind: KindSchema,
@@ -398,7 +398,7 @@ const FileRecordSchema = z.object({
   savedAt: z.string(),
   expiresAt: ExpirySchema.nullable(),
   sealed: z.string(),
-})
+}))
 type FileRecord = z.infer<typeof FileRecordSchema>
 const MAX_FILE_BYTES = 2 * MAX_VALUE_BYTES
 

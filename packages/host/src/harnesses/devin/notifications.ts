@@ -28,19 +28,19 @@ const IGNORED = new Set([
 
 const text = z.string().nullish()
 /** Undefined where a notification names no session, rather than a failed `safeParse`, which builds an `Error`. */
-const Session = z.object({ sessionId: z.string() }).optional().catch(undefined)
-const Compaction = z.object({ sessionId: z.string(), status: z.string(), summary: text })
-const ConnectionRetry = z.object({
+const Session = z.lazy(() => z.object({ sessionId: z.string() }).optional().catch(undefined))
+const Compaction = z.lazy(() => z.object({ sessionId: z.string(), status: z.string(), summary: text }))
+const ConnectionRetry = z.lazy(() => z.object({
   sessionId: z.string(),
   attempt: z.number().int().positive().nullish(),
   maxAttempts: z.number().int().positive().nullish(),
   isStreamRetry: z.boolean().nullish(),
-})
-const AgentStopped = z.object({ sessionId: z.string(), cause: z.string(), errorMessage: text })
-const Output = z.object({ sessionId: z.string().nullish(), message: z.string(), level: z.string().nullish() })
-const Modal = z.object({ sessionId: z.string(), message: z.string(), detail: text, level: z.string().nullish() })
-const Billing = z.object({ sessionId: z.string(), title: text, body: text })
-const HistoryRewound = z.object({ sessionId: z.string(), firstRemovedUserMessageId: z.string() })
+}))
+const AgentStopped = z.lazy(() => z.object({ sessionId: z.string(), cause: z.string(), errorMessage: text }))
+const Output = z.lazy(() => z.object({ sessionId: z.string().nullish(), message: z.string(), level: z.string().nullish() }))
+const Modal = z.lazy(() => z.object({ sessionId: z.string(), message: z.string(), detail: text, level: z.string().nullish() }))
+const Billing = z.lazy(() => z.object({ sessionId: z.string(), title: text, body: text }))
+const HistoryRewound = z.lazy(() => z.object({ sessionId: z.string(), firstRemovedUserMessageId: z.string() }))
 
 /** Causes a turn ends on without failing: the turn's own end, a Stop, a restart of Devin's loop, or Mako closing the process. */
 const ENDED = new Set(["complete", "cancelled", "interrupted", "restart", "shutdown"])

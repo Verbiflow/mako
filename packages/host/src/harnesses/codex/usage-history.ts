@@ -14,23 +14,23 @@ import {
 } from "../../usage/index.js"
 
 /** Codex's own counts, as the rollout reports them: `input` includes both caches. */
-const RawCodexUsageSchema = z.object({
+const RawCodexUsageSchema = z.lazy(() => z.object({
   input: z.number().nonnegative(),
   output: z.number().nonnegative(),
   cachedInput: z.number().nonnegative(),
   cacheWrite: z.number().nonnegative(),
-})
+}))
 type RawCodexUsage = z.infer<typeof RawCodexUsageSchema>
 
 /** What a rollout's later lines read against: its session, folder, model and service tier so far, and the thread's last total. */
-const CodexContextSchema = z.object({
+const CodexContextSchema = z.lazy(() => z.object({
   session: z.string(),
   cwd: z.string(),
   model: z.string(),
   /** Absent from a cursor saved before the tier was read: such a rollout reads as the default tier until its settings say otherwise. */
   fast: z.boolean().optional(),
   previous: RawCodexUsageSchema.nullable(),
-})
+}))
 type CodexContext = z.infer<typeof CodexContextSchema>
 
 /** Live rollouts, and the ones Codex archived; a rollout moved between them is the same calls. */

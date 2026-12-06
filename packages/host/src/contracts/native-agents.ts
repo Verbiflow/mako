@@ -91,7 +91,7 @@ export const WaitingOnSchema = z.lazy(() => z.union([
 export type WaitingOn = z.infer<typeof WaitingOnSchema>
 /** The most a report names. */
 export const WAITING_ON_LIMIT = 8
-const waitingOn = z.array(WaitingOnSchema).max(WAITING_ON_LIMIT)
+const waitingOn = z.lazy(() => z.array(WaitingOnSchema).max(WAITING_ON_LIMIT))
 
 /** Who answered a Fin's question, and with what, while it works on the answer. */
 export const FinAnsweredSchema = z.lazy(() => z.object({ by: z.enum(["lead", "person"]), answer: z.string().max(400) }))

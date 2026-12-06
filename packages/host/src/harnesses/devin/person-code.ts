@@ -5,11 +5,11 @@ import { z } from "zod"
 import { foldersDown, gitRoot } from "../../tools/index.js"
 
 /** A config file's hooks: the event map itself, each event a list of matcher groups. */
-const HookEvents = z.record(z.string(), z.array(z.json()))
+const HookEvents = z.lazy(() => z.record(z.string(), z.array(z.json())))
 /** A file whose `hooks` key holds them, as Devin's configs and Claude Code's settings do. */
-const WithHooks = z.object({ hooks: HookEvents.optional() }).loose()
+const WithHooks = z.lazy(() => z.object({ hooks: HookEvents.optional() }).loose())
 /** An MCP config: servers by name, one with a `command` run as a process. */
-const McpConfig = z.object({ mcpServers: z.record(z.string(), z.object({ command: z.string().optional() }).loose()).optional() }).loose()
+const McpConfig = z.lazy(() => z.object({ mcpServers: z.record(z.string(), z.object({ command: z.string().optional() }).loose()).optional() }).loose())
 
 /** A file read as `schema`; undefined when it isn't there, which says nothing runs from it. Any other failure throws. */
 async function read<Read>(path: string, schema: z.ZodType<Read>): Promise<Read | undefined> {

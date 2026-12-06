@@ -54,7 +54,7 @@ export interface SimulatorBorrowing {
 /** Where a cloud Thread's machine reaches the account's broker, and as whom: its machine's link. */
 export type BorrowingLink = { gatewayUrl: string; machine: string; credential: string }
 
-const WordedDevicesSchema = z.object({ devices: z.array(z.object({ id: z.string(), name: z.string(), online: z.boolean(), lastSeen: z.number().nullable() }).strip()) })
+const WordedDevicesSchema = z.lazy(() => z.object({ devices: z.array(z.object({ id: z.string(), name: z.string(), online: z.boolean(), lastSeen: z.number().nullable() }).strip()) }))
 
 /**
  * A cloud Thread's machine's routes to the account's broker, as its credential names it, for borrowing a simulator.

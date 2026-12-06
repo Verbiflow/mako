@@ -64,10 +64,10 @@ function grokPermissionMode(tier: AccessTier): string | undefined {
   }
 }
 
-const InterjectQueued = z.object({ result: z.object({ status: z.literal("queued") }) })
+const InterjectQueued = z.lazy(() => z.object({ result: z.object({ status: z.literal("queued") }) }))
 
 /** `_x.ai/btw`'s reply, checked against grok 1.0.46. */
-const BtwAnswer = z.object({ result: z.object({ answer: z.string() }) })
+const BtwAnswer = z.lazy(() => z.object({ result: z.object({ answer: z.string() }) }))
 
 /**
  * Verified 2026-09-27 against grok 1.0.41: when a background command settles
@@ -78,7 +78,7 @@ const BtwAnswer = z.object({ result: z.object({ answer: z.string() }) })
  * cancel ends that turn with stop reason `cancelled`, and a command that
  * settles during a running turn is read in that turn and starts none.
  */
-const GrokTaskCompletedSchema = z.object({
+const GrokTaskCompletedSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   update: z.object({
     sessionUpdate: z.literal("task_completed"),
@@ -86,7 +86,7 @@ const GrokTaskCompletedSchema = z.object({
     /** Grok runs a turn on the end once the running one ends (1.0.70), as it says of a subagent's finish. */
     will_wake: z.boolean().optional(),
   }),
-})
+}))
 
 /**
  * A background subagent finishing wakes Grok the same way (grok 1.0.44): it
@@ -98,18 +98,18 @@ const GrokTaskCompletedSchema = z.object({
  * as it keeps `turn_completed`, which the live wire sends as a session
  * notification.
  */
-const GrokSubagentSchema = z.object({
+const GrokSubagentSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   update: z.union([GrokSubagentSpawned, GrokSubagentFinished]),
-})
+}))
 
-const GrokTurnCompletedSchema = z.object({
+const GrokTurnCompletedSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   update: z.object({
     sessionUpdate: z.literal("turn_completed"),
     stop_reason: z.string().nullish(),
   }),
-})
+}))
 
 export function createGrokAcpSource(): ProviderAcpSource {
   const counts = new GrokTurnCounts()

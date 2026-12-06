@@ -24,7 +24,7 @@ import type { SessionRecords } from "../harness-records.js"
 import { onMac, onWindows } from "../platform.js"
 import { EntrySink } from "../entry-sink.js"
 
-const Header = z.object({
+const Header = z.lazy(() => z.object({
   composerId: z.string(),
   name: z.string().optional(),
   createdAt: z.number().optional(),
@@ -32,21 +32,21 @@ const Header = z.object({
   workspaceIdentifier: z
     .object({ uri: z.object({ fsPath: z.string().optional() }).optional() })
     .optional(),
-})
-const Stored = z.object({
+}))
+const Stored = z.lazy(() => z.object({
   fullConversationHeadersOnly: z
     .array(z.object({ bubbleId: z.string() }))
     .optional(),
   modelConfig: z.object({ modelName: z.string().optional() }).optional(),
   activeCanvas: z.object({ path: z.string() }).optional(),
-})
-const Image = z.object({
+}))
+const Image = z.lazy(() => z.object({
   filePath: z.string().optional(),
   path: z.string().optional(),
   imageUrl: z.string().optional(),
   mimeType: z.string().optional(),
-})
-const Bubble = z.object({
+}))
+const Bubble = z.lazy(() => z.object({
   bubbleId: z.string(),
   type: z.number(),
   text: z.string().optional(),
@@ -78,12 +78,12 @@ const Bubble = z.object({
     .object({ message: z.string().optional(), error: z.string().optional() })
     .optional()
     .catch(undefined),
-})
+}))
 
 /** The JSON Cursor keeps in `errorDetails.error` for an error it explains. */
-const ExplainedError = z.object({
+const ExplainedError = z.lazy(() => z.object({
   details: z.object({ title: z.string().optional(), detail: z.string().optional() }),
-})
+}))
 
 /** A row's value as text: Cursor writes JSON, as text or as UTF-8 bytes. */
 function rowText(raw: SQLOutputValue | undefined): string | undefined {
@@ -167,7 +167,7 @@ const HeaderStamp = z.object({
 /** The header columns a row shows, read without parsing the whole value. */
 const HEADER_SHOWN = "json_extract(value, '$.name') AS name, json_extract(value, '$.workspaceIdentifier.uri.fsPath') AS cwd"
 
-const RowBytes = z.object({ bytes: z.number() })
+const RowBytes = z.lazy(() => z.object({ bytes: z.number() }))
 
 /** Cursor renames and re-homes a composer without moving its timestamps. */
 function headerRevision(stamp: z.infer<typeof HeaderStamp>): string {
@@ -182,7 +182,7 @@ function headerRevision(stamp: z.infer<typeof HeaderStamp>): string {
 const FINGERPRINT_TRUST_MS = 30_000
 /** How long the kinds of key found in the editor's database are trusted before they're listed again. */
 const KEY_KINDS_TRUST_MS = 60_000
-const KeyRow = z.object({ key: z.string() })
+const KeyRow = z.lazy(() => z.object({ key: z.string() }))
 
 function timestamp(value: number | undefined): string | undefined {
   return value && Number.isFinite(value) && value > 0 && value < 8.64e15

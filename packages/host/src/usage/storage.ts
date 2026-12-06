@@ -31,8 +31,8 @@ const REARM_BYTES = 2 * 1024 ** 3
 /** A part smaller than this is counted under the rest. */
 const SHOWN_BYTES = 50 * 1024 ** 2
 const MEASURE_TIMEOUT_MS = 5 * 60_000
-const PartialOutputSchema = z.object({ stdout: z.string().min(1) })
-const BudgetSchema = z.object({ autoFree: z.boolean() }).strict()
+const PartialOutputSchema = z.lazy(() => z.object({ stdout: z.string().min(1) }))
+const BudgetSchema = z.lazy(() => z.object({ autoFree: z.boolean() }).strict())
 /** A folder's measured size stands this long: a preview opened twice in a row measures once. */
 const SIZE_FRESH_MS = 30 * 60_000
 /** How many removals Settings › Storage lists. */

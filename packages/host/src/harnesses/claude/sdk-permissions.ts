@@ -13,7 +13,7 @@ import { heavy } from "../../base/heavy-packages.js"
 import { hostLog } from "../../base/host-log.js"
 import { adapters } from "../heavy.js"
 
-const QuestionsSchema = z.object({
+const QuestionsSchema = z.lazy(() => z.object({
   questions: z
     .array(
       z.object({
@@ -27,19 +27,19 @@ const QuestionsSchema = z.object({
     )
     .min(1)
     .max(10),
-})
+}))
 /**
  * The dialog kinds Mako answers (`supportedDialogKinds`): Claude Code sends no other, and without one declared its flow
  * goes on as if nobody could be asked.
  */
 export const CLAUDE_DIALOG_KINDS = ["refusal_fallback_prompt"] as const
 /** The payload of a `refusal_fallback_prompt` as Claude Code's CLI declares it (its result: retry_fallback, edit_prompt or cancelled). */
-const RefusalFallbackPromptSchema = z.object({
+const RefusalFallbackPromptSchema = z.lazy(() => z.object({
   originalModel: z.string(),
   fallbackModel: z.string(),
   apiRefusalCategory: z.string().nullable().optional(),
   guidanceText: z.string().optional(),
-}).loose()
+}).loose())
 const RETRY_FALLBACK = "retry_fallback"
 
 /** The settings files Claude saves a "don't ask again" rule to, as its suggestions name them. */
@@ -54,10 +54,10 @@ function alwaysLabel(updates: readonly PermissionUpdate[]): string {
   return `Always allow ${rules.join(", ")} ${where}`
 }
 
-const ToolPathSchema = z.object({
+const ToolPathSchema = z.lazy(() => z.object({
   command: z.string().optional(),
   file_path: z.string().optional(),
-})
+}))
 
 /**
  * Why Claude Code asks, as its CLI says on the wire (`decision_reason_type`,
@@ -65,10 +65,10 @@ const ToolPathSchema = z.object({
  * options it declares; one it stops passing reads as absent, and the call
  * then asks the person as before.
  */
-const AskReasonSchema = z.object({
+const AskReasonSchema = z.lazy(() => z.object({
   decisionReasonType: z.string().optional(),
   decisionReason: z.string().optional(),
-}).loose()
+}).loose())
 
 /**
  * A call Claude Code asks about because one of its safety checks tripped,

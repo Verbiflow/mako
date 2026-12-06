@@ -45,17 +45,17 @@ export function agyArgs(env: NodeJS.ProcessEnv = {}, directory = agyDataDirector
  */
 const AGENT_PLATFORM_LIFETIME = { renewAfterMs: 45 * 60_000, cutAfterMs: 55 * 60_000,
   reason: "Antigravity's Agent Platform sign-in stops working an hour into its process, so Mako carried the turn on in a new one" }
-const promptReply = z.object({ usage: z.object({
+const promptReply = z.lazy(() => z.object({ usage: z.object({
   inputTokens: z.number().nonnegative(), outputTokens: z.number().nonnegative(),
   cachedReadTokens: z.number().nullish(), cachedWriteTokens: z.number().nullish(), thoughtTokens: z.number().nullish(),
-}) })
-const planArtifact = z.object({
+}) }))
+const planArtifact = z.lazy(() => z.object({
   Path: z.string().regex(/(?:^|[\\/])implementation_plan\.md$/i),
   Content: z.string().min(1),
   ArtifactMetadata: z.object({ UserFacing: z.literal(true), RequestFeedback: z.literal(true) }),
-})
+}))
 /** An `initialize` whose agent takes an append to its system prompt. */
-const SystemPromptOffer = z.looseObject({ _meta: z.looseObject({ antigravity: z.looseObject({ systemPrompt: z.looseObject({ append: z.literal(true) }) }) }) })
+const SystemPromptOffer = z.lazy(() => z.looseObject({ _meta: z.looseObject({ antigravity: z.looseObject({ systemPrompt: z.looseObject({ append: z.literal(true) }) }) }) }))
 
 export const antigravityAcp: ProviderAcpSource = {
   provider: "antigravity",

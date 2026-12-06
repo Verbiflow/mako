@@ -33,7 +33,7 @@ const REMOVAL_KEPT_MS = 30 * 24 * 60 * 60_000
 /** The most servers the account keeps, removals included (`mcp.list`). */
 const KEPT = 64
 
-const AgreedSchema = z.object({ version: z.literal(1), servers: z.record(z.string(), z.string().nullable()) })
+const AgreedSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.record(z.string(), z.string().nullable()) }))
 
 /** A server that may follow: everyone's, or a project's named by its repository (a local folder's path isn't). */
 function follows(server: McpListServer): boolean {

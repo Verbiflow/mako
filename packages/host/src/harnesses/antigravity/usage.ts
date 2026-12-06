@@ -20,10 +20,10 @@ import { parseUsageReset } from "../accounts-common.js"
  * wrapping objects are taken too, so a later agy printing it another way still reads.
  */
 const Json = z.json()
-const Time = z.union([z.string(), z.number()]).optional()
-const Fraction = z.union([z.number(), z.string().regex(/^\s*-?\d+(\.\d+)?\s*$/).transform(Number)]).optional()
+const Time = z.lazy(() => z.union([z.string(), z.number()]).optional())
+const Fraction = z.lazy(() => z.union([z.number(), z.string().regex(/^\s*-?\d+(\.\d+)?\s*$/).transform(Number)]).optional())
 
-const Bucket = z.object({
+const Bucket = z.lazy(() => z.object({
   id: z.string().optional(), bucket_id: z.string().optional(), bucketId: z.string().optional(),
   name: z.string().optional(), display_name: z.string().optional(), displayName: z.string().optional(),
   description: z.string().optional(),
@@ -31,25 +31,25 @@ const Bucket = z.object({
   disabled: z.boolean().optional(),
   remaining_fraction: Fraction, remainingFraction: Fraction,
   reset_time: Time, resetTime: Time,
-})
+}))
 type Bucket = z.infer<typeof Bucket>
 
-const Group = z.object({
+const Group = z.lazy(() => z.object({
   name: z.string().optional(), display_name: z.string().optional(), displayName: z.string().optional(),
   buckets: z.array(Bucket).default([]),
-})
+}))
 
-const Summary = z.object({ groups: z.array(Group).optional(), buckets: z.array(Bucket).optional() })
-  .refine((summary) => summary.groups !== undefined || summary.buckets !== undefined)
+const Summary = z.lazy(() => z.object({ groups: z.array(Group).optional(), buckets: z.array(Bucket).optional() })
+  .refine((summary) => summary.groups !== undefined || summary.buckets !== undefined))
 
 /** The summary inside the command reply agy 1.5.22 prints, bare, or inside an object a later agy might wrap it in. */
-const Usage = z.union([
+const Usage = z.lazy(() => z.union([
   z.object({ command: z.object({ data: Summary }) }).transform(({ command }) => command.data),
   Summary,
   z.object({ quota: Summary }).transform(({ quota }) => quota),
   z.object({ quota_summary: Summary }).transform(({ quota_summary }) => quota_summary),
   z.object({ quotaSummary: Summary }).transform(({ quotaSummary }) => quotaSummary),
-])
+]))
 
 /** agy's words when it has no Google sign-in to read, which is also what a Gemini API key gets. */
 const SIGNED_OUT = /sign in to view account usage/i

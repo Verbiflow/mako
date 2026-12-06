@@ -1,14 +1,14 @@
 import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { z } from "zod"
-const domainSchema = z.object({
+const domainSchema = z.lazy(() => z.object({
   domain: z.string(),
   description: z.string().optional(),
   commands: z.array(z.record(z.string(), z.json())).optional(),
   events: z.array(z.record(z.string(), z.json())).optional(),
   types: z.array(z.record(z.string(), z.json())).optional(),
-})
-const protocolSchema = z.object({ domains: z.array(domainSchema) })
+}))
+const protocolSchema = z.lazy(() => z.object({ domains: z.array(domainSchema) }))
 const require = createRequire(import.meta.url)
 
 /** The Chrome DevTools Protocol reference, read from `devtools-protocol` the first time it is asked and again after a failed read. */

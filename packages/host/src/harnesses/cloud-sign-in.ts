@@ -182,8 +182,8 @@ export const WITHHELD = ""
 /** A JSON object as a harness wrote it, every field kept. */
 export const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
-const JwtExpirySchema = z.object({ exp: z.number() })
-const InstantSchema = z.union([z.number(), z.string().transform((text) => Date.parse(text))])
+const JwtExpirySchema = z.lazy(() => z.object({ exp: z.number() }))
+const InstantSchema = z.lazy(() => z.union([z.number(), z.string().transform((text) => Date.parse(text))]))
 
 function inside(root: string, relative: string): string {
   const clean = normalize(relative)

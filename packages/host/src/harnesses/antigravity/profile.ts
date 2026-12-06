@@ -15,7 +15,7 @@ import { agyArgs } from "./acp.js"
 import { claimAgyRunDirectory } from "./run-directory.js"
 import { agyDataDirectory } from "@mako/sessions"
 
-const legacyModels = z.object({ models: z.object({ availableModels: z.array(z.object({ modelId: z.string(), name: z.string() })) }) })
+const legacyModels = z.lazy(() => z.object({ models: z.object({ availableModels: z.array(z.object({ modelId: z.string(), name: z.string() })) }) }))
 const selectedModel = z.string()
 
 /**
@@ -74,8 +74,8 @@ export function antigravityCatalog(session: Pick<NewSessionResponse, "configOpti
   }
 }
 
-const ReasoningOption = z.object({ id: z.string(), category: z.literal("thought_level"), type: z.literal("select"), currentValue: z.string().optional(),
-  options: z.array(z.object({ value: z.string(), name: z.string() })) })
+const ReasoningOption = z.lazy(() => z.object({ id: z.string(), category: z.literal("thought_level"), type: z.literal("select"), currentValue: z.string().optional(),
+  options: z.array(z.object({ value: z.string(), name: z.string() })) }))
 
 /** The thinking option of a session's options, as `antigravityCatalog` keeps it per model. */
 export function antigravityLevels(configOptions: readonly unknown[] | null | undefined): AntigravityLevels | undefined {

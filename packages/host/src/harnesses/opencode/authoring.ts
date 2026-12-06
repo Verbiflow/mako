@@ -133,7 +133,7 @@ export function createOpenCodeCommands(): ProviderAuthoringCapability {
   }
 }
 
-const ObjectSchema = z.record(z.string(), z.json())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 const CURRENT = { root: ["mcp", "servers"], switchKey: { key: "disabled", off: true } }
 const LEGACY = { root: ["mcp"], switchKey: { key: "enabled", off: false } }

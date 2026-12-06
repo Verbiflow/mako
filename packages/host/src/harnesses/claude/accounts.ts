@@ -204,12 +204,12 @@ function parseExtraUsage(value: JsonValue | undefined): UsageBalance | null {
 }
 
 /** One model's own weekly cap in the usage API's `limits` list. */
-const ScopedLimitSchema = z.object({
+const ScopedLimitSchema = z.lazy(() => z.object({
   kind: z.literal("weekly_scoped"),
   percent: z.number(),
   resets_at: z.string().nullish(),
   scope: z.object({ model: z.object({ display_name: z.string().min(1) }) }),
-})
+}))
 
 /**
  * The model caps `limits` names that no field of their own carries: on
@@ -640,11 +640,11 @@ function claudeState(env: NodeJS.ProcessEnv): string {
   return env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(homedir(), ".claude.json")
 }
 
-const ClaudeOauthSchema = z.object({ accessToken: z.string().min(1) }).catchall(z.json())
-const ClaudeAccountSchema = z.object({ emailAddress: z.string().optional() }).catchall(z.json())
-const ClaudeCredentialsSchema = z.object({ claudeAiOauth: ClaudeOauthSchema })
-const ClaudeStateSchema = z.object({ oauthAccount: ClaudeAccountSchema })
-const ClaudeSignInSchema = z.object({ oauth: ClaudeOauthSchema, account: ClaudeAccountSchema.nullish() })
+const ClaudeOauthSchema = z.lazy(() => z.object({ accessToken: z.string().min(1) }).catchall(z.json()))
+const ClaudeAccountSchema = z.lazy(() => z.object({ emailAddress: z.string().optional() }).catchall(z.json()))
+const ClaudeCredentialsSchema = z.lazy(() => z.object({ claudeAiOauth: ClaudeOauthSchema }))
+const ClaudeStateSchema = z.lazy(() => z.object({ oauthAccount: ClaudeAccountSchema }))
+const ClaudeSignInSchema = z.lazy(() => z.object({ oauth: ClaudeOauthSchema, account: ClaudeAccountSchema.nullish() }))
 
 /**
  * Claude's subscription sign-in, without the refresh token or the MCP
@@ -662,8 +662,8 @@ async function readSignIn(env: NodeJS.ProcessEnv) {
 }
 
 /** What the mirror reads of Claude's sign-in shape, `{ oauth, account }`: its refresh token and who it is. */
-const ClaudeChainTokenSchema = z.object({ oauth: z.object({ refreshToken: z.string().min(1) }).loose() }).loose()
-const ClaudeChainAccountSchema = z.object({ account: z.object({ accountUuid: z.string().min(1).optional(), emailAddress: z.string().min(1).optional() }).loose() }).loose()
+const ClaudeChainTokenSchema = z.lazy(() => z.object({ oauth: z.object({ refreshToken: z.string().min(1) }).loose() }).loose())
+const ClaudeChainAccountSchema = z.lazy(() => z.object({ account: z.object({ accountUuid: z.string().min(1).optional(), emailAddress: z.string().min(1).optional() }).loose() }).loose())
 
 /** The refresh token in Claude's sign-in shape; Claude writes it empty when it gives up. */
 function claudeRefreshToken(payload: Record<string, JsonValue>): string | null {
@@ -780,12 +780,12 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
  * Claude rewrites its OAuth tokens and their expiry on every refresh, and keeps
  * MCP servers' tokens beside them; who signed in is in its state file.
  */
-const ClaudePrincipal = z.object({
+const ClaudePrincipal = z.lazy(() => z.object({
   claudeAiOauth: z.object({ subscriptionType: z.string().nullable().optional(), scopes: z.array(z.string()).optional() }).optional(),
-})
-const ClaudeAccount = z.object({
+}))
+const ClaudeAccount = z.lazy(() => z.object({
   oauthAccount: z.object({ accountUuid: z.string().optional(), organizationUuid: z.string().optional() }).optional(),
-})
+}))
 
 /** An explicit Anthropic key uses Claude Code's public API endpoint. */
 export async function claudeKeyEnvironment(key: string, base: NodeJS.ProcessEnv, dir: string): Promise<NodeJS.ProcessEnv> {

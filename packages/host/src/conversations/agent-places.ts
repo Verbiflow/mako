@@ -86,15 +86,15 @@ export function deviceNamed(devices: readonly PlaceDevice[], self: string, name:
 /** A place a start named, resolved: this device, another one, or why it can't be one. */
 export type ResolvedPlace = { kind: "here" } | { kind: "away"; target: PlaceTarget; where: string } | AgentRefused
 
-const CapabilitiesSchema = z.object({
+const CapabilitiesSchema = z.lazy(() => z.object({
   orchestration: z.object({ version: z.number() }),
   committedSource: z.literal(1).optional(),
   projectSource: z.literal(1).optional(),
   slots: z.object({ used: z.number(), of: z.number() }),
   harnesses: z.array(z.string()),
-})
-const RefusedSchema = z.object({ refused: z.string(), why: z.string() })
-const PlacedAnswerSchema = z.object({
+}))
+const RefusedSchema = z.lazy(() => z.object({ refused: z.string(), why: z.string() }))
+const PlacedAnswerSchema = z.lazy(() => z.object({
   child: z.string().uuid(),
   name: z.string().min(1),
   session: z.string().optional(),
@@ -106,9 +106,9 @@ const PlacedAnswerSchema = z.object({
   note: z.string().optional(),
   deduped: z.literal(true).optional(),
   sourceSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).loose()
-const CancelledSchema = z.object({ cancelled: z.literal(true), fin: PlacedAnswerSchema.optional() })
-const NoticedSchema = z.union([z.object({ heard: z.literal(true), deduped: z.literal(true).optional() }), RefusedSchema])
+}).loose())
+const CancelledSchema = z.lazy(() => z.object({ cancelled: z.literal(true), fin: PlacedAnswerSchema.optional() }))
+const NoticedSchema = z.lazy(() => z.union([z.object({ heard: z.literal(true), deduped: z.literal(true).optional() }), RefusedSchema]))
 
 /** What an old host answers a call it doesn't have (`fromHostOperation`). */
 const NO_SUCH_CALL = "This host has no such call"

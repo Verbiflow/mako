@@ -206,14 +206,14 @@ const BROKER: DriverConsumer = { kind: "broker", label: "broker" }
 const okHead = Buffer.from('{"ok":true')
 const isErrorNeedle = Buffer.from('"isError":true')
 
-const WindowArgumentsSchema = z.looseObject({
+const WindowArgumentsSchema = z.lazy(() => z.looseObject({
   pid: z.number().int(),
   window_id: z.number().int(),
   include_accessibility_tree: z.boolean().optional(),
-})
+}))
 
 /** The code a driver refusal carries, never its words, which can quote a window. */
-const RefusalSchema = z.looseObject({ code: z.string().optional(), refusal: z.looseObject({ code: z.string() }).optional() })
+const RefusalSchema = z.lazy(() => z.looseObject({ code: z.string().optional(), refusal: z.looseObject({ code: z.string() }).optional() }))
 
 /** The window a call names, as `pid:window_id`. */
 function windowOf(args: JsonObject): string | undefined {
@@ -236,7 +236,7 @@ function snapshotKey(name: string, args: JsonObject): string | undefined {
 /** A program's name with no folder, drive or scheme in it. */
 const BareNameSchema = z.string().regex(/^[^\\/:]+$/)
 /** What `list_apps` says of the apps the driver can launch by name. */
-const InstalledAppsSchema = z.looseObject({ result: z.looseObject({ structuredContent: z.looseObject({ apps: z.array(z.looseObject({ name: z.string() })) }) }) })
+const InstalledAppsSchema = z.lazy(() => z.looseObject({ result: z.looseObject({ structuredContent: z.looseObject({ apps: z.array(z.looseObject({ name: z.string() })) }) }) }))
 
 /**
  * `launch_app`'s arguments as the driver may have them. Anything but a bare `name` goes as it is (a whole path, an

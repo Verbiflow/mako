@@ -35,7 +35,7 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
 ]))
 
 /** A `run-out` ask kept while agents could still ask for `continue`, read as the ask it now is. */
-const LegacyRunOutSchema = z.object({ name: z.literal("run-out"), value: z.literal("continue") }).transform(({ name }) => ({ name, value: "ask" as const }))
+const LegacyRunOutSchema = z.lazy(() => z.object({ name: z.literal("run-out"), value: z.literal("continue") }).transform(({ name }) => ({ name, value: "ask" as const })))
 
 /** The choices of hot days Settings › Storage offers, as the tool takes them. */
 export const HOT_DAYS = ["3", "7", "14", "30"] as const

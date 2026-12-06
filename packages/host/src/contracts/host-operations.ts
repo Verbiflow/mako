@@ -48,10 +48,10 @@ const ownCalls: ReadonlySet<string> = new Set(hostChannels)
 export const GATEWAY_REFUSED = localWords("Only this Mac's own windows make this call")
 
 /** A host call's input: its arguments as the socket carries them, and whether the caller pages history. */
-const HostInputSchema = z.object({
+const HostInputSchema = z.lazy(() => z.object({
   args: RuntimeArgsSchema,
   history: z.boolean().optional(),
-}).strict()
+}).strict())
 
 /**
  * A host call's input, encoded once for every attempt of the call; a BigInt or a cycle among the

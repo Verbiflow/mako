@@ -6,12 +6,12 @@ import { setTimeout as pause } from "node:timers/promises"
 import { z } from "zod"
 import { GitError } from "./errors.js"
 
-const Owner = z.object({
+const Owner = z.lazy(() => z.object({
   owner: z.enum(["mako-snapshots", "mako-git-index"]),
   pid: z.number().int().positive(),
   token: z.string().uuid(),
   host: z.string().optional(),
-})
+}))
 type Owner = z.infer<typeof Owner>
 
 /*

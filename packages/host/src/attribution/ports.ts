@@ -14,7 +14,7 @@ import type { TrackerRepository } from "./tracker.js"
  * `@mako/git`. The host composes them; tests pass fakes of the same ports.
  */
 
-const Errno = z.object({ code: z.string() })
+const Errno = z.lazy(() => z.object({ code: z.string() }))
 /** Nothing there, or not a file or folder the path can reach. */
 const MISSING = new Set(["ENOENT", "ENOTDIR", "ELOOP"])
 

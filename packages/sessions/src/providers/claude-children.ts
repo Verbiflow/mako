@@ -19,12 +19,12 @@ import type { ThreadRef } from "../format.js"
  * `<task-notification>` Claude Code delivers when a background one settles.
  */
 
-const MetaSchema = z.object({
+const MetaSchema = z.lazy(() => z.object({
   agentType: z.string().optional(),
   description: z.string().optional(),
   toolUseId: z.string().optional(),
   parentAgentId: z.string().optional(),
-})
+}))
 const META_BYTES = 64 * 1024
 const AGENT_TOOLS = new Set(["Agent", "Task"])
 
@@ -47,19 +47,19 @@ interface ParentLinks {
   ended: Map<string, string>
 }
 
-const ToolUse = z.object({
+const ToolUse = z.lazy(() => z.object({
   type: z.literal("tool_use"),
   id: z.string(),
   name: z.string(),
   input: z.object({ description: z.string().optional().catch(undefined), subagent_type: z.string().optional().catch(undefined) }).optional().catch(undefined),
-})
-const ToolResult = z.object({ type: z.literal("tool_result"), tool_use_id: z.string() })
-const ParentLine = z.object({
+}))
+const ToolResult = z.lazy(() => z.object({ type: z.literal("tool_result"), tool_use_id: z.string() }))
+const ParentLine = z.lazy(() => z.object({
   message: z.object({ content: z.array(z.unknown()).optional().catch(undefined) }).optional(),
   toolUseResult: z.unknown().optional(),
-})
-const SidechainLine = z.object({ cwd: z.string().optional(), timestamp: z.string().optional(), isSidechain: z.literal(true) })
-const AgentResult = z.object({ agentId: z.string(), status: z.string().optional(), resolvedModel: z.string().optional() })
+}))
+const SidechainLine = z.lazy(() => z.object({ cwd: z.string().optional(), timestamp: z.string().optional(), isSidechain: z.literal(true) }))
+const AgentResult = z.lazy(() => z.object({ agentId: z.string(), status: z.string().optional(), resolvedModel: z.string().optional() }))
 const NOTIFICATION = /<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([^<]+)<\/status>/g
 
 function foldParent(links: ParentLinks, raw: string): void {

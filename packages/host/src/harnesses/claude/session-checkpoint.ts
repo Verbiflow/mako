@@ -23,7 +23,7 @@ const BOOKKEEPING = new Set([
 const LEADING_TYPE = /^\{"type":"([^"]+)"/
 
 /** A `last-prompt` a rewind writes: the conversation goes on from the message it names. */
-const ExplicitLeafSchema = z.object({ type: z.literal("last-prompt"), explicit: z.literal(true) })
+const ExplicitLeafSchema = z.lazy(() => z.object({ type: z.literal("last-prompt"), explicit: z.literal(true) }))
 
 function bookkeeping(line: string): boolean {
   const type = LEADING_TYPE.exec(line)?.[1]

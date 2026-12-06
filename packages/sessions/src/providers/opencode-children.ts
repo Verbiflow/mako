@@ -14,7 +14,7 @@ import { SessionUnreadable } from "./types.js"
 
 const MAX_DEPTH = 4
 const ENDED = new Set(["completed", "error", "failed", "succeeded", "interrupted"])
-const ToolPart = z.object({
+const ToolPart = z.lazy(() => z.object({
   type: z.literal("tool"),
   id: z.string().optional(),
   callID: z.string().optional(),
@@ -23,19 +23,19 @@ const ToolPart = z.object({
     input: z.object({ description: z.string().optional(), agent: z.string().optional(), subagent_type: z.string().optional() }).partial().optional(),
     metadata: z.object({ sessionID: z.string().optional(), sessionId: z.string().optional(), status: z.string().optional() }).optional(),
   }),
-})
+}))
 
-const SessionRow = z.object({
+const SessionRow = z.lazy(() => z.object({
   id: z.string(),
   title: z.string().nullable(),
   created: z.number().nullable(),
   updated: z.number().nullable(),
   outcome: z.string().nullable(),
-})
-const ColumnRow = z.object({ name: z.string() })
-const ParentRow = z.object({ parent_id: z.string().nullable() })
-const DataRow = z.object({ data: z.string() })
-const MessageContent = z.object({ content: z.array(z.unknown()) })
+}))
+const ColumnRow = z.lazy(() => z.object({ name: z.string() }))
+const ParentRow = z.lazy(() => z.object({ parent_id: z.string().nullable() }))
+const DataRow = z.lazy(() => z.object({ data: z.string() }))
+const MessageContent = z.lazy(() => z.object({ content: z.array(z.unknown()) }))
 
 interface Call {
   toolId?: string

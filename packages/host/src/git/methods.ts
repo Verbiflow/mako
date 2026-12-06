@@ -83,9 +83,9 @@ export interface HarnessOrderPreference {
   onChange(listener: () => void): void
 }
 
-const UtilityChoiceSchema = z.tuple([z.enum(UTILITY_TASKS), z.string().min(1).max(400)])
+const UtilityChoiceSchema = z.lazy(() => z.tuple([z.enum(UTILITY_TASKS), z.string().min(1).max(400)]))
 const ThreadTitlesChoiceSchema = z.enum(["on", "off"])
-const HarnessOrderSchema = z.array(z.string().min(1).max(40)).max(HARNESS_ORDER_LIMIT)
+const HarnessOrderSchema = z.lazy(() => z.array(z.string().min(1).max(40)).max(HARNESS_ORDER_LIMIT))
 
 export function installGitIpc(methods: MethodTable, context: GitIpcContext): void {
   const { withHost, git, models, work } = context

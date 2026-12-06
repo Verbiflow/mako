@@ -61,13 +61,13 @@ export interface RulesAccountDeps {
   now?(): number
 }
 
-const StateSchema = z.object({
+const StateSchema = z.lazy(() => z.object({
   version: z.literal(1),
   /** Each entry this device has a home for, as it and the account last agreed on it. */
   agreed: z.record(z.string(), PreferenceEntrySchema).catch({}),
   /** Each folder's project; null for a folder with no GitHub remote. */
   projects: z.record(z.string(), ProjectKeySchema.nullable()).catch({}),
-})
+}))
 type State = z.infer<typeof StateSchema>
 
 /** An entry as this device reads it: a layer's words, a lesson, or a harness's trust in a repository. */

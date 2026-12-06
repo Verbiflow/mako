@@ -18,16 +18,16 @@ import { ScreencastCast } from "./preview-frames-cast.js"
  * streams exist and ends them (`open`, `close`), and for a browser reached over its debugging port, which tab a stream
  * casts itself and when (`cast`, `pause`, `resize`, `uncast`); everything else is here.
  */
-const DataSchema = z.object({ socket: z.string().min(1) })
-const BoxSchema = z.object({ width: z.number().positive(), height: z.number().positive() }).optional()
-const ControlSchema = z.discriminatedUnion("kind", [
+const DataSchema = z.lazy(() => z.object({ socket: z.string().min(1) }))
+const BoxSchema = z.lazy(() => z.object({ width: z.number().positive(), height: z.number().positive() }).optional())
+const ControlSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), stream: z.string(), inKey: z.string(), outKey: z.string() }),
   z.object({ kind: z.literal("close"), stream: z.string() }),
   z.object({ kind: z.literal("cast"), id: z.number(), stream: z.string(), endpoint: z.string(), targetId: z.string(), box: BoxSchema }),
   z.object({ kind: z.literal("pause"), id: z.number(), stream: z.string() }),
   z.object({ kind: z.literal("resize"), stream: z.string(), box: BoxSchema }),
   z.object({ kind: z.literal("uncast"), stream: z.string() }),
-])
+]))
 
 /** A request's key header, as Node gives it: one string when sent once. */
 const HeaderSchema = z.string()

@@ -16,17 +16,17 @@ import { z } from "zod"
 import { runDiscovery } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 
-const OwnerSchema = z.discriminatedUnion("state", [
+const OwnerSchema = z.lazy(() => z.discriminatedUnion("state", [
   z.object({
     version: z.literal(1),
     state: z.literal("active"),
     pid: z.number().int().positive(),
   }),
   z.object({ version: z.literal(1), state: z.literal("cleanup") }),
-])
+]))
 // Devin issues both UUIDs and word-based IDs. Keep CLI arguments bounded and
 // unable to become flags; ownership comes from the exact workspace query below.
-const SessionSchema = z.object({ id: z.string().min(1).max(512).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) })
+const SessionSchema = z.lazy(() => z.object({ id: z.string().min(1).max(512).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/) }))
 
 export async function withDevinProbeWorkspace<T>(
   stores: NativeStores,

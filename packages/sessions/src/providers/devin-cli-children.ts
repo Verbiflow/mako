@@ -35,17 +35,17 @@ const JsonText = z.string().transform((raw, context) => {
     return z.NEVER
   }
 })
-const Args = z.object({ title: z.string().optional(), task: z.string().optional(), profile: z.string().optional(), resume: z.string().optional() })
+const Args = z.lazy(() => z.object({ title: z.string().optional(), task: z.string().optional(), profile: z.string().optional(), resume: z.string().optional() }))
 /** A call's arguments, which devin-cli writes as a JSON string or an object. */
-const CallArgs = z.union([JsonText.pipe(Args), Args]).optional().catch(undefined)
-const Call = z.object({
+const CallArgs = z.lazy(() => z.union([JsonText.pipe(Args), Args]).optional().catch(undefined))
+const Call = z.lazy(() => z.object({
   id: z.string(),
   name: z.string().optional(),
   function: z.object({ name: z.string().optional(), arguments: CallArgs }).optional(),
   arguments: CallArgs,
-})
+}))
 /** What a message's content says, as the text a notice or an agent id is searched in. */
-const ContentText = z.union([z.string(), z.unknown().transform((value) => JSON.stringify(value ?? ""))])
+const ContentText = z.lazy(() => z.union([z.string(), z.unknown().transform((value) => JSON.stringify(value ?? ""))]))
 const Message = JsonText.pipe(z.object({
   role: z.string().optional(),
   content: ContentText,
@@ -53,9 +53,9 @@ const Message = JsonText.pipe(z.object({
   tool_calls: z.array(z.unknown()).optional(),
   metadata: z.object({ extensions: z.object({ "subagent/agent_id": z.string().optional().catch(undefined) }).optional().catch(undefined) }).nullish().catch(undefined),
 }))
-const TableRow = z.object({ name: z.string() })
-const HeadRow = z.object({ agent_id: z.string(), chain_node_id: z.number() })
-const LaunchRow = z.object({ node_id: z.number(), message: z.string().nullable(), summary: z.string().nullable() })
+const TableRow = z.lazy(() => z.object({ name: z.string() }))
+const HeadRow = z.lazy(() => z.object({ agent_id: z.string(), chain_node_id: z.number() }))
+const LaunchRow = z.lazy(() => z.object({ node_id: z.number(), message: z.string().nullable(), summary: z.string().nullable() }))
 /**
  * The node a compaction's summary row names its history ending at. Every
  * other row of 3000.11.205 names none (`null`), which reads as `undefined`

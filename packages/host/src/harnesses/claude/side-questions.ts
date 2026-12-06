@@ -17,7 +17,7 @@ interface SideQuestionOptions {
   signal?: AbortSignal
 }
 
-const SideAnswerSchema = z.object({ response: z.string().nullable() }).nullable()
+const SideAnswerSchema = z.lazy(() => z.object({ response: z.string().nullable() }).nullable())
 
 /** The answer, whole; Claude's side question doesn't stream. */
 export async function askClaudeSideQuestion(query: Pick<Query, "interrupt">, { question, earlier, signal }: DriverSideQuestion): Promise<string> {

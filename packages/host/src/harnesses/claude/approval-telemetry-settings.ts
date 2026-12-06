@@ -2,10 +2,10 @@ import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import { installedClaudeBuild } from "./runtime.js"
 
-const TelemetrySettings = z.object({
+const TelemetrySettings = z.lazy(() => z.object({
   env: z.record(z.string(), z.string()).optional(), otelHeadersHelper: z.string().optional(),
   policyHelper: z.object({ path: z.string() }).optional(),
-})
+}))
 
 // Preserve all existing monitoring and explicit opt-outs. Do not tee private
 // telemetry through Mako or change the destination/protocol a user selected.

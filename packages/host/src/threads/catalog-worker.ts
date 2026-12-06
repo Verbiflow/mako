@@ -18,7 +18,7 @@ import { defaultCatalog, serveCatalogOnPort } from "@mako/sessions"
 import { exitWhenStopped } from "../base/worker-stop.js"
 import { attachmentReaders } from "./attachment-readers.js"
 
-const catalogWorkerData = z.object({
+const catalogWorkerData = z.lazy(() => z.object({
   port: z.instanceof(MessagePort),
   cachePath: z.string().min(1),
   archivePath: z.string().min(1),
@@ -37,7 +37,7 @@ const catalogWorkerData = z.object({
   writer: z.string().min(1).optional(),
   /** Where every reader's stores are (`attachmentReaders`), for the backfill's sweep of Mako's attachment files; none, none swept. */
   profiles: z.object({ appData: z.string().min(1), app: z.string().min(1), dataRoot: z.string().min(1), sessionMemory: z.string().min(1), home: z.string().min(1) }).optional(),
-})
+}))
 
 export type CatalogWorkerData = z.infer<typeof catalogWorkerData>
 

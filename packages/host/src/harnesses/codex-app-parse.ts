@@ -229,26 +229,26 @@ export type ProtocolNotification =
   | GoalNotification
   | InvalidNotification
 
-const TokenUsageSchema = z.object({
+const TokenUsageSchema = z.lazy(() => z.object({
   last: CodexWireUsage,
   total: CodexWireUsage.optional().catch(undefined),
   modelContextWindow: z.number().positive().nullish(),
-})
-const ConfigNoticeSchema = z.object({ summary: z.string().min(1), details: z.string().nullish() })
-const RerouteSchema = z.object({ fromModel: z.string(), toModel: z.string(), reason: z.string() })
-const McpStatusSchema = z.object({
+}))
+const ConfigNoticeSchema = z.lazy(() => z.object({ summary: z.string().min(1), details: z.string().nullish() }))
+const RerouteSchema = z.lazy(() => z.object({ fromModel: z.string(), toModel: z.string(), reason: z.string() }))
+const McpStatusSchema = z.lazy(() => z.object({
   name: z.string(),
   status: z.string(),
   error: z.string().nullish(),
   failureReason: z.string().nullish(),
-})
-const SafetyBufferingSchema = z.object({ turnId: z.string(), showBufferingUi: z.boolean() })
-const SummaryPartSchema = z.object({ turnId: z.string(), itemId: z.string(), summaryIndex: z.number() })
-const FunctionCallOutputSchema = z.object({
+}))
+const SafetyBufferingSchema = z.lazy(() => z.object({ turnId: z.string(), showBufferingUi: z.boolean() }))
+const SummaryPartSchema = z.lazy(() => z.object({ turnId: z.string(), itemId: z.string(), summaryIndex: z.number() }))
+const FunctionCallOutputSchema = z.lazy(() => z.object({
   name: z.string().min(1),
   namespace: z.string().nullable(),
   output: CodexFunctionOutputSchema,
-}).loose()
+}).loose())
 
 export function parseJsonRpcEnvelope(line: string): JsonRpcEnvelope {
   let value: JsonValue

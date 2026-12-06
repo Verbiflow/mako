@@ -17,7 +17,7 @@ export function age(ms: number): string {
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
 
 /** What compaction reads of a listed Fin (`AgentStrip`, a Shiver mate, a summary row); every other field passes through. */
-const ListedRowSchema = z.looseObject({
+const ListedRowSchema = z.lazy(() => z.looseObject({
   name: z.string().optional(),
   title: z.string().optional(),
   runsOn: z.string().optional(),
@@ -29,14 +29,14 @@ const ListedRowSchema = z.looseObject({
   changedAt: z.number().optional(),
   report: z.looseObject({ at: z.number() }).optional(),
   state: z.looseObject({ since: z.number().optional(), quiet: z.looseObject({ since: z.number() }).optional() }).optional(),
-})
+}))
 type ListedRow = z.infer<typeof ListedRowSchema>
-const ListedSchema = z.looseObject({ children: z.array(ListedRowSchema).optional(), shiver: z.array(ListedRowSchema).optional() })
+const ListedSchema = z.lazy(() => z.looseObject({ children: z.array(ListedRowSchema).optional(), shiver: z.array(ListedRowSchema).optional() }))
 
 /** What compaction reads of `agents_move`'s answer: each moved Fin's name and the sentence it hears, its other facts JSON. */
-const MovedRowSchema = z.object({ name: z.string(), hears: z.string() }).catchall(z.json())
+const MovedRowSchema = z.lazy(() => z.object({ name: z.string(), hears: z.string() }).catchall(z.json()))
 type MovedRow = z.infer<typeof MovedRowSchema>
-const MovedSchema = z.looseObject({ moved: z.array(MovedRowSchema) })
+const MovedSchema = z.lazy(() => z.looseObject({ moved: z.array(MovedRowSchema) }))
 
 const ago = (now: number, at: number) => `${age(now - at)} ago`
 

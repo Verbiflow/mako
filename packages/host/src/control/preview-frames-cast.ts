@@ -11,25 +11,25 @@ export interface CastBox {
   height: number
 }
 
-const MessageSchema = z.object({
+const MessageSchema = z.lazy(() => z.object({
   id: z.number().optional(),
   sessionId: z.string().optional(),
   method: z.string().optional(),
   params: z.record(z.string(), z.json()).optional(),
   result: z.record(z.string(), z.json()).optional(),
   error: z.object({ message: z.string() }).loose().optional(),
-})
+}))
 type CdpResult = NonNullable<z.infer<typeof MessageSchema>["result"]>
 type CdpParams = Record<string, string | number | boolean>
 /** A text message off the connection; CDP sends nothing else. */
 const TextSchema = z.string()
-const AttachedSchema = z.object({ sessionId: z.string() })
-const FrameSchema = z.object({
+const AttachedSchema = z.lazy(() => z.object({ sessionId: z.string() }))
+const FrameSchema = z.lazy(() => z.object({
   sessionId: z.number(),
   data: z.string().max(12_000_000),
   metadata: z.object({ timestamp: z.number().finite().optional() }).loose(),
-})
-const DetachedSchema = z.object({ sessionId: z.string() })
+}))
+const DetachedSchema = z.lazy(() => z.object({ sessionId: z.string() }))
 
 /**
  * A screencast of one tab that the frame server runs itself, on a CDP session of its own over its own connection to the

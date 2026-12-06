@@ -11,13 +11,13 @@ import { hostLog } from "../../base/host-log.js"
  * `~/.claude/settings.json`), so in an untrusted folder `hooks` is `[]` whatever would run once it's trusted: it says
  * nothing there, and Mako reads it only when `projectTrusted` is true.
  */
-const Inspect = z.object({
+const Inspect = z.lazy(() => z.object({
   projectTrusted: z.boolean(),
   hooks: z.array(z.json()),
   plugins: z.array(z.json()),
   mcpServers: z.array(z.json()),
   lspServers: z.array(z.json()),
-}).loose()
+}).loose())
 
 /** How long Grok has to say what it loads before the launch goes on without a hold. */
 const INSPECT_MS = 10_000

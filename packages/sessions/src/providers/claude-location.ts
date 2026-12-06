@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path"
 import { z } from "zod"
 
 /** A relative or unreadable entry is left out; the rest still count. */
-const DeclaredRoots = z.object({ claude: z.array(z.string().refine((root) => isAbsolute(root)).nullable().catch(null)) })
+const DeclaredRoots = z.lazy(() => z.object({ claude: z.array(z.string().refine((root) => isAbsolute(root)).nullable().catch(null)) }))
 
 /**
  * Where Claude Code's transcripts are, for the history reader and the usage

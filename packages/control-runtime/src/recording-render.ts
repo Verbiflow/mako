@@ -1,12 +1,12 @@
 import { heavy } from "./heavy-packages.js"
 import { z } from "zod"
 
-const pointer = z.object({
+const pointer = z.lazy(() => z.object({
   at: z.number(),
   x: z.number(),
   y: z.number(),
   pressed: z.boolean(),
-})
+}))
 export const RecordingRenderSchema = z.object({
   at: z.number().nonnegative(),
   frame: z.object({

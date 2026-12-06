@@ -72,8 +72,8 @@ const KeptPrintSchema = HeldPrintSchema.extend({
 }).strict()
 type KeptPrint = z.infer<typeof KeptPrintSchema>
 
-const PrintsFileSchema = z.object({ version: z.literal(1), prints: z.array(KeptPrintSchema) }).strict()
-const KeyFileSchema = z.object({ version: z.literal(1), salt: z.string().regex(/^[0-9a-f]{32}$/), base: z.number().int() }).strict()
+const PrintsFileSchema = z.lazy(() => z.object({ version: z.literal(1), prints: z.array(KeptPrintSchema) }).strict())
+const KeyFileSchema = z.lazy(() => z.object({ version: z.literal(1), salt: z.string().regex(/^[0-9a-f]{32}$/), base: z.number().int() }).strict())
 
 /** What the prints are keyed with: a salt for the digests, an odd base for the rolling hash. */
 export interface PrintKey {

@@ -59,7 +59,7 @@ const sources = new WeakMap<Measured, Source>()
  * for the fields of the entry paged from it, whatever they are, and checked
  * to be that entry by its type and id.
  */
-const RowEntrySchema = z.looseObject({ type: z.string(), id: z.string().optional() })
+const RowEntrySchema = z.lazy(() => z.looseObject({ type: z.string(), id: z.string().optional() }))
 type RowEntry = z.infer<typeof RowEntrySchema>
 /** The paged entry each warm one became, for whoever still holds the warm one: a view of an earlier revision. */
 const pagedFrom = new WeakMap<Entry, Entry>()

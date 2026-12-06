@@ -55,7 +55,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * keeping it, laying and merging, putting it back) is one of `CloudWorktrees`', so none overlaps the follow's.
  */
 
-const ReturnSessionSchema = z.object({
+const ReturnSessionSchema = z.lazy(() => z.object({
   session: z.string(),
   conversationId: z.string(),
   harness: z.string(),
@@ -74,13 +74,13 @@ const ReturnSessionSchema = z.object({
   transcript: z.literal(true).optional(),
   /** The access mode it ran in there as the return began: it goes on in it here. */
   modeId: z.string().optional(),
-})
+}))
 
 /** `staying`: the cloud has the Thread again, and its machine is still to be told to take it back. */
-const TreesSchema = z.object({ index: z.string(), work: z.string() })
+const TreesSchema = z.lazy(() => z.object({ index: z.string(), work: z.string() }))
 const PhaseSchema = z.enum(["preparing", "released", "applied", "claimed", "done", "staying", "stayed"])
 
-const ReturnPlanSchema = z.object({
+const ReturnPlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
   asked: z.string(),
@@ -154,7 +154,7 @@ const ReturnPlanSchema = z.object({
      */
     project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string() })).min(2) }).optional(),
   }).optional(),
-})
+}))
 type ReturnPlan = z.infer<typeof ReturnPlanSchema>
 /** A conversation's ID as a Session's journals name it in a handoff. */
 const JournalIdSchema = z.uuid()

@@ -35,10 +35,10 @@ export const ANTIGRAVITY_KINDS: AccountKindInfo[] = [
 ]
 
 /** How an account Mako keeps signs in, kept beside it (`kind.json`); a Google sign-in keeps none. */
-const AccountKind = z.discriminatedUnion("kind", [
+const AccountKind = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("enterprise") }),
   z.object({ kind: z.literal("agent-platform"), project: z.string(), location: z.string(), credentials: z.string().optional() }),
-])
+]))
 export type AgyAccountKind = z.infer<typeof AccountKind>
 const KIND_FILE = "kind.json"
 
@@ -79,7 +79,7 @@ export function kindPlan(kind: AgyAccountKind | undefined): string | undefined {
 }
 
 /** agy's `settings.json` as far as Mako writes it; every other key agy keeps there passes through. */
-const AgySettings = z.looseObject({ auth: z.looseObject({}).optional(), gcp: z.unknown().optional() })
+const AgySettings = z.lazy(() => z.looseObject({ auth: z.looseObject({}).optional(), gcp: z.unknown().optional() }))
 
 /** The settings a file holds, or none for a file that's missing or that agy couldn't read either (it's replaced). */
 function readSettings(text: string | undefined): z.infer<typeof AgySettings> {
@@ -129,7 +129,7 @@ export function kindEnv(kind: AgyAccountKind | undefined, env: NodeJS.ProcessEnv
 }
 
 /** What an ACP request's refusal carries: JSON-RPC's error object. */
-const AcpRefusal = z.object({ message: z.string() })
+const AcpRefusal = z.lazy(() => z.object({ message: z.string() }))
 
 /** agy's refusal without the advice it adds for its own terminal ("Sign in once with the Antigravity CLI…"). */
 function refusal(kind: AgyAccountKind, message: string): string {

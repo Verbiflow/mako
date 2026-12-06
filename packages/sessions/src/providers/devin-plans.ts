@@ -30,8 +30,8 @@ export const DEVIN_PLAN_APPROVE = ["plan_accept_edits", "plan_normal", "plan_byp
 /** Devin heads the plan file with its agent, session and creation time. */
 const FRONT_MATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/
 
-const DiffSchema = z.object({ type: z.literal("diff"), path: z.string(), newText: z.string() })
-const PlanFileEditSchema = z.object({
+const DiffSchema = z.lazy(() => z.object({ type: z.literal("diff"), path: z.string(), newText: z.string() }))
+const PlanFileEditSchema = z.lazy(() => z.object({
   toolCallId: z.string(),
   content: z.array(z.json()).nullish(),
   _meta: z.object({ "cognition.ai/isPlanFileEdit": z.literal(true) }),
@@ -39,13 +39,13 @@ const PlanFileEditSchema = z.object({
   kind: "plan-edit" as const,
   toolCallId,
   diff: content?.map((part) => DiffSchema.safeParse(part)).find((part) => part.success)?.data,
-}))
+})))
 /** The `_meta` of Devin's `exit_plan_mode` call and of the permission request it raises. */
 export const DevinExitPlanMetaSchema = z.lazy(() => z.object({
   "cognition.ai/isExitPlan": z.literal(true),
   "cognition.ai/planFilePath": z.string(),
 }))
-const ExitPlanSchema = z.object({
+const ExitPlanSchema = z.lazy(() => z.object({
   toolCallId: z.string(),
   rawInput: z.object({ plan: z.string().optional() }).nullish(),
   _meta: DevinExitPlanMetaSchema,
@@ -54,15 +54,15 @@ const ExitPlanSchema = z.object({
   toolCallId,
   path: _meta["cognition.ai/planFilePath"],
   text: rawInput?.plan?.trim() ?? "",
-}))
+})))
 /** An update carrying a diff, marked or not: a plan file's when its call was (`DevinPlanTracker.edits`). */
-const DiffUpdateSchema = z.object({ toolCallId: z.string(), content: z.array(z.json()) }).transform(({ toolCallId, content }) => ({
+const DiffUpdateSchema = z.lazy(() => z.object({ toolCallId: z.string(), content: z.array(z.json()) }).transform(({ toolCallId, content }) => ({
   kind: "diff" as const,
   toolCallId,
   diff: content.map((part) => DiffSchema.safeParse(part)).find((part) => part.success)?.data,
-})).refine((update) => update.diff !== undefined)
-const ToolEndSchema = z.object({ toolCallId: z.string(), status: z.enum(["completed", "failed"]) })
-  .transform(({ toolCallId }) => ({ kind: "tool-end" as const, toolCallId }))
+})).refine((update) => update.diff !== undefined))
+const ToolEndSchema = z.lazy(() => z.object({ toolCallId: z.string(), status: z.enum(["completed", "failed"]) })
+  .transform(({ toolCallId }) => ({ kind: "tool-end" as const, toolCallId })))
 
 /** An ACP `tool_call` or `tool_call_update`, live or saved, as far as plans need it. */
 export const DevinPlanCallSchema = z.lazy(() => z.union([PlanFileEditSchema, ExitPlanSchema, DiffUpdateSchema, ToolEndSchema]))

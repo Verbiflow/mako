@@ -5,15 +5,15 @@ import { BrowserFault } from "./contracts/browser-control.js"
 import { heavy } from "./heavy-packages.js"
 import type { JsonObject } from "./json.js"
 
-const object = z.record(z.string(), z.json())
-const messageSchema = z.object({
+const object = z.lazy(() => z.record(z.string(), z.json()))
+const messageSchema = z.lazy(() => z.object({
   id: z.number().int().optional(),
   sessionId: z.string().optional(),
   method: z.string().optional(),
   params: z.json().optional(),
   result: object.optional(),
   error: z.object({ code: z.number(), message: z.string() }).optional(),
-})
+}))
 export interface BrowserProtocolEvent {
   cursor: number
   sessionId?: string
@@ -35,14 +35,14 @@ export type BrowserStall = {
   | { unanswered: string }
 )
 
-const StallAnswerSchema = z.object({ restarted: z.boolean(), lastEventMsAgo: z.number().nullable(), tabExists: z.boolean().nullable() })
+const StallAnswerSchema = z.lazy(() => z.object({ restarted: z.boolean(), lastEventMsAgo: z.number().nullable(), tabExists: z.boolean().nullable() }))
 const STALL_DIAGNOSIS = "Mako.stallDiagnosis"
 
 /** Exactly one upstream connection. Requests are never retried or retargeted. */
-const mousePointSchema = z.object({
+const mousePointSchema = z.lazy(() => z.object({
   x: z.number().finite(),
   y: z.number().finite(),
-})
+}))
 
 export class BrowserConnection {
   readonly generation = randomUUID()

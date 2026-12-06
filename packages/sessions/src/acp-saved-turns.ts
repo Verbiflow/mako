@@ -17,14 +17,14 @@ import { EntrySink } from "./entry-sink.js"
  * reader's own, since each store marks a prompt differently; usage and the
  * command list are the host's and stay out.
  */
-const SavedUpdateSchema = z.discriminatedUnion("sessionUpdate", [
+const SavedUpdateSchema = z.lazy(() => z.discriminatedUnion("sessionUpdate", [
   z.looseObject({ sessionUpdate: z.literal("agent_message_chunk"), content: AcpContentBlockSchema }),
   z.looseObject({ sessionUpdate: z.literal("agent_thought_chunk"), content: AcpContentBlockSchema }),
   z.looseObject({ sessionUpdate: z.literal("tool_call"), toolCallId: z.string(), title: z.string().nullish(), kind: z.string().nullish(), status: z.string().nullish() }),
   z.looseObject({ sessionUpdate: z.literal("tool_call_update"), toolCallId: z.string(), title: z.string().nullish(), status: z.string().nullish() }),
   z.looseObject({ sessionUpdate: z.literal("plan"), entries: z.array(z.looseObject({ content: z.string(), status: z.string() })) }),
   z.looseObject({ sessionUpdate: z.literal("session_info_update"), title: z.string().nullish() }),
-])
+]))
 
 /**
  * How saved history takes each `session/update` kind the ACP SDK declares;

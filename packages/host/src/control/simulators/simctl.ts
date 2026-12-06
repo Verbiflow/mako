@@ -31,11 +31,11 @@ export interface DeviceScreen {
   scale: number
 }
 
-const DeviceTypes = z.object({ devicetypes: z.array(z.object({ identifier: z.string(), bundlePath: z.string().optional() })) })
-const Profile = z.object({ mainScreenWidth: z.number(), mainScreenHeight: z.number(), mainScreenScale: z.number() })
-const Capabilities = z.object({
+const DeviceTypes = z.lazy(() => z.object({ devicetypes: z.array(z.object({ identifier: z.string(), bundlePath: z.string().optional() })) }))
+const Profile = z.lazy(() => z.object({ mainScreenWidth: z.number(), mainScreenHeight: z.number(), mainScreenScale: z.number() }))
+const Capabilities = z.lazy(() => z.object({
   capabilities: z.object({ ScreenDimensionsCapability: z.object({ "main-screen-width": z.number(), "main-screen-height": z.number(), "main-screen-scale": z.number() }) }),
-})
+}))
 
 /** A device type's screen in points, from its `profile.plist` (`mainScreenWidth` is in pixels). */
 export function screenInPoints(profile: DeviceScreen): DeviceScreen {

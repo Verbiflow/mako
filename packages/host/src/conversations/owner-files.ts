@@ -8,7 +8,7 @@ import { localWords } from "@mako/protocol/computer-words"
 const ADDRESS_KEPT_MS = 30 * 60_000
 const SIGNED_FILES = "mako-file://asset/"
 /** What `POST /v1/previews` answers. */
-const FilesGrantSchema = z.object({ url: z.url() })
+const FilesGrantSchema = z.lazy(() => z.object({ url: z.url() }))
 
 export interface OwnerFilesOptions {
   /** The gateway's address, while this Mac is signed in to a cloud. */

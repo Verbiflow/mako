@@ -194,12 +194,12 @@ interface Cached {
   reading: AutomationFileReading
 }
 
-const LegacyReceiptSchema = z.object({
+const LegacyReceiptSchema = z.lazy(() => z.object({
   cwd: z.string(),
   id: z.string(),
   result: z.object({ status: z.enum(["started", "completed", "not-run", "unknown"]) }).loose(),
-})
-const GateContextSchema = z.record(z.string(), z.json())
+}))
+const GateContextSchema = z.lazy(() => z.record(z.string(), z.json()))
 /** A gate's dedupe key: a word, not blank. */
 const GateKeySchema = z.string().trim().min(1)
 const IdTextSchema = z.string()
@@ -1239,7 +1239,7 @@ function approve(local: AutomationLocal, definition: AutomationDefinition): Auto
 }
 
 const CHANGED_REASON = "Its definition changed after you turned it on (a pull, or an edit outside Mako). Turn it on again to run what it says now."
-const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 function legacyIdOf(id: string): string {
   return id.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 80) || "automation"

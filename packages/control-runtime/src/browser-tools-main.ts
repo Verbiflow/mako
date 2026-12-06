@@ -78,11 +78,11 @@ const descriptions = {
 const descriptionByAction = new Map<string, string>(
   Object.entries(descriptions)
 )
-const serializedInput = z.object({
+const serializedInput = z.lazy(() => z.object({
   properties: z.record(z.string(), z.json()),
   required: z.array(z.string()).optional(),
   $defs: z.record(z.string(), z.json()).optional(),
-})
+}))
 
 interface ActionReference {
   action: string

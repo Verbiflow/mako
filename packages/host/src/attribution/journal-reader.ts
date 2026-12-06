@@ -13,12 +13,12 @@ import type { ShownPair, TurnFileSpan, UndoPlan } from "./turn-lines.js"
 const READ_TIMEOUT_MS = 30_000
 
 /** Whose message a resolve reads for (`ReferenceSource`), as the host worked it out from its conversations. */
-const ReferenceSourceSchema = z.object({ thread: z.string().optional(), cwd: z.string().optional(), current: z.array(z.string()), asOf: z.number().optional() })
+const ReferenceSourceSchema = z.lazy(() => z.object({ thread: z.string().optional(), cwd: z.string().optional(), current: z.array(z.string()), asOf: z.number().optional() }))
 
 /** A turn's file as its review and undo read it (`TurnFileSpan`): where it is, and the turn's entries that span it. */
-const TurnFileSpanSchema = z.object({ path: z.string(), root: z.string(), relative: z.string(), from: z.string().optional(), entries: z.object({ first: z.number(), last: z.number() }) })
-const ShownLinesSchema = z.array(z.string()).nullable()
-const TurnUndoScopeSchema = z.union([z.object({ kind: z.literal("turn"), requestId: z.string() }), z.object({ kind: z.literal("thread") })])
+const TurnFileSpanSchema = z.lazy(() => z.object({ path: z.string(), root: z.string(), relative: z.string(), from: z.string().optional(), entries: z.object({ first: z.number(), last: z.number() }) }))
+const ShownLinesSchema = z.lazy(() => z.array(z.string()).nullable())
+const TurnUndoScopeSchema = z.lazy(() => z.union([z.object({ kind: z.literal("turn"), requestId: z.string() }), z.object({ kind: z.literal("thread") })]))
 
 /** What the journal's reader is asked (`journal-reader-worker.ts`). */
 export const JournalReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -49,36 +49,36 @@ export const GitAnswerSchema = z.lazy(() => z.union([
 ]))
 
 const CountSchema = z.number()
-const ThreadChangeSummarySchema = z.object({
+const ThreadChangeSummarySchema = z.lazy(() => z.object({
   files: z.object({ created: CountSchema, changed: CountSchema, deleted: CountSchema, renamed: CountSchema }),
   lines: z.object({ added: CountSchema, removed: CountSchema }),
   commands: CountSchema,
   outside: z.object({ named: CountSchema, maybe: CountSchema }),
   maybe: CountSchema,
   keptSince: z.number().optional(),
-})
+}))
 const ChangeTotalsSchema = z.object({ files: CountSchema, added: CountSchema, removed: CountSchema, threads: CountSchema })
-const ChangeUsageSchema = z.object({
+const ChangeUsageSchema = z.lazy(() => z.object({
   days: CountSchema,
   total: ChangeTotalsSchema,
   projects: z.array(ChangeTotalsSchema.extend({ path: z.string() })),
   certainty: z.object({ exact: CountSchema, named: CountSchema, window: CountSchema, ambiguous: CountSchema, person: CountSchema, mako: CountSchema }),
   moves: z.object({ moves: CountSchema, came: CountSchema, guessed: CountSchema, putBack: CountSchema, offered: CountSchema, brought: CountSchema }),
-})
+}))
 
 /**
  * What the worker posted of one of the journal's own functions' answers: the fields that say which answer it is are
  * checked, and the rest passes through, as a partition's files do.
  */
-const PostedResolutionSchema = z.object({ kind: z.enum(["file", "choice", "none"]) }).loose()
-const PostedMoveSchema = z.object({ root: z.object({ from: z.string(), to: z.string() }), more: z.number() }).loose()
-const PostedSharesSchema = z.object({ thread: z.unknown(), likely: z.unknown(), others: z.unknown() }).loose()
-const PostedRunSchema = z.object({ side: z.enum(["additions", "deletions"]), start: z.number(), length: z.number() }).loose()
-const PostedUndoSchema = z.object({ writes: z.array(z.unknown()), undo: z.array(z.unknown()), kept: z.array(z.unknown()), left: z.array(z.unknown()) }).loose()
+const PostedResolutionSchema = z.lazy(() => z.object({ kind: z.enum(["file", "choice", "none"]) }).loose())
+const PostedMoveSchema = z.lazy(() => z.object({ root: z.object({ from: z.string(), to: z.string() }), more: z.number() }).loose())
+const PostedSharesSchema = z.lazy(() => z.object({ thread: z.unknown(), likely: z.unknown(), others: z.unknown() }).loose())
+const PostedRunSchema = z.lazy(() => z.object({ side: z.enum(["additions", "deletions"]), start: z.number(), length: z.number() }).loose())
+const PostedUndoSchema = z.lazy(() => z.object({ writes: z.array(z.unknown()), undo: z.array(z.unknown()), kept: z.array(z.unknown()), left: z.array(z.unknown()) }).loose())
 
 /** A value as SQLite gives it. */
-const SqlValueSchema = z.union([z.string(), z.number(), z.bigint(), z.null(), z.instanceof(Uint8Array)])
-const ReplySchema = z.union([
+const SqlValueSchema = z.lazy(() => z.union([z.string(), z.number(), z.bigint(), z.null(), z.instanceof(Uint8Array)]))
+const ReplySchema = z.lazy(() => z.union([
   z.object({ id: z.number(), ok: z.literal(true), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.object({ id: z.number(), ok: z.literal(true), rows: z.array(z.record(z.string(), SqlValueSchema)) }),
   z.object({ id: z.number(), ok: z.literal(true), blobs: z.array(z.object({ ref: z.string(), bytes: z.instanceof(Uint8Array) })) }),
@@ -96,7 +96,7 @@ const ReplySchema = z.union([
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("turn-only"), value: z.object({ before: z.string().nullable(), after: z.string().nullable() }).nullable() }),
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("undo-plan"), value: PostedUndoSchema }),
   z.object({ id: z.number(), ok: z.literal(false), error: z.string() }),
-])
+]))
 type Reply = z.infer<typeof ReplySchema>
 type Answer = Extract<Reply, { answered: string }>
 type AnswerOf<K extends Answer["answered"]> = Extract<Answer, { answered: K }>["value"]
@@ -351,10 +351,10 @@ export class JournalReader {
   }
 }
 
-const PlanSchema = z.union([
+const PlanSchema = z.lazy(() => z.union([
   z.object({ ok: z.literal(true), refs: z.array(z.object({ ref: z.string(), bytes: z.number() })), before: z.object({ count: z.number(), bytes: z.number() }) }),
   z.object({ ok: z.literal(false), error: z.string() }),
-])
+]))
 const COLLECT_TIMEOUT_MS = 10 * 60_000
 
 /** What collecting the journal at `path` drops (`collectPlan`), read on a worker of its own (`journal-collect-worker.ts`). */

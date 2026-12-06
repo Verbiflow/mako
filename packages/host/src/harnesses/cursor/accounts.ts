@@ -194,14 +194,14 @@ async function usageForKey(sessions: DashboardSessions, apiKey: string): Promise
   }
 }
 
-const UserApiKeysSchema = z.object({
+const UserApiKeysSchema = z.lazy(() => z.object({
   apiKeys: z.array(z.object({
     id: z.number(),
     maskedKey: z.string().default(""),
     name: z.string().default(""),
     expiresAt: z.union([z.string(), z.number()]).optional(),
   })).default([]),
-})
+}))
 
 /**
  * Whether `masked`, a key as Cursor's dashboard shows it, rules out `key`:
@@ -257,7 +257,7 @@ function expired(credential: StoredCursorCredential, now = Date.now()): boolean 
  * in on its page, kept in its own encrypted record. Selecting one hands its
  * key to new sessions; the own login stays as it is.
  */
-const CursorSignInSchema = z.object({ apiKey: z.string().min(1), expiresAt: z.string().optional(), email: z.string().optional() })
+const CursorSignInSchema = z.lazy(() => z.object({ apiKey: z.string().min(1), expiresAt: z.string().optional(), email: z.string().optional() }))
 
 /** The Cursor SDK's own `auth.json`. */
 interface CursorSdkAuthFile {

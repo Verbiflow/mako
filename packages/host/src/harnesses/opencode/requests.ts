@@ -20,9 +20,9 @@ export type OpenCodeRequest =
 
 export const OPENCODE_REQUESTS = new Set<string>(["form.created", "form.replied", "form.cancelled", "permission.asked", "permission.replied"])
 
-const FormReplied = z.object({ sessionID: z.string(), id: z.string(), answer: NativeFormAnswer })
-const PermissionReplied = z.object({ sessionID: z.string(), requestID: z.string(), reply: z.string() })
-const FormCancelled = z.object({ sessionID: z.string(), id: z.string() })
+const FormReplied = z.lazy(() => z.object({ sessionID: z.string(), id: z.string(), answer: NativeFormAnswer }))
+const PermissionReplied = z.lazy(() => z.object({ sessionID: z.string(), requestID: z.string(), reply: z.string() }))
+const FormCancelled = z.lazy(() => z.object({ sessionID: z.string(), id: z.string() }))
 
 /** The request an event of `OPENCODE_REQUESTS` carries; undefined when its payload doesn't read. */
 export function openCodeRequest(event: OpenCodeEvent): OpenCodeRequest | undefined {

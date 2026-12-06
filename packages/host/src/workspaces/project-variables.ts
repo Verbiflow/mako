@@ -408,9 +408,9 @@ export function declareProjectVariablesMethods(methods: MethodTable, variables: 
 }
 
 const ScopeSchema = z.enum(["thread", "project", "personal"])
-const WriteSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), thread: z.string().max(128).optional() }).strict()
-const PutSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), repository: z.string().max(300).optional(), thread: z.string().max(128).optional() }).strict()
-const RemoveSchema = z.object({ name: z.string().max(64), scope: ScopeSchema, thread: z.string().max(128).optional() }).strict()
+const WriteSchema = z.lazy(() => z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), thread: z.string().max(128).optional() }).strict())
+const PutSchema = z.lazy(() => z.object({ name: z.string().max(64), scope: ScopeSchema, value: z.string().max(4_096), repository: z.string().max(300).optional(), thread: z.string().max(128).optional() }).strict())
+const RemoveSchema = z.lazy(() => z.object({ name: z.string().max(64), scope: ScopeSchema, thread: z.string().max(128).optional() }).strict())
 
 /**
  * The `mako` server's tool for them: the variables a Thread's processes get, by name and scope, never a value, and a

@@ -51,14 +51,14 @@ const HeldSchema = {
   keychain: z.object({ posture: z.literal("keychain"), spki: z.string(), item: z.string() }),
   file: z.object({ posture: z.literal("file"), spki: z.string(), pkcs8: z.string() }),
 }
-const HalfSchema = z.discriminatedUnion("posture", [HeldSchema.enclave, HeldSchema.keychain, HeldSchema.file])
+const HalfSchema = z.lazy(() => z.discriminatedUnion("posture", [HeldSchema.enclave, HeldSchema.keychain, HeldSchema.file]))
 type Half = z.infer<typeof HalfSchema>
 /** A key's record: its P-256 half as every build wrote it, and `mldsa` beside it, which a build from before drops unread. */
-const StoredSchema = z.discriminatedUnion("posture", [
+const StoredSchema = z.lazy(() => z.discriminatedUnion("posture", [
   HeldSchema.enclave.extend({ mldsa: HalfSchema.optional() }),
   HeldSchema.keychain.extend({ mldsa: HalfSchema.optional() }),
   HeldSchema.file.extend({ mldsa: HalfSchema.optional() }),
-])
+]))
 type Stored = z.infer<typeof StoredSchema>
 
 export type DeviceKeyPlaces = {
@@ -70,7 +70,7 @@ export type DeviceKeyPlaces = {
   keychain?: Keychain
 }
 
-const HelperAnswerSchema = z.object({ spki: z.string().optional(), mldsa: z.string().optional(), blob: z.string().optional(), sig: z.string().optional(), error: z.string().optional() })
+const HelperAnswerSchema = z.lazy(() => z.object({ spki: z.string().optional(), mldsa: z.string().optional(), blob: z.string().optional(), sig: z.string().optional(), error: z.string().optional() }))
 
 /** What a signing command reads: the key's handle and the bytes, both base64, and an ML-DSA signature's context. */
 type SignAsk = { blob: string; data: string; context?: string }

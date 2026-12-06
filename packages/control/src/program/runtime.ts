@@ -18,7 +18,7 @@ import {
 } from "./artifacts.js"
 import { StepLog, StepSaySchema, type ControlSteps } from "./steps.js"
 
-const messageSchema = z.discriminatedUnion("kind", [
+const messageSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     runId: z.number(),
     kind: z.literal("call"),
@@ -37,7 +37,7 @@ const messageSchema = z.discriminatedUnion("kind", [
     message: z.string(),
     fault: ControlFaultSchema.optional(),
   }),
-])
+]))
 
 export const PROGRAM_TIME_LIMIT_MS = 60_000
 export const PROGRAM_YIELD_MS = 10_000
@@ -102,7 +102,7 @@ export type ControlCellReport = {
 /** The keys under which an action's result or arguments name a file it wrote. */
 const FILE_KEYS = new Set(["path", "file", "video", "screenshot_out_file", "output_file"])
 const MEDIA_FILE = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg|heic|tiff?|mp4|mov|m4v|webm|mkv|mp3|wav|m4a|aac|ogg|oga|flac|opus|html?|pdf)$/i
-const FieldsSchema = z.record(z.string(), z.json())
+const FieldsSchema = z.lazy(() => z.record(z.string(), z.json()))
 /** How much of a result `producedMedia` walks. */
 const MAX_WALK = 400
 

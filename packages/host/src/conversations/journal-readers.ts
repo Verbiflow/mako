@@ -13,8 +13,8 @@ const READER_YOUNG_MB = 32
 /** A read that takes longer than this is given up on, and its journal read on the loop instead. */
 const READ_TIMEOUT_MS = 120_000
 
-const ReplySchema = z.object({ id: z.number(), rows: z.unknown().optional(), scan: ColdScanSchema.optional(), error: z.string().optional() })
-const PartSchema = z.object({ id: z.number(), part: z.enum(["base", "blocks"]), entries: z.array(z.unknown()) })
+const ReplySchema = z.lazy(() => z.object({ id: z.number(), rows: z.unknown().optional(), scan: ColdScanSchema.optional(), error: z.string().optional() }))
+const PartSchema = z.lazy(() => z.object({ id: z.number(), part: z.enum(["base", "blocks"]), entries: z.array(z.unknown()) }))
 
 interface Reader {
   worker: StoppableWorker

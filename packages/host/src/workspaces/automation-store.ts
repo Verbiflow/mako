@@ -36,7 +36,7 @@ interface ProjectEntry {
   seenAt?: number
 }
 /** One automation this Mac registered with the cloud account, under the project's stable key and its fingerprint then. */
-const CloudRegistrationSchema = z.object({ project: z.string(), id: z.string(), key: z.string(), fingerprint: z.string() })
+const CloudRegistrationSchema = z.lazy(() => z.object({ project: z.string(), id: z.string(), key: z.string(), fingerprint: z.string() }))
 export type CloudRegistration = z.infer<typeof CloudRegistrationSchema>
 /** What `readState` kept of a file, and what it passed over. */
 export interface StateReading {
@@ -55,9 +55,9 @@ interface State {
 
 const OFF: AutomationLocal = { enabled: false, failures: 0 }
 
-const RecordSchema = z.record(z.string(), z.unknown())
+const RecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const JsonSchema = z.json()
-const UnknownListSchema = z.array(z.unknown())
+const UnknownListSchema = z.lazy(() => z.array(z.unknown()))
 const CursorSchema = z.number().int().nonnegative()
 const NumberSchema = z.number()
 

@@ -4,7 +4,7 @@ import { programErrorText } from "@mako/control/program"
 import { ControlJsInputSchema } from "./control-session-protocol.js"
 import { controlJsDescription } from "./control-agent-docs.js"
 
-const resultSchema = z.object({
+const resultSchema = z.lazy(() => z.object({
   isError: z.boolean().optional(),
   content: z.array(
     z.discriminatedUnion("type", [
@@ -17,7 +17,7 @@ const resultSchema = z.object({
     ])
   ),
   _meta: z.record(z.string(), z.json()).optional(),
-})
+}))
 import {
   JS_REPORT_META,
   failedJsReport,

@@ -25,14 +25,14 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
  *   turn and the script's `python3`, and leaves what the script started running under init in agy's own process group
  *   until agy exits: Mako's Stop ends it (`commandGroups`).
  */
-const DaemonCall = z.object({
+const DaemonCall = z.lazy(() => z.object({
   name: z.literal("run_command"),
   rawInput: z.object({ CommandLine: z.string().optional(), toolSummary: z.string().optional(), IsDaemon: z.literal(true) }).loose(),
-}).loose()
-const StandingSchedule = z.object({
+}).loose())
+const StandingSchedule = z.lazy(() => z.object({
   name: z.literal("schedule"),
   rawInput: z.object({ CronExpression: z.string().min(1), Prompt: z.string().optional(), IsDaemon: z.literal(true) }).loose(),
-}).loose()
+}).loose())
 
 type ToolCallUpdate = Extract<SessionNotification["update"], { sessionUpdate: "tool_call" | "tool_call_update" }>
 

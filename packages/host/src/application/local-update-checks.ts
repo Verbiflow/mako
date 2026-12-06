@@ -87,7 +87,7 @@ export async function writeChanged(folder: string, paths: string[]): Promise<str
   return file
 }
 
-const scripts = z.object({ scripts: z.record(z.string(), z.string()) })
+const scripts = z.lazy(() => z.object({ scripts: z.record(z.string(), z.string()) }))
 
 /**
  * What the checkout carries: its performance script, its own

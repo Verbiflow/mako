@@ -4,14 +4,14 @@ import { z } from "zod"
 import { hasClaudeTelemetrySettings } from "./approval-telemetry-settings.js"
 import { settingsRunCode } from "./person-code.js"
 
-const Check = z.object({
+const Check = z.lazy(() => z.object({
   id: z.number(),
   /** What's asked: whether Claude's telemetry is Mako's to use (`compatible`), or whether the person's code runs (`personCode`). */
   ask: z.enum(["compatible", "personCode"]).default("compatible"),
   env: z.record(z.string(), z.string()),
   cwd: z.string(),
   settingSources: z.array(z.enum(["user", "project", "local"])).optional(),
-})
+}))
 
 // The SDK is loaded once, here: each check then reads only the settings files (1 ms, against 0.3–0.44 s for a worker
 // that loads it every start, on a copy, 2026-10-20). Checks run one at a time, each under its launch's environment:

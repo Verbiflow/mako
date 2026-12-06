@@ -8,7 +8,7 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 import type { AcpAgentObserver } from "../acp-source.js"
 
 const identity = z.string().uuid()
-const metadata = z.object({
+const metadata = z.lazy(() => z.object({
   subagent_id: identity,
   child_session_id: identity,
   parent_session_id: identity,
@@ -17,7 +17,7 @@ const metadata = z.object({
   description: z.string(),
   subagent_type: z.string().nullish(),
   effective_model_id: z.string().nullish(),
-})
+}))
 const MAX_BYTES = 512 * 1024
 interface GrokAgentInput {
   home: string

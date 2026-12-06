@@ -50,7 +50,7 @@ export type ConnectionCredential = {
 /** A token is due for renewal this long before it runs out, or halfway through a shorter one's life. */
 export const RENEW_BEFORE_SECONDS = 60
 
-const TokenClaimsSchema = z.object({ iat: z.number(), exp: z.number() })
+const TokenClaimsSchema = z.lazy(() => z.object({ iat: z.number(), exp: z.number() }))
 
 /**
  * When a token just received is due, in ms on this device's clock. Its lifetime is read from its own `iat` and `exp`,

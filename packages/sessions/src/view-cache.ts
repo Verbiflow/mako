@@ -61,7 +61,7 @@ export interface ViewStamp {
   revision?: string
 }
 
-const MetaSchema = z.object({
+const MetaSchema = z.lazy(() => z.object({
   format: z.literal(FORMAT),
   path: z.string(),
   bytes: z.number(),
@@ -80,7 +80,7 @@ const MetaSchema = z.object({
   /** Entries, and their characters (`entryChars`). */
   total: z.number().int().nonnegative(),
   chars: z.number().int().nonnegative(),
-})
+}))
 /** What a view says of itself: where it was decoded from, by which build, and what it holds. */
 export type ViewMeta = z.infer<typeof MetaSchema>
 

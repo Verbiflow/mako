@@ -407,10 +407,10 @@ function rolloutUnread(root: CodexJsonObject, type: string, payload: CodexJsonOb
 }
 
 /** `event_msg/item_completed` items, as Codex's core serializes them. */
-const FunctionOutputItem = z.object({ id: z.string(), name: z.string().min(1), namespace: z.string().nullish(), output: CodexFunctionOutputSchema })
-const WebSearchItem = z.object({ id: z.string(), query: z.string().nullish(), action: z.json().nullish(), results: z.array(z.json()).nullish() })
-const ParsedCommand = z.array(z.object({ type: z.string(), path: z.string().nullish() }).loose()).catch([])
-const CommandItem = z.object({
+const FunctionOutputItem = z.lazy(() => z.object({ id: z.string(), name: z.string().min(1), namespace: z.string().nullish(), output: CodexFunctionOutputSchema }))
+const WebSearchItem = z.lazy(() => z.object({ id: z.string(), query: z.string().nullish(), action: z.json().nullish(), results: z.array(z.json()).nullish() }))
+const ParsedCommand = z.lazy(() => z.array(z.object({ type: z.string(), path: z.string().nullish() }).loose()).catch([]))
+const CommandItem = z.lazy(() => z.object({
   id: z.string(),
   command: z.union([z.array(z.string()), z.string()]),
   status: z.string(),
@@ -419,16 +419,16 @@ const CommandItem = z.object({
   exit_code: z.number().nullish().transform((code) => code === null || code === undefined || code < 0 ? null : code),
   cwd: z.string().nullish().catch(undefined),
   parsed_cmd: ParsedCommand.nullish(),
-})
+}))
 /** When an item started, in epoch milliseconds (`item_completed`'s `started_at_ms`). */
 const StartedAt = z.number().nonnegative()
 /** An MCP result's content as the model reads it: its text, and a placeholder for each image or resource. */
-const McpResult = z.object({
+const McpResult = z.lazy(() => z.object({
   content: z.array(z.object({ type: z.string(), text: z.string().optional(), data: z.string().optional(), mimeType: z.string().optional() }).loose()).catch([]),
   isError: z.boolean().nullish(),
   _meta: z.json().optional(),
-}).loose()
-const McpItem = z.object({
+}).loose())
+const McpItem = z.lazy(() => z.object({
   id: z.string(),
   server: z.string(),
   tool: z.string(),
@@ -436,10 +436,10 @@ const McpItem = z.object({
   status: z.string(),
   result: McpResult.nullish().catch(undefined),
   error: z.object({ message: z.string() }).loose().nullish(),
-})
-const DynamicItem = z.object({ id: z.string(), namespace: z.string().nullish(), tool: z.string(), arguments: z.json().nullish(), status: z.string(), content_items: z.json().nullish() })
-const AgentState = z.object({ status: z.string(), message: z.string().nullish() }).loose()
-const CollabItem = z.object({
+}))
+const DynamicItem = z.lazy(() => z.object({ id: z.string(), namespace: z.string().nullish(), tool: z.string(), arguments: z.json().nullish(), status: z.string(), content_items: z.json().nullish() }))
+const AgentState = z.lazy(() => z.object({ status: z.string(), message: z.string().nullish() }).loose())
+const CollabItem = z.lazy(() => z.object({
   id: z.string(),
   tool: z.string(),
   status: z.string(),
@@ -447,29 +447,29 @@ const CollabItem = z.object({
   prompt: z.string().nullish(),
   model: z.string().nullish(),
   agents_states: z.record(z.string(), AgentState.nullable()).catch({}),
-})
-const ImageViewItem = z.object({ id: z.string(), path: z.string().transform(codexLocalPath) })
+}))
+const ImageViewItem = z.lazy(() => z.object({ id: z.string(), path: z.string().transform(codexLocalPath) }))
 /** An agent message's parts when it is a new task: the header, then the task's text. */
-const NewTask = z.array(z.object({ type: z.string(), text: z.string().optional(), encrypted_content: z.string().optional() }).loose())
+const NewTask = z.lazy(() => z.array(z.object({ type: z.string(), text: z.string().optional(), encrypted_content: z.string().optional() }).loose())
   .transform((parts, context) => {
     const header = parts.find((part) => part.type === "input_text")?.text
     const task = parts.flatMap((part) => part.type === "encrypted_content" && part.encrypted_content ? [part.encrypted_content] : part.type === "input_text" && part.text && part !== parts[0] ? [part.text] : []).join("\n")
     if (header?.startsWith("Message Type: NEW_TASK") && task) return task
     context.addIssue({ code: "custom", message: "not a new task" })
     return z.NEVER
-  })
-const SpawnActivity = z.object({ id: z.string(), kind: z.literal("started"), agent_path: z.string() })
+  }))
+const SpawnActivity = z.lazy(() => z.object({ id: z.string(), kind: z.literal("started"), agent_path: z.string() }))
 /** The model's name for each agent tool, where the item names it otherwise. */
 const AGENT_TOOLS = new Map([["wait", "wait_agent"]])
 const RolledBackTurns = z.number().int().nonnegative()
-const FileChanges = z.record(z.string(), z.object({
+const FileChanges = z.lazy(() => z.record(z.string(), z.object({
   type: z.enum(["add", "delete", "update"]),
   unified_diff: z.string().nullish(),
   content: z.string().nullish(),
   move_path: z.string().nullish(),
-}))
-const FileChangeItem = z.object({ id: z.string(), status: z.string(), changes: FileChanges })
-const PatchApplyEnd = z.object({ call_id: z.string(), success: z.boolean(), changes: FileChanges })
+})))
+const FileChangeItem = z.lazy(() => z.object({ id: z.string(), status: z.string(), changes: FileChanges }))
+const PatchApplyEnd = z.lazy(() => z.object({ call_id: z.string(), success: z.boolean(), changes: FileChanges }))
 
 /** A patch's result as the app-server draws its fileChange item. */
 function patchItem(at: string | undefined, callId: string, recorded: z.infer<typeof FileChanges>, error: boolean): ToolItem & RolloutBase {
@@ -744,12 +744,12 @@ export function parseCodexRolloutLine(raw: string): CodexRolloutEvent | null {
 }
 
 /** `exec_command`'s arguments as the rollout keeps them. */
-const ExecArguments = z.object({ cmd: z.string(), workdir: z.string().nullish() }).loose()
+const ExecArguments = z.lazy(() => z.object({ cmd: z.string(), workdir: z.string().nullish() }).loose())
 /** `view_image`'s and the file tools' arguments. */
-const PathArguments = z.object({ path: z.string(), content: z.string().optional() }).loose()
+const PathArguments = z.lazy(() => z.object({ path: z.string(), content: z.string().optional() }).loose())
 /* What `toolTitle` reads a row's words from; each reads as undefined where it doesn't fit, as a failed `safeParse` builds an `Error`. */
-const TitledCommand = z.object({ command: z.string() }).optional().catch(undefined)
-const TitledPatch = z.object({ paths: z.array(z.string()) }).optional().catch(undefined)
+const TitledCommand = z.lazy(() => z.object({ command: z.string() }).optional().catch(undefined))
+const TitledPatch = z.lazy(() => z.object({ paths: z.array(z.string()) }).optional().catch(undefined))
 const TitledSearch = z.json().optional().catch(undefined)
 
 function parsedJson(text: string | undefined): CodexJsonValue | undefined {

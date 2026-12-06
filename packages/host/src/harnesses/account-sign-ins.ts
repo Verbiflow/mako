@@ -15,8 +15,8 @@ export interface VerifiedSignIn {
   sequence: number
 }
 
-const ReceiptSchema = z.object({ id: z.string().uuid(), sequence: z.number().int().positive() })
-const StateSchema = z.object({ version: z.literal(1), sequence: z.number().int().nonnegative(), accounts: z.record(z.string(), ReceiptSchema) })
+const ReceiptSchema = z.lazy(() => z.object({ id: z.string().uuid(), sequence: z.number().int().positive() }))
+const StateSchema = z.lazy(() => z.object({ version: z.literal(1), sequence: z.number().int().nonnegative(), accounts: z.record(z.string(), ReceiptSchema) }))
 
 /** Native sign-in succeeded. Its caller must preserve that account even though the local recovery proof failed. */
 export class SignInRecoveryWriteError extends Error {

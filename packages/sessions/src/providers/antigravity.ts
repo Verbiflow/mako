@@ -119,12 +119,12 @@ const RESET_STAMP = /\bquotaResetTimeStamp"?\s*:\s*"?(\d{4}-\d\d-\d\dT[\d:.]+(?:
  * with no whitespace, control character, backslash or fragment, as T3 Code allows it (#41210).
  */
 export const GOOGLE_VERIFICATION_PAGE = /^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s\p{Cc}\\#]+$/u
-const ErrorBody = z.object({ error: z.object({ details: z.array(z.unknown()) }) })
-const ValidationInfo = z.object({
+const ErrorBody = z.lazy(() => z.object({ error: z.object({ details: z.array(z.unknown()) }) }))
+const ValidationInfo = z.lazy(() => z.object({
   "@type": z.literal("type.googleapis.com/google.rpc.ErrorInfo"),
   reason: z.literal("VALIDATION_REQUIRED"),
   metadata: z.object({ validation_url: z.string().catch("") }).partial().nullish(),
-})
+}))
 
 /** Each `{"error": …}` object the text carries whole, parsed: the HTTP bodies agy appends to its errors. */
 function errorBodies(text: string): z.infer<typeof ErrorBody>[] {
@@ -519,13 +519,13 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
 
 /** A call's arguments as JSON, whatever their shape. */
 const AnyJson = z.json()
-const WrittenFile = z.object({ Path: z.string(), Content: z.string() }).loose()
+const WrittenFile = z.lazy(() => z.object({ Path: z.string(), Content: z.string() }).loose())
 /** How a command exited, in the words agy hands its model before its output. */
 const COMMAND_EXIT = /^(?:(?:Created|Completed) At: [^\n]*\n)*Command exited with code (-?\d+)\./
 /** The tools whose live calls name their file as the call's location (agy 1.5.22). */
 const FILE_TOOLS = new Set(["read_file", "write_file", "edit_file"])
-const FileCall = z.object({ Path: z.string().min(1) }).loose()
-const PlanRequest = z.object({ ArtifactMetadata: z.object({ RequestFeedback: z.literal(true) }).loose() }).loose()
+const FileCall = z.lazy(() => z.object({ Path: z.string().min(1) }).loose())
+const PlanRequest = z.lazy(() => z.object({ ArtifactMetadata: z.object({ RequestFeedback: z.literal(true) }).loose() }).loose())
 
 /** Where the reader is in a conversation's steps: the prompt of the turn a later message steers, and a reply's spend its call steps carry. */
 export interface AgyTurn {
@@ -539,7 +539,7 @@ export interface AgyTurn {
   daemons?: Set<string>
 }
 
-const DaemonCall = z.object({ IsDaemon: z.literal(true) }).loose()
+const DaemonCall = z.lazy(() => z.object({ IsDaemon: z.literal(true) }).loose())
 
 /**
  * The run of agy's a step was written in: its metadata's (5) execution id (12). Every step from one prompt, or from one
@@ -725,12 +725,12 @@ const Workspaces = z.string().transform((text, context) => {
     return z.NEVER
   }
 }).pipe(z.array(z.string()))
-const tableNames = z.array(z.object({ name: z.string() }))
-const summary = z.object({ title: z.string(), preview: z.string(), workspace_uris: z.string(), last_modified_time: z.string(), step_count: z.number() })
-const step = z.object({ idx: z.number(), step_type: z.number(), step_payload: z.instanceof(Uint8Array).nullable() })
-const childRow = z.object({ parent_conversation_id: z.string(), agent_name: z.string() })
-const childSummary = z.object({ conversation_id: z.string(), parent_conversation_id: z.string(), agent_name: z.string(), status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean), last_modified_time: z.string() })
-const columns = z.array(z.object({ name: z.string() }))
+const tableNames = z.lazy(() => z.array(z.object({ name: z.string() })))
+const summary = z.lazy(() => z.object({ title: z.string(), preview: z.string(), workspace_uris: z.string(), last_modified_time: z.string(), step_count: z.number() }))
+const step = z.lazy(() => z.object({ idx: z.number(), step_type: z.number(), step_payload: z.instanceof(Uint8Array).nullable() }))
+const childRow = z.lazy(() => z.object({ parent_conversation_id: z.string(), agent_name: z.string() }))
+const childSummary = z.lazy(() => z.object({ conversation_id: z.string(), parent_conversation_id: z.string(), agent_name: z.string(), status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean), last_modified_time: z.string() }))
+const columns = z.lazy(() => z.array(z.object({ name: z.string() })))
 /** Whether the summaries say which conversation started each subagent's (agy 1.5.19 does; 1.5.15 kept no subagents there). */
 function linksChildren(db: ReturnType<NativeStores["open"]>): boolean {
   return columns.parse(db.prepare("PRAGMA table_info(conversation_summaries)").all()).some(({ name }) => name === "parent_conversation_id")
@@ -780,7 +780,7 @@ export interface AgyWorkflowOrigin {
   role?: string
 }
 
-const trajectoryRow = z.object({ data: z.instanceof(Uint8Array) })
+const trajectoryRow = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
 /**
  * The workflow run that started a conversation, as its own metadata keeps it (`trajectory_metadata_blob`, agy 1.5.22):
  * the parent conversation (12.1.1), the `run_workflow` call (12.1.3.1) and the role (12.1.4). A workflow agent's
@@ -829,7 +829,7 @@ export function agyCallSteps(stores: Pick<NativeStores, "open">, path: string, a
   } catch { /* A conversation agy is writing reads next time. */ }
   return found
 }
-const metadataRow = z.object({ data: z.instanceof(Uint8Array) })
+const metadataRow = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
 /**
  * The calls one conversation's database records, one row's at a time (`agyStoredCalls`): its steps', as saved history
  * reads them, and with `generations` its generations' too. A call recorded both ways carries the same ids: a caller

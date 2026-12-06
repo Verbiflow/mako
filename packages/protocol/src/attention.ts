@@ -185,7 +185,7 @@ export const SUMMARY_TAG = "mako:summary"
 const clipped200 = (text: string) => text.slice(0, 200)
 
 /** A notice to show under its `tag`; a payload from before `type` is one. */
-const NoticeShownSchema = z.object({
+const NoticeShownSchema = z.lazy(() => z.object({
   type: z.literal("notice").default("notice"),
   kind: z.union([AttentionKindSchema, z.literal("summary")]),
   title: z.string().transform(clipped200),
@@ -193,10 +193,10 @@ const NoticeShownSchema = z.object({
   tag: z.string().transform(clipped200),
   url: z.string(),
   at: z.number(),
-})
+}))
 
 /** Notices to take back: what a browser shows under `tags`, as the fact stopped standing or was seen elsewhere. */
-const NoticeWithdrawnSchema = z.object({ type: z.literal("withdraw"), tags: z.array(z.string().transform(clipped200)).max(50), at: z.number() })
+const NoticeWithdrawnSchema = z.lazy(() => z.object({ type: z.literal("withdraw"), tags: z.array(z.string().transform(clipped200)).max(50), at: z.number() }))
 
 /**
  * What the account's Web Push carries to a browser, which its service worker shows (`readNotice`): a `notice`, shown

@@ -23,9 +23,9 @@ export function journalSignature(path: string): string | undefined {
   return `${db.ino}:${db.size}:${db.mtimeMs}:${wal ? `${wal.size}:${wal.mtimeMs}` : "-"}`
 }
 
-const ReadSchema = z.object({ path: z.string(), state: z.object({ finished: z.boolean(), at: z.number() }).optional(), signature: z.string().optional(), error: z.string().optional() })
+const ReadSchema = z.lazy(() => z.object({ path: z.string(), state: z.object({ finished: z.boolean(), at: z.number() }).optional(), signature: z.string().optional(), error: z.string().optional() }))
 export type RetirementRead = z.infer<typeof ReadSchema>
-const PostSchema = z.union([ReadSchema, z.object({ done: z.literal(true) })])
+const PostSchema = z.lazy(() => z.union([ReadSchema, z.object({ done: z.literal(true) })]))
 
 /**
  * One journal's retirement state, read as `storedRetirementState` reads it, with the file's signature when the file

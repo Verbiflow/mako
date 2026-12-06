@@ -113,7 +113,7 @@ export function grokHookName(source: ReadSource, address: HookAddress): string {
 
 const disabledHooks = (sources: readonly ReadSource[]) => sources.find((source) => source.spec.format === "text")
 
-const Compat = z.object({ compat: z.record(z.string(), z.object({ hooks: z.boolean().optional(), mcps: z.boolean().optional() }).passthrough()) }).partial().passthrough()
+const Compat = z.lazy(() => z.object({ compat: z.record(z.string(), z.object({ hooks: z.boolean().optional(), mcps: z.boolean().optional() }).passthrough()) }).partial().passthrough())
 
 /**
  * The imported sources `[compat.<agent>] hooks` or `mcps = false` in the
@@ -235,9 +235,9 @@ export function createGrokCommands(): ProviderAuthoringCapability {
   }
 }
 
-const ObjectSchema = z.record(z.string(), z.json())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
-const Names = z.array(z.string())
+const Names = z.lazy(() => z.array(z.string()))
 
 export function createGrokMcpEditing(): ProviderMcpEditing {
   const userConfig = (sources: readonly ReadSource[]) => sources.find((source) => source.spec.scope === "user")

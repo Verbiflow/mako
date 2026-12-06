@@ -172,7 +172,7 @@ type ClaudeToolBlock = DecodedBlock & { type: "tool" }
 type ClaudeTranslator = RecordTranslator
 
 /** What a transcript's translator knew before a turn's prompt line (`TurnPoint.state`). */
-const ClaudeTurnStateSchema = z.object({ latest: z.string().optional(), started: z.boolean(), running: z.boolean() })
+const ClaudeTurnStateSchema = z.lazy(() => z.object({ latest: z.string().optional(), started: z.boolean(), running: z.boolean() }))
 
 /**
  * Text a user line starts with when the harness, not the user, wrote it; and
@@ -250,11 +250,11 @@ function refusalText(record: ClaudeJsonObject): string | undefined {
   )
 }
 
-const SourceSchema = z.object({ type: z.string(), media_type: z.string().optional(), data: z.string().optional(), url: z.string().optional(), text: z.string().optional() })
-const AttachmentBlockSchema = z.object({ type: z.enum(["image", "document"]), title: z.string().nullish(), source: SourceSchema })
-const TextBlockSchema = z.object({ type: z.literal("text"), text: z.string() })
+const SourceSchema = z.lazy(() => z.object({ type: z.string(), media_type: z.string().optional(), data: z.string().optional(), url: z.string().optional(), text: z.string().optional() }))
+const AttachmentBlockSchema = z.lazy(() => z.object({ type: z.enum(["image", "document"]), title: z.string().nullish(), source: SourceSchema }))
+const TextBlockSchema = z.lazy(() => z.object({ type: z.literal("text"), text: z.string() }))
 const Dropped = z.unknown().transform(() => null)
-const ToolResultBlockSchema = z.object({
+const ToolResultBlockSchema = z.lazy(() => z.object({
   type: z.literal("tool_result"),
   tool_use_id: z.string(),
   is_error: z.boolean().optional(),
@@ -262,7 +262,7 @@ const ToolResultBlockSchema = z.object({
     z.string(),
     z.array(z.union([TextBlockSchema, AttachmentBlockSchema, Dropped])).transform((parts) => parts.filter((part) => part !== null)),
   ]).optional(),
-})
+}))
 /**
  * The blocks history reads of each role, with every field it reads of each:
  * the reply's for `ClaudeProjection`, and the person's, whose tool results

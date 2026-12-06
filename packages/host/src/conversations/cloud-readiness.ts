@@ -47,7 +47,7 @@ export const CAPTURE_EVERY_MS = 30_000
  * bundle by its hash on the cloud Thread standing by, and this is what a going-away names for the cloud to continue
  * from. `unpushed` commits ride in the bundle, and whatever shows it to the person says how many.
  */
-const AcknowledgedSchema = z.object({
+const AcknowledgedSchema = z.lazy(() => z.object({
   root: z.string(),
   checkpoint: MoveCheckpointSchema,
   unpushed: z.number().int().nonnegative(),
@@ -58,16 +58,16 @@ const AcknowledgedSchema = z.object({
   folder: z.string().optional(),
   url: z.string().optional(),
   at: z.number(),
-})
+}))
 export type Acknowledged = z.infer<typeof AcknowledgedSchema>
 
 /** A going-away note's word on one Thread, as `CloudReadiness.noted` keeps it. */
-const NotedSchema = z.object({ note: z.string(), sessions: z.array(z.object({ session: z.string(), generation: z.number().int() })), sha256: z.array(z.string()) })
+const NotedSchema = z.lazy(() => z.object({ note: z.string(), sessions: z.array(z.object({ session: z.string(), generation: z.number().int() })), sha256: z.array(z.string()) }))
 type Noted = z.infer<typeof NotedSchema>
 /** How many going-away notes a Thread keeps the word of: a continue comes from one of the last few, or from none. */
 const NOTES_KEPT = 8
 
-const ReadyEntrySchema = z.object({
+const ReadyEntrySchema = z.lazy(() => z.object({
   cloudThread: z.string(),
   folder: z.string(),
   repository: CloudRepositorySchema,
@@ -89,9 +89,9 @@ const ReadyEntrySchema = z.object({
   /** With `project`: the folder of this Mac's it mirrors (`noteProject`). */
   projectFrom: z.string().optional(),
   at: z.number(),
-})
+}))
 type ReadyEntry = z.infer<typeof ReadyEntrySchema>
-const ReadyFileSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), ReadyEntrySchema) })
+const ReadyFileSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.record(z.string(), ReadyEntrySchema) }))
 
 /** What keeping a Thread ready asks of the account: a cloud Thread standing by, its checkpoints and its records. */
 export type ReadinessAccount = Pick<CloudAccount, "createThread" | "sendCheckpoint" | "threadRecords">

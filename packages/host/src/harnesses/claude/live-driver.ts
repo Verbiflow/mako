@@ -18,7 +18,7 @@ import { claudeConfigDir } from "./accounts.js"
 /** The SDK's stream-JSON mode, which its sessions run in, and its first control request. */
 const CLAUDE_SDK_ARGS = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
 const CLAUDE_INITIALIZE = JSON.stringify({ type: "control_request", request_id: "prefetch", request: { subtype: "initialize" } })
-const ControlResponse = z.object({ type: z.literal("control_response") }).loose()
+const ControlResponse = z.lazy(() => z.object({ type: z.literal("control_response") }).loose())
 
 export function createClaudeLiveDriver(context: Pick<HarnessContext, "dataRoot" | "userRoot" | "stores" | "streams" | "writeHolds">, accounts: AccountRoot): ProviderLiveDriver {
   const settings = new ClaudeSettingsReader()
