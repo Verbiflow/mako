@@ -4956,6 +4956,7 @@ const inputs = {
   "mako:unwatch-file": () => z.tuple([]),
   "mako:update-state": () => z.tuple([]),
   "mako:usage": () => z.tuple([]),
+  "mako:usage-shown": () => z.tuple([z.boolean()]),
   "mako:user-avatar": () => z.tuple([]),
   "mako:utility-choice": () => z.tuple([z.string(), z.string()]),
   "mako:utility-model-catalog": () =>
@@ -5719,6 +5720,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:unwatch-file", "workspaces"],
   ["mako:update-state", "application"],
   ["mako:usage", "usage"],
+  ["mako:usage-shown", "harnesses"],
   ["mako:user-avatar", "git"],
   ["mako:utility-choice", "git"],
   ["mako:utility-model-catalog", "git"],

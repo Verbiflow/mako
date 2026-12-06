@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { makoRuntimeReadings } from "@mako/sessions/record-observed"
 import { makoRecords } from "@mako/sessions/record-streams"
 import type { MethodTable } from "../base/methods.js"
+import { hostClient } from "../base/host-client.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import type { Foreground } from "../base/foreground.js"
 import type { ProviderHost } from "./host.js"
@@ -19,6 +20,7 @@ import type { HarnessAccounts } from "./accounts.js"
 import type { AccountHarness, AccountLoginKind, AccountProvider } from "../contracts/accounts.js"
 import { accountRemovalSessions, type AccountSessions } from "./account-removal-sessions.js"
 import { AccountLogins } from "./account-login.js"
+import { UsageViewers } from "./usage-viewers.js"
 import type { ProviderConnectionAction } from "../contracts/provider-connection.js"
 import type { ModelConnectionCheckInput, ModelConnectionInput } from "../contracts/model-connections.js"
 import type { ProviderBinding, ResumeVerdict } from "../contracts/conversation-control.js"
@@ -89,6 +91,8 @@ export interface Harnesses {
   /** The accounts each harness runs on, their usage and what holds them. */
   accounts: HarnessAccounts
   logins: AccountLogins
+  /** Who looks at a usage surface now, whose accounts in use are read again each minute while anyone does. */
+  usageViewers: UsageViewers
   accountRemoval: ReturnType<typeof accountRemovalSessions>
   /** Whether a native session can be resumed live, or why not. */
   assessResume(binding: ProviderBinding): Promise<ResumeVerdict>
@@ -112,13 +116,15 @@ export interface HarnessesDeps {
   jobs: HostJobs
   /** On while a window listens; limits spent elsewhere are read only then. */
   subscribed: JobDemand
+  /** The newest event stream of a window's client, so its word that it shows a usage surface ends with it. */
+  windowStream?: (client: string) => string | undefined
   /** The harness processes Mako's hosts on this Mac recorded, with the session each holds, for a resume's check. */
   makoProcesses?: MakoProcesses
   /** Held while a person waits on a start: a discovery nobody waits for starts once it is free. */
   foreground?: Pick<Foreground, "idle" | "busy">
 }
 
-export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jobs, subscribed, makoProcesses, foreground }: HarnessesDeps): Harnesses {
+export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jobs, subscribed, windowStream, makoProcesses, foreground }: HarnessesDeps): Harnesses {
   const profiles = new HarnessProfiles(host, new ProviderProfileCache(providerProfilesPath(userRoot)), foreground)
   const descriptors = () => describeHarnesses(host, {
     live: (provider) => host.liveDrivers.startable(provider, appRoot),
@@ -148,6 +154,9 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   const { accounts } = host
   accounts.usage.onChange((harness, name, usage) => emit({ type: "account-usage", harness, name, usage }))
   accounts.watchElsewhere(jobs, [subscribed])
+  const usageShown = jobs.demand("a usage surface is shown")
+  const usageViewers = new UsageViewers(usageShown, windowStream)
+  accounts.watchShown(jobs, usageViewers, usageShown)
   profiles.onProfile(({ profile, cwd }) => emit({ type: "harness-profile", profile, cwd }))
   return {
     host,
@@ -155,6 +164,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
     profiles,
     accounts,
     logins: new AccountLogins(accounts, jobs),
+    usageViewers,
     accountRemoval: accountRemovalSessions(accounts, live, (harness, name, event) => emit({ type: "account-removal", harness, name, event })),
     async assessResume(binding) {
       // Closed native records may be relocated; neither path grants a reopen.
@@ -226,6 +236,9 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   methods.handle("mako:account-removal-plan", (harness: AccountHarness, name: string) => harnesses.accountRemoval.plan(harness, name))
   methods.handle("mako:account-keep", (harness: AccountHarness, name: string) => accounts.keep(harness, name))
   methods.handle("mako:account-usage", (harness: AccountProvider, name: string) => accounts.usage.read(harness, name))
+  // A window showing a usage surface, said as one opens and each minute while it shows, or no longer showing one:
+  // while any does, the accounts in use are read again each minute and every window hears them (`UsageViewers`).
+  methods.handle("mako:usage-shown", (shown: boolean) => harnesses.usageViewers.set(hostClient(), shown))
   methods.handle("mako:account-cooldowns", (harness: AccountProvider, name: string) => accounts.cooldowns.readings(harness, name))
   methods.handle("mako:account-reset", (harness: AccountProvider, name: string, attempt: string) => accounts.usage.useResetCredit(harness, name, attempt))
 

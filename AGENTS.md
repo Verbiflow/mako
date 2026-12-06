@@ -3124,6 +3124,22 @@ words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
 (`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
+A reading is read on demand and kept a minute (`AccountUsageReadings`), and read
+again by itself in two cases. While a usage surface (Settings › Usage, the
+identity menu, the meter's popover) is shown in a window someone can see, the
+window says so as it opens and each minute after (`useUsageShown`,
+`mako:usage-shown`), and one host job for every window (`watchShown`, keyed by
+`UsageViewers`, which lets a window's word lapse after 150 s or with its stream)
+reads the accounts in use each minute and tells every window: through the
+harness's cheaper reader where it declares one (`usedElsewhere`), else its own,
+no more often than its read's cost allows (`shownReads`: Antigravity's starts
+agy, Grok's a Grok agent, so five minutes). And a harness whose plan is spent
+where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
+Codex in ChatGPT and its own CLI) has its account in use read every five
+minutes while any window listens. What a cheaper read can't say (the plan's
+name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
+holds both.
+
 ## The hot path
 
 Token streaming must never re-send the session. The host emits `stream` with

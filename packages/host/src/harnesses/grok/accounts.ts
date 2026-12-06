@@ -416,6 +416,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     credentialRevision: async (name, env = process.env) =>
       principalFingerprint(await readOptionalFile(name === "default" ? authPath(env) : accountAuthPath(root, name)), GrokPrincipal),
     accountUsage: (name) => accountUsage(root, processes, name),
+    shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
     cloudSignIn: grokCloudSignIn,
   }
 }

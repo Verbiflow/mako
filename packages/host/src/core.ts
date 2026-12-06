@@ -703,7 +703,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.updates = appUpdates
   // Every host's record of the agents it starts, found through the session ledger, this host's own root always.
   const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
-  const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, makoProcesses, foreground: shell.foreground })
+  const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, windowStream: (client) => web()?.windowStream(client), makoProcesses, foreground: shell.foreground })
   const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, (folder) => folderProject(git, folder))
   const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
   if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)

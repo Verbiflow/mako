@@ -26,8 +26,9 @@ function PlanLimits() {
         Plan limits
       </Eyebrow>
       <p className="text-ui leading-relaxed text-faint">
-        Read from each provider for every account Mako can see, refreshed each
-        minute you look.
+        Read from each provider for every account Mako can see. While this is
+        open, the accounts in use are read again every minute, or every five
+        where a read starts the agent itself.
       </p>
       <div className="pt-2">
         <AccountLimits density="page" />

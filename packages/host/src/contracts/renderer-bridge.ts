@@ -857,6 +857,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<boolean>("mako:account-keep", harness, name),
     accountUsage: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<AccountUsage>("mako:account-usage", harness, name),
+    /** This window shows a usage surface, said as one opens and each minute while it shows, or shows none now (`UsageViewers`). */
+    usageShown: (shown: boolean) => invokeTrustedHost<void>("mako:usage-shown", shown),
     /** What an account's limits hold it to now (`HarnessAccounts.cooldowns`): out until a reset, checking again, or a throttle; per model where one model's. */
     accountCooldowns: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<{ model?: string; reading: CooldownReading }[]>("mako:account-cooldowns", harness, name),

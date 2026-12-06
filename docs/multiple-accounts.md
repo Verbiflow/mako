@@ -269,8 +269,8 @@ again once, keyed on Thread, request and reset (`namedUuid("resume:<thread>:<req
 host or a repeated timer finds the key already sent and does nothing. Resuming prefers the native session on the same
 account, which is not a switch.
 
-**Early reset.** The account usage readings (`AccountUsageReadings` listeners, and the `usedElsewhere` poll for Claude)
-report a reading of an Out account that shows room. Every message held on that account and scope then goes at once,
+**Early reset.** The account usage readings (`AccountUsageReadings` listeners, the `usedElsewhere` poll for Claude
+and Codex, and the minute's read while a usage surface is shown) report a reading of an Out account that shows room. Every message held on that account and scope then goes at once,
 through the same key. Rate-limit events in a live stream (`rate_limit_event`, `account/rateLimits/updated`) count as
 readings.
 

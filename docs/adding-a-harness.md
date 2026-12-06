@@ -125,6 +125,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | proven | none |
 | Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | none | proven | proven | proven |
 | Context breakdown | What fills the context window, itemized. | `live.contextBreakdown` | the harness's live context test | proven | none | proven | none | none | none | none |
+| Limits kept current | Its accounts' limits read again by themselves: each minute while a usage surface is shown, as often as its read's cost allows, and every few minutes while a window is open where its plan is spent outside Mako too (its web app, its own CLI). | `accounts.usedElsewhere`, `accounts.shownReads` | `scripts/test-account-usage.ts` | proven | proven | default | default | default | default | default |
 | Spend outside Mako | Spend its own store records, sessions outside Mako included. | `usageHistory` | `test:usage` | proven | proven | proven | proven | proven | declared | proven |
 
 ### Accounts and sign-in

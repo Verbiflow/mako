@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import { mock } from "node:test"
 import { type UsageWindow } from "@mako/host/contracts/accounts"
-import { bindingWindow, hasReset, limitOffer, mergeWindows, nextReset, spentUntil, unreadUsage } from "@mako/host/contracts/account-usage"
+import { bindingWindow, hasReset, limitOffer, mergeWindows, nextReset, spentUntil, unreadUsage, USAGE_SHOWN_MS } from "@mako/host/contracts/account-usage"
 import { cooledDown, cooldownReading, COOLDOWN_STEPS_MS, scopeCovers, type Refusal } from "@mako/host/contracts/limit-cooldown"
 import { AccountCooldowns, roomShown } from "@mako/host/harnesses/account-cooldowns"
 import { codexUpdatedWindows, parseCodexRateLimits, parseResetOutcome } from "@mako/host/harnesses/codex/rate-limits"
@@ -14,7 +14,10 @@ import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import type { AccountUsage, HarnessAccount } from "@mako/host/contracts/accounts"
-import { parseChatGptUsage } from "@mako/host/harnesses/chatgpt-usage"
+import { CODE_REVIEW_SCOPE, parseChatGptUsage } from "@mako/host/harnesses/chatgpt-usage"
+import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
+import { ProviderRegistry } from "@mako/host/harnesses/registry"
+import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { spendWatch } from "@mako/host/usage/index"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
@@ -760,6 +763,139 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     clock.mock.restore()
     failing.mock.restore()
     accounts.usage.forget("claude", "default")
+  }
+}
+
+// Codex's plan is spent from ChatGPT and its own CLI too: its definition declares the read elsewhere (one request to
+// ChatGPT's usage endpoint), the contract reads it from there, and the watch reads Codex beside Claude. That read
+// amends the full one: the reset credits only Codex's app-server reads stand, and the code review window it never
+// shows stays out.
+{
+  const capability = providerHost.accountCapabilities.get("codex")!
+  assert.ok(capability.usedElsewhere, "Codex declares its limits spent elsewhere")
+  assert.equal(capability.usedElsewhere.everyMs, 5 * 60_000)
+  assert.equal(providerHost.harnesses.get("codex")?.contract.limitsRead.state, "implemented", "the contract reads it from the definition")
+  assert.equal(providerHost.harnesses.get("claude")?.contract.limitsRead.state, "implemented")
+  assert.equal(providerHost.harnesses.get("antigravity")?.contract.limitsRead.state, "default")
+  assert.match(JSON.stringify(providerHost.harnesses.get("antigravity")?.contract.limitsRead), /every 5 min: Each read of its limits starts agy/)
+  assert.equal((await capability.usedElsewhere.read("key.00000000-0000-0000-0000-000000000000")).status, "unavailable", "an API key has no plan to read")
+
+  const revision = mock.method(capability, "credentialRevision", async () => "fixture")
+  const resetsAt = Date.now() + 3_600_000
+  const full = mock.method(capability, "accountUsage", async () => ({ status: "ok", plan: "pro", windows: [{ usedPercent: 20, windowMinutes: 300, resetsAt }], resetCredits: { available: 2, expiresAt: resetsAt + 86_400_000 } }) satisfies AccountUsage)
+  const cheaper = mock.method(capability.usedElsewhere, "read", async () => ({ status: "ok", plan: "pro", windows: [{ usedPercent: 35, windowMinutes: 300, resetsAt }] }) satisfies AccountUsage)
+  try {
+    accounts.usage.forget("codex", "default")
+    await accounts.usage.read("codex", "default")
+    accounts.usage.spent("codex", 0)
+    const amended = await accounts.usage.readElsewhere("codex", "default", capability.usedElsewhere.read)
+    assert.equal(amended.status === "ok" && amended.windows[0]?.usedPercent, 35, "the windows are the read elsewhere's")
+    assert.deepEqual(amended.status === "ok" && amended.resetCredits, { available: 2, expiresAt: resetsAt + 86_400_000 }, "what it can't read stands")
+  } finally {
+    full.mock.restore()
+    cheaper.mock.restore()
+    revision.mock.restore()
+    accounts.usage.forget("codex", "default")
+  }
+
+  let tick: (() => void | Promise<void>) | undefined
+  const jobs: Pick<HostJobs, "every"> = { every: (_name, _everyMs, run) => { tick = run; return () => {} } }
+  const asked: string[] = []
+  const readers = ["claude", "codex"].map((harness) => {
+    const elsewhere = providerHost.accountCapabilities.get(harness)!.usedElsewhere!
+    return mock.method(elsewhere, "read", async () => { asked.push(harness); return { status: "error", detail: "HTTP 503" } })
+  })
+  try {
+    accounts.watchElsewhere(jobs, [new HostJobs().demand("a client is subscribed")])
+    await tick!()
+    assert.deepEqual(asked.sort(), ["claude", "codex"], "one watch reads every harness that declares it, Codex too")
+  } finally {
+    for (const reader of readers) reader.mock.restore()
+    accounts.usage.forget("claude", "default")
+    accounts.usage.forget("codex", "default")
+  }
+  assert.equal(parseChatGptUsage(JSON.stringify({ rate_limit: null, code_review_rate_limit: { primary_window: { used_percent: 5, limit_window_seconds: 604_800 } } }), now).windows[0]?.scope, CODE_REVIEW_SCOPE)
+}
+
+// A usage surface shown in some window: one job for every window reads the accounts in use about each minute, a harness
+// whose read is dear at its own pace and one with a cheaper reader through it, tells every window each read, and holds
+// no timer once no window shows one, whether a window said so, hid, or went without a word.
+{
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
+  const even = mock.method(Math, "random", () => 0.5)
+  const home = mkdtempSync(join(tmpdir(), "mako-usage-shown-"))
+  const reads: string[] = []
+  const reading = (): AccountUsage => ({ status: "ok", windows: [{ usedPercent: 10, windowMinutes: 10_080, resetsAt: Date.now() + 7 * 86_400_000 }] })
+  const fake = (provider: string, extra: Pick<ProviderAccountCapability, "shownReads" | "usedElsewhere"> = {}): ProviderAccountCapability => ({
+    provider, mode: "observed", label: provider, loginCommand: `${provider} login`,
+    listAccounts: async (): Promise<HarnessAccount[]> => [
+      { harness: provider, name: "default", dir: "", active: true, source: "cli" },
+      { harness: provider, name: "other", dir: "", active: false, source: "mako" },
+    ],
+    accountEnv: async (_selection, base) => ({ ...base }),
+    selectedAccount: () => ({ name: "default" }),
+    credentialRevision: async () => "fixture",
+    accountUsage: async (name) => { reads.push(`${provider}:${name}`); return reading() },
+    ...extra,
+  })
+  const registry = new ProviderRegistry<ProviderAccountCapability>()
+  registry.register(fake("plain"))
+  registry.register(fake("dear", { shownReads: { everyMs: 5 * 60_000, reason: "Each read starts it." } }))
+  registry.register(fake("cheap", { usedElsewhere: { everyMs: 5 * 60_000, reason: "Spent on the web too.", read: async () => { reads.push("cheap:elsewhere"); return reading() } } }))
+  const jobs = new HostJobs()
+  const shown = jobs.demand("a usage surface is shown")
+  const viewers = new UsageViewers(shown)
+  const harnessAccounts = new HarnessAccounts(registry, new AccountRoot(home))
+  const told: string[] = []
+  harnessAccounts.usage.onChange((harness) => told.push(harness))
+  const job = () => jobs.list().find((each) => each.name === "account-usage-shown")!
+  // A minute of the clock, and the reads it starts let finish.
+  const minute = async () => {
+    mock.timers.tick(USAGE_SHOWN_MS)
+    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  const round = () => reads.splice(0).sort()
+  try {
+    harnessAccounts.watchShown(jobs, viewers, shown)
+    assert.equal(job().paused, true, "nobody looks: no timer")
+    await minute()
+    assert.deepEqual(round(), [])
+
+    viewers.set("web:desk", true)
+    assert.equal(job().paused, false)
+    await minute()
+    assert.deepEqual(round(), ["cheap:elsewhere", "dear:default", "plain:default"], "a minute on, the accounts in use and only they")
+    assert.deepEqual(told.splice(0).sort(), ["cheap", "dear", "plain"], "every window hears each")
+    for (const at of [2, 3, 4, 5]) {
+      viewers.set("web:desk", true)
+      await minute()
+      assert.deepEqual(round(), ["cheap:elsewhere", "plain:default"], `minute ${at}: a dear read waits its pace`)
+    }
+    viewers.set("web:desk", true)
+    await minute()
+    assert.deepEqual(round(), ["cheap:elsewhere", "dear:default", "plain:default"], "five minutes after its last, the dear one too")
+
+    viewers.set("web:desk", false)
+    assert.equal(job().paused, true, "hidden or closed: the timer goes")
+    await minute()
+    await minute()
+    assert.deepEqual(round(), [], "and nothing is read")
+
+    viewers.set("web:browser", true)
+    viewers.set("web:desk", true)
+    viewers.set("web:desk", false)
+    await minute()
+    assert.equal(round().length > 0, true, "one window hiding leaves another's look")
+    await minute()
+    round()
+    await minute()
+    assert.deepEqual(round(), [], "a window gone without a word lapses within its lease")
+    assert.equal(job().paused, true)
+  } finally {
+    jobs.stop()
+    even.mock.restore()
+    mock.timers.reset()
+    rmSync(home, { recursive: true, force: true })
   }
 }
 

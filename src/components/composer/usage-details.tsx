@@ -14,6 +14,7 @@ import { acp, useAcp } from "@/state/acp"
 import { UNSURE, UNSURE_MEANING, unsureWords } from "@/lib/turn-changes"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreadAccount } from "@/state/thread-account"
+import { useUsageShown } from "@/state/usage-shown"
 import { usageKey, useAccounts } from "@/state/accounts"
 import { accountLabel } from "@/lib/account-health"
 import { UsageMeter } from "@/components/usage/usage-meter"
@@ -142,6 +143,7 @@ export function UsageDetails({
  * used and when it resets, so the limit is no surprise. Nothing for an account with no plan to read.
  */
 function AccountWindows({ harness }: { harness: string }) {
+  useUsageShown()
   const { account } = useThreadAccount(harness)
   const usage = useAccounts((state) => account ? state.usage[usageKey(account.harness, account.name)] : undefined)
   const several = useAccounts((state) => state.accounts.filter((entry) => entry.harness === harness && !entry.missing).length > 1)
