@@ -47,6 +47,8 @@ export const PROVIDER_FAILURE_KINDS = [
   "launch-failed",
   /** The agent's program went quiet before it was ready; the same start often works. */
   "launch-stalled",
+  /** Linux's out-of-memory killer ended the agent's process (`killedForMemory`); its work so far stands. */
+  "out-of-memory",
   "unknown",
 ] as const
 export type ProviderFailureKind = (typeof PROVIDER_FAILURE_KINDS)[number]
@@ -57,7 +59,7 @@ export function goesOnWithHistory(kind: ProviderFailureKind | undefined): boolea
 }
 
 /** Host-owned failures are never quota evidence; only the provider can attest to quota. */
-export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network"] as const
+export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network", "out-of-memory"] as const
 export type HostFailureKind = (typeof HOST_FAILURE_KINDS)[number]
 
 /**
@@ -407,6 +409,13 @@ export function describeProviderFailure(
         retriable: true,
         title: `${providerLabel} stopped responding while starting`,
         guidance: "It went quiet before it was ready, which usually means an MCP server or a large session held it up. Your message is saved; send it again, and if this repeats check its MCP servers.",
+      }
+    case "out-of-memory":
+      return {
+        kind,
+        retriable: true,
+        title: `This machine ran out of memory, and Linux stopped ${providerLabel}`,
+        guidance: "Linux stops agents before Mako when memory runs out. What it did so far stands; continue once fewer agents or builds are running here.",
       }
     case "unknown":
       return {

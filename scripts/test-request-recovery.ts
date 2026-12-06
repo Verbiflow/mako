@@ -38,6 +38,10 @@ for (const kind of PROVIDER_FAILURE_KINDS) {
 assert.deepEqual(requestRecovery(failed("network", "not-accepted"), context).primary, { kind: "resend", label: "Send again" })
 assert.deepEqual(requestRecovery(failed("network", "accepted"), context).primary, { kind: "continue", reason: "connection-lost" }, "the agent got it and only the connection dropped: its work stands, so it goes on")
 assert.ok(requestRecovery(failed("network", "accepted"), context).more.some((action) => action.kind === "resend" && action.label === "Send another copy"), "a copy stays one click away")
+// Linux ended its process for memory: what it did stands, so it goes on, but only when the person says.
+assert.deepEqual(requestRecovery(failed("out-of-memory", "accepted"), context).primary, { kind: "continue", reason: "provider-exited" })
+assert.deepEqual(requestRecovery(failed("out-of-memory", "not-accepted"), context).primary, { kind: "resend", label: "Send again" })
+assert.equal(requestRecovery(failed("out-of-memory", "accepted"), context).title, "The machine ran out of memory")
 assert.deepEqual(requestRecovery(failed("provider-unavailable", "accepted"), context).primary, { kind: "resend", label: "Send another copy" }, "the agent got it: a repeat is another copy")
 assert.deepEqual(requestRecovery(failed("network"), context).primary, { kind: "resend", label: "Send another copy" }, "no receipt: a repeat is another copy")
 assert.match(requestRecovery(failed("network", "accepted"), context).delivery, /received this message/)
@@ -64,6 +68,7 @@ const say = (request: LiveRequest, extra = {}) => requestRecovery(request, { ...
 assert.equal(say(failed("network", "not-accepted")), "It never reached Claude Code, so sending it again is safe.")
 assert.equal(say(failed("network", "accepted")), "Claude Code got it before the connection dropped; continue the turn rather than sending a copy.")
 assert.equal(say(failed("network")), "Mako can't tell whether Claude Code got it; check the conversation before sending a copy.")
+assert.equal(say(failed("out-of-memory", "accepted")), "Claude Code got it before this machine ran out of memory and Linux stopped it; continue the turn once fewer agents or builds are running here.")
 assert.equal(say(failed("provider-unavailable", "accepted")), "Claude Code got it before its service failed; check what it did before sending a copy.")
 assert.match(say({ ...failed(undefined), status: "uncertain" }), /^Mako can't tell whether Claude Code got it/)
 assert.match(say(failed("context-exhausted"), { canCompact: true }), /^Compacting the conversation makes room for Claude Code/)

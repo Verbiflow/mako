@@ -122,6 +122,14 @@ open through that drain. Register new outside waiters with that scope. Start com
 IPC children through `hostFork`. These runners and provider launches own isolated
 process groups on macOS and Linux. They keep their stop registration until
 cleanup confirms no live group member remains, even after the parent exits.
+On Linux each child they start, and the named launches that run agents' work
+(a Thread's apps and checks, the terminal daemon, update builds), asks the
+kernel to end it before the host when memory runs out (`CHILD_OOM_SCORE`,
+`base/memory-kills.ts`), while the service keeps the host's own score low
+(`mako-host.service`, docs/linux-device.md). A provider process the kernel
+ends so, a SIGKILL Mako didn't send while its cgroup's `oom_kill` count rose
+(`killedForMemory`), fails its turn as `out-of-memory`, in those words, and
+waits for the person's Continue turn rather than Mako's own continuation.
 Deliberate daemon, app, installer and editor handoffs keep their independent
 lifetimes at the named launch exceptions. `check-host-children.mjs` (in lint) rejects
 raw Node process starts in the host and every local package it references,

@@ -121,6 +121,8 @@ export function requestRecovery(
   const unsaved = request.status === "interrupted" && request.interruption?.reason === "not-saved"
   // The agent got it and the connection only dropped, or Mako stopped it unsaved: its work stands, so it goes on rather than starting over.
   const carryOn: RecoveryAction | undefined = failed && request.failure === "network" && evidence === "received" ? { kind: "continue", reason: "connection-lost" }
+    // Linux ended its process for memory: what it did stands in its session, so it goes on once the person says.
+    : failed && request.failure === "out-of-memory" && evidence === "received" ? { kind: "continue", reason: "provider-exited" }
     : unsaved ? { kind: "continue", reason: "not-saved" }
       : undefined
 
@@ -180,6 +182,8 @@ function cause(failure: LiveRequest["failure"]): string {
       return "its service failed"
     case "rate-limited":
       return "it ran out of capacity"
+    case "out-of-memory":
+      return "this machine ran out of memory"
     default:
       return "the turn ended"
   }
@@ -225,6 +229,10 @@ function recoveryGuidance(
       return delivered === "never" ? `${agent} is over capacity and never got it, so sending it again in a little while is safe.` : safe
     case "provider-unavailable":
       return delivered === "never" ? `${agent}'s service failed before it got this, so sending it again is safe.` : safe
+    case "out-of-memory":
+      return delivered === "received"
+        ? `${agent} got it before this machine ran out of memory and Linux stopped it; continue the turn once fewer agents or builds are running here.`
+        : `Linux stopped ${agent} when this machine ran out of memory; send it again once fewer agents or builds are running here.`
     case "launch-stalled":
       return `${agent} went quiet while starting, often on a slow MCP server; it never got the message, so sending it again is safe.`
     case "auth":
