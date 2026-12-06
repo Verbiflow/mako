@@ -32,6 +32,11 @@ export const PROVIDER_FAILURE_KINDS = [
   "network",
   /** Mako could not reopen the native session; the transcript is intact, the session is not. */
   "resume-failed",
+  /**
+   * The harness no longer has the native session: it says it can't find it. Nothing reopens it, so its message goes on
+   * once by itself in a new session of the same harness handed the whole conversation (`continueWithHistory`).
+   */
+  "session-lost",
   /** A provider response exceeded the local transport bound, not model context. */
   "transport-limit",
   /** The prompt itself was refused before it ran (empty, too large, an unsupported attachment). */
@@ -45,6 +50,11 @@ export const PROVIDER_FAILURE_KINDS = [
   "unknown",
 ] as const
 export type ProviderFailureKind = (typeof PROVIDER_FAILURE_KINDS)[number]
+
+/** The kinds a new session of the same harness, handed the whole conversation, gets past (`continueWithHistory`). */
+export function goesOnWithHistory(kind: ProviderFailureKind | undefined): boolean {
+  return kind === "transcript-rejected" || kind === "session-lost"
+}
 
 /** Host-owned failures are never quota evidence; only the provider can attest to quota. */
 export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network"] as const
@@ -117,7 +127,7 @@ const transportLimit: Rule = {
 const transcriptRejected: Rule = {
   kind: "transcript-rejected",
   match:
-    /encrypted_content|reasoning item|of type ['"`]?reasoning['"`]?|required following item|was not issued to this caller|previous_response(?:_id)?[^.]*not found|item (?:with id )?['"`]?[\w-]+['"`]? (?:was )?not found|no tool call found for|tool_result.*tool_use|tool_use.*tool_result|does not have a corresponding|corresponding tool_use|unexpected role|invalid (?:message )?(?:sequence|ordering)|(?:conversation|message) history (?:is|was) (?:invalid|rejected|corrupt)|first message must|must alternate|malformed (?:messages|transcript)|invalid_request_error.*(?:messages|input\[)/i,
+    /encrypted_content|reasoning item|of type ['"`]?reasoning['"`]?|required following item|was not issued to this caller|previous_response(?:_id)?[^.]*not found|item (?:with id )?['"`]?[\w-]+['"`]? (?:was )?not found|no tool call found for|tool_result.*tool_use|tool_use.*tool_result|does not have a corresponding|corresponding tool_use|unexpected role|invalid (?:message )?(?:sequence|ordering)|(?:conversation|message) history (?:is|was) (?:invalid|rejected|corrupt)|first message must|must alternate|malformed (?:messages|transcript)|invalid_request_error.*(?:messages|input\[)|signature\W+in\W+(?:redacted_)?thinking\b|thinking\.signature\b/i,
 }
 const contextExhausted: Rule = {
   kind: "context-exhausted",
@@ -165,10 +175,16 @@ const network: Rule = {
   match:
     /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|fetch failed|resume attempts made no progress|network (?:error|failure|request)|socket hang up|connection (?:reset|refused|closed|lost|error|stalled|failed)|timed? ?out|terminated|stream (?:ended|closed|disconnected)|other side closed|http\/2|\[(?:canceled|cancelled|deadline_exceeded)\]/i,
 }
+const sessionLost: Rule = {
+  // The harness's own words for a session it has no record of: agy's and Grok's "Session not found", Claude's "No
+  // conversation found with session ID", Codex's "thread not found". Mako's own refusals to reopen are `resume-failed`.
+  kind: "session-lost",
+  match: /\bsession not found|no (?:conversation|session) found|unknown session|\b(?:thread|conversation) not found|session (?:\S+ )?(?:does not|doesn't) exist/i,
+}
 const resumeFailed: Rule = {
   kind: "resume-failed",
   match:
-    /session (?:not found|could not be|cannot be|is no longer|was not)|no (?:conversation|session) found|could not be resumed|cannot be resumed|resume(?:d|s)? (?:failed|refused)|failed to (?:resume|reopen|load the session)|(?:thread|conversation) (?:not found|is unavailable)|unknown session|saved binding|session store|held by|has this session open|session is live in/i,
+    /session (?:could not be|cannot be|is no longer|was not)|could not be resumed|cannot be resumed|resume(?:d|s)? (?:failed|refused)|failed to (?:resume|reopen|load the session)|(?:thread|conversation) is unavailable|saved binding|session store|held by|has this session open|session is live in/i,
 }
 const launchFailed: Rule = {
   // The startup watch's own words, after any cause its stderr named above.
@@ -191,7 +207,7 @@ const rejectedInput: Rule = {
  * (a rejected transcript names request items; a context overflow names
  * tokens) precede the broad HTTP families they could also trip.
  */
-const rules: Rule[] = [missingFolder, transportLimit, transcriptRejected, contextExhausted, wrongAccount, plan, permission, auth, providerUnavailable, rateLimited, providerUnavailable2, network, resumeFailed, launchFailed, launchStalled, rejectedInput]
+const rules: Rule[] = [missingFolder, transportLimit, transcriptRejected, contextExhausted, wrongAccount, plan, permission, auth, providerUnavailable, rateLimited, providerUnavailable2, network, sessionLost, resumeFailed, launchFailed, launchStalled, rejectedInput]
 
 /**
  * The rules whose kinds a second attempt can't fix, whatever else the message says, a plan's apart (`personsFault`):
@@ -273,12 +289,16 @@ export function describeProviderFailure(
 ): ProviderFailure {
   switch (kind) {
     case "transcript-rejected":
+    case "session-lost": {
+      // Both go on the same way: a new session of the harness handed the whole conversation (`goesOnWithHistory`).
+      const lost = kind === "session-lost"
       return {
         kind,
         retriable: false,
-        title: `${providerLabel}'s session history was rejected by its model provider`,
-        guidance: `Sending again into this session will not help: the model API refuses its saved history. Continue with history goes on in a new ${providerLabel} session handed this whole conversation; the transcript here stays readable.`,
+        title: lost ? `${providerLabel} no longer has this session` : `${providerLabel}'s session history was rejected by its model provider`,
+        guidance: `Sending again into this session will not help: ${lost ? `${providerLabel} can't find it` : "the model API refuses its saved history"}. Continue with history goes on in a new ${providerLabel} session handed this whole conversation; the transcript here stays readable.`,
       }
+    }
     case "context-exhausted":
       return {
         kind,

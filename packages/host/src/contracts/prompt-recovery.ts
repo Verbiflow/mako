@@ -15,6 +15,7 @@ const FAILURE_TITLES = {
   "provider-unavailable": "The provider's service failed",
   network: "The connection dropped",
   "resume-failed": "Could not reopen this session",
+  "session-lost": "The session no longer exists",
   "transport-limit": "Response too large to read",
   "rejected-input": "Message was refused",
   "missing-folder": "Folder no longer exists",

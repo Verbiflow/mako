@@ -7599,19 +7599,46 @@ A failed turn carries a `failure` kind decided once on the host
 renderer): `transcript-rejected` (the model API refused the session's saved
 history, OpenCode's null `encrypted_content` reasoning replay), `context-exhausted`,
 `auth`, `rate-limited`, `provider-unavailable`, `network`, `resume-failed`,
-`rejected-input`, `unknown`. Rule order matters: specific faults precede the
+`session-lost`, `rejected-input`, `unknown`. Rule order matters: specific faults precede the
 HTTP families they could also trip. The renderer never pattern-matches error
 text; it describes the kind with the provider's name, keeps the provider's
 own text readable beneath, and offers Send again only when the kind is
 retriable, so a rejected transcript says to start a new thread instead of
 inviting a round trip that cannot work. A failed transfer carries the same
 kind, and a start that fails for no classifiable reason while reopening a
-session is `resume-failed`. The banner for a failed thread uses the same
+session is `resume-failed`. A harness that says it has no such session
+(agy's and Grok's "Session not found", Claude's "No conversation found") is
+`session-lost`, which older builds read as `resume-failed`: nothing reopens
+it, so its binding is marked `lost` and the queue goes on in a new session of
+the same harness handed the whole conversation, at a wake or reconnect, and a
+turn that fails so mid-turn goes on once by itself through "Continue with
+history", as a rejected transcript can (Claude's invalid thinking signature is
+one). The banner for a failed thread uses the same
 description. `test-provider-failure.ts` covers the texts, priority,
 retriability and start failures. A failure the person fixes on a page of the
 provider's carries that page (`failureLink`, which the host checks before it
 keeps it: Antigravity's 403 `VALIDATION_REQUIRED` names Google's verification
 page), and the failure row's first button opens it, then Send again.
+
+An ACP source whose agent ends a prompt `end_turn` however its turn ended
+reads its own store as the turn ends (`ProviderAcpSource.watchTurn`): a
+failure kept there fails the turn as itself; a request that failed partway
+(agy's 404 after its model had answered, a stream cut mid-reply) is carried
+on in the same session with `TURN_RESUME_PROMPT`, once a turn, drawn as a
+quiet line; a process that can't go on (a sign-in token gone stale in it, a
+prompt it ran without its model, `agentGone`'s "Agent connection was lost")
+is ended, and its exit reads as a dropped connection that continues the turn
+once from the saved session. A sign-out the agent's own log confirms fails as
+`auth` instead, whose card offers Sign in. Stall recovery reads the same
+store first: a reply that had finished ends the turn completed, a failure
+kept there ends it as that failure; and `AcpStallWatch` doesn't count time
+the Mac slept as silence. A steer sent while the agent waits on an approval
+or a question is refused, so it waits in the queue for the turn's end. An
+agent that runs its slash commands wherever a prompt names them
+(`commandsAnywhere`: agy ran a quoted `/goal` and looped on it) is sent each
+one past the prompt's first word with a word joiner after its slash, inert,
+and its store reads it back as written.
+`test-antigravity-failures.ts` and `test-acp-stall.ts` cover them.
 
 Every `ChatMessage` projected from a native store carries a `MessageAnchor`
 (`packages/host/src/contracts/message-anchor.ts`): the entry's index plus the

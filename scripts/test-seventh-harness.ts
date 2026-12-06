@@ -264,6 +264,7 @@ try {
     side: "passed",
     review: "passed",
     steer: "passed",
+    "steer-waiting": "passed",
     "steered-fork": "skipped: the harness does not fork natively",
     interrupt: "passed",
     "killed-turn": "passed",

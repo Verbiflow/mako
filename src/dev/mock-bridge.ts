@@ -4818,6 +4818,7 @@ const MOCK_FAILURES = new Map<ProviderFailureKind, string>([
   ["launch-stalled", "Claude Code produced no output for 20s during session/new (initialize had finished; the process is alive)"],
   ["missing-folder", "/Users/you/mako-feature no longer exists. Open this in a folder that exists."],
   ["wrong-account", "This agent is signed in as sam@work.dev, not you@mako.dev, the account this session started with."],
+  ["session-lost", "Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13"],
   ["unknown", "The agent ended the turn without a result."],
 ])
 

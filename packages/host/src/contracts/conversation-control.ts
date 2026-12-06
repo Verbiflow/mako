@@ -75,6 +75,12 @@ export const ProviderBindingSchema = z.object({
    * does): its provider can close and the same session open again before it runs a turn here.
    */
   resumed: z.literal(true).optional(),
+  /**
+   * Its harness said it has no such session (`session-lost`: agy's "Session not found" at `session/load`): nothing
+   * reopens it, so its next start reads it as lost (`ResumeVerdict.lost`) and goes on in a new session of that harness
+   * handed the whole conversation, the queue kept (`markSessionLost`).
+   */
+  lost: z.literal(true).optional(),
 })
 export type ProviderBinding = z.infer<typeof ProviderBindingSchema>
 
@@ -91,8 +97,9 @@ export type ResumeVerdict =
   /** Something else has the session open; `by` names it for the user. */
   | { kind: "held"; by: string }
   /**
-   * It can't be reopened. `lost`: its harness has no record of it here (its identity or source was never located), so
-   * nothing could ever resume it: a message goes on in a new session of that harness, handed the whole conversation.
+   * It can't be reopened. `lost`: its harness has no record of it here (its identity or source was never located, or
+   * the harness said it can't find it, `ProviderBinding.lost`), so nothing could ever resume it: a message goes on in a
+   * new session of that harness, handed the whole conversation.
    */
   | { kind: "unavailable"; reason: string; lost?: true; retry?: never }
   /** Native ownership or source could not be observed now. Recheck later; this never permits a replacement session. */

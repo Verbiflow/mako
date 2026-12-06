@@ -3,8 +3,11 @@ import { z } from "zod"
 import { AGY_STEP, agyApiError, agyStepError } from "@mako/sessions"
 import type { AcpPromptFailure } from "../acp-source.js"
 
-/** One step of a conversation's store, as agy numbers and types it; an error step's payload is read, others' aren't. */
+/** One step of a conversation's store, as agy numbers and types it; an error step's and a model reply's payload are read, others' aren't. */
 export interface AgyStoredStep { idx: number; step_type: number; payload: Uint8Array | null }
+
+/** The steps whose payload is read: what an error says, and whether a reply finished (`agyReplyFinished`). */
+const READ_PAYLOADS = new Set<number>([AGY_STEP.errorMessage, AGY_STEP.plannerResponse])
 
 const StepRow = z.object({ idx: z.number(), step_type: z.number() })
 const StepPayload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
@@ -25,15 +28,15 @@ function readSteps(path: string | undefined, rows: (database: ReturnType<typeof 
     const { database } = openReadOnly(path, { timeout: 150 })
     try {
       return rows(database).map((row) => {
-        if (row.step_type !== AGY_STEP.errorMessage) return { ...row, payload: null }
-        return { ...row, payload: errorPayload(database, row.idx) }
+        if (!READ_PAYLOADS.has(row.step_type)) return { ...row, payload: null }
+        return { ...row, payload: stepPayload(database, row.idx) }
       })
     } finally { database.close() }
   } catch { return [] }
 }
 
-/** What an error step says, where the store keeps it; without it the error still fails what it ended. */
-function errorPayload(database: ReturnType<typeof openReadOnly>["database"], idx: number): Uint8Array | null {
+/** A step's payload, where the store keeps it; without an error's, the error still fails what it ended. */
+function stepPayload(database: ReturnType<typeof openReadOnly>["database"], idx: number): Uint8Array | null {
   try {
     return StepPayload.safeParse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(idx)).data?.step_payload ?? null
   } catch {

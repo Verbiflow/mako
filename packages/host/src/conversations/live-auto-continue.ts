@@ -15,6 +15,7 @@ import { promptFingerprint } from "./live-assets.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { activeBinding, type LiveAccess, type Resident } from "./live-runtime.js"
 import { turnReply } from "./live-goals.js"
+import { namedUuid } from "./cloud-moves.js"
 import { waitsForProvider } from "../contracts/request-hold.js"
 
 type AutoContinueAccess = Pick<LiveAccess, "dependencies" | "admission" | "resident" | "flush" | "pending" | "admit" | "transfer" | "reopens" | "wake" | "restartAllowed" | "restartContinued" | "continueWithHistory">
@@ -188,7 +189,7 @@ export class LiveAutoContinue {
   continueFailed(resident: Resident, settled: string): void {
     const failed = resident.snapshot.requests.find((request) => request.id === settled)
     if (!failed || this.access.admission.closed) return
-    if (this.historyRefusedAfterSwitch(resident, failed)) return
+    if (this.historyRefusedAfterSwitch(resident, failed) || this.lostSessionGoesOn(resident, failed)) return
     const dropped = failed.status === "interrupted" && (failed.interruption?.reason === "connection-lost" || failed.interruption?.reason === "provider-exited")
     if (failed.status !== "failed" && !dropped) return
     // A turn a Stop latched isn't picked up again by itself (`LiveRequest.pause`).
@@ -263,6 +264,26 @@ export class LiveAutoContinue {
       }) !== undefined
     } catch (error) {
       hostWarn("live", "a refused history couldn't go on in a new session; its card offers it", { conversation: resident.snapshot.session.id, error: error instanceof Error ? error.message : String(error) })
+      return false
+    }
+  }
+
+  /**
+   * A turn whose harness said it no longer has the session (`session-lost`: an agy that forgot it answers "Session not
+   * found" to the next prompt) goes on in a new session of that harness with the conversation, once, by itself: nothing
+   * else gets past it, and there's nothing for the person to choose. A copy that goes on so and loses its session too
+   * isn't sent again by itself; its card offers it.
+   */
+  private lostSessionGoesOn(resident: Resident, failed: LiveRequest): boolean {
+    if (failed.status !== "failed" || failed.failure !== "session-lost" || failed.pause === "stop") return false
+    if (failed.continues && failed.id === namedUuid(`with-history:${failed.continues.requestId}`)) return false
+    try {
+      return this.access.continueWithHistory(resident.snapshot.session.id, failed.id, undefined, {
+        label: "Started a new session with this conversation",
+        detail: "its harness no longer had the one it ran in",
+      }) !== undefined
+    } catch (error) {
+      hostWarn("live", "a lost session couldn't go on in a new one; its card offers it", { conversation: resident.snapshot.session.id, error: error instanceof Error ? error.message : String(error) })
       return false
     }
   }

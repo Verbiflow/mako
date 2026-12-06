@@ -7,7 +7,7 @@ import { normalizeAcpOptions, type AcpConfigOptionInput } from "./model-catalog.
 import type { ModelOption, SessionSettings } from "./settings.js"
 import { reportedEffects, type ReportedCall } from "./tool-effect-reading.js"
 import type { ToolEffect } from "./tool-effects.js"
-import { isModelStallPrompt, modelStalledEvent, type TranscriptEvent } from "./events.js"
+import { carryOnEvent, type TranscriptEvent } from "./events.js"
 import { readPromptAttachments } from "./prompt-attachments.js"
 
 const RawSchema = z.json().catch(null)
@@ -339,8 +339,9 @@ export class AcpUpdateDecoder<Plans extends AcpPlanDecoder = AcpPlanDecoder> {
     const update = restated ?? notification.update
     if (update.sessionUpdate === "user_message_chunk") {
       if (this.echoed(update)) return []
-      // Mako's own resume of a turn whose model stopped answering, replayed as the agent keeps it.
-      if (update.content.type === "text" && isModelStallPrompt(update.content.text)) return [content({ kind: "event", ...modelStalledEvent("retried") })]
+      // Mako's own prompt that carried a turn on (a model that stopped answering, a request that failed partway), replayed as the agent keeps it.
+      const carried = update.content.type === "text" ? carryOnEvent(update.content.text) : undefined
+      if (carried) return [content({ kind: "event", ...carried })]
       const read = this.hooks?.replayedUser?.(update)
       if (read === null) return []
       if (read) return [content(read)]

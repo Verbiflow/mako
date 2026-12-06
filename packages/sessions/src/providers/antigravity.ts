@@ -11,7 +11,7 @@ import type { AttachmentContent, ToolDetail } from "../content.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, agyProxiedCall, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
 import { tokenSum, type HarnessTokens } from "../harnesses/tokens.js"
 import type { NativeStores } from "../read-only-sqlite.js"
-import { compactionEvent, isModelStallPrompt, modelStalledEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
+import { carryOnEvent, compactionEvent, retriesEvent, TURN_FAILED, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { CHILD_LIMIT, type ChildTranscript } from "../children.js"
 import { backgroundCommandTurn, causeBody, subagentTurn, type ProviderTurnCause } from "../provider-turn.js"
@@ -202,9 +202,15 @@ export function agyFailureEvent(text: string): TranscriptEvent {
   return api?.limit ? usageLimitEvent(marker, { ...api.window && { window: api.window }, ...api.resetsAt !== undefined && { resetsAt: api.resetsAt } }) : marker
 }
 
-/** What agy sends live as an agent message when its executor gave up on the turn: its failure, not the model's words. */
+/**
+ * What agy sends live as an agent message when its executor gave up on the turn, or its process lost the agent that
+ * runs turns ("Agent connection was lost and could not be re-established: …", which Mako carries on in a new
+ * process): its failure, not the model's words.
+ */
 export function agyExecutorFailure(text: string): TranscriptEvent | undefined {
-  return /^\s*⚠ agent executor error: /.test(text) ? agyFailureEvent(text) : undefined
+  if (/^\s*⚠ agent executor error: /.test(text)) return agyFailureEvent(text)
+  const lost = /^\s*(?:⚠\s*)?(Agent connection was lost and could not be re-established[^\n]*)/.exec(text)?.[1]
+  return lost ? turnFailedEvent(lost.trim()) : undefined
 }
 
 /**
@@ -354,6 +360,18 @@ export function agyStepError(payload: Uint8Array | null): string | undefined {
 }
 
 /**
+ * Whether a model reply step (15) is a finished answer: its status (4) completed and no call made (20, 7), so nothing
+ * runs after it and the turn it ends is over. undefined where the payload doesn't read.
+ */
+export function agyReplyFinished(payload: Uint8Array | null): boolean | undefined {
+  if (!payload) return undefined
+  try {
+    const step = messageFields(payload)
+    return numberAt(step, 4) === 3 && !messageAt(step, 20).bytes.has(7)
+  } catch { return undefined }
+}
+
+/**
  * One row of the `steps` table as entries. A step holds its kind (1), status
  * (4) and metadata (5): when it was made (1) and done (8), and for a tool's
  * step the call (4: `ChatToolCall` with id 1, name 2, arguments 3). The model's
@@ -408,11 +426,13 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
     const metadata = messageAt(step, 5)
     if (kind === AGY_STEP.userInput) {
       const input = messageAt(step, 19)
-      const said = wordsAt(input, 2)
+      // A command Mako sent inert, a word joiner after its slash (`commandsAnywhere`), reads as the person wrote it.
+      const said = wordsAt(input, 2).replaceAll("/\u2060", "/")
       // A plan-mode turn's prompt is kept as agy's `/plan` command before what the person wrote.
       const files = agyPromptFiles(agyPlanCommand(input) ? said.replace(/^\/plan\s+/, "") : said)
       const text = files.text
-      if (text && isModelStallPrompt(text)) return [{ type: "event", id, ...modelStalledEvent("retried") }]
+      const carried = text ? carryOnEvent(text) : undefined
+      if (carried) return [{ type: "event", id, ...carried }]
       const attachments = [...agyPromptImages(input), ...files.attachments]
       if (!text && !attachments.length) return unread("unreadable")
       // agy's own command, which Mako sends for the person's compaction and draws no prompt for.

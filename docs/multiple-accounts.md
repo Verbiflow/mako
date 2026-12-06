@@ -119,7 +119,8 @@ When the person clicks "Continue on work", `continueOn` runs a `move` to the sam
    session on work with this conversation: personal's history couldn't continue there". This is not a new switch. The
    person already chose `work`. It replaces the dead end "Start a new Claude thread" (`provider-failure.ts:264`) for
    that case. Any other `transcript-rejected` failure also offers "Continue with history" (the same hand-off) as its
-   action instead of a bare restart.
+   action instead of a bare restart, and a session its harness says it no longer has (`session-lost`) goes on so once
+   by itself.
 4. **Never a dead end.** Any account switch that can't go on natively does a hand-off. A harness that declares
    `unsupported` is never offered.
 

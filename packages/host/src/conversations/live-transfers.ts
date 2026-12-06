@@ -23,7 +23,7 @@ import { SessionHeldError } from "../threads/index.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
-import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
+import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
@@ -870,8 +870,14 @@ export class LiveTransfers {
         // A cause that clears by itself: the transfer stays queued and goes again at its time (`wakeDue`), once.
         const cause = transientCause(words, failure, error instanceof SessionBusyError || error instanceof SessionHeldError, evidence)
         const retry = cause && nextRetry(transfer.retry, cause, words, Date.now(), undefined, error instanceof NativeVerificationPendingError && error.soon)
+        // A reconnect whose harness said it has no such session: nothing reopens it, so it goes again at once and reads
+        // the session as lost there, going on in a new one handed the whole conversation (`markSessionLost`).
+        const lost = reconnect && failure === "session-lost" && markSessionLost(resident)
         try {
-          if (retry) {
+          if (lost) {
+            this.save(resident, { ...transfer, behind: undefined, state: { kind: "queued" } })
+            hostWarn("transfer", "the session its harness no longer has goes on in a new one with the conversation", { conversation: resident.snapshot.session.id, harness: transfer.input.provider, nativeId: lost.nativeId ?? "" })
+          } else if (retry) {
             this.save(resident, { ...transfer, behind: undefined, state: { kind: "queued" }, retry })
             hostLog("transfer", "goes again by itself", { conversation: resident.snapshot.session.id, cause, attempt: retry.attempt, at: new Date(retry.at).toISOString() })
           } else

@@ -877,46 +877,50 @@ assert.deepEqual(
   assert.equal(agyStoredCalls(step([...number(1, 99_999)]), "step")[0]?.model, "", "a number Mako doesn't know names nothing")
 }
 {
-  // A prompt fails when the conversation's database gained an executor error (step 17) after it was sent; a missing,
-  // unreadable or unchanged database says nothing, and never throws into the turn.
-  const watch = antigravityAcp.watchPromptFailure!
+  // A turn fails when the conversation's database gained an executor error (step 17) after it was sent; a missing,
+  // unreadable or unchanged database says nothing, and never throws into the turn (`agyTurnWatch`).
   const folder = await mkdtemp(join(tmpdir(), "mako-agy-steps-"))
+  const env = { HOME: folder, GEMINI_API_KEY: "test-key" }
+  const watch = (locate: () => string | undefined) => antigravityAcp.watchTurn!({ locate, env, launchedAt: Date.now() })
+  const facts = { output: true, command: false, modelAnswered: false }
   const path = join(folder, "conversation.db")
-  assert.equal(watch(() => undefined)(), undefined, "no conversation yet")
-  assert.equal(watch(() => path)(), undefined, "a database that isn't there")
+  assert.equal(watch(() => undefined).ended(facts), undefined, "no conversation yet")
+  assert.equal(watch(() => path).ended(facts), undefined, "a database that isn't there")
   const db = new DatabaseSync(path)
-  db.exec("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL)")
-  db.exec("INSERT INTO steps VALUES (0, 14), (1, 17)")
+  db.exec("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, step_payload blob)")
+  db.exec("INSERT INTO steps (idx, step_type) VALUES (0, 14), (1, 17)")
   const earlier = watch(() => path)
-  assert.equal(earlier(), undefined, "an error from an earlier prompt isn't this one's")
-  db.exec("INSERT INTO steps VALUES (2, 14), (3, 15)")
-  assert.equal(earlier(), undefined, "a reply")
+  assert.equal(earlier.ended(facts), undefined, "an error from an earlier prompt isn't this one's")
+  db.exec("INSERT INTO steps (idx, step_type) VALUES (2, 14), (3, 15)")
+  assert.equal(earlier.ended(facts), undefined, "a reply")
   const failing = watch(() => path)
-  db.exec("INSERT INTO steps VALUES (4, 17)")
-  assert.match(failing()?.error ?? "", /executor error/, "an error step whose words the store doesn't keep still fails the turn")
+  db.exec("INSERT INTO steps (idx, step_type) VALUES (4, 17)")
+  const unsaid = failing.ended(facts)
+  assert.equal(unsaid?.kind, "failed")
+  assert.match(unsaid?.error ?? "", /executor error/, "an error step whose words the store doesn't keep still fails the turn")
   db.close()
   // Its words, where the store keeps them (24, 3, 2), are the failure's, worded so a quota reads as a limit.
   const varint = (value: number): number[] => value < 0x80 ? [value] : [value & 0x7f | 0x80, ...varint(value >> 7)]
   const field = (number: number, bytes: Uint8Array) => Uint8Array.from([...varint(number << 3 | 2), ...varint(bytes.length), ...bytes])
-  const words = new TextEncoder().encode("agent executor error: generating and executing: Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: []")
+  const errorStep = (text: string) => field(24, field(3, field(2, new TextEncoder().encode(text))))
   const said = new DatabaseSync(join(folder, "said.db"))
   said.exec("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL, step_payload blob)")
   const quota = watch(() => join(folder, "said.db"))
-  said.prepare("INSERT INTO steps VALUES (0, 17, ?)").run(field(24, field(3, field(2, words))))
-  assert.deepEqual(quota(), { error: "429 RESOURCE_EXHAUSTED: You exceeded your current quota." })
-  assert.equal(classifyProviderText(quota()?.error).kind, "rate-limited")
+  said.prepare("INSERT INTO steps VALUES (0, 17, ?)").run(errorStep("agent executor error: generating and executing: Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: []"))
+  assert.deepEqual(quota.ended(facts), { kind: "failed", error: "429 RESOURCE_EXHAUSTED: You exceeded your current quota." })
+  assert.equal(classifyProviderText(quota.ended(facts)?.error).kind, "rate-limited")
   // An unverified Google account: its permission, with the page Google named as the one action.
   const VERIFY = "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn"
   const body = JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "Verify your account to continue.", details: [
     { "@type": "type.googleapis.com/google.rpc.ErrorInfo", domain: "cloudcode-pa.googleapis.com", metadata: { validation_url: VERIFY }, reason: "VALIDATION_REQUIRED" }] } }, null, 2)
   const unverified = watch(() => join(folder, "said.db"))
-  said.prepare("INSERT INTO steps VALUES (1, 17, ?)").run(field(24, field(3, field(2, new TextEncoder().encode(
-    `agent executor error: Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue.\u001aHTTP 403 Forbidden\n\n${body}\n`)))))
-  assert.deepEqual(unverified(), { error: "403 PERMISSION_DENIED: Verify your account to continue.", failureEvidence: { kind: "permission", source: "native-error" },
+  said.prepare("INSERT INTO steps VALUES (1, 17, ?)").run(errorStep(
+    `agent executor error: Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue.\u001aHTTP 403 Forbidden\n\n${body}\n`))
+  assert.deepEqual(unverified.ended(facts), { kind: "failed", error: "403 PERMISSION_DENIED: Verify your account to continue.", failureEvidence: { kind: "permission", source: "native-error" },
     failureLink: { url: VERIFY, label: "Verify your Google account" } })
   said.close()
   await writeFile(path, "not a database")
-  assert.equal(watch(() => path)(), undefined, "an unreadable database")
+  assert.equal(watch(() => path).ended(facts), undefined, "an unreadable database")
   await rm(folder, { recursive: true, force: true })
 }
 assert.equal(providerHost.liveDrivers.get("opencode")?.resume.kind, "native")

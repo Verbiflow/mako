@@ -23,7 +23,7 @@ export type RecoveryAction =
   | { kind: "compact" }
   /** Start a new thread with this message. */
   | { kind: "fresh" }
-  /** Go on in a new session of the same harness and account, the whole conversation handed over: past a history the model refuses. */
+  /** Go on in a new session of the same harness and account, the whole conversation handed over: past a history the model refuses, or a session the harness lost. */
   | { kind: "history" }
   | { kind: "settings"; section: "agents" | "mcp" }
   | { kind: "restore" }
@@ -134,7 +134,7 @@ export function requestRecovery(
   else if (failed && (request.failure === "auth" || request.failure === "sign-in-check")) primary = { kind: "sign-in" }
   else if (failed && request.failure === "permission") primary = settings
   else if (failed && request.failure === "context-exhausted") primary = resend ?? (context.canCompact ? { kind: "compact" } : fresh)
-  else if (failed && request.failure === "transcript-rejected") primary = { kind: "history" }
+  else if (failed && (request.failure === "transcript-rejected" || request.failure === "session-lost")) primary = { kind: "history" }
   else if (resend) primary = resend
   else if (settings) primary = settings
   else if (failed && request.failure === "missing-folder") primary = { kind: "copy" }
@@ -239,7 +239,8 @@ function recoveryGuidance(
           ? `Compacting the conversation makes room for ${agent} to take it again.`
           : `A new thread with this message gives ${agent} room to start over.`
     case "transcript-rejected":
-      return `${agent}'s model refuses this session's history, so sending again won't help; continuing hands this conversation to a new session, here in this Thread.`
+    case "session-lost":
+      return `${request.failure === "session-lost" ? `${agent} no longer has this session` : `${agent}'s model refuses this session's history`}, so sending again won't help; continuing hands this conversation to a new session, here in this Thread.`
     case "plan":
       return `Pick a model the plan covers, or another ${agent} account, in Settings › Agents & accounts.`
     case "wrong-account":

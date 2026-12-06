@@ -844,6 +844,37 @@ const FLOWS = [
     },
   },
   {
+    // A message sent while the turn waits on the person's answer is never lost: an agent that takes no prompt then
+    // (agy) isn't sent it, so it's refused and the person's composer sends it after the turn; one that takes it hears it.
+    name: "steer-waiting",
+    declared: (driver, tools) => {
+      const steering = declares(tools, driver, "steering")
+      if (steering !== true) return steering
+      return driver.planning ? true : "no planning declared"
+    },
+    async run(h) {
+      const { planning } = h.driver
+      const { id } = await h.conversation("steer-waiting", planStart(h))
+      const settings = h.snapshot(id).session.settings
+      const requestId = await h.send(id, "Plan creating a file named steer-proof.txt in the current folder containing exactly waiting. The plan is one step; ask me nothing.", {
+        tuning: planning.via === "setting" ? { ...settings, options: { ...settings?.options, [planning.option]: true } } : undefined,
+        until: (snapshot) => snapshot?.permissions.some((permission) => permission.implementsPlan),
+      })
+      const action = randomUUID()
+      const word = `waited-${randomUUID().slice(0, 8)}`
+      await h.owner.act(id, { kind: "steer", id: action, requestId, text: `Also put the word ${word} in your final reply.`, attachments: [] })
+      const approval = h.snapshot(id).permissions.find((permission) => permission.implementsPlan)
+      await h.owner.permission(id, approval.id, { kind: "choice", optionId: approval.implementsPlan.approve })
+      await h.wait(id, "the turn to end", (snapshot) => !ACTIVE.has(snapshot?.requests.find((request) => request.id === requestId)?.status ?? "queued"))
+      const receipt = h.snapshot(id).control?.actions?.find((entry) => entry.input?.id === action)
+      const drawn = h.snapshot(id).blocks.some((block) => block.type === "user" && block.steeringFor === requestId)
+      if (receipt?.state.kind === "not-accepted") {
+        if (drawn) throw new Error("The refused steer was drawn as sent into the turn")
+      } else if (!h.reply(id, requestId).includes(word)) throw new Error(`A steer while the approval waited was ${receipt?.state.kind ?? "never recorded"} and the agent never heard it`)
+      return { receipt: receipt?.state.kind }
+    },
+  },
+  {
     // A message sent into a turn is part of it, so a native fork after the turn keeps it.
     name: "steered-fork",
     declared: (driver, tools) => {

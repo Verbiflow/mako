@@ -43,6 +43,7 @@ assert.match(requestRecovery(failed("network", "accepted"), context).delivery, /
 assert.equal(requestRecovery(failed("auth"), context).primary?.kind, "sign-in")
 assert.equal(requestRecovery(failed("transcript-rejected"), context).primary?.kind, "history", "a refused history goes on in a new session with the conversation, never a dead end")
 assert.ok(requestRecovery(failed("transcript-rejected"), context).more.some((action) => action.kind === "fresh"), "a new thread is still there for the person who wants one")
+assert.equal(requestRecovery(failed("session-lost"), context).primary?.kind, "history", "a session its harness lost goes on in a new one with the conversation")
 assert.equal(requestRecovery(failed("context-exhausted"), { ...context, canCompact: true }).primary?.kind, "compact")
 assert.equal(requestRecovery(failed("context-exhausted"), context).primary?.kind, "fresh", "a harness Mako can't compact gets the new thread")
 assert.equal(requestRecovery(failed("context-exhausted"), { ...context, canCompact: true, compacted: true }).primary?.kind, "resend", "after its compaction the message may fit")
@@ -67,6 +68,7 @@ assert.match(say(failed("context-exhausted"), { canCompact: true }), /^Compactin
 assert.match(say(failed("context-exhausted")), /^A new thread with this message gives Claude Code room/)
 assert.match(say(failed("context-exhausted"), { compacted: true }), /compacted now/)
 assert.match(say(failed("transcript-rejected")), /sending again won't help/)
+assert.match(say(failed("session-lost")), /no longer has this session/)
 for (const kind of PROVIDER_FAILURE_KINDS) {
   for (const evidence of ["accepted", "not-accepted", undefined] as const) {
     const words = say(failed(kind, evidence))

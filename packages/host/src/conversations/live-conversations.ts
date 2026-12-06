@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
+import { goesOnWithHistory } from "../contracts/provider-failure.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { disconnectedContext } from "../base/execution-context.js"
@@ -1760,12 +1761,13 @@ export class LiveConversations {
   }
 
   /**
-   * A message its harness refused because the model API rejected the session's saved history (`transcript-rejected`)
-   * goes again in a new native session on the same harness and account, handed the whole conversation: the person's
-   * "Continue with history", or Mako's own once after a switch to another account resumed a session the provider
-   * won't take under it (`docs/multiple-accounts.md`, the switch rule). The message goes as a copy that continues the
-   * refused one, first in its queue; the transcript says it once. Asked again, nothing more: undefined when there's no
-   * such failure, or a switch is already pending.
+   * A message its harness refused because the model API rejected the session's saved history (`transcript-rejected`),
+   * or because the harness no longer has the session (`session-lost`), goes again in a new native session on the same
+   * harness and account, handed the whole conversation: the person's "Continue with history", or Mako's own once after
+   * a switch to another account resumed a session the provider won't take under it (`docs/multiple-accounts.md`, the
+   * switch rule), and once for a lost session, which nothing else gets past. The message goes as a copy that continues
+   * the refused one, first in its queue; the transcript says it once. Asked again, nothing more: undefined when
+   * there's no such failure, or a switch is already pending.
    */
   continueWithHistory(id: string, requestId: string, actor?: Actor, note?: { label: string; detail: string }): LiveSnapshot | undefined {
     this.admission.assert()
@@ -1775,7 +1777,7 @@ export class LiveConversations {
     const failed = resident.snapshot.requests.find((request) => request.id === requestId)
     const copy = namedUuid(`with-history:${requestId}`)
     if (resident.snapshot.requests.some((request) => request.id === copy)) return resident.snapshot
-    if (!failed || failed.status !== "failed" || failed.failure !== "transcript-rejected" || this.transfers.pending(resident)) return undefined
+    if (!failed || failed.status !== "failed" || !goesOnWithHistory(failed.failure) || this.transfers.pending(resident)) return undefined
     const binding = activeBinding(resident)
     const provider = binding?.provider ?? resident.snapshot.session.harness
     const request = LiveRequestSchema.parse({

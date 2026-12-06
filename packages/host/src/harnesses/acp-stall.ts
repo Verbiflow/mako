@@ -1,5 +1,10 @@
 /** How often a running turn is checked for a stall, at most: a stall is minutes, so a few seconds late is nothing. */
 export const STALL_CHECK_MS = 5_000
+/**
+ * How late a check may come before the gap is read as the Mac asleep, not the model silent: a timer that fired this
+ * much after it was due didn't run, and neither did the agent's process nor the model's stream it waits on.
+ */
+export const SLEEP_GAP_MS = 10_000
 
 export interface AcpStallHooks {
   /** The turn is open and Mako isn't already recovering it. */
@@ -24,6 +29,9 @@ export class AcpStallWatch {
   /** A wait the agent announced (a retry it waits out), counted as under way until it's due. */
   private until = 0
   private timer: ReturnType<typeof setInterval> | undefined
+  private readonly every: number
+  /** When the timer last fired, to tell a check that came late (the Mac slept) from one on time. */
+  private ticked: number | undefined
   private disposed = false
 
   constructor(afterMs: number, hooks: AcpStallHooks) {
@@ -31,14 +39,28 @@ export class AcpStallWatch {
     this.hooks = hooks
     this.clock = hooks.clock ?? Date.now
     this.last = this.clock()
+    this.every = Math.min(STALL_CHECK_MS, Math.max(250, Math.floor(afterMs / 4)))
   }
 
   /** The turn is running: silence counts from now. */
   arm(): void {
     if (this.timer || this.disposed) return
     this.last = this.clock()
-    this.timer = setInterval(() => this.check(), Math.min(STALL_CHECK_MS, Math.max(250, Math.floor(this.afterMs / 4))))
+    this.ticked = this.last
+    this.timer = setInterval(() => this.tick(), this.every)
     this.timer.unref()
+  }
+
+  /**
+   * The timer fired. One that fired long after it was due slept with the Mac: the time asleep isn't silence, so a Mac
+   * that wakes doesn't cancel and resend a turn whose model was never given the chance to answer (t3code 990f31cac2).
+   */
+  tick(): void {
+    const now = this.clock()
+    const slept = this.ticked === undefined ? 0 : now - this.ticked - this.every
+    this.ticked = now
+    if (slept > SLEEP_GAP_MS) this.last = Math.min(now, this.last + slept)
+    this.check()
   }
 
   /** Something happened: an update, a file the agent wrote, a subagent's step. */
@@ -56,7 +78,7 @@ export class AcpStallWatch {
     this.stop()
   }
 
-  /** One look at the turn; the timer calls it, and a test with its own clock. */
+  /** One look at the turn; the timer calls it through `tick`, and a test with its own clock. */
   check(): void {
     if (!this.hooks.running()) {
       this.stop()
@@ -77,5 +99,6 @@ export class AcpStallWatch {
   private stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.ticked = undefined
   }
 }

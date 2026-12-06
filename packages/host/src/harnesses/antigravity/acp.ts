@@ -4,14 +4,14 @@ import { agyExecutable } from "./executable.js"
 import { claimAgyRunDirectory } from "./run-directory.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, ANTIGRAVITY_VOCABULARY, inclusiveTokens } from "@mako/sessions/harnesses"
 import { z } from "zod"
-import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
+import { agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
 import { agyChildUpdate, AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
 import { antigravityCompaction } from "./compaction.js"
 import { antigravityOwnTurns } from "./own-turns.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
-import { agyLastStep, agyPromptFailure } from "./store-steps.js"
+import { agyAgentGone, agyTurnWatch } from "./turn-watch.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
 import { AGY_SPAWNS } from "./routing.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
@@ -53,13 +53,9 @@ export const antigravityAcp: ProviderAcpSource = {
     return counts ? [{ kind: "spent", tokens: inclusiveTokens({ input: counts.inputTokens, output: counts.outputTokens,
       cacheRead: counts.cachedReadTokens, cacheWrite: counts.cachedWriteTokens, reasoning: counts.thoughtTokens }) }] : []
   },
-  watchPromptFailure(locate) {
-    const before = agyLastStep(locate())?.idx ?? -1
-    return () => {
-      const after = agyLastStep(locate())
-      return after && after.idx > before && after.step_type === AGY_STEP.errorMessage ? agyPromptFailure(after.payload) : undefined
-    }
-  },
+  watchTurn: agyTurnWatch,
+  agentGone: agyAgentGone,
+  commandsAnywhere: { verified: "agy 1.5.22 against a scripted Gemini endpoint in a scratch home, 2026-12-05: \"Reply with exactly: Goals /goal …\" ran `/goal` (its instructions in the request, 11 model requests on a stop hook) and a quoted `/compact` was appended to the prompt; with a word joiner after each slash the model read the words plainly, in one request" },
   // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.
   agentMessage: agyExecutorFailure,
   nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,

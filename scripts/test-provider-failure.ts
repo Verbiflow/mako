@@ -7,7 +7,9 @@ import {
   providerTextEvidence,
   classifyStartFailure,
   describeProviderFailure,
+  goesOnWithHistory,
 } from "@mako/host/contracts/provider-failure"
+import { olderReadable, readStoredFailure, savedFailure } from "@mako/host/contracts/provider-failure-evidence"
 import { heldReason } from "@mako/host/contracts/session-hold"
 import { reconnectRefusal } from "@mako/host/conversations/live-transfers"
 
@@ -76,7 +78,14 @@ const cases: [string, string][] = [
   ["RetriableError: [unavailable] Error", "provider-unavailable"],
   ["[unauthenticated] Backend rejected authentication. Verify this is a User API Key for the same endpoint/environment", "auth"],
   ["Codex app-server sent an oversized JSON-RPC message", "transport-limit"],
-  ["Session not found", "resume-failed"],
+  // The harness has no such session: agy 1.5.22's `session/load` of one it lost (-32002) and its prompt after
+  // `session/close` (-32602), Grok's, Claude's and Codex's own words.
+  ["Session not found", "session-lost"],
+  ["Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13", "session-lost"],
+  ["thread not found: 019a2b3c", "session-lost"],
+  // Claude's API refusing a thinking block another key or organization signed (t3code f9a3c38c50).
+  ['API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block"}}', "transcript-rejected"],
+  ['API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0.thinking.signature: Field required"}}', "transcript-rejected"],
   ["The saved native session cannot be resumed. The session store is missing or unreadable. No replacement session was started.", "resume-failed"],
   [heldReason("Mako (dev)"), "resume-failed"],
   ["Invalid params: Unknown model config option: effort", "rejected-input"],
@@ -92,7 +101,7 @@ const cases: [string, string][] = [
   ["Claude exited with code 1 during SDK initialization: Invalid API key · Please run /login", "auth"],
   ["Login expired · Please run /login", "auth"],
   ["Failed to authenticate. API Error: 401 OAuth access token has been revoked.", "auth"],
-  ["Claude exited with code 1 during SDK initialization: No conversation found with session ID: 1f2e", "resume-failed"],
+  ["Claude exited with code 1 during SDK initialization: No conversation found with session ID: 1f2e", "session-lost"],
   ["Claude produced no output for 20 s during SDK initialization (process still running)", "launch-stalled"],
   ["Grok did not finish session/new within 120 s (its last stderr output was 31 s ago)", "launch-stalled"],
   ["This agent is signed in as a@example.com, not b@example.com, the account this session started with. Nothing was sent. Sign b@example.com in again in Settings › Agents & accounts, or choose the account it is signed in as.", "wrong-account"],
@@ -139,6 +148,18 @@ assert.equal(classifyStartFailure("weird driver text", false), "unknown")
 assert.equal(classifyStartFailure("401 Unauthorized", true, providerTextEvidence("401 Unauthorized")), "auth")
 assert.equal(classifyStartFailure(reconnectRefusal({ kind: "held", by: "Mako (dev)" }), true), "resume-failed")
 assert.equal(classifyStartFailure(reconnectRefusal(undefined), true), "resume-failed")
+
+// A session its harness lost goes on with the conversation; Mako's own refusals to reopen stay `resume-failed`.
+assert.equal(classifyStartFailure("Session not found: 3f1c", true, providerTextEvidence("Session not found: 3f1c")), "session-lost")
+assert.match(describeProviderFailure("session-lost", "Antigravity").guidance, /Antigravity can't find it\. Continue with history goes on in a new Antigravity session/)
+assert.equal(goesOnWithHistory("session-lost"), true)
+assert.equal(goesOnWithHistory("transcript-rejected"), true)
+assert.equal(goesOnWithHistory("resume-failed"), false, "a session Mako refused to reopen (held, live elsewhere) isn't lost")
+// Older builds don't know `session-lost`: a journal and a gateway keep it as `resume-failed`, the exact kind beside it.
+assert.deepEqual(savedFailure("session-lost"), { failure: "resume-failed", exactFailure: "session-lost" })
+assert.deepEqual(readStoredFailure({ failure: "resume-failed", exactFailure: "session-lost" }), { failure: "session-lost" })
+const sent = JSON.parse(olderReadable(JSON.stringify({ requests: [{ id: "r1", failure: "session-lost", failureEvidence: providerTextEvidence("Session not found") }] })))
+assert.deepEqual(sent.requests[0], { id: "r1", failure: "resume-failed", exactFailure: "session-lost", failureEvidence: { kind: "unknown", source: "provider-error", exact: { kind: "session-lost", source: "provider-text" } } })
 
 console.log(`Provider failure classification: ${cases.length} texts, priority, retriability and start failures passed`)
 

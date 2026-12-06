@@ -246,8 +246,25 @@ export interface AcpPromptFailure {
 export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<AcpPlanDecoder>, Pick<ProviderLiveDriver, "nativeSource" | "approvalEvidence" | "planning" | "approvalAnswerDigest" | "backgroundStop" | "nativePromptIdentity" | "questions" | "goals" | "review" | "attachments"> {
   /** Reads spend on the prompt reply for agents that report it there. */
   promptUsage?(result: PromptResponse | JsonObject): UsageObservation[]
-  /** Checks the native store for a terminal executor failure added by this prompt. */
-  watchPromptFailure?(locate: () => string | undefined): () => AcpPromptFailure | undefined
+  /**
+   * For an agent that says a turn's failure only in its own store and ends the prompt `end_turn` regardless (agy keeps
+   * the error as the turn's last step): what the store says of each turn, watched from when it began (`AcpTurnWatch`).
+   */
+  watchTurn?(input: AcpTurnWatchInput): AcpTurnWatch
+  /**
+   * The words an agent says, as its reply, when it lost what runs its turns and can't go on in this process (agy's
+   * "Agent connection was lost and could not be re-established: …", after which it answers every prompt "Session not
+   * found"): its reason, else undefined. Mako ends the process once the prompt ends, and the turn goes on in a new
+   * one from the saved session (`turnRecovery`).
+   */
+  agentGone?(text: string): string | undefined
+  /**
+   * An agent that runs one of its slash commands named anywhere in a prompt, not only at its start (agy 1.5.22 ran
+   * `/goal` quoted mid-sentence, and looped on it): every command it lists that isn't the prompt's first word is sent
+   * with a word joiner after its slash, which the model reads as the same words and the agent runs as nothing
+   * (`inertPromptCommands`). A command the prompt starts with runs as the person meant.
+   */
+  commandsAnywhere?: { verified: string }
   fork: AcpFork
   sideQuestions: AcpSideQuestions
   agents: AcpAgents
@@ -396,6 +413,45 @@ export interface AcpStallRecovery {
    * the resumed prompt.
    */
   steers: "kept" | "resent"
+}
+
+/** What a turn's store is read with: where the session's store is, the launch's environment, and when it started. */
+export interface AcpTurnWatchInput {
+  locate: () => string | undefined
+  env: NodeJS.ProcessEnv
+  /** Host epoch ms the launch started: the agent's logs before it are another launch's. */
+  launchedAt: number
+}
+
+/** What Mako knows of the turn as one of its prompts ends, beside the store (`AcpTurnWatch.ended`). */
+export interface AcpTurnFacts {
+  /** The agent said something over ACP during the turn: words, thinking, a call or a plan. */
+  output: boolean
+  /** The prompt was a slash command, which runs the agent's own code and may say nothing. */
+  command: boolean
+  /** The model answered a turn before this one in this process, on the model this turn runs. */
+  modelAnswered: boolean
+}
+
+/**
+ * What the store says of a turn whose prompt ended `end_turn`:
+ * - `failed`: the turn failed with `error`, classified by its words.
+ * - `resume`: it failed on something the same session gets past (a model request that failed partway, its stream cut):
+ *   Mako sends `TURN_RESUME_PROMPT` into the turn, once a turn; a second is `failed`.
+ * - `restart`: the agent's process can't go on (its sign-in token went stale in it, it ran a prompt without its model):
+ *   Mako ends the process and the turn goes on in a new one from the saved session (`turnRecovery`), once.
+ */
+export type AcpTurnEnd = { kind: "resume" | "restart"; error: string } | ({ kind: "failed" } & AcpPromptFailure)
+
+/** What the store says of a turn that went silent (`stallRecovery`): its reply finished, or a failure ended it. */
+export type AcpStalledTurn = { kind: "replied" } | ({ kind: "failed" } & AcpPromptFailure)
+
+/** A turn's store, watched from where the turn began (`ProviderAcpSource.watchTurn`). */
+export interface AcpTurnWatch {
+  /** One of the turn's prompts ended `end_turn` with no other in flight: undefined when the turn went as it said. */
+  ended(facts: AcpTurnFacts): AcpTurnEnd | undefined
+  /** The turn went silent: read before Mako cancels and asks again; undefined when the store says nothing of an end. */
+  stalled(): AcpStalledTurn | undefined
 }
 
 export interface AcpLiveFiles {
@@ -663,4 +719,19 @@ export interface AcpAgentObserver {
   /** Child-owned events are consumed before parent content/settings projection. */
   observe(notification: SessionNotification): "child" | void
   dispose(): void
+}
+
+/** What keeps a slash command inert: a word joiner after the slash, invisible and read as the same words. */
+export const INERT_COMMAND = "/\u2060"
+
+/**
+ * `text` with each of `commands` (names without their slash) that isn't its first word made inert
+ * (`ProviderAcpSource.commandsAnywhere`): a quoted command, a Fin's report naming one, a person asking what one does.
+ */
+export function inertPromptCommands(text: string, commands: readonly string[]): string {
+  if (!commands.length || !text.includes("/")) return text
+  const names = new Set(commands.map((name) => name.toLowerCase()))
+  const lead = /^\s*\/[^\s/]+/.exec(text)?.[0].length ?? 0
+  return text.slice(0, lead) + text.slice(lead).replace(/(^|[\s"'`([{])\/([^\s/]+)(?=$|[\s"'`)\]},.;:!?])/g, (whole, before: string, name: string) =>
+    names.has(name.toLowerCase()) ? `${before}${INERT_COMMAND}${name}` : whole)
 }
