@@ -26,10 +26,7 @@ import { capturedPage, navigate } from "./lib/test-window.mjs"
  *   and each other device, each weighed by the Mac as the sheet opens (`mako:thread-move-check`) and said on its row
  *   with its one fix; Install on Study installs Codex there, Sign in on build-box signs Codex in there by its own
  *   sign-in, and each row becomes choosable; a ready machine chosen is
- *   asked of the Mac as `mako:thread-move` with `to`, and the strip says the move to it until it's there. A machine
- *   where the Thread's harness can't go on offers Use <the harness ready there>, which makes it the composer's: on a
- *   phone the chip names it, its sheet lists the Mac's harnesses, and the next message goes on on it there
- *   (`mako:live-transfer`), as the desk's own switch sends one.
+ *   asked of the Mac as `mako:thread-move` with `to`, and the strip says the move to it until it's there.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument; `--port` serves the page
  * on that port (default: any free one).
@@ -327,9 +324,6 @@ async function checkDesk() {
       const reach = Object.entries(listed).find(([, row]) => row.check === "checkout")
       assert.ok(reach && /can't reach github\.com\/acme\/billing[\s\S]*Give .* access/.test(reach[1].line), `a machine that can't reach the remote: ${JSON.stringify(listed)}`)
       assert.equal(await evaluate("document.querySelector('[data-move-fix]')?.innerText.trim()"), "Install Codex", "the one fix on Study's row")
-      // A machine where the Thread's harness can't go on in another folder: the harness ready there, with Use <it>.
-      assert.match(listed.lab?.line ?? "", /^(Claude Code|Codex) can't go on in another folder on lab\. (Codex|Claude Code) is ready there\.$/, `a machine ready on another harness: ${JSON.stringify(listed)}`)
-      assert.match(await evaluate("document.querySelector('[data-move-switch]')?.innerText.trim() ?? ''"), /^Use (Codex|Claude Code)$/, "Use <harness> on lab's row")
       await capture(`move-places-1280-${theme}.png`)
     }
     // The fix: Codex installed on Study itself, its row choosable once the Mac weighs it again.
@@ -360,20 +354,7 @@ async function checkDesk() {
     assert.equal(asked[0].runtime, "d-5f0d0000-0000-4000-8000-00000000d0d0", "of the Thread's Mac")
     assert.deepEqual(asked[0].args[3], { device: "5f0d0000-0000-4000-8000-00000000b0b0", name: "build-box" }, "with build-box as its destination")
     await until("document.querySelector('[data-move-to=device]')?.innerText.includes('Moved to build-box')", "moved to build-box")
-    // Use <harness> on lab's row: the Thread's next message goes on on it, as the desk's fix sets it (the composer's
-    // harness), and the sheet gives way to the composer, whose chip names it.
-    const switched = async (form) => {
-      const wanted = (await evaluate("document.querySelector('[data-move-switch]').innerText.trim()")).replace(/^Use /, "")
-      await click("[data-move-switch]")
-      await until("!document.querySelector('[data-move-places]')", `the sheet put away, ${form}`)
-      const harness = await evaluate("window.__composerHarness()")
-      assert.equal({ claude: "Claude Code", codex: "Codex" }[harness], wanted, `the composer's harness is the one lab has ready, ${form}`)
-      return harness
-    }
-    await moveSheet("light", "laptop")
-    await switched("laptop")
-    await wait(300)
-    await capture("move-switch-1280-light.png")    // On a phone: the same sheet, its rows a finger's height.
+    // On a phone: the same sheet, its rows a finger's height.
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
     for (const theme of ["dark", "light"]) {
@@ -382,31 +363,9 @@ async function checkDesk() {
       assert.ok(heights.every((height) => height >= 44), `a finger's rows: ${JSON.stringify(heights)}`)
       await capture(`move-places-phone-${theme}.png`)
     }
-    // On a phone: Use <harness> on lab's row, the composer's chip on it, its sheet listing the Mac's harnesses, and the
-    // next message carried onto it on the Thread's Mac (`mako:live-transfer`), the conversation going with it.
-    for (const theme of ["dark", "light"]) {
-      await moveSheet(theme, "phone")
-      const harness = await switched("phone")
-      await until(`document.querySelector('[data-thread-chip=settings]')?.dataset.threadChipHarness === ${JSON.stringify(harness)} && document.querySelector('[data-thread-chip=settings]')?.dataset.threadChipSwitch === 'true'`, `the chip on ${harness}, ${theme}`)
-      await capture(`move-switch-phone-${theme}.png`)
-      await click("[data-thread-chip=settings]")
-      await until("document.querySelectorAll('[data-harness-row] [data-harness]').length > 1", `the Mac's harnesses in the sheet, ${theme}`)
-      assert.equal(await evaluate(`document.querySelector('[data-harness-row] [aria-checked=true]')?.dataset.harness`), harness, "the chosen harness checked")
-      await wait(400)
-      await capture(`harness-sheet-phone-${theme}.png`)
-    }
-    await chord("Escape", "Escape", 0)
-    await until("!document.querySelector('[data-harness-row]')", "the sheet put away")
-    await evaluate("document.querySelector('.web-composer-input').focus(); true")
-    await page.insertText("Go on from here")
-    await click("[data-send-action]")
-    await until("window.__webTransfers.length === 1", "the message carried onto the chosen harness")
-    const carried = await evaluate("window.__webTransfers[0]")
-    assert.equal(carried.provider, await evaluate("window.__composerHarness()"), `onto the chosen harness: ${JSON.stringify(carried)}`)
-    assert.match(carried.text, /Go on from here/)
     await page.debugger.sendCommand("Emulation.clearDeviceMetricsOverride")
     await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
-    console.log("Move to…: every place, each weighed by the Thread's Mac with its one fix; Install there, then a move straight to a machine; Use <harness>, and the phone's next message carried onto it")
+    console.log("Move to…: every place, each weighed by the Thread's Mac with its one fix; Install there, then a move straight to a machine")
 
     await desk("light")
     await until("Boolean(document.querySelector('[data-background-work]'))", "the busy Session, light")

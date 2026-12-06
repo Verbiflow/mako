@@ -10,7 +10,6 @@ import { getMako } from "@/lib/bridge"
 import { applyLiveBatch, applyLiveSnapshot } from "@/state/live-recovery"
 import { store } from "@/state/session"
 import { threadsStore } from "@/state/thread-store"
-import { harnessLabel } from "@/lib/harness-label"
 import { setSetupSource } from "@/state/setup"
 import { openSetup } from "@/web-client/setup-open"
 import { openAgents } from "@/web-client/agents-open"
@@ -162,16 +161,9 @@ const LINK_UP = { up: true, at: new Date(Date.now() - 60 * 60_000).toISOString()
  * `?places`: a machine online, one quiet three hours without a word, one behind on Mako, a Mac asleep, and a Mac behind
  * on Mako that updates itself when asked (`mako:place-update`), as New's place sheet lists them.
  */
-/**
- * `?moves`: a Mac of the person's that lacks Codex until a move's sheet installs it there, and a machine where the
- * Thread's harness can't go on in another folder while another harness is ready there (`LAB`).
- */
+/** `?moves`: a Mac of the person's that lacks Codex until a move's sheet installs it there. */
 const DEN = "5f0d0000-0000-4000-8000-00000000a0a1"
-const LAB = "5f0d0000-0000-4000-8000-00000000a0a2"
-const MOVE_PLACES: Array<[string, WebDevice]> = [
-  [DEN, { id: DEN, kind: "desktop", name: "Study", platform: "darwin", appVersion: "0.4.0", link: LINK_UP }],
-  [LAB, { id: LAB, kind: "runtime", name: "lab", platform: "Linux arm64 · Debian 12", appVersion: "0.4.0", link: LINK_UP }],
-]
+const MOVE_PLACES: Array<[string, WebDevice]> = [[DEN, { id: DEN, kind: "desktop", name: "Study", platform: "darwin", appVersion: "0.4.0", link: LINK_UP }]]
 const OTHER_PLACES: Array<[string, WebDevice]> = [
   ["5f0d0000-0000-4000-8000-00000000b0b0", { id: "5f0d0000-0000-4000-8000-00000000b0b0", kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", appVersion: "0.4.0", link: LINK_UP }],
   ["5f0d0000-0000-4000-8000-00000000c0c0", { id: "5f0d0000-0000-4000-8000-00000000c0c0", kind: "runtime", name: "gpu-rig", platform: "Linux x64 · Debian 13", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(), quiet: true } }],
@@ -233,8 +225,6 @@ async function macAnswer(channel: string, args: readonly unknown[]): Promise<str
         ? await macBridge?.harnessTuning(String(args[0]), args[1] === undefined || args[1] === null ? undefined : String(args[1]))
         : channel === "harness-descriptors"
           ? await macBridge?.harnessDescriptors()
-          : channel === "place-harnesses"
-          ? { harnesses: fixtureHarnesses.map((entry) => ({ harness: entry.provider, installed: true, installable: false, installing: false, ready: true, models: [], accounts: [] })) }
           : channel === "worktrees"
             ? await macBridge?.worktrees()
             : undefined
@@ -315,29 +305,9 @@ async function deviceMove(channel: string, args: readonly unknown[], runtime: st
   const check =
     to.device === DEN && !denCodex ? { kind: "harness", reason: "Codex isn't installed on Study. Install it there, then move the Thread.", block: { kind: "install", harness: "codex", line: "Codex isn't installed on Study" } }
     : to.device === "5f0d0000-0000-4000-8000-00000000b0b0" && !boxCodexSigned ? { kind: "harness", reason: "Codex isn't signed in on build-box. Sign in to it there, then move the Thread.", block: { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" } }
-    : to.device === LAB ? labSwitch(String(args[0]))
     : to.device === PLACED_DEVICE ? { kind: "checkout", reason: `${PLACED_WHERE} can't reach github.com/acme/billing: git ls-remote failed (Permission denied (publickey)). Give ${PLACED_WHERE} access to the remote.` }
     : { kind: "ready" }
   return JSON.stringify(check)
-}
-/** lab's word on a move there: the Thread's harness can't go on in another folder, and the other of Claude and Codex is ready. */
-function labSwitch(conversation: string) {
-  const harness = BUSY_SESSIONS.find((entry) => entry.conversation === conversation)?.harness ?? "claude"
-  const instead = harness === "claude" ? "codex" : "claude"
-  const line = `${harnessLabel(harness)} can't go on in another folder on lab`
-  return { kind: "harness", reason: `${line}. Its next message here can go on on ${harnessLabel(instead)}, which is ready on lab; then it moves.`, block: { kind: "switch", harness, line, instead } }
-}
-/** Each Thread carried onto another harness, as its owner was asked (`mako:live-transfer`): read by `test-web-desk-ui.mjs`. */
-const transfers: Array<{ conversation: string; provider: string; text: string }> = []
-Object.assign(window, { __webTransfers: transfers, __composerHarness: () => threadsStore.get().composerHarness })
-// The browser's own bridge, as the composer reaches it.
-const browserBridge = window.mako
-if (browserBridge) {
-  const transferOnMock = browserBridge.liveTransfer
-  browserBridge.liveTransfer = (id, input) => {
-    transfers.push({ conversation: id, provider: input.provider, text: input.text })
-    return transferOnMock(id, input)
-  }
 }
 const macSession = {
   async call(operation: { op: string; input: { text: string }; target?: { runtimeId?: string } }) {

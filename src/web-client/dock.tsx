@@ -47,8 +47,6 @@ import { Composer, type EditingQueued, type Outgoing, type Steering } from "./co
 import { HeldSendContext } from "./held-send"
 import { WebHarnessIcon } from "./harness-icon"
 import { ThreadChips } from "./thread-chips"
-import { continueOnHarness, useSwitchTo } from "./harness-switch"
-import { webHarnessLabel } from "./labels"
 import { useSwitching } from "@/state/live-mode"
 import { answeredWords, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatus } from "./dock-status"
 import { useLinkStage } from "./link-loss"
@@ -141,7 +139,6 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   // A terminal's session this page hasn't read yet names its Thread only on its row.
   const listedThread = useAccountList((state) => state.rows.find((row) => row.conversation === conversation)?.thread)
   const partOf = useApexOffer(leads ? undefined : (threadId ?? listedThread))
-  const switchTo = useSwitchTo(conversation)
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
     // A question waiting: the words are its answer, not a message.
     if ((ask?.kind === "question" || typedFin) && attachments.length === 0 && typed.current?.(text)) return true
@@ -149,8 +146,6 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
     if (addressee) return Boolean(await sendDirect(conversation, addressee, id, text, attachments))
     // Comments on a turn's lines waiting in this Session's draft go with it, as its context, marked with its ID
     // while it goes, so a reload never sends them twice (`review-notes.ts`).
-    // Another harness chosen for it (its chip, or a move's Use <harness>): the Thread goes on there with these words.
-    if (switchTo) return sendWithReviewNotes(conversation, id, text, (message) => continueOnHarness(target, switchTo, message, attachments))
     return sendWithReviewNotes(conversation, id, text, (message) => sendMessage(target, id, message, attachments))
   }
   const steered = useSteering()
@@ -174,7 +169,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const quiet = copyLine?.line
   // Where the line over the field names the Session, the placeholder doesn't say its harness again.
   const whom = sendsTo ? "" : ` ${harness}`
-  const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : switchTo ? `Reply — moves this conversation to ${webHarnessLabel(switchTo)}` : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+  const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
   return (
     <div className="web-dock shrink-0" data-asking={ask ? ask.kind : fin ? "fin" : undefined}>
       <div aria-hidden className="web-dock-fade" />
@@ -233,8 +228,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             // A question is answered in words: nothing to attach, and the hint gets the room.
             attach={ask?.kind !== "question" && !typedFin && !waits}
             // A question waiting, its own or a Fin's: typed words are its answer, which a send takes; nothing steers past it.
-            // A message onto another harness is the switch itself: nothing steers the turn it leaves.
-            steering={ask?.kind === "question" || typedFin || addressee || switchTo ? undefined : steering}
+            steering={ask?.kind === "question" || typedFin || addressee ? undefined : steering}
             answering={ask?.kind === "question" || typedFin}
             straight={Boolean(addressee)}
             editing={editing.current}

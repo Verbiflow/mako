@@ -7101,12 +7101,7 @@ by that check as the sheet opens (`checkDeviceMove`); a row's Install runs on
 that device itself (`installOnDevice`), its Sign in is the harness's own sign-in
 there (`DeviceSignIn`), and a device chosen is asked as
 `mako:thread-move` with `to`, the strip naming it (`WebMove.to`;
-`test-web-desk-ui.mjs`, `?moves` on `web-desk-check.tsx`). A row ready on another
-harness offers Use <it>, which sets the composer's harness (`setComposerHarness`)
-as the desk's fix does; the phone's chip (`thread-chips.tsx`) lists the
-harnesses where the Thread runs (`usePlaceHarnesses`) and its next message goes
-on on the one chosen (`useSwitchTo`, `continueOnHarness`: `acp.handoff`, the
-desk's own switch).
+`test-web-desk-ui.mjs`, `?moves` on `web-desk-check.tsx`).
 An agent moves its Thread there with `thread_move` `to: device` and the device's
 name (`mako thread move device <name>`), found among the account's devices as a
 Fin's place is (`deviceNamed`): on full access at once, below it once the person
