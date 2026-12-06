@@ -41,7 +41,7 @@ export function MediaActions({ file, name, path, className }: { file: FileConten
           </MenuItem>
         ) : null}
         {absolute && fileManager ? (
-          <MenuItem onSelect={() => void desktop.revealPath(absolute)}>
+          <MenuItem onSelect={() => void desktop.showInFolder(absolute)}>
             <FolderOpenIcon className="size-3.5" />{fileManager === "finder" ? "Reveal in Finder" : "Show in folder"}
           </MenuItem>
         ) : null}

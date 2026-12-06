@@ -30,6 +30,16 @@ export const desktop = {
     return inCloudCopy(path, () => getMako().revealPath(path), "shown")
   },
 
+  /** Shows the path in the host's file manager, a document too, where `revealPath` would open it in its app. */
+  async showInFolder(path: string): Promise<void> {
+    const { machine } = store.get()
+    if (machine.fileManager === null) {
+      toast(machine.missing ?? "This machine has no file manager to show it in.", { id: "machine-missing" })
+      return
+    }
+    return inCloudCopy(path, () => getMako().revealPath(path, "folder"), "shown")
+  },
+
   externalEditors(): Promise<ExternalEditor[]> {
     return getMako().externalEditors()
   },

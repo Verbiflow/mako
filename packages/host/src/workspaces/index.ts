@@ -789,15 +789,16 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
       await openInExternalEditor(machine, absolute, editor)
     })
   )
-  methods.handle("mako:reveal", (path: string) =>
+  methods.handle("mako:reveal", (path: string, place?: "folder") =>
     withHost(async (h) => {
       // Documents open in their default app; anything the default handler
       // would run (bundles, executables, `.command`) is only shown in Finder.
       // The path may come from anywhere, including an agent's answer.
+      // `folder`: shown in Finder whatever it is.
       const absolute = await h.resolvePath(path)
       const info = await stat(absolute)
       const present = presentMachine(machine)
-      if (revealAction(absolute, info) === "open" && (await present.open(absolute))) return
+      if (place !== "folder" && revealAction(absolute, info) === "open" && (await present.open(absolute))) return
       await present.reveal(absolute)
     })
   )

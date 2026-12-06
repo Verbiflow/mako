@@ -482,30 +482,34 @@ export function formatBytes(bytes: number | undefined) {
 }
 
 /** Reloaded drafts keep disk paths, not stale blob URLs or base64 in localStorage. */
-export function useAttachmentPreview(item: Attachment) {
+export function useAttachmentPreview(item: Attachment): { kind: "ready"; url: string } | { kind: "unavailable"; retry(): void } | undefined {
   const [resolved, setResolved] = useState<{
     path: string
+    attempt: number
     preview: { kind: "ready"; url: string } | { kind: "unavailable" }
   } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const path = item.stagedPath
     if ((!/^(image|video|audio)\//.test(item.mimeType) && item.mimeType !== "application/pdf") || item.preview || !path) return
     let current = true
-    // A staged file is never rewritten, so its read is shared with every chip and preview that asks for it.
-    void readTranscriptFile({ path, settled: true })
+    // A staged file is never rewritten, so its read is shared with every chip and preview that asks for it; a retry
+    // asks the host again.
+    void readTranscriptFile({ path, settled: true }, { fresh: attempt > 0 })
       .then((file) => {
         if (current)
-          setResolved({ path, preview: file.previewUrl ? { kind: "ready", url: file.previewUrl } : { kind: "unavailable" } })
+          setResolved({ path, attempt, preview: file.previewUrl ? { kind: "ready", url: file.previewUrl } : { kind: "unavailable" } })
       })
       .catch(() => {
-        if (current) setResolved({ path, preview: { kind: "unavailable" } })
+        if (current) setResolved({ path, attempt, preview: { kind: "unavailable" } })
       })
     return () => {
       current = false
     }
-  }, [item.mimeType, item.preview, item.stagedPath])
-  if (item.preview) return { kind: "ready", url: item.preview } as const
-  return resolved?.path === item.stagedPath ? resolved?.preview : undefined
+  }, [item.mimeType, item.preview, item.stagedPath, attempt])
+  if (item.preview) return { kind: "ready", url: item.preview }
+  const preview = resolved?.path === item.stagedPath && resolved?.attempt === attempt ? resolved?.preview : undefined
+  return preview?.kind === "unavailable" ? { kind: "unavailable", retry: () => setAttempt(attempt + 1) } : preview
 }
 
 /** A text attachment's words after a paste or a reload, which carry only its path: read once from the staged copy. */

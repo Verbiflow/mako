@@ -95,6 +95,7 @@ const SUITES = [
   [15, "test:animations-ui", MAC],
   [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
+  [20, "test:preview-recovery-ui", MAC],
   [22, "test:opening-send-ui", LINUX],
   [19, "test:browser-settings-ui", MAC],
   [10, "test:changes-steps-ui", LINUX],

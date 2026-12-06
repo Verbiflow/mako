@@ -142,11 +142,15 @@ function readSigned(url: string): Signed | null {
  * the one signed (same device, inode, size and modification time); an asset
  * of a page must sit below the page's folder after symlinks are followed,
  * carry an asset type, and not be hidden.
+ *
+ * `ageless`: the reader may open any path on this Mac anyway (`readWindowFile`), so an hour-old URL for one of this
+ * host's own files is still served. A window keeps the URLs it read for as long as it shows them: a gallery opened
+ * on a picture the transcript read two hours before drew nothing. A file another host signed keeps its expiry.
  */
-export async function verifyFilePreview(url: string, now = Date.now()): Promise<FilePreviewGrant> {
+export async function verifyFilePreview(url: string, now = Date.now(), options: { ageless?: boolean } = {}): Promise<FilePreviewGrant> {
   const signed = readSigned(url)
   if (!signed) return { kind: "invalid" }
-  if (now > signed.expires) return { kind: "refused", reason: "expired" }
+  if (now > signed.expires && !(options.ageless && signed.kind === "file")) return { kind: "refused", reason: "expired" }
   const parts = signed.rest.filter(Boolean)
   if (signed.kind === "owned") {
     if (parts.length > PAGE_ASSET_DEPTH + 1 || parts.some((part) => part === "." || part === ".." || /[\\/\0]/.test(part)))

@@ -333,7 +333,10 @@ conversations?.live`) rather than a domain importing another's files.
   files through, and the relay itself passes on nothing but `/file/asset/…`.
   `readWindowFile` also opens any path in a workspace, absolute ones included,
   so it is for a window on this Mac alone; handing it to the link lets anyone
-  on the account read the Mac's files.
+  on the account read the Mac's files. For the same reason a signed URL a
+  window holds doesn't expire there (`verifyFilePreview`'s `ageless`): a
+  gallery opened on a video its transcript read two hours before had only a
+  dead URL. A changed file and another host's URL are still refused.
 - **No module-level state.** What the host holds lives in what `createHost`
   builds, so a test makes the one domain it needs. `check-host-module-state.mjs`
   (in `npm run lint`) fails on any module-level `let` and any empty
@@ -5402,6 +5405,16 @@ draws the host's `inline` rendition rather than the original
 (`lonePictureUrl`; `MediaRenditions` keeps a picture's renditions by its
 content's hash, so the staged file and the kept one share one, and
 attaching a picture asks for it ahead). The original loads in the lightbox.
+A preview that fails to load (a picture, video, sound, PDF or Office file,
+inline or in the lightbox) is read again once by whoever read it, for a URL
+a restarted host or a rewritten file can't have spoiled
+(`PreviewRecovery`, `components/viewer/preview-recovery.ts`); after that it
+says so with what can be done (`PreviewFailure`): Try again, Open original
+(its own app, `mako:reveal`), Show in Finder (`mako:reveal` with `folder`),
+or Download for bytes only the transcript holds. `npm run
+test:preview-recovery-ui` plays a video an Antigravity Thread showed from
+its own folder, two hours after it was read and through an expired gateway
+URL, and presses each of a broken video's buttons.
 `tsx --tsconfig tsconfig.app.json scripts/test-attachment-pipeline.ts`
 holds all of it and prints what sending a 10 MB picture costs.
 

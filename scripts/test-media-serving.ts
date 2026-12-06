@@ -8,8 +8,8 @@ import { Git } from "@mako/git"
 import { PAGE_FIT_SCRIPT, PAGE_HEIGHT_MESSAGE } from "@mako/host/contracts/page-frame"
 import { filePolicyHeaders, fitPage, INERT_POLICY, PAGE_POLICY, SVG_POLICY } from "@mako/host/base/file-policy"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
-import { FILE_PREVIEW_TTL_MS, fileIdentity, filePreviewUrl, verifyFilePreview } from "@mako/host/workspaces/file-previews"
-import { readSignedFile } from "@mako/host/workspaces/file-readers"
+import { FILE_PREVIEW_TTL_MS, fileIdentity, filePreviewUrl, ownedFilePreviewUrl, verifyFilePreview } from "@mako/host/workspaces/file-previews"
+import { readSignedFile, readWindowFile } from "@mako/host/workspaces/file-readers"
 import { fileResponse, localFile } from "@mako/host/workspaces/file-response"
 import { ConversationFiles } from "@mako/host/workspaces/files"
 import { mediaDimensions } from "@mako/host/workspaces/media-dimensions"
@@ -86,6 +86,20 @@ try {
   assert.deepEqual(await verifyFilePreview(signed), { kind: "file", path: shot, entry: true })
   assert.deepEqual(await verifyFilePreview(signed.replace(/\/shot\.png$/, "")), { kind: "file", path: shot, entry: true }, "the trailing name is optional")
   assert.deepEqual(await verifyFilePreview(signed, Date.now() + FILE_PREVIEW_TTL_MS + 1_000), { kind: "refused", reason: "expired" })
+  // A window on this Mac may read any path, so its reader serves an hour-old URL: a gallery opened on a picture its
+  // transcript read two hours before drew nothing. The gateway's still refuses it.
+  assert.deepEqual(await verifyFilePreview(signed, Date.now() + FILE_PREVIEW_TTL_MS + 1_000, { ageless: true }), { kind: "file", path: shot, entry: true })
+  {
+    const renditions = new MediaRenditions({ folder: join(root, "aged-renditions"), helper: async () => undefined })
+    const aged = filePreviewUrl(shot, fileIdentity(await stat(shot)), { now: Date.now() - 2 * FILE_PREVIEW_TTL_MS })
+    const notAWorkspacePath = async () => assert.fail("a signed URL reads no workspace path")
+    assert.equal((await readSignedFile(new Request(aged), renditions)).status, 403, "the gateway's reader refuses an expired URL")
+    const window = await readWindowFile(new Request(aged, { headers: { range: "bytes=0-9" } }), notAWorkspacePath, renditions)
+    assert.equal(window.status, 206, "a window's reader serves it, in ranges")
+    assert.deepEqual(Buffer.from(await window.arrayBuffer()), PNG_1x1.subarray(0, 10))
+    const owner = ownedFilePreviewUrl({ kind: "device", deviceId: "phone" }, aged, { now: Date.now() - 2 * FILE_PREVIEW_TTL_MS })!
+    assert.deepEqual(await verifyFilePreview(owner, Date.now(), { ageless: true }), { kind: "refused", reason: "expired" }, "another host's file keeps its hour")
+  }
   const [prefix, payload, signature] = /^(mako-file:\/\/asset\/)([\w-]+)\/([a-f0-9]{64})/.exec(signed)!.slice(1)
   const forged: unknown = JSON.parse(Buffer.from(payload!, "base64url").toString())
   assert.ok(Array.isArray(forged))
@@ -95,6 +109,7 @@ try {
   // Rewritten in place (same inode, new bytes and time): refused.
   await writeFile(shot, Buffer.concat([PNG_1x1, Buffer.from("more")]))
   assert.deepEqual(await verifyFilePreview(signed), { kind: "refused", reason: "changed" })
+  assert.deepEqual(await verifyFilePreview(signed, Date.now(), { ageless: true }), { kind: "refused", reason: "changed" }, "a window's reader still refuses a changed file")
   // Replaced by another file at the same path (written beside it, renamed over it), even of the same size and time: refused by its inode.
   const again = filePreviewUrl(shot, fileIdentity(await stat(shot)))
   const before = await stat(shot)

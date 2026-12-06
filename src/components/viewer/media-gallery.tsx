@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { GalleryContext, MediaGallery, useMediaGallery } from "./media-gallery-store"
 import { ExpandedFilePreview } from "./expanded-file-preview"
 import { MediaActions } from "./media-actions"
+import { PreviewRecoveryContext } from "./preview-recovery"
 
 /** A gallery and its lightbox over everything inside: one per exchange, or per grid that isn't in one. */
 export function MediaGalleryScope({ children }: { children: ReactNode }) {
@@ -34,7 +35,9 @@ function MediaLightbox({ gallery }: { gallery: MediaGallery }) {
     if (index < 0) return
     for (const near of [items[index - 1], items[index + 1]]) if (near && !near.item.file && !near.item.error) near.item.request()
   })
+  // What it reads its pictures from is its owner's read: one that fails to load is read again there, and said here.
   return (
+    <PreviewRecoveryContext value={entry ? { retry: entry.item.retry, path: entry.item.path } : {}}>
     <ExpandedFilePreview
       file={entry?.item.file}
       error={entry?.item.error}
@@ -49,5 +52,6 @@ function MediaLightbox({ gallery }: { gallery: MediaGallery }) {
       navigation={entry ? { index, count: items.length, previous: () => go(index - 1), next: () => go(index + 1) } : undefined}
       actions={entry?.item.file ? <MediaActions file={entry.item.file} name={entry.item.name} path={entry.item.path} /> : null}
     />
+    </PreviewRecoveryContext>
   )
 }

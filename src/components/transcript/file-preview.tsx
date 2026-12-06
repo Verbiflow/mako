@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useContext } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useContext } from "react"
 import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
@@ -10,6 +10,7 @@ import type { FileContents } from "@/lib/types"
 import { AssetPreviewContext, useAssetPreview } from "@/components/viewer/asset-preview-context"
 import { useGalleryItem } from "@/components/viewer/media-gallery-store"
 import { MediaTileContext } from "@/components/viewer/media-tile-context"
+import { PreviewRecoveryContext, type PreviewRecovery } from "@/components/viewer/preview-recovery"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { useTranscriptSource } from "./source-context"
 import { InlineMedia } from "./inline-media"
@@ -144,6 +145,22 @@ export function InlineFilePreview({
   const visual = (format === "image" || format === "video") && mode === "preview" && !file?.withheld
   const openPath = resolvedFile ? undefined : path
   const failure = result?.error ?? (mediaFailed?.final ? "The preview didn't load" : undefined)
+  // A URL that didn't load (a host restarted since, a file rewritten) is read again once on its own; a second
+  // failure is the file's, and is said. A file handed in already is its owner's to read again.
+  const retry = useCallback((quiet = false) => {
+    if (resolvedFile) {
+      onPreviewError?.()
+      return Boolean(onPreviewError)
+    }
+    if (quiet && mediaFailed?.attempt === attempt) {
+      setMediaFailed({ attempt, final: true })
+      return false
+    }
+    setMediaFailed(quiet ? { attempt: attempt + 1, final: false } : undefined)
+    setAttempt(attempt + 1)
+    return true
+  }, [resolvedFile, onPreviewError, mediaFailed?.attempt, attempt])
+  const recovery = useMemo<PreviewRecovery>(() => ({ retry, path: openPath }), [retry, openPath])
   const galleryItem = useMemo(() => visual && !collection ? {
     name,
     path: openPath,
@@ -151,11 +168,12 @@ export function InlineFilePreview({
     error: failure,
     element: () => host.current,
     request: () => setRequested(true),
-  } : null, [visual, collection, name, openPath, file, failure])
+    retry,
+  } : null, [visual, collection, name, openPath, file, failure, retry])
   const openInGallery = useGalleryItem(galleryItem)
   if (visual)
     return (
-      <>
+      <PreviewRecoveryContext value={recovery}>
         <InlineMedia
           hostRef={host}
           path={path}
@@ -167,16 +185,11 @@ export function InlineFilePreview({
           size={size}
           openPath={openPath}
           onOpen={collection ? () => changeEnlarged(true) : openInGallery ?? (() => changeEnlarged(true))}
-          onRetry={() => { setMediaFailed(undefined); setAttempt(attempt + 1) }}
-          onMediaError={() => {
-            // A signed URL that expired or a file rewritten since: read it once more for a fresh one before giving up.
-            if (resolvedFile) { onPreviewError?.(); return }
-            if (mediaFailed?.attempt === attempt) setMediaFailed({ attempt, final: true })
-            else { setMediaFailed({ attempt: attempt + 1, final: false }); setAttempt(attempt + 1) }
-          }}
+          onRetry={() => retry()}
+          onMediaError={() => retry(true)}
         />
         {file && !collection && !openInGallery ? <ExpandedFilePreview file={file} name={name} mode={mode} open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>("button") ?? null} /> : null}
-      </>
+      </PreviewRecoveryContext>
     )
   // A page by URL, or one about to be read from a path: the page itself, never a card first.
   if (format === "html" && (file ? Boolean(file.previewUrl && !file.previewUrl.startsWith("data:")) : !resolvedFile))
@@ -205,6 +218,7 @@ export function InlineFilePreview({
       </div>
     )
   return (
+    <PreviewRecoveryContext value={recovery}>
     <div
       ref={host}
       data-inline-file-preview={path}
@@ -285,7 +299,7 @@ export function InlineFilePreview({
             }
           >
             {file ? (
-              <RichFilePreview key={key} file={file} mode={mode} name={name} onExpand={() => changeEnlarged(true)} onPreviewError={onPreviewError} />
+              <RichFilePreview key={key} file={file} mode={mode} name={name} onExpand={() => changeEnlarged(true)} />
             ) : (
               <p role="status" className="min-h-64 p-4 text-faint">
                 Reading file…
@@ -296,5 +310,6 @@ export function InlineFilePreview({
       ) : enlarged && expanded ? <div aria-hidden style={{ height: inlineHeight }} /> : null}
       {file && !collection ? <ExpandedFilePreview file={file} name={name} mode={mode} open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Expand preview"]') ?? null} /> : null}
     </div>
+    </PreviewRecoveryContext>
   )
 }

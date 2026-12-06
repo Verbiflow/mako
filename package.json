@@ -58,6 +58,7 @@
     "test:follow-ui": "node scripts/test-follow-ui.mjs",
     "test:page-fit-ui": "node scripts/test-page-fit-ui.mjs",
     "test:show-versions-ui": "node scripts/test-show-versions-ui.mjs",
+    "test:preview-recovery-ui": "node scripts/test-preview-recovery-ui.mjs",
     "test:agent-load-ui": "node scripts/test-agent-load-ui.mjs",
     "test:image-marks": "tsx scripts/test-image-marks.ts",
     "test:image-markup-ui": "node scripts/test-image-markup-ui.mjs",

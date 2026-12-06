@@ -15,22 +15,25 @@ import { HtmlFrame } from "./html-frame"
 import { MediaVideo } from "./media-video"
 import { naturalSize } from "./media-tile-layout"
 import { useDevicePixelRatio } from "./use-device-pixel-ratio"
+import { PreviewFailure } from "./preview-failure"
+import { usePreviewFailure } from "./preview-recovery"
 
-/** Shared expanded body for composer, reply cards and the file workbench. */
+/**
+ * Shared expanded body for composer, reply cards and the file workbench. A picture, video, sound or document that
+ * doesn't load is read again by whoever read it, and then says what can be done (`PreviewRecovery`).
+ */
 export default function RichFilePreview({
   file,
   mode = "preview",
   name: displayName,
   expanded = false,
   onExpand,
-  onPreviewError,
 }: {
   file: FileContents
   mode?: "preview" | "source"
   name?: string
   expanded?: boolean
   onExpand?: () => void
-  onPreviewError?: () => void
 }) {
   const format =
     file.diagnostic ??
@@ -99,7 +102,6 @@ export default function RichFilePreview({
         name={name}
         expanded={expanded}
         onExpand={onExpand}
-        onPreviewError={onPreviewError}
       />
     )
   if (format === "markdown")
@@ -153,7 +155,6 @@ function FileMediaPreview({
   name,
   expanded,
   onExpand,
-  onPreviewError,
 }: {
   format: "image" | "video" | "audio"
   url: string
@@ -163,21 +164,14 @@ function FileMediaPreview({
   name: string
   expanded: boolean
   onExpand?: () => void
-  onPreviewError?: () => void
 }) {
-  const [failed, setFailed] = useState(false)
+  const { failed, fail } = usePreviewFailure()
   const [actualSize, setActualSize] = useState(false)
   const [loaded, setLoaded] = useState<{ width: number; height: number }>()
   const ratio = useDevicePixelRatio()
   const pixels = size ?? loaded
   const natural = naturalSize(pixels?.width, pixels?.height, ratio)
-  if (failed)
-    return (
-      <p role="status" className="p-4 text-ui text-muted-foreground">
-        This {format} could not be previewed. Refresh it or open the original
-        file.
-      </p>
-    )
+  if (failed) return <PreviewFailure what={format === "image" ? "picture" : format === "audio" ? "audio file" : "video"} />
   if (format === "image")
     return (
       <div className={`bg-shell/40 ${expanded ? "flex h-full min-h-0 flex-col" : ""}`}>
@@ -198,7 +192,7 @@ function FileMediaPreview({
             const image = event.currentTarget
             if (!size && image.naturalWidth) setLoaded({ width: image.naturalWidth, height: image.naturalHeight })
           }}
-          onError={() => { setFailed(true); onPreviewError?.() }}
+          onError={fail}
           style={actualSize
             ? natural && { width: natural.width, height: natural.height }
             : { maxWidth: natural ? `min(100%, ${natural.width}px)` : "100%", maxHeight: natural ? `min(${expanded ? "100%" : "32rem"}, ${natural.height}px)` : expanded ? "100%" : "32rem" }}
@@ -213,7 +207,7 @@ function FileMediaPreview({
         url={url}
         poster={poster}
         name={name}
-        onError={() => { setFailed(true); onPreviewError?.() }}
+        onError={fail}
         className={`${expanded ? "h-full" : "max-h-[32rem]"} w-full bg-shell object-contain`}
       />
     )
@@ -224,7 +218,7 @@ function FileMediaPreview({
         preload="none"
         src={url}
         aria-label={name}
-        onError={() => { setFailed(true); onPreviewError?.() }}
+        onError={fail}
         className="w-full"
       />
     </div>

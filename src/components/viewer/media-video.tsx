@@ -12,7 +12,9 @@ const NEAR_MARGIN = "200px"
  * an answer. It draws its poster at once and loads nothing else until it's
  * near the viewport; `VideoPlayback` pauses it off screen, in a hidden
  * window and on unmount. Its first URL stays: a re-read that signs a new
- * URL for the same file doesn't restart what's playing.
+ * URL for the same file doesn't restart what's playing. Once that URL
+ * failed to load, the next one it's handed (the re-read that failure asked
+ * for) is loaded instead.
  */
 export function MediaVideo({ url, poster, name, className, style, onError }: {
   url: string
@@ -23,7 +25,9 @@ export function MediaVideo({ url, poster, name, className, style, onError }: {
   onError?(): void
 }) {
   const ref = useRef<HTMLVideoElement>(null)
-  const [source] = useState(url)
+  const [source, setSource] = useState(url)
+  const [failed, setFailed] = useState<string>()
+  if (failed === source && url !== source) setSource(url)
   useEffect(() => {
     const video = ref.current
     if (!video) return
@@ -57,7 +61,7 @@ export function MediaVideo({ url, poster, name, className, style, onError }: {
       src={source}
       poster={poster}
       aria-label={name}
-      onError={onError}
+      onError={() => { setFailed(source); onError?.() }}
       className={className}
       style={style}
       data-media-video

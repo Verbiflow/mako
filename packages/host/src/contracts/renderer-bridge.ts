@@ -1403,7 +1403,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ExternalEditor[]>("mako:external-editors"),
     openInEditor: (path: string, editor?: string) =>
       invokeTrustedHost<void>("mako:open-in-editor", path, editor),
-    revealPath: (path: string) => invokeTrustedHost<void>("mako:reveal", path),
+    /** Opens a document in its default app and shows anything else in Finder; `folder`: shows it in Finder either way. */
+    revealPath: (path: string, place?: "folder") => invokeTrustedHost<void>("mako:reveal", path, place),
     openUrl: (url: string) => invokeTrustedHost<void>("mako:open-url", url),
     copy: (text: string) => invokeTrustedHost<void>("mako:copy", text),
 

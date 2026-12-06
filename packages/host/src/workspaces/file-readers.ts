@@ -13,16 +13,17 @@ import { workspacePreviewPath } from "./preview-path.js"
  *   It is what reaches the account's other devices and cloud machines through the gateway (`PortRelay`).
  * - `readWindowFile` serves that, and also a path in the window's open workspace (`mako-file://workspace/…`), with
  *   absolute paths allowed: the desktop window and the browser gateways on this Mac's socket, which already act as the
- *   person on it. Never hand it to the gateway: anything that can reach it can read any file the person can.
+ *   person on it. Never hand it to the gateway: anything that can reach it can read any file the person can. For the
+ *   same reason a signed URL it reads doesn't expire: only a changed file or another host's URL is refused.
  */
 
 /**
  * A signed file, or a smaller picture of it (`?rendition=poster|thumbnail|inline`), or one another host signed that this one
- * serves for it (`owned`); anything else is not found.
+ * serves for it (`owned`); anything else is not found. `ageless`: only for `readWindowFile` (`verifyFilePreview`).
  */
-export async function readSignedFile(request: Request, renditions: MediaRenditions, owned?: OwnedFiles): Promise<Response> {
+export async function readSignedFile(request: Request, renditions: MediaRenditions, owned?: OwnedFiles, options: { ageless?: boolean } = {}): Promise<Response> {
   if (request.method !== "GET") return new Response("Method not allowed", { status: 405 })
-  const grant = await verifyFilePreview(request.url)
+  const grant = await verifyFilePreview(request.url, Date.now(), options)
   if (grant.kind === "refused") return new Response(`Refused: ${grant.reason}`, { status: 403 })
   if (grant.kind === "invalid") return new Response("Not found", { status: 404 })
   if (grant.kind === "owned") return owned ? owned.serve(grant, request) : new Response("Not found", { status: 404 })
@@ -41,7 +42,8 @@ export async function readSignedFile(request: Request, renditions: MediaRenditio
 export async function readWindowFile(request: Request, withHost: <T>(run: (host: Pick<AgentHost, "resolvePath">) => T | Promise<T>) => Promise<T>, renditions: MediaRenditions, owned?: OwnedFiles): Promise<Response> {
   if (request.method !== "GET") return new Response("Method not allowed", { status: 405 })
   const path = workspacePreviewPath(request.url)
-  if (!path) return readSignedFile(request, renditions, owned)
+  // It could ask for the path itself, so a URL it was handed is honoured however long ago that was.
+  if (!path) return readSignedFile(request, renditions, owned, { ageless: true })
   try {
     return await withHost(async (host) => {
       const absolute = await host.resolvePath(path)
