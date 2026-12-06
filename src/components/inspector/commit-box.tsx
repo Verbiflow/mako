@@ -29,6 +29,7 @@ import { pullSetupReason } from "@/lib/pull-requests"
 import { useWorktrees, worktreeAt } from "@/state/worktrees"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * The commit box.
@@ -408,7 +409,7 @@ function Notice({
  * and under reduced motion.
  */
 const openModelSettings = () =>
-  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "git#commit-messages" }))
+  openSettings("git#commit-messages")
 
 function DraftMark({ active = false }: { active?: boolean }) {
   return (

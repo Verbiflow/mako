@@ -9,6 +9,7 @@ import { prefsStore, usePrefs } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import { useThreads } from "@/state/thread-store"
 import { useWorktrees } from "@/state/worktrees"
+import { openSettings } from "@/lib/open-settings"
 
 /** The Settings section for each project's own settings; its id is part of the `mako:settings` deep link. */
 export const PROJECTS_SECTION = "projects"
@@ -40,7 +41,7 @@ export type ProjectPart = "app" | "setup" | "environment"
 export function openProjectSettings(root?: string, part?: ProjectPart): void {
   projectSettingsStore.set({ chosen: root })
   const anchor = part === "app" ? PROJECT_APP_PART : part === "setup" ? PROJECT_SETUP_PART : part === "environment" ? PROJECT_ENVIRONMENT_PART : undefined
-  window.dispatchEvent(new CustomEvent("mako:settings", { detail: root && anchor ? `${PROJECTS_SECTION}#${anchor}` : PROJECTS_SECTION }))
+  openSettings(root && anchor ? `${PROJECTS_SECTION}#${anchor}` : PROJECTS_SECTION)
 }
 
 /** The folders the rail files Threads under, by when they were last worked in, newest first. */

@@ -83,6 +83,7 @@ import { usePlanContext } from "@/state/plan-mode"
 import { ActivityMark } from "@/components/ui/activity-mark"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * Harness, model, reasoning and speed in one control.
@@ -159,7 +160,7 @@ function HereAgentModelPicker({ view }: { view: ComposerSettingsView }) {
         <MenuSeparator />
         <MenuItem
           onSelect={() =>
-            window.dispatchEvent(new CustomEvent("mako:settings", { detail: "models" }))
+            openSettings("models")
           }
           className="text-muted-foreground"
         >
@@ -1055,7 +1056,7 @@ function AccountRow({ harness }: { harness: string }) {
               : `New ${label} Threads start on the account you pick. A Thread stays on the account it runs on.`)}
           </p>
           <MenuItem
-            onSelect={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))}
+            onSelect={() => openSettings("agents")}
             className="text-muted-foreground"
           >
             <Settings2Icon className="size-3.5 shrink-0" />

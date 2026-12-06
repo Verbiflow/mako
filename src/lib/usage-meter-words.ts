@@ -27,7 +27,7 @@ export function leftWords(reading: MeterReading, now: number): string {
 }
 
 /** The pace in the words a row with room says: "ahead of pace", "behind pace", or nothing near the line. */
-export function paceWords(reading: MeterReading): string | null {
+export function paceWords(reading: Pick<MeterReading, "pace">): string | null {
   return reading.pace?.off ? PACE_WORDS[reading.pace.off] : null
 }
 

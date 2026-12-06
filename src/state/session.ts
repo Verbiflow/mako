@@ -115,6 +115,7 @@ import { toast } from "sonner"
 import { recoverThreadReader, rereadFailedOpening } from "@/state/thread-viewing"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { mcpStore } from "@/state/mcp"
+import { openSettings } from "@/lib/open-settings"
 
 /** The preferences that follow the account, loaded beside the window rather than in its start: nothing draws on them first. */
 const accountPreferences = () => import("@/state/account-preferences")
@@ -737,7 +738,7 @@ function act(action: NoticeAction): void {
     return
   }
   if (action.does === "restart") void updates.relaunch()
-  else window.dispatchEvent(new CustomEvent("mako:settings", { detail: action.does === "open-storage" ? "storage" : "updates" }))
+  else openSettings(action.does === "open-storage" ? "storage" : "updates")
 }
 
 /** A host's notice: news, or something to do with its one button. What Mako handled or nobody can act on isn't sent. */
