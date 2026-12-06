@@ -2,7 +2,7 @@ import type { ProviderFailureEvidence } from "./provider-failure-evidence.js"
 import type { PromptDelivery } from "./prompt-delivery.js"
 import type { RequestRetry } from "./delivery-retry.js"
 import type { Notice } from "./agents.js"
-import type { ListedFin, ReportedSession } from "@mako/protocol/thread-listing"
+import type { ListedFin, QuietWhy, ReportedSession } from "@mako/protocol/thread-listing"
 import { TRACE_PREFIX } from "@mako/protocol/live-tail"
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
 import type { AttentionKind, WaitingFor } from "@mako/protocol/attention"
@@ -585,6 +585,8 @@ export interface LiveSummary {
    * waiting, and a window says when it was last seen.
    */
   quietSince?: number
+  /** Why that device went quiet, where it said (`QuietDevice.why`): asleep, Mako closed there, or signed out. */
+  quietWhy?: QuietWhy
   /**
    * For a conversation listed from a quiet device: whether its Thread may continue in the cloud now, by every device's
    * one rule (`continueRefusal`; no `refusal` when it may), and the continue of it the account carries, if any
