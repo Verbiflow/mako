@@ -74,7 +74,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
@@ -350,6 +350,8 @@ interface LateParts {
   /** On a cloud machine: its tracker (`openMachineTracker`), made once the conversations are. */
   machineTracker?: MachineTracker
   keepAwake?: KeepAwake
+  /** Waking the account's devices from this one (`usage/device-wake.ts`): a person's own Mac's or machine's host. */
+  deviceWake?: DeviceWake
   /** Turning the cloud on, as one line: told when what it reads changes. */
   turnOn?: CloudTurnOnFollower
   /** The file system's history, for fseventsd's restart to end reads across it. */
@@ -2419,6 +2421,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
       tier: (id) => sessionAccessTier(live.session(id)),
       setups: () => late.machineSetups,
+      wake: () => late.deviceWake,
     })
   }
   // A Linux machine of the person's set up to take cloud Threads: each runs in a slot here (`DeviceSlots`), never on a
@@ -2750,6 +2753,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     changed: (state) => emit({ type: "keep-awake", state }),
   }) : undefined
   late.keepAwake = keepAwake
+  // Waking the account's devices from this one, and this one from them (`usage/device-wake.ts`): a person's own Mac or
+  // machine says how it's woken and sends the packets; a fixture desk and a cloud machine do neither.
+  const deviceWake = config.machineAgentFd === undefined && !fixtureDesk ? new DeviceWake({
+    account: () => late.cloud,
+    callDevice: (device, channel, args) => devicesLink.call({ kind: "device", device, name: device }, channel, args),
+    ...(wakePortsOf(process.env) && { ports: wakePortsOf(process.env)! }),
+    ...(keepAwake && process.env.MAKO_SCREENLESS !== "1" && { holdFor: (ms: number) => keepAwake.holdFor(ms) }),
+    ...(systemTurnOn() && { turnOn: systemTurnOn()! }),
+    ...(systemStirUp() && { stirUp: systemStirUp()! }),
+  }) : undefined
+  late.deviceWake = deviceWake
+  declareDeviceWakeMethods(methods, deviceWake)
+  if (deviceWake) shell.jobs.every(localWords("tell the account how this device is woken"), WAKE_FACTS_EVERY_MS, () => deviceWake.report().catch((error: Error) => hostWarn("wake", "the account wasn't told how this device is woken", { error: error.message })), { firstAfterMs: 20_000 })
   // Who works, counted once a burst: as a batch says it may have changed, a lease starts or ends, and at the minute's
   // recount while any works, which catches what no batch says (a conversation closed, or gone to the cloud).
   let recountQueued = false

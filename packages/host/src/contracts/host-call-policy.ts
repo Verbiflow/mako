@@ -45,6 +45,8 @@ const reads = [
   "mako:commit-attribution",
   /** Where keeping this Mac awake stands; reads what `KeepAwake` holds. */
   "mako:keep-awake",
+  /** How this device could be woken from another, read from its system; changes nothing. */
+  "mako:wake-facts",
   "mako:git-status",
   "mako:git-diff",
   "mako:git-diff-all",
@@ -595,6 +597,10 @@ const replays = [
   "mako:commit-attribution-set",
   /** The same choice saved twice is one choice. */
   "mako:keep-awake-set",
+  /** A magic packet sent again is the same wake; a hold asked again holds to the same end, or a little later. */
+  "mako:wake-send",
+  "mako:wake-device",
+  "mako:wake-hold",
   /** Keeping a cloud Thread's machine awake until the same time, asked twice, keeps it until then. */
   "mako:cloud-keep-awake",
   /** A cloud Thread's Desktop switch set the same way twice is set once. */

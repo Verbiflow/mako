@@ -92,6 +92,11 @@ const ALLOWED: readonly string[] = [
   // Another of the account's devices asks how else this one is reached, to talk to it directly on their network
   // (`@mako/protocol/direct-routes`): its listeners' addresses and its own certificate, nothing secret.
   "mako:direct-routes",
+  // Another device of the account wakes one asleep on this one's network (`@mako/protocol/wake`): this device sends the
+  // magic packet to that device's links as the account lists them, never to an address the asker names. And the device
+  // it woke, asked by whoever woke it, stays up a while.
+  "mako:wake-send",
+  "mako:wake-hold",
   "mako:fin-defaults",
   "mako:fin-limit-set",
   "mako:resolve-file-references",

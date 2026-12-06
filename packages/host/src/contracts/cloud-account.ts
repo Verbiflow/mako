@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { QuietWhySchema } from "@mako/protocol/thread-listing"
+import { WakeFactsSchema } from "@mako/protocol/wake-facts"
 
 /**
  * This Mac's Mako account: who it is signed in as, and its live connection to
@@ -27,6 +28,11 @@ export const CloudDeviceSchema = z.lazy(() => z.object({
    * that's down, why its device said it went (`going-quiet`: asleep, Mako quit, signed out); none when it said nothing.
    */
   link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined), why: QuietWhySchema }).optional().catch(undefined),
+  /**
+   * How it could be woken from another of the account's devices, as it last said while awake (`@mako/protocol/wake`):
+   * a capability of the device, whatever its kind. Absent from older clouds, and for a device that never said.
+   */
+  wake: WakeFactsSchema.nullish().catch(undefined),
 }))
 export type CloudDevice = z.infer<typeof CloudDeviceSchema>
 

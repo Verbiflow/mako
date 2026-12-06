@@ -1,7 +1,7 @@
 import { useThreads } from "@/state/thread-store"
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { XIcon } from "lucide-react"
-import { Devices, type MachineSheetProps } from "@/components/settings/devices"
+import { Devices, type MachineSheetProps, type OwnWake } from "@/components/settings/devices"
 import { DeviceAccessPanel } from "@/components/settings/device-access"
 import { DeviceGrantsPanel } from "@/components/settings/device-grants"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -14,6 +14,8 @@ import { deviceEvidence, placeCounts } from "@/lib/device-places"
 import { shallowEqual } from "@/state/store"
 import type { CloudAccountState, CloudDevice } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
+import type { WakeFacts } from "@mako/protocol/wake"
+import { ownWake } from "@/state/wake-desk"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
 
@@ -55,6 +57,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
   const failure = useCloudAccount((store) => store.failure)
   const busy = useCloudAccount((store) => store.busy)
   const joined = useCloudAccount((store) => store.joined)
+  const ownWake = useOwnWake()
   const { connection, device: current } = state
   useEffect(() => {
     if (connection !== "connected") return
@@ -112,8 +115,36 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       onThreads={(deviceId, on) => void cloudAccount.setDeviceThreads(deviceId, on)}
       threadsBusy={busy?.startsWith("threads:") ? busy.slice("threads:".length) : undefined}
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
+      ownWake={ownWake}
     />
   )
+}
+
+/**
+ * Whether the account's other devices can wake this Mac, as its host reads it (`mako:wake-facts`), and turning it on
+ * once (`mako:wake-turn-on`, which macOS asks the person's password for): read as the section shows, and again after.
+ */
+function useOwnWake(): OwnWake {
+  const [facts, setFacts] = useState<WakeFacts | null>()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  useEffect(() => {
+    let shown = true
+    void ownWake.facts().then((read) => shown && setFacts(read), () => undefined)
+    return () => {
+      shown = false
+    }
+  }, [])
+  const turnOn = () => {
+    setBusy(true)
+    setFailure(undefined)
+    void ownWake
+      .turnOn()
+      .then(setFacts)
+      .catch((error: Error) => setFailure(error.message))
+      .finally(() => setBusy(false))
+  }
+  return { facts, busy, failure, turnOn }
 }
 
 /** This Mac's switch for Threads elsewhere and what they did here, the devices named as the account lists them. */

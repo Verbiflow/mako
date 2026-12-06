@@ -8,7 +8,7 @@ import type { CloudDevice } from "./cloud-account.js"
  */
 
 /** One of the account's devices as `GET /v1/devices` answers it. A kind a newer cloud adds is read as it came. */
-export type DeviceRecord = Pick<CloudDevice, "id" | "name" | "platform"> & { kind: string } & Partial<Pick<CloudDevice, "appVersion" | "enrolledBy" | "createdAt" | "lastSeenAt" | "enrolledFrom" | "link">>
+export type DeviceRecord = Pick<CloudDevice, "id" | "name" | "platform"> & { kind: string } & Partial<Pick<CloudDevice, "appVersion" | "enrolledBy" | "createdAt" | "lastSeenAt" | "enrolledFrom" | "link" | "wake">>
 
 /**
  * What a device is to its person: a Mac running the app, a machine of their own running Mako's host with no window

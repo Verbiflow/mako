@@ -185,6 +185,11 @@ A machine of the person's own, such as a Linux server running Mako
 (`docs/linux-device.md`), is a device like a Mac. It gets the same routes: its
 LAN addresses, and its tailnet name if it runs Tailscale.
 
+A device that's asleep has no route at all, direct or through the gateway, until
+it wakes. Another device awake on its network can wake it with a magic packet;
+see [device-wake.md](device-wake.md). Its link comes back by itself once it
+answers.
+
 ## Choosing, falling back, coming back
 
 `directRoutedSession` (`@mako/protocol/direct-routes`) wraps a client's gateway

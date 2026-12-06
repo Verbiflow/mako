@@ -4,7 +4,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import { AFTER_MACHINE, type MachineActInput, type MachineActResult, type MachineSetup } from "../contracts/machine-setups.js"
-import type { MachineSetups } from "../usage/index.js"
+import type { DeviceWake, MachineSetups } from "../usage/index.js"
 import { OnceByKey } from "./once-by-key.js"
 
 export interface MachineToolDeps {
@@ -15,6 +15,8 @@ export interface MachineToolDeps {
   setups(): MachineSetups | undefined
   /** How long an add waits for its setup to reach the person's approval, be ready or stop, before saying it's under way. */
   settleMs?: number
+  /** Waking the account's devices from here (`DeviceWake`); undefined where this host can't. */
+  wake?: () => Pick<DeviceWake, "wakeAndWait"> | undefined
 }
 
 /**
@@ -32,6 +34,9 @@ export class MachineTool {
   }
 
   async act(caller: AgentCaller, input: MachineActInput): Promise<MachineActResult> {
+    // Waking a device asleep on any access, an Apex's on another device too, from any of the person's own hosts: it
+    // turns a computer of the person's on and nothing more, which they'd do themselves to have the work go on.
+    if (input.action === "wake") return this.#wake(input)
     const setups = this.#deps.setups()
     if (!setups) return { refused: "unavailable", why: "Machines are set up from the person's Mac, signed in to Mako; this host doesn't." }
     if (input.action === "read") return { outcome: "read", setups: setups.list().filter((each) => !input.ssh || each.ssh === input.ssh.trim()) }
@@ -44,6 +49,21 @@ export class MachineTool {
     if (own && this.#deps.tier(own) !== "full") return { refused: "the-persons", why: AFTER_MACHINE.persons(ssh, input.action) }
     const key = `${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}\0${input.action}\0${ssh}`
     return this.#once.run(key, () => this.run({ ...input, ssh }))
+  }
+
+  async #wake(input: MachineActInput): Promise<MachineActResult> {
+    const device = input.device?.trim()
+    if (!device) return { refused: "no-device", why: "Name the device to wake, as the account lists the person's devices." }
+    const wake = this.#deps.wake?.()
+    if (!wake) return { refused: "unavailable", why: "This host can't wake devices: it isn't a person's own Mac or machine signed in to Mako." }
+    return this.#once.run(`wake\0${input.clientKey}\0${device}`, async () => {
+      try {
+        const waited = await wake.wakeAndWait(device)
+        return waited.answered ? { outcome: "awake", device, by: waited.by } : { outcome: "not-awake", device, by: waited.by, why: waited.why, fix: waited.fix }
+      } catch (error) {
+        return { refused: "failed", why: error instanceof Error ? error.message : String(error) }
+      }
+    })
   }
 
   async run(input: MachineActInput & { ssh: string }): Promise<MachineActResult> {

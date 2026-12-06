@@ -1,3 +1,4 @@
+import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
@@ -750,6 +751,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
+    /** Wakes one of the account's devices asleep, from this Mac or the device on its network, and waits for it to answer (`@mako/protocol/wake`). */
+    wakeDevice: (device: string) => invokeTrustedHost<WakeWaited>("mako:wake-device", device),
+    /** How this Mac could be woken from the account's other devices, read from its system; null where it can't be. */
+    wakeFacts: () => invokeTrustedHost<WakeFacts | null>("mako:wake-facts"),
+    /** Turns this Mac's Wake for network access on, macOS asking for the person's password once. */
+    wakeTurnOn: () => invokeTrustedHost<WakeFacts>("mako:wake-turn-on"),
     deviceThreadsSet: (device: string, on: boolean) => invokeTrustedHost<{ on: boolean; byDefault: boolean } | null>("mako:device-threads-set", device, on),
     /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
     deviceAccess: () => invokeTrustedHost<DeviceAccessView>("mako:device-access"),

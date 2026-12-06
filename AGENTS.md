@@ -3744,8 +3744,9 @@ the card leaves by itself once the device answers. The stage comes from what
 the device said as it went: its runtime's `going-quiet` reason, which the
 account carries as `QuietDevice.why` on `device-quiet`. The stages are:
 
-- `sleep`: asleep. Wake it: press a key or open its lid. Nothing on another
-  device can wake it, so the fix says what to do on it.
+- `sleep`: asleep. Where another of the account's devices is awake on its
+  network, Wake (below); otherwise the fix says what to do on it: press a key
+  or open its lid.
 - `quit`: Mako is closed. Open Mako there.
 - `sign-out`: signed out. Sign in there.
 - No reason: it dropped. It's asleep or offline; wake it or check its
@@ -3767,6 +3768,25 @@ words (`quietTitle`, `quietFix`, `quietLine`), never only in Copy diagnostics:
   closed", "Signed out"; "Quiet" where it said nothing), its fix under it.
 - A row in the rail or the phone's list: its tip and spoken label
   ("Studio is asleep, last seen 3 hours ago").
+
+Wake (`docs/device-wake.md`): each device says how it's woken (its MACs, a
+hashed name for each network it's on, whether waking is on, a Sleep Proxy on
+Wi-Fi), read without root and carried on the account's list as `wake`.
+`wakePlan` picks a peer awake on the sleeper's network; the peer reads the
+sleeper's MACs from the list itself (`mako:wake-send`), never from the caller,
+and broadcasts the magic packet on UDP 9 and 7. A phone reaches the peer
+through the gateway; a Mac or an agent (`machine`'s `wake`) asks its own host
+(`mako:wake-device`). The woken device is asked to stay up (`mako:wake-hold`:
+`caffeinate -u`, then a 10-minute idle hold), since a packet's wake is a dark
+one. Every quiet-device surface and the place picker's rows use one action
+(`useWake`, `WakeAction`, the pickers' `provideDeviceWake`): Wake, "Waking Studio…",
+cleared when it answers, or after 30 s why it probably didn't and its fix. No
+peer on its network: no Wake, the fix on the device, Continue in the cloud
+where the Thread may move. Turning a Mac's waking on (`pmset -a womp 1`) takes
+the person's password, asked from that Mac's own row in Settings › Account ›
+Devices. A proof never wakes or sleeps the Mac it runs on: a screenless host
+neither stirs it nor holds it, and `test:device-wake-live` sends to a made-up
+MAC on a high port.
 
 The desk's stage panels say them too. A read the network failed is asked once more; a change never is
 (`Gateway.rest`). An account whose Mac was never heard from gets Connect your
