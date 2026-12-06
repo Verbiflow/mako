@@ -1,8 +1,8 @@
 {
  "harness": "grok",
- "version": "1.0.100",
+ "version": "1.0.104",
  "ran": [
-  "grok/1.0.100/package/bin/grok"
+  "grok/1.0.104/package/bin/grok"
  ],
  "rows": [
   {
@@ -44,7 +44,7 @@
   {
    "case": "thread",
    "cell": ".cursor/rules",
-   "native": "-",
+   "native": "start",
    "mako": "start"
   },
   {

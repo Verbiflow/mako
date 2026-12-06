@@ -1,8 +1,8 @@
 {
   "harness": "grok",
-  "version": "1.0.100",
-  "on": "2026-12-03",
-  "searched": "grok-linux-x86_64",
+  "version": "1.0.104",
+  "on": "2026-12-06",
+  "searched": "grok-macos-aarch64",
   "probed": 21,
   "missing": [],
   "skills": {
