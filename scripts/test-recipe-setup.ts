@@ -15,7 +15,9 @@ import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { RecipeRefresh, runBaseSetup, runSetupSteps, logTail, SETUP_LOG_MAX } from "@mako/host/workspaces/setup-runs"
 import { CheckoutRefreshes } from "@mako/host/workspaces/checkout-refresh"
-import { publishDraft, publishedVersion, recipePath, RecipeSchema, saveDraft, writtenRecipe, type Recipe } from "@mako/host/workspaces/thread-recipe"
+import { publishDraft, publishedVersion, recipeFingerprint, recipePath, RecipeSchema, saveDraft, writtenRecipe, type Recipe } from "@mako/host/workspaces/thread-recipe"
+import { RecipeApprovals, recipeProjectKey } from "@mako/host/workspaces/recipe-approvals"
+import type { RecipeApproved } from "@mako/host/contracts/preferences"
 import type { SetupStatus } from "@mako/protocol/setup-builds"
 import { freeThreadBlock } from "./lib/thread-ports.ts"
 
@@ -128,7 +130,20 @@ try {
     gitIn(clone, "commit", "-qm", "init")
     const kept: Record<string, Record<string, string>> = {}
     const done = { read: async (checkout: string) => kept[checkout] ?? {}, save: async (checkout: string, next: Record<string, string>) => void (kept[checkout] = next) }
-    const committed = await runBaseSetup({ git, path: clone, env: process.env, done })
+    // On a cloud machine the snapshot builder reads the person's approvals and never writes them: a committed recipe
+    // they haven't approved builds the snapshot as if the project had none, running nothing of it.
+    let approved: RecipeApproved = {}
+    let reads = 0
+    const machine = new RecipeApprovals(git, { read: () => approved, refresh: async () => void (reads += 1) })
+    const waiting = await runBaseSetup({ git, path: clone, env: process.env, done, approvals: machine })
+    assert.deepEqual([waiting.source, waiting.ok, waiting.steps.length], ["none", true, 0], "an unapproved committed recipe runs no step")
+    assert.match(waiting.log, /\.mako\/recipe\.json waits for the person's approval, so none of it ran/)
+    assert.equal(existsSync(join(clone, "installed")), false, "nothing of it ran")
+    assert.deepEqual(kept, {}, "and nothing is kept done")
+    assert.equal(reads, 1, "the machine read the account's approvals again before building without it")
+    const text = RecipeSchema.parse(JSON.parse(readFileSync(join(clone, ".mako", "recipe.json"), "utf8")))
+    approved = { [await recipeProjectKey(git, clone)]: { prints: [recipeFingerprint(text)], at: 1 } }
+    const committed = await runBaseSetup({ git, path: clone, env: process.env, done, approvals: machine })
     assert.equal(committed.source, "committed")
     assert.equal(committed.ok, true)
     assert.equal(readFileSync(join(clone, "installed"), "utf8"), "committed\n")
@@ -145,6 +160,10 @@ try {
     assert.match(unreadable.log, /Version 9 of the recipe can't be read here/)
     const bare = join(root, "bare")
     mkdirSync(bare)
+    writeFileSync(join(clone, ".mako", "recipe.json"), JSON.stringify({ processes: { web }, setup: [{ command: "echo edited > installed", inputs: ["package-lock.json"] }] }))
+    const edited = await runBaseSetup({ git, path: clone, env: process.env, approvals: machine })
+    assert.deepEqual([edited.source, edited.steps.length], ["none", 0], "an edit since the approval builds without it again")
+    assert.equal(readFileSync(join(clone, "installed"), "utf8"), "account\n")
     assert.deepEqual([(await runBaseSetup({ git, path: bare, env: process.env })).source, (await runBaseSetup({ git, path: bare, env: process.env })).ok], ["none", true])
   }
 

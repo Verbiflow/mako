@@ -179,7 +179,8 @@ diff as today, a text diff for skills and rules, the definition for a server.
   A recipe committed with the project (`.mako/recipe.json`) is a different thing: someone else wrote it, so nothing of
   it runs until the person approves it as written, on the card above the Thread's composer. An agent approves one
   (`recipe_approve`) only on full access, where it can run any command unasked anyway; below that, approving would run
-  its commands past the harness's own asking, so only the person does.
+  its commands past the harness's own asking, so only the person does. The same holds for a draft an agent below full access saves
+  with `recipe_save`: it runs nothing, even in its own Thread, and can't be published until the person approves it.
 
 ### 5. Rules and memory follow the account
 
