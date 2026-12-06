@@ -155,6 +155,10 @@ export function editDraftView(
     let keptEnd = replaced.end
     const room = next.length - before.length
     while (keptEnd > prefix && keptEnd + room > prefix && before[keptEnd - 1] === next[keptEnd - 1 + room]) keptEnd--
+    // What's kept at the selection's end can't start inside a word of the replacement: a pasted anchor ending in the
+    // letter the selection ended with would otherwise lose that letter to the kept text, and its chip.
+    const at = keptEnd + room
+    if (keptEnd < replaced.end && at > prefix && /\S/.test(next[at - 1] ?? "") && /\S/.test(next[at] ?? "")) keptEnd = replaced.end
     const out = spanInside(view, keptEnd)
     suffix = before.length - (out && out.viewEnd <= replaced.end ? out.viewEnd : keptEnd)
   } else {

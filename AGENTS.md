@@ -5818,7 +5818,9 @@ taken at `beforeinput`, because comparing texts can't tell typed
 characters from a label's own. Words typed or pasted straight after a chip, and a
 chip pasted straight before words, get a space between them in the draft
 (`editDraftView`): a token runs to the next whitespace, so a letter against
-an anchor would make it an unknown record's and lose the chip. Undo and redo are the draft's own
+an anchor would make it an unknown record's and lose the chip. Over a selection, what the replacement
+leaves as it was stays, but never a letter a pasted anchor ends with: the kept
+text can't start inside a word of the replacement. Undo and redo are the draft's own
 (`src/lib/draft-history.ts`): the textarea's text is set from the draft whenever
 a label comes or goes, and setting it wipes Chromium's undo, so after a pasted
 chip ⌘Z did nothing. Each composer records its draft's edits as steps of what

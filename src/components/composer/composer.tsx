@@ -405,14 +405,19 @@ export function Composer() {
 
   const draftRef = useRef(draft)
   /**
+   * The draft as the last edit left it, until it renders: two edits in one tick each start from the one before.
+   * Apart from `draftRef`, which stays in step with `viewRef` for the offsets that cross between them.
+   */
+  const edited = useRef<string | null>(null)
+  /**
    * Every edit of the draft goes through here and is a step of the composer's own undo (`draft-history.ts`): the
    * textarea's native history is gone whenever its text is set from the draft. `selection` is the one the edit
    * replaced, in the draft.
    */
   const update = useCallback(
     (value: string, step: DraftStepKind = "whole", selection?: DraftSelection) => {
-      draftHistory(draftKey).record(draftRef.current, value, step, selection)
-      draftRef.current = value
+      draftHistory(draftKey).record(edited.current ?? draftRef.current, value, step, selection)
+      edited.current = value
       rememberDraft(draftKey, value)
       noteComposing(value)
     },
@@ -421,6 +426,7 @@ export function Composer() {
   const updateRef = useRef(update)
   useEffect(() => {
     draftRef.current = draft
+    edited.current = null
     updateRef.current = update
   }, [draft, update])
   /** The selection the next edit replaces, read before it lands, with the text it was read in and the edit's kind. */
@@ -440,10 +446,11 @@ export function Composer() {
   const travel = (way: "undo" | "redo") => {
     const history = draftHistory(draftKey)
     if (history.composing) return false
-    const moved = way === "undo" ? history.undo(draftRef.current) : history.redo(draftRef.current)
+    const current = edited.current ?? draftRef.current
+    const moved = way === "undo" ? history.undo(current) : history.redo(current)
     if (!moved) return true
     promptHistory.current = null
-    draftRef.current = moved.text
+    edited.current = moved.text
     rememberDraft(draftKey, moved.text)
     noteComposing(moved.text)
     attachments.restoreRemoved(moved.text)
