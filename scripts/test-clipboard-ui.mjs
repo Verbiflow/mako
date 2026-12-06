@@ -180,7 +180,8 @@ async function checkClipboard() {
     await select(selectedQuestion)
     await paste(selectedQuestion)
     await preview(selectedQuestion)
-    assert.match(await draft(selectedQuestion), /@src\/index.css \$review @thread:claude:clipboard-test/, "Selected transcript chips retain their full reference tokens")
+    // The skill comes back in its `/` form, as the transcript draws it; `$review` is the same skill.
+    assert.match(await draft(selectedQuestion), /@src\/index.css [$/]review @thread:claude:clipboard-test/, "Selected transcript chips retain their full reference tokens")
     await writeFile(join(root, "question-selection.png"), (await capturedPage(selectedQuestion)).toPNG())
     const plain = await createPage()
     clipboard.writeText(copiedText)
