@@ -53,6 +53,8 @@ try {
     let sends = 0
     let mode: Mode = "ok"
     let refuseStart = false
+    /** What the conversation said of its session as a refused start's process was ended. */
+    const saidWhileRefused: (string | undefined)[] = []
     const emitters = new Map<string, (event: LiveDriverEvent) => void>()
     const sessions = new Map<string, LiveSessionState>()
     const sent: string[] = []
@@ -67,7 +69,14 @@ try {
     host.liveDrivers.register({ ...original, provider, available: () => true, nativeSource: undefined,
       start: async (_cwd, options) => {
         opens++
-        if (refuseStart) throw new HostFailureError("auth", `The selected ${label} account is signed out. Sign in again in Settings → Agents.`)
+        if (refuseStart) {
+          // As an ACP or Codex driver ends the process of a start that failed: it reports the session closed, then the
+          // start rejects with why.
+          options.emit?.({ type: "live-session", session: { id: options.conversationId, harness: provider, cwd: root, status: "closed", connection: "starting", modes: [], currentMode: null, configOptions: [] } })
+          saidWhileRefused.push(live.snapshot(options.conversationId)?.session.status)
+          await delay(5)
+          throw new HostFailureError("auth", `The selected ${label} account is signed out. Sign in again in Settings → Agents.`)
+        }
         const account = options.accountLaunch.account
         const context = launchContext("fixture-transport", { kind: "reported", via: "simulated initialization" }, account)
         context.store = { kind: "located", path: nativePath }
@@ -232,6 +241,10 @@ try {
       const first = randomUUID()
       await live.start(provider, root, { conversationId: fresh, initialRequest: { id: first, text: "first words", attachments: [] } })
       await until(() => request(first, fresh)?.status === "held", `${label}: refused launch holds its message`)
+      // Its process ended as the start failed, and the conversation never said it closed (a window would drop its notices).
+      assert.deepEqual(saidWhileRefused.splice(0), ["starting"], `${label}: a refused start never says its session closed`)
+      assert.equal(live.snapshot(fresh)?.session.status, "failed")
+      assert.equal(live.snapshot(fresh)?.session.failureEvidence?.kind, "auth", `${label}: it failed as a sign-in`)
       await until(() => Boolean(request(first, fresh)?.signIn?.credential), `${label}: refused launch records the selected account`)
       assert.equal(request(first, fresh)?.signIn?.account, "one")
       refuseStart = false
