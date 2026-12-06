@@ -55,6 +55,8 @@ export const questionFormCode = chunk(() => import("@/components/composer/questi
 export const machineNoticeCode = chunk(() => import("@/components/composer/machine-notice-words"))
 /** What this Mac's cloud checkpoints mean, or a Thread they keep out, above the composer (`checkpoints-notice.tsx`). */
 export const checkpointsNoticeCode = chunk(() => import("@/components/composer/checkpoints-notice-words"))
+/** An open Thread's devices in its chip's popover, each weighed before it moves there (`run-place-choice.tsx`). */
+export const threadMovePlacesCode = chunk(() => import("@/components/composer/thread-move-places"))
 /** A cloud Thread's machine in its Cloud chip's popover: its state, Keep awake, its time and setup (`run-place-choice.tsx`). */
 export const cloudMachineCode = chunk(() => import("@/components/composer/cloud-machine-section"))
 /**
@@ -68,6 +70,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * handed back, not read again.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

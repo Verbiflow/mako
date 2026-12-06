@@ -24,6 +24,11 @@ export const PlaceHarnessSchema = z.lazy(() => z.object({
    * device that asked. Absent from a device before it, which then offers no sign-in from elsewhere.
    */
   signIn: z.boolean().optional(),
+  /**
+   * It resumes a session in a folder other than the one it was written in (`live.resume.elsewhere`): what a Thread moved
+   * here needs, since its worktree here isn't at the folder it had. Absent from a device before moves weighed it.
+   */
+  elsewhere: z.boolean().optional(),
   models: z.array(z.object({ id: z.string(), label: z.string() })),
   defaultModel: z.string().optional(),
   /** Its accounts there; `active` is the one a new Thread starts on. */

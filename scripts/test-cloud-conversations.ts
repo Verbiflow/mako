@@ -449,6 +449,11 @@ test("another device's conversation followed here picks up where it was: a dropp
   await router.start()
   await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
   assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  // Its place picker here moves it by asking the Studio, whose own moves take it wherever it goes, here included.
+  const check = await router.route("mako:thread-move-check", [conversation, { device: randomUUID(), name: "build-box" }])
+  assert.ok(check.handled, "a move of the Studio's Thread is asked of the Studio")
+  assert.deepEqual(decodeRuntimeValue(check.value), { channel: "mako:thread-move-check" })
+  assert.equal((await router.route("mako:thread-move", [randomUUID(), randomUUID()])).handled, false, "one of this device's own moves here")
   await until("the Studio told it's watched", () => watched.at(-1)?.includes(conversation) === true)
   let n = 0
   // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.

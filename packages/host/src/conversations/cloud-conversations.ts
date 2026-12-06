@@ -49,6 +49,8 @@ import { PlaceCheckoutSchema } from "../contracts/place-checkout.js"
 import { noRemoteLine } from "../contracts/run-places.js"
 
 /** The newest this many are kept, and followed while they're open. */
+/** A move's first argument: the conversation it moves. */
+const ConversationArgSchema = z.string()
 const KEPT = 50
 /** A device found off is read from the account's copy for this long before it's asked again. */
 const ASLEEP_MS = 15_000
@@ -575,6 +577,7 @@ export class CloudConversations {
       if (!this.#entries.has(id)) return { handled: false }
       return { handled: true, value: encodeRuntimeValue(this.controlPreviews.preview(id)) }
     }
+    if (channel === "mako:thread-move" || channel === "mako:thread-move-check") return this.#ownerMove(channel, args)
     const id = conversationCallId(channel, args)
     if (!id) return { handled: false }
     await this.start()
@@ -606,6 +609,20 @@ export class CloudConversations {
       this.#watchForWaking()
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
+  }
+
+  /**
+   * A move of a conversation another of the account's devices runs, asked from here (the place picker of a Thread on
+   * build-box, on this Mac's desk): asked of that device, whose own `CloudMoves` moves it, wherever to, this device
+   * included. A cloud Thread's, or this device's own, is answered here.
+   */
+  async #ownerMove(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
+    const id = ConversationArgSchema.safeParse(args[0]).data
+    if (id === undefined) return { handled: false }
+    await this.start()
+    const entry = await this.#current(id)
+    if (!entry?.runtime) return { handled: false }
+    return { handled: true, value: await this.#call(entry, channel, args) }
   }
 
   /**

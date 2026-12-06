@@ -73,8 +73,11 @@ const START_BYTES = 1_162_000
  * draws its Wake and "Waking Studio…" in the first paint (`useWake`, `@/lib/wake-state`); the rest of Wake, its plan,
  * its driver and its button, loads after it as a piece of its own (`deskWakeCode`), and the build regroups the account
  * state that piece shares into chunks of their own.
+ * Raised 900 bytes more for an open Thread another device runs: its chip is now the button that opens where it can
+ * move (`DeviceRunPlace`); the list it opens is a piece of its own (`threadMovePlacesCode`), and the place rows'
+ * fixes it shares with Wake's piece regroup again.
  */
-const PAINT_BYTES = 2_795_100
+const PAINT_BYTES = 2_796_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

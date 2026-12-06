@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
-import { DEVICE_MOVES_VERSION, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
+import { DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { errorMessage } from "../base/error-message.js"
@@ -26,6 +26,8 @@ import type { CloudAccount } from "../usage/index.js"
 import { captureCarry, captureMoveCheckpoint, readOutside, readProjectFiles, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
 import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
+import { PlaceReachSchema, type DeviceMoveCheck } from "../contracts/device-move-check.js"
+import { placeHarnessBlock, PlaceHarnessesSchema, type PlaceHarnessBlock } from "../contracts/place-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
 import type { CheckedSession } from "./harness-check.js"
 import { MoveNotQuietError, type MoveScope } from "./live-moves.js"
@@ -229,6 +231,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   repository: CloudRepositorySchema,
   /** The Thread's own folder, when it isn't `folder`: a project of several repositories, one worktree each. */
   project: z.string().optional(),
+  /** The name of the project folder `project` mirrors, which another device clones the whole project under. */
+  projectName: z.string().optional(),
   /** The Thread's other repositories: each cloned beside the first by the machine, and carried by its own checkpoint. */
   others: z.array(z.object({ path: z.string(), url: z.string(), branch: z.string().optional(), checkpoint: MoveCheckpointSchema.optional(), trees: z.object({ index: z.string(), work: z.string() }).optional() })).default([]),
   sessions: z.array(PlanSessionSchema).min(1),
@@ -355,7 +359,7 @@ export type CloudMovesOptions = {
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
   session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
-  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }> } | undefined
+  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }>; project?: string } | undefined
   /**
    * Moves the Thread of a conversation in the main checkout onto its own branch, as "Move to its own branch" does,
    * taking only its own changes; answers the conversation that goes on there (itself, or its fork). `asItself`: the
@@ -558,6 +562,41 @@ type Destination = {
   refuse(reason: string): Promise<MoveAnswer>
 }
 
+/**
+ * Why a device that says `moves` (`DEVICE_MOVES_VERSION`) can't take this Thread, with its fix, or undefined when it
+ * can: one that says none takes no Thread from another device, and one before projects takes a Thread of one
+ * repository only (`DEVICE_MOVES_PROJECTS`).
+ */
+export function devicesMovesRefusal(moves: number | undefined, several: boolean, device: string): string | undefined {
+  if (!moves) return `${device} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`
+  if (several && moves < DEVICE_MOVES_PROJECTS) return `${device} runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again.`
+  return undefined
+}
+
+/**
+ * A harness installed and signed in on the device that can't go on there in another folder (`PlaceHarness.elsewhere`
+ * false): the Thread's worktree there isn't at its folder here, so it goes on on the nearest harness ready there.
+ */
+function elsewhereBlock(catalog: z.infer<typeof PlaceHarnessesSchema>, harness: string, order: readonly string[], label: (harness: string) => string, device: string): PlaceHarnessBlock | undefined {
+  const there = catalog.harnesses.find((each) => each.harness === harness)
+  if (there?.elsewhere !== false) return undefined
+  const line = `${label(harness)} can't go on in another folder on ${device}`
+  const ready = new Set(catalog.harnesses.filter((each) => each.ready && each.elsewhere !== false).map((each) => each.harness))
+  const instead = [...order, ...catalog.harnesses.map((each) => each.harness)].find((each) => each !== harness && ready.has(each))
+  return instead ? { kind: "switch", harness, line, instead } : { kind: "here", harness, line }
+}
+
+/**
+ * A move's harness block in a sentence with its fix, as an agent's `thread_move` is refused with it and a row says it:
+ * "Codex isn't installed on build-box. Install it there, then move the Thread."
+ */
+export function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): string {
+  if (block.kind === "install") return `${block.line}. Install it there, then move the Thread.`
+  if (block.kind === "sign-in") return `${block.line}. Sign in to it there (its sign-in runs there, from wherever you are), then move the Thread.`
+  if (block.kind === "switch") return `${block.line}. Its next message here can go on on ${label(block.instead)}, which is ready on ${device}; then it moves.`
+  return `${block.line}, and no harness is ready there. Install or sign in to one on ${device} first.`
+}
+
 /** Where a move goes, as its words say it: "the cloud", or the device by its name. */
 function whereTo(plan: Pick<Plan, "to">): string {
   return plan.to ? (plan.to.name ?? "your other device") : "the cloud"
@@ -702,6 +741,65 @@ export class CloudMoves {
       throw error
     }
     return this.#options.harnesses?.check(plan.sessions) ?? { kind: "unknown", reason: "This Mako doesn't weigh harness versions." }
+  }
+
+  /**
+   * What moving the Thread of `conversationId` to another of the person's devices would meet there, weighed before
+   * anything is made or released (`DeviceMoveCheck`, docs/device-network.md section 4): the Thread's own word first,
+   * as its move's plan would say it; then the device's, read from it at once: the moves it takes, each Session's
+   * harness there (installed, signed in, resuming in another folder), and whether it reaches each of the Thread's
+   * remotes. The move weighs it all again as it goes; this says it before the person or an agent presses anything.
+   */
+  async check(conversationId: string, to: MoveTarget): Promise<DeviceMoveCheck> {
+    const name = to.name ?? "your other device"
+    const kept = this.treeKeeps(conversationId)
+    if (kept) return { kind: "kept", reason: kept }
+    const devices = this.#options.devices
+    if (!devices) return { kind: "kept", reason: "This Mako moves Threads to the cloud, not to another device." }
+    // A Thread in the project folder goes onto its own branch as it moves: weighed as that move's plan is, before it.
+    const own = this.#options.checkout(conversationId) !== undefined
+    const later = !own && this.#options.ownBranch !== undefined
+    let sessions: readonly PlanSession[]
+    let remotes: string[]
+    try {
+      if (later) {
+        sessions = (await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false, "later", to)).sessions
+        const planned = await this.#options.planned?.(conversationId)
+        remotes = planned ? await Promise.all(planned.repositories.map(async ({ root }) => (await this.#options.repositoryOf(root)).url)) : []
+      } else {
+        const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false, "now", to)
+        sessions = plan.sessions
+        remotes = [plan.repository.url, ...plan.others.map((other) => other.url)]
+      }
+    } catch (error) {
+      return { kind: "kept", reason: errorMessage({ error }) }
+    }
+    const device: MovedDevice = { id: to.device, ...to.name && { name: to.name } }
+    const ask = (channel: string, args: readonly unknown[]) => devices.call(device, channel, args)
+    const [said, catalog, ...reached] = await Promise.allSettled([
+      ask("mako:agents-capabilities", []),
+      ask("mako:place-harnesses", []),
+      ...remotes.map((remote) => ask("mako:place-reach", [{ remote }])),
+    ])
+    if (said.status === "rejected") return { kind: "unreachable", reason: `${name} didn't answer: ${errorMessage({ error: said.reason })}` }
+    const moves = MovesSpokenSchema.safeParse(said.value).data?.moves
+    const refusal = devicesMovesRefusal(moves, remotes.length > 1, name)
+    if (refusal) return { kind: "update", reason: refusal }
+    const there = catalog.status === "fulfilled" ? PlaceHarnessesSchema.safeParse(catalog.value).data : undefined
+    if (there) {
+      const label = (harness: string) => this.#options.harnessCloud?.label(harness) ?? harness
+      const order = this.#options.harnessCloud?.order() ?? []
+      for (const harness of new Set(sessions.map((session) => session.harness))) {
+        const block = placeHarnessBlock(there, harness, order, label, name) ?? elsewhereBlock(there, harness, order, label, name)
+        if (block) return { kind: "harness", reason: harnessMoveWords(block, label, name), block }
+      }
+    }
+    for (const [at, answer] of reached.entries()) {
+      const reach = answer.status === "fulfilled" ? PlaceReachSchema.safeParse(answer.value).data : undefined
+      // A device that answers none (an older Mako) is weighed by its capabilities alone: its ready clones or refuses.
+      if (reach && "refused" in reach) return { kind: "checkout", reason: `${name} can't reach ${(remotes[at] ?? "").replace(/^https:\/\//, "")}: ${reach.refused}` }
+    }
+    return { kind: "ready" }
   }
 
   /** What a move of the Thread of `conversationId` would carry, for keeping it ready; throws, saying why, when it couldn't move. */
@@ -925,8 +1023,8 @@ export class CloudMoves {
       stage = conversationId === from ? "plan" : "plan-on-branch"
       plan = await this.#plan(conversationId, move, handOff, true, "now", to)
       if (to) {
-        // Another of the account's devices: it clones the Thread's one repository, as a placed Fin's start does.
-        if (plan.others.length) throw new Error("A project of several repositories moves to the cloud, not to another of your devices yet.")
+        // Another of the account's devices: it clones the Thread's repositories, as a placed Fin's start does, a
+        // project of several into a folder of its own that holds each at its place inside.
         plan.to = { device: to.device, ...to.name && { name: to.name } }
         plan.cloudThread = ""
       }
@@ -1044,7 +1142,10 @@ export class CloudMoves {
     if (checkout === "later") return { thread: placed.thread, sessions }
     if (!repository) throw new Error(`A Thread moves to ${to ? "another device" : "the cloud"} from its own worktree. Move it into one first; the main checkout stays here.`)
     const plan: Plan = { move, thread: placed.thread, asked: conversationId, cloudThread: this.#options.newCloudThread(), folder, repository, others, sessions, phase: "preparing", began: Date.now(), timings: {} }
-    if (project) plan.project = project
+    if (project) {
+      plan.project = project
+      plan.projectName = basename(own?.project ?? project)
+    }
     if (handOff) plan.handingOff = { why: handOff.why, ...handOff.releaseBy !== undefined && { releaseBy: handOff.releaseBy }, paused: [] }
     return plan
   }
@@ -1152,10 +1253,12 @@ export class CloudMoves {
   async #ahead(plan: Plan): Promise<void> {
     const account = this.#account()
     const destination = await this.#destination(plan)
-    // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated.
+    // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated;
+    // one that takes a project folder of one repository only is updated for a project of several.
     if (plan.to) {
       const said = MovesSpokenSchema.safeParse(decodeRuntimeValue(await named(`It can't move to ${whereTo(plan)}`, destination.call("mako:agents-capabilities", [])))).data
-      if (said?.moves !== DEVICE_MOVES_VERSION) throw new Error(`${whereTo(plan)} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`)
+      const refusal = devicesMovesRefusal(said?.moves, plan.others.length > 0, whereTo(plan))
+      if (refusal) throw new Error(refusal)
     }
     if (!plan.to) {
       // Before the machine is made, so it starts with them; a failure is said, and the Thread moves without the newest.
@@ -1173,7 +1276,7 @@ export class CloudMoves {
       named("Its sessions' records couldn't be sent ahead", this.#sendRecords(plan)),
       // Never queued: a cloud that can't start the machine now says so now, and the Thread stays here. A device gets
       // ready from this device's word on where it's from: the Thread, its repository to find or clone there.
-      named(plan.to ? `It can't move to ${whereTo(plan)}` : "Its cloud machine didn't get ready", destination.call("mako:move-ready", [{ folder: plan.folder, harnesses: moving, launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories }, ...destination.from && { from: { ...destination.from, move: plan.move, thread: plan.thread, repository: plan.repository } } }], { refuseUnstarted: true }).then((answer) => {
+      named(plan.to ? `It can't move to ${whereTo(plan)}` : "Its cloud machine didn't get ready", destination.call("mako:move-ready", [{ folder: plan.folder, harnesses: moving, launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories }, ...destination.from && { from: { ...destination.from, move: plan.move, thread: plan.thread, repository: plan.repository, ...repositories.length && plan.project && { project: { folder: plan.project, name: plan.projectName ?? basename(plan.project) } } } } }], { refuseUnstarted: true }).then((answer) => {
         const ready = ReadyAnswerSchema.safeParse(decodeRuntimeValue(answer)).data
         plan.takesCarry = ready?.carry === true
         plan.takesPromptActor = ready?.promptActor === true

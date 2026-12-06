@@ -3957,6 +3957,9 @@ const inputs = {
               url: z.string(),
               branch: z.string().optional(),
             }),
+            project: z
+              .object({ folder: z.string(), name: z.string() })
+              .optional(),
           })
           .optional(),
       }),
@@ -4140,6 +4143,7 @@ const inputs = {
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
   "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-harnesses": () => z.tuple([]),
+  "mako:place-reach": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-sign-in": () => z.tuple([sharedInput4()]),
   "mako:place-sign-in-wait": () =>
     z.tuple([z.object({ id: z.string(), waitMs: z.number().optional() })]),
@@ -4789,6 +4793,11 @@ const inputs = {
         })
         .optional(),
       z.object({ device: z.string(), name: z.string().optional() }).optional(),
+    ]),
+  "mako:thread-move-check": () =>
+    z.tuple([
+      z.string(),
+      z.object({ device: z.string(), name: z.string().optional() }),
     ]),
   "mako:thread-open": () => z.tuple([z.string()]),
   "mako:thread-original": () => z.tuple([z.string(), z.string()]),
@@ -5538,6 +5547,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pick-folder", "workspaces"],
   ["mako:place-checkout", "conversations"],
   ["mako:place-harnesses", "harnesses"],
+  ["mako:place-reach", "conversations"],
   ["mako:place-sign-in", "harnesses"],
   ["mako:place-sign-in-wait", "harnesses"],
   ["mako:place-update", "application"],
@@ -5681,6 +5691,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-mark", "threads"],
   ["mako:thread-marks", "threads"],
   ["mako:thread-move", "conversations"],
+  ["mako:thread-move-check", "conversations"],
   ["mako:thread-open", "threads"],
   ["mako:thread-original", "threads"],
   ["mako:thread-owner-resolve", "conversations"],

@@ -18,6 +18,8 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
+import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
+import { PlaceReachInputSchema } from "@mako/host/contracts/device-move-check"
 import { ThreadStore } from "@mako/host/threads/store"
 
 /**
@@ -28,7 +30,8 @@ import { ThreadStore } from "@mako/host/threads/store"
  * ready (clones the repository, makes the Thread's worktree), the owner releases, hands it over, the destination
  * applies the checkpoint, claims it in its own store and starts it; the owner confirms and follows it as the
  * destination's. Then back the other way into the worktree it left, a refusal that leaves the Thread where it was,
- * and every refusal before the release that names its fix.
+ * every refusal before the release that names its fix, what the owner weighs before anything moves
+ * (`CloudMoves.check`), and a Thread of a project folder of several repositories there and back.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-device-moves-"))
 const git = new Git()
@@ -64,8 +67,10 @@ type Device = {
   /** Set to make the next arrival fail here before its claim: its records can't be read. */
   failArrival?: string
   installed: Set<string>
-  /** Set to answer as a Mako from before device moves does: it says no `moves`. */
-  old?: boolean
+  /** Harnesses installed here and not signed in. */
+  signedOut: Set<string>
+  /** The version of device moves it says: none for a Mako from before them. */
+  moves?: number
   /** Each conversation's session here as a move asks for it. */
   sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
@@ -83,13 +88,25 @@ sh(seed, "add", ".")
 sh(seed, "commit", "--quiet", "-m", "base")
 sh(seed, "push", "--quiet", "origin", "main")
 const repository = { url: "https://github.com/octocat/Hello-World" }
+// A second repository, beside the first in a project folder of several.
+const remoteWeb = join(root, "web.git")
+sh(root, "init", "--bare", "--quiet", remoteWeb)
+const seedWeb = join(root, "seed-web")
+sh(root, "clone", "--quiet", remoteWeb, seedWeb)
+writeFileSync(join(seedWeb, "page.html"), "<p>one</p>\n")
+sh(seedWeb, "add", ".")
+sh(seedWeb, "commit", "--quiet", "-m", "base")
+sh(seedWeb, "push", "--quiet", "origin", "main")
+const repositoryWeb = { url: "https://github.com/octocat/Spoon-Knife" }
+/** A repository's GitHub URL as this test's remote folder; one it doesn't know reads as an unreachable remote. */
+const localRemote = (url: string) => (url === repository.url ? remote : url === repositoryWeb.url ? remoteWeb : join(root, "nowhere.git"))
 
 const devices = new Map<string, Device>()
 const device = (name: string): Device => {
   const id = randomUUID()
   const store = new ThreadStore(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
   const made: Omit<Device, "arrivals"> = {
-    id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), sessions: new Map(),
+    id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
     checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
   const arrivals = new DeviceArrivals({
@@ -123,10 +140,11 @@ const device = (name: string): Device => {
       place: `on ${name}`,
       scratch: join(root, name, "scratch"),
     }),
-    // The account's repository is this test's one remote, cloned from its folder.
-    checkout: () => made.checkouts.find(remote),
+    // The account's repositories are this test's remotes, cloned from their folders.
+    checkout: (url) => made.checkouts.find(localRemote(url)),
+    projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
-    harness: (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), resumesElsewhere: true }),
+    harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
     invoke: async (channel, args) => void made.invoked.push({ channel, args }),
     arrived: async () => {},
     name: async () => name,
@@ -149,7 +167,9 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   if (!target) throw new Error("That device isn't connected.")
   target.took.push(channel)
   const sent = deviceCallArgs(args)
-  const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...!target.old && { moves: 1 } }
+  const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
+    : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [] })) }
+    : channel === "mako:place-reach" ? await target.checkouts.reach(localRemote(PlaceReachInputSchema.parse(hostCallSchema(channel).parse(sent)[0]).remote))
     : channel === "mako:move-ready" ? (target.onReady?.(), await target.arrivals.ready(MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])))
     : channel === "mako:move-stage" ? await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0])
     : channel === "mako:move-hand-over" ? await target.arrivals.handOver(DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
@@ -160,7 +180,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
 }
 
 /** `from`'s side of a move: its own `CloudMoves`, with the account's originals and the other device's host. */
-const mover = (from: Device, checkout: (conversation: string) => string | undefined, steps: ThreadMoveStep[] = []): CloudMoves => {
+const mover = (from: Device, checkout: (conversation: string) => string | { path: string; project?: string; worktrees: Array<{ path: string }> } | undefined, steps: ThreadMoveStep[] = []): CloudMoves => {
   const account: ReturnType<CloudMovesOptions["account"]> = {
     token: async () => "token",
     gateway: () => new URL("https://gateway.test"),
@@ -211,9 +231,10 @@ const mover = (from: Device, checkout: (conversation: string) => string | undefi
     session: (id) => from.sessions.get(id),
     checkout: (id) => {
       const path = checkout(id)
-      return path ? { path, worktrees: [{ path }] } : undefined
+      return path === undefined || path instanceof Object ? path : { path, worktrees: [{ path }] }
     },
-    repositoryOf: async () => repository,
+    // The web repository's worktrees are named for it; every other folder is the first repository's.
+    repositoryOf: async (folder) => (folder.endsWith("/web") ? repositoryWeb : repository),
     sendRecords: async (_link, paths) => paths.map(() => ({ harness: "codex", nativeId: "n-1", versions: 1, held: 0, chunks: 1, bytes: 10, requests: 1, ms: 1, holdings: { "codex:sessions/n-1.jsonl": 1 } })),
     cloud: {
       adopt: async () => { throw new Error("a move to a device follows nothing in the cloud") },
@@ -230,6 +251,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | undefi
       carried: () => undefined,
     },
     remembered: () => ({ modeId: "access:full" }),
+    harnessCloud: { of: () => ({ kind: "available", via: "test", verified: "test" }), label: (harness) => (harness === "codex" ? "Codex" : harness === "claude" ? "Claude Code" : harness), order: () => ["codex", "claude"] },
     step: (_conversation, _move, step) => steps.push(step),
     newCloudThread: () => "t-unused0000000000",
   })
@@ -322,17 +344,48 @@ try {
     assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released")
     linux.installed.add("codex")
 
-    linux.old = true
+    linux.signedOut.add("codex")
+    const signedOut = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    assert.deepEqual(signedOut, { kind: "kept-here", reason: "It can't move to build-box: Codex isn't signed in on build-box. Sign in to it there, or move the Thread on another harness." }, "a harness installed and not signed in refuses at ready, not at its next turn there")
+    assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released")
+    linux.signedOut.delete("codex")
+
+    linux.moves = undefined
     const old = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
     assert.equal(old.kind, "kept-here")
     assert.match(old.kind === "kept-here" ? old.reason : "", /build-box runs a Mako that takes no Thread from another device yet\. Update Mako there/)
-    linux.old = false
+    linux.moves = 2
 
     const off = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, move(), undefined, { to: { device: randomUUID(), name: "laptop" } })
     assert.equal(off.kind, "kept-here")
     assert.match(off.kind === "kept-here" ? off.reason : "", /That device isn't connected/)
     assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released")
   }
+  // What the owner weighs before anything moves (`CloudMoves.check`), as the place picker's row and `thread_move` say
+  // it: each with its one fix, and nothing made, released or cloned on either device.
+  {
+    const moves = mover(mac, (cid) => (cid === conversation ? checkout : undefined))
+    const to = { device: linux.id, name: linux.name }
+    const took = linux.took.length
+    assert.deepEqual(await moves.check(conversation, to), { kind: "ready" })
+    assert.deepEqual(linux.took.slice(took).sort(), ["mako:agents-capabilities", "mako:place-harnesses", "mako:place-reach"], "asked what it takes, its harnesses and whether it reaches the remote; nothing more")
+    linux.installed.delete("codex")
+    assert.deepEqual(await moves.check(conversation, to), { kind: "harness", reason: "Codex isn't installed on build-box. Install it there, then move the Thread.", block: { kind: "install", harness: "codex", line: "Codex isn't installed on build-box" } })
+    linux.installed.add("codex")
+    linux.installed.add("claude")
+    linux.signedOut.add("codex")
+    const signedOut = await moves.check(conversation, to)
+    assert.equal(signedOut.kind, "harness")
+    assert.deepEqual(signedOut.kind === "harness" && signedOut.block, { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" }, "the nearest harness ready there")
+    linux.signedOut.delete("codex")
+    linux.installed.delete("claude")
+    linux.moves = undefined
+    assert.equal((await moves.check(conversation, to)).kind, "update")
+    linux.moves = 2
+    assert.deepEqual(await moves.check(conversation, { device: randomUUID(), name: "laptop" }), { kind: "unreachable", reason: "laptop didn't answer: That device isn't connected." })
+    assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released by any of it")
+  }
+
   // A Thread started on a device and a Thread moved there at the same moment, both in a project it has no clone of:
   // its one checkout finder clones it once, and both work in that clone.
   {
@@ -347,6 +400,50 @@ try {
     assert.deepEqual(clones, ["remote"], "cloned once, for the start and the move both")
     assert.deepEqual(start, { folder: join(root, "laptop", "projects", "remote") }, "the start works in that clone")
     assert.ok(laptop.store.worktrees().some((worktree) => worktree.repoRoot === join(root, "laptop", "projects", "remote")), "and the moved Thread's worktree is of it")
+  }
+  // A project folder of several repositories: each repository's worktree moves at its place inside the project's, into
+  // a folder of build-box's own that mirrors it, made in a checkout of the whole project there; and back.
+  {
+    const project = join(root, "studio", "Users", "ada", "shop")
+    sh(root, "clone", "--quiet", remote, join(project, "api"))
+    sh(root, "clone", "--quiet", remoteWeb, join(project, "web"))
+    const thread = join(root, "studio", "Users", "ada", "worktrees", "shop-fix")
+    const studioRows: Array<{ path: string; repoRoot: string }> = []
+    for (const name of ["api", "web"]) {
+      sh(join(project, name), "worktree", "add", "--quiet", "-b", "mako/shop-fix", join(thread, name))
+      studioRows.push({ path: join(thread, name), repoRoot: join(project, name) })
+    }
+    writeFileSync(join(thread, "api", "a.txt"), "one, changed in the api\n")
+    writeFileSync(join(thread, "web", "page.html"), "<p>changed in the web</p>\n")
+    const shop = randomUUID()
+    const shopPlaced = mac.store.registerJournal({ conversationId: shop, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-shop", path: "/codex/n-shop.jsonl" }] }, mac.store.person())
+    const studioMembers = studioRows.map((row) => ({ ...row, base: sh(row.path, "rev-parse", "HEAD") }))
+    mac.store.attachWorktree({ path: thread, thread: shopPlaced.thread, repoRoot: project, project, branch: "mako/shop-fix", base: studioMembers[0]!.base }, studioMembers)
+    mac.sessions.set(shop, { harness: "codex", nativeId: "n-shop", nativePath: "/codex/n-shop.jsonl", cwd: thread, currentMode: null })
+    const shopCheckout = { path: thread, project, worktrees: studioRows.map((row) => ({ path: row.path })) }
+
+    linux.moves = 1
+    const older = await mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).check(shop, { device: linux.id, name: linux.name })
+    assert.deepEqual(older, { kind: "update", reason: "build-box runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again." })
+    linux.moves = 2
+
+    const outcome = await mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).move(shop, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    const here = join(root, "build-box", "worktrees", "shop-fix")
+    assert.equal(readFileSync(join(here, "api", "a.txt"), "utf8"), "one, changed in the api\n", "the first repository's change came")
+    assert.equal(readFileSync(join(here, "web", "page.html"), "utf8"), "<p>changed in the web</p>\n", "and the other's, at its place inside")
+    assert.deepEqual(readdirSync(join(root, "build-box", "projects")).filter((entry) => entry.startsWith("shop")), ["shop"], "the project cloned whole, once")
+    assert.deepEqual(linux.opened.at(-1), `codex n-shop in ${here}`, "resumed in the project folder there")
+    const rows = linux.store.worktrees().filter((worktree) => worktree.thread === shopPlaced.thread)
+    assert.deepEqual(rows.map((row) => row.path).sort(), [join(here, "api"), join(here, "web")], "each repository's worktree kept as the Thread's")
+    assert.ok(rows.every((row) => worktreeCheckout(row) === here), "and read as one checkout, the project folder there")
+    linux.sessions.set(shop, { harness: "codex", nativeId: "n-shop", nativePath: join(root, "build-box", "codex", "n-shop"), cwd: here, currentMode: null })
+
+    writeFileSync(join(here, "web", "page.html"), "<p>changed again on build-box</p>\n")
+    const back = await mover(linux, (cid) => (cid === shop ? { path: here, project: join(root, "build-box", "projects", "shop"), worktrees: rows.map((row) => ({ path: row.path })).sort((left, right) => left.path.localeCompare(right.path)) } : undefined)).move(shop, move(), undefined, { to: { device: mac.id, name: mac.name } })
+    assert.equal(back.kind, "moved", JSON.stringify(back))
+    assert.equal(readFileSync(join(thread, "web", "page.html"), "utf8"), "<p>changed again on build-box</p>\n", "back into the project worktree it left on the studio")
+    assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
   }
   console.log("device moves: ok")
 } finally {
