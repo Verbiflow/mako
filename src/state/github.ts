@@ -9,6 +9,7 @@ import type { MergeMethod } from "@mako/host/contracts/git-actions"
 import type { AttachmentInput } from "@/lib/attachments"
 import { pullRequestContext } from "@/lib/pull-request-context"
 import { GITHUB_PERSON_SETTINGS, MAKO_GITHUB_APP, personTokenWords, readPersonTokenProblem } from "@mako/host/contracts/github-person"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * The pull request for the branch you are on.
@@ -91,7 +92,7 @@ export function toastPersonToken(error: Error, again: () => void): boolean {
   toast.error(title, {
     duration: ACTION_TOAST_MS,
     description: detail,
-    action: { label: "Update token", onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: GITHUB_PERSON_SETTINGS })) },
+    action: { label: "Update token", onClick: () => openSettings(GITHUB_PERSON_SETTINGS) },
     cancel: { label: `Open as ${MAKO_GITHUB_APP}`, onClick: again },
   })
   return true

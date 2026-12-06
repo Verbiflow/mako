@@ -5,6 +5,7 @@ import { Action, Blank, Chip, IconAction, Segmented } from "@/components/ui/kit"
 import { ControlVideoPlayer } from "@/lib/control-video-player"
 import { cn } from "@/lib/utils"
 import { pictureTurn, pointOnScreen, shownScreen, simulatorKey, simulators, touchOf, TouchStream, useSimulators, watchSimulatorVideo, type SimulatorFrame } from "@/state/simulators"
+import { openSettings } from "@/lib/open-settings"
 
 /** Until a host says a screen's size, a phone's and a tablet's in points. */
 const SCREENS = { phone: { width: 402, height: 874 }, tablet: { width: 1032, height: 1376 } }
@@ -29,7 +30,7 @@ export function SimulatorPanel() {
           title="No simulator yet"
           body={host && !host.platforms.ios.ready ? host.platforms.ios.why : "Set up an iPhone and an iPad, and agents' Safari shows here as they drive it."}
           action={
-            <Action tone="tonal" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#simulators" }))}>
+            <Action tone="tonal" size="sm" onClick={() => openSettings("integrations#simulators")}>
               Set up simulators
             </Action>
           }

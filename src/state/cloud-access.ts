@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { CLOUD_ACCESS_SETTINGS, type CloudAccessAnswer, type CloudAccessTest, type CloudConnection, type CloudConnectionInput, type CloudScope } from "@mako/host/contracts/cloud-access"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { getMako } from "@/lib/bridge"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * Settings › Cloud access as it reads and changes the account's, the same on the desktop, in a laptop's browser and on
@@ -36,7 +37,7 @@ export interface CloudAccessCandidate {
 
 /** Settings, open on Cloud access. */
 export function openCloudAccess(): void {
-  window.dispatchEvent(new CustomEvent("mako:settings", { detail: CLOUD_ACCESS_SETTINGS }))
+  openSettings(CLOUD_ACCESS_SETTINGS)
 }
 
 /** A refusal in the cloud's own words, without the bridge's wrapping. */

@@ -53,6 +53,7 @@ import { handleCode } from "@mako/host/contracts/thread-handles"
 import { addressableFins, finPick, useThreadChildren } from "@/state/apex-fins"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import type { LiveSessionCommand } from "@/lib/types"
+import { openSettings } from "@/lib/open-settings"
 
 const REFERENCE_LIMIT = 9
 const EMPTY_COMMANDS: LiveSessionCommand[] = []
@@ -734,7 +735,7 @@ function SettingsLink({
       // dispatched before that blur lands, so it rides mousedown.
       onMouseDown={(event) => {
         event.preventDefault()
-        window.dispatchEvent(new CustomEvent("mako:settings", { detail: section }))
+        openSettings(section)
       }}
       className="pressable px-1 text-label text-muted-foreground hover:text-foreground"
     >

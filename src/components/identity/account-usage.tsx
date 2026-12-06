@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { type ReactNode } from "react"
 import { openAccountRow } from "@/state/account-row"
-import { everyWhileShown } from "@/lib/window-shown"
+import { useMinuteClock } from "@/lib/minute-clock"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Action, Chip } from "@/components/ui/kit"
 import { UsageMeter } from "@/components/usage/usage-meter"
@@ -38,16 +38,14 @@ import { useUsageShown } from "@/state/usage-shown"
 
 type Density = "menu" | "page"
 
-/** Reset times are relative; re-render on the minute so they stay true. */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    return everyWhileShown(30_000, () => setNow(Date.now()))
-  }, [])
-  return now
-}
-
-export function AccountLimits({ density }: { density: Density }) {
+export function AccountLimits({
+  density,
+  pool,
+}: {
+  density: Density
+  /** Settings › Usage: each harness's windows read together, above its accounts (`HarnessPool`). */
+  pool?: (group: AccountGroup) => ReactNode
+}) {
   useUsageShown()
   const groups = useAccounts(accountGroups)
   const loaded = useAccounts((state) => state.loadedAt !== undefined)
@@ -74,7 +72,7 @@ export function AccountLimits({ density }: { density: Density }) {
   return (
     <div className="flex flex-col gap-6">
       {groups.map((group) => (
-        <HarnessAccounts key={group.provider.provider} group={group} meters />
+        <HarnessAccounts key={group.provider.provider} group={group} meters pool={pool?.(group)} />
       ))}
     </div>
   )
@@ -90,6 +88,7 @@ export function HarnessAccounts({
   heading = true,
   quietUsage = false,
   meters = false,
+  pool,
   actions,
 }: {
   group: AccountGroup
@@ -102,6 +101,8 @@ export function HarnessAccounts({
   meters?: boolean
   /** Usage not read yet draws nothing, and arrives when it's read: where usage is beside the point, as a harness's row. */
   quietUsage?: boolean
+  /** The harness's windows read across its accounts, above them; each account's row then has no meters of its own. */
+  pool?: ReactNode
   /** Per-account controls a surface adds, such as removing a saved login. */
   actions?: (account: ProviderAccount) => ReactNode
 }) {
@@ -124,6 +125,7 @@ export function HarnessAccounts({
           ) : null}
         </h3>
       ) : null}
+      {pool}
       <div className={LIST}>
         {accounts.map((account) => (
           <PageAccount
@@ -135,6 +137,7 @@ export function HarnessAccounts({
             meters={meters}
             renewable={provider.nativeLogin === true}
             quietUsage={quietUsage}
+            pooled={pool !== undefined && pool !== null}
             actions={actions?.(account)}
           />
         ))}
@@ -164,6 +167,7 @@ function PageAccount({
   meters = false,
   renewable,
   quietUsage,
+  pooled = false,
   actions,
 }: {
   account: ProviderAccount
@@ -176,6 +180,8 @@ function PageAccount({
   /** The provider can sign this account in again from here. */
   renewable: boolean
   quietUsage: boolean
+  /** Its windows are drawn in the harness's pool above: the row keeps who it is, its balances, age and errors. */
+  pooled?: boolean
   actions?: ReactNode
 }) {
   const key = usageKey(account.harness, account.name)
@@ -290,8 +296,8 @@ function PageAccount({
         </div>
       ) : quietUsage && !usage ? null : (
         <div className={cn(switchable && "pl-7", quietUsage && "animate-enter")}>
-          <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="page" className="mt-3" />
-          <Footer usage={usage} account={account} label={label} density="page" className="mt-2.5" />
+          {pooled && usage?.status === "ok" && usage.windows.length ? null : <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="page" className="mt-3" />}
+          <Footer usage={usage} account={account} label={label} density="page" className={pooled ? "mt-1.5" : "mt-2.5"} />
         </div>
       )}
     </div>

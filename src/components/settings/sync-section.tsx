@@ -10,6 +10,7 @@ import { useThreads } from "@/state/thread-store"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { localWords } from "@mako/protocol/computer-words"
+import { openSettings } from "@/lib/open-settings"
 
 const TIER_LABELS = {
   now: "Working now",
@@ -254,7 +255,7 @@ export function SyncRailLine() {
     <button
       type="button"
       data-sync-rail={notSynced}
-      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}
+      onClick={() => openSettings("account")}
       className="pressable flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-fill-hover"
     >
       <span className="flex min-w-0 flex-1 flex-col">
@@ -280,7 +281,7 @@ function UnreachableRailLine({ since, waiting }: { since: number; waiting: numbe
     <button
       type="button"
       data-sync-rail-unreachable
-      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" }))}
+      onClick={() => openSettings("account")}
       className="pressable flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-fill-hover"
     >
       <span className="flex min-w-0 flex-1 flex-col">

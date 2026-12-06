@@ -7,6 +7,7 @@ import { providers, useProviders } from "@/state/providers"
 import { loadRestorePlan, useRestorePlans } from "@/state/restore-plan"
 import { useThreads } from "@/state/threads"
 import type { ComposerNotice } from "@/extend/notices"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * Above the composer, while it shows a session its harness deleted that
@@ -59,7 +60,7 @@ export function useRestoreVersionNotice(): ComposerNotice | null {
     }
   }
   const line = updating ? `Updating ${label}…` : problem ? `${label} wasn't updated` : words.line
-  const settings = (detail: string) => () => window.dispatchEvent(new CustomEvent("mako:settings", { detail }))
+  const settings = (detail: string) => () => openSettings(detail)
   const action =
     offer.kind === "update"
       ? { label: problem ? "Try again" : `Update ${label}`, primary: true, disabled: updating, onClick: () => void update() }

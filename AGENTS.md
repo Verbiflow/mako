@@ -3122,6 +3122,25 @@ words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
 `WindowResets`, `meter-bar.tsx`) are code of their own read on idle
 (`meterBarCode`), and the reading (`usage-meter.ts`), its words
 (`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
+
+Settings › Usage reads each window on its own (`PoolMeter`,
+`components/usage/pool-meter.tsx`, from `lib/usage-pool.ts`): what's left as a
+figure ("58% left"), then what the next reset gives back and when ("+20% in
+2h"), hatched on the bar. A harness with two or more accounts reading the window
+pools them: the figure is across them, an even share each (no harness says how
+big a plan is beside its others; Claude reads "max" for 5x and 20x alike), and
+the bar is a segment per account, each its own meter with its own gap, named,
+with what it has left and when it resets. Only the segment whose reset comes
+next is hatched. An account whose own unscoped window is out counts as out in
+its other windows too, until that window resets (`held`). A segment opens a
+card of its account's window on hover or click (`SegmentDetail`): its plan,
+what's left, its reset, where an even pace would leave it, what its next reset
+gives back, a kept reading's age, and Manage accounts. Nothing in a pool
+switches accounts; the one switch is the person's ("Continue on …"). Under the
+pool each account keeps its row with what isn't a window: in use, its plan,
+balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
+Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
+palette finds Usage by that command, its key beside it.
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
 A reading is read on demand and kept a minute (`AccountUsageReadings`), and read

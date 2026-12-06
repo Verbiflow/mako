@@ -18,6 +18,7 @@ import {
   type ElementPickTab,
 } from "@/state/element-picks"
 import { useThreadApp } from "@/state/thread-app"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * The tabs a person can pick an element in: the Thread's own app first when a
@@ -181,7 +182,7 @@ function BrowserRow({ browser }: { browser: ElementPickBrowser }) {
       {setup || browser.status === "unavailable" ? (
         <button
           type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "integrations#browser-use" }))}
+          onClick={() => openSettings("integrations#browser-use")}
           className="pressable shrink-0 px-1.5 py-0.5 text-label font-medium text-foreground hover:bg-fill-hover"
         >
           Set up
