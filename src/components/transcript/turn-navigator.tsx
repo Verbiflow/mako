@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, useRef, type ReactNode } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { useRowRef } from "@/lib/virtual-row-ref"
-import { useVirtualRows } from "@/lib/virtual-rows"
 import { cn } from "@/lib/utils"
 import type { Exchange } from "@/lib/exchanges"
 import { promptLabel } from "@/lib/exchanges"
@@ -213,9 +213,10 @@ function NavigatorItems({
   className: string
   render(exchange: Exchange, index: number): ReactNode
 }) {
+  "use no memo"
   const scroller = useRef<HTMLDivElement>(null)
   const large = exchanges.length > 100
-  const { virtualizer: rows, items: windowed, totalSize } = useVirtualRows({
+  const rows = useVirtualizer({
     count: exchanges.length,
     enabled: large,
     getScrollElement: () => scroller.current,
@@ -226,7 +227,7 @@ function NavigatorItems({
   })
   const measureRow = useRowRef(rows)
   const items = large
-    ? windowed
+    ? rows.getVirtualItems()
     : exchanges.map((entry, index) => ({ index, key: entry.id, start: 0 }))
   return (
     <div
@@ -280,7 +281,7 @@ function NavigatorItems({
       <div
         style={
           large
-            ? { height: totalSize, position: "relative" }
+            ? { height: rows.getTotalSize(), position: "relative" }
             : undefined
         }
       >

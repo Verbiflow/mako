@@ -12,8 +12,8 @@ import {
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { useRowRef } from "@/lib/virtual-row-ref"
-import { useVirtualRows } from "@/lib/virtual-rows"
 import { finMoved } from "@/state/fin-moved"
 import {
   ArrowRightLeftIcon,
@@ -342,9 +342,9 @@ export function SettledLine({ row, onToggle }: { row: Extract<ShiverRow, { kind:
  * rows are drawn as they scroll into view, so a Shiver of forty costs what a screenful does. Each row reads its own
  * Fin's entry alone, so a step changing repaints that row, not this card.
  *
- * Memoized by hand, as the build doesn't run the React Compiler: without it the card drew again with every batch its
- * transcript streamed, its virtualizer's options set anew each time, as long a stretch of a phone's frame as the
- * streamed words were.
+ * Memoized by hand: `useVirtualizer` keeps the React Compiler off this file, so without it the card drew again with
+ * every batch its transcript streamed, its virtualizer's options set anew each time, as long a stretch of a phone's
+ * frame as the streamed words were.
  */
 export const ShiverCard = memo(ShiverCardBody)
 
@@ -387,7 +387,7 @@ function ShiverCardBody({
   const [settledOpen, setSettledOpen] = useState(false)
   const rows = useMemo(() => buildRows(children, settledOpen), [children, settledOpen])
   const counts = useMemo(() => rollup(children), [children])
-  const { virtualizer, items, totalSize } = useVirtualRows({
+  const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: (index) => {
@@ -487,9 +487,9 @@ function ShiverCardBody({
       >
         <div
           className="relative"
-          style={{ height: totalSize }}
+          style={{ height: virtualizer.getTotalSize() }}
         >
-          {items.map((item) => {
+          {virtualizer.getVirtualItems().map((item) => {
             const row = rows[item.index]!
             return (
               <div

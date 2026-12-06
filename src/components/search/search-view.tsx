@@ -1,11 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { Action, Blank, IconAction, Keys } from "@/components/ui/kit"
 import { search, useSearch } from "@/state/search"
 import { viewer } from "@/state/viewer"
 import { actions } from "@/state/session"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useVirtualRows } from "@/lib/virtual-rows"
 import type { FileMatches, SearchResults, ThreadMatches } from "@/lib/types"
 import {
   CaseSensitiveIcon,
@@ -349,7 +349,7 @@ function Results({
 }) {
   const scroller = useRef<HTMLDivElement>(null)
 
-  const { virtualizer, items, totalSize } = useVirtualRows({
+  const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: (index) =>
@@ -373,8 +373,8 @@ function Results({
       aria-label="Search results"
       className="h-full overflow-y-auto overscroll-contain px-1.5 pb-1.5"
     >
-      <div className="relative w-full" style={{ height: totalSize }}>
-        {items.map((item) => {
+      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((item) => {
           const row = rows[item.index]
           if (!row) return null
           return (

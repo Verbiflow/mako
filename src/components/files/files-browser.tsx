@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { ChevronRightIcon, FolderIcon, SearchIcon, XIcon } from "lucide-react"
 import { Blank } from "@/components/ui/kit"
 import type { FileFindHit } from "@mako/host/contracts/file-index"
 import { FileIcon } from "@/components/ui/file-icon"
 import { fileTreeModels, type FileTreeRow, type FilesSource } from "@/state/file-tree"
 import { cn } from "@/lib/utils"
-import { useVirtualRows } from "@/lib/virtual-rows"
 import { TEXT_FIRST, useFileSearch, type FileSearchState } from "./use-file-search"
 
 /**
@@ -72,7 +72,7 @@ export function FilesBrowser({ source, open, onOpenChange, active, onOpenFile, o
   const resultRows = useMemo(() => (searching ? resultsOf(search, query) : []), [search, query, searching])
   const rows: Row[] = searching ? resultRows : treeRows
 
-  const { virtualizer, items, totalSize } = useVirtualRows({
+  const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: (index) => (rows[index]?.kind === "heading" ? rowHeight + 6 : rowHeight),
@@ -249,8 +249,8 @@ export function FilesBrowser({ source, open, onOpenChange, active, onOpenFile, o
           onKeyDown={(event) => onKeys(event, false)}
           className="files-rows min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 focus:outline-none"
         >
-          <div className="relative w-full" style={{ height: totalSize }}>
-            {items.map((item) => {
+          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]
               if (!row) return null
               return (

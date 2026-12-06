@@ -1,7 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { useRowRef } from "@/lib/virtual-row-ref"
-import { useVirtualRows } from "@/lib/virtual-rows"
 
 /** A Fin's row before it's measured: its two lines. */
 const ROW_ESTIMATE = 48
@@ -10,6 +10,8 @@ const ROW_ESTIMATE = 48
  * A long section's rows, drawn as they scroll into the panel: an Apex of a few hundred Fins, opened past its first
  * rows, mounts a screenful. The panel's own scroller scrolls them, so the list says where it starts inside it
  * (`scrollMargin`), read again whenever the Overview above it changes height.
+ *
+ * Memoized by hand: `useVirtualizer` keeps the React Compiler off this file.
  */
 export const WindowedFins = memo(function WindowedFins({
   fins,
@@ -48,7 +50,7 @@ export const WindowedFins = memo(function WindowedFins({
     }
   }, [scroller])
   const keyOf = useCallback((index: number) => fins[index]?.nativeId ?? index, [fins])
-  const { virtualizer, items, totalSize } = useVirtualRows({
+  const virtualizer = useVirtualizer({
     count: fins.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => ROW_ESTIMATE,
@@ -58,8 +60,8 @@ export const WindowedFins = memo(function WindowedFins({
   })
   const measureRow = useRowRef(virtualizer)
   return (
-    <div ref={list} data-overview-windowed={fins.length} className="relative" style={{ height: totalSize }}>
-      {items.map((item) => {
+    <div ref={list} data-overview-windowed={fins.length} className="relative" style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map((item) => {
         const agent = fins[item.index]
         return agent ? (
           <div
@@ -67,7 +69,7 @@ export const WindowedFins = memo(function WindowedFins({
             data-index={item.index}
             ref={measureRow}
             className="absolute inset-x-0 top-0"
-            style={{ transform: `translateY(${item.start - margin}px)` }}
+            style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }}
           >
             {row(agent)}
           </div>

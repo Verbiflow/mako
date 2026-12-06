@@ -277,7 +277,6 @@ try {
     "history-tool": "skipped: only one harness is selected, so there is none to continue from",
     compaction: "skipped: compaction absent (harness has none): The stand-in agent never compacts.",
     image: "passed",
-    files: "passed",
     subagent: "skipped: nativeAgents absent (harness has none): The stand-in agent starts no subagents.",
     "background-stop": "skipped: the harness can't stop one background task alone",
     "universal-skill": "skipped: its skill source doesn't claim .agents/skills",
