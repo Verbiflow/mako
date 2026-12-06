@@ -5372,13 +5372,18 @@ fingerprint (`recipeFingerprint`: the recipe as written out, keys in order, so s
 does) under the project (`recipeProjectKey`: its GitHub repository, else its folder), the last few texts of each
 kept in the account's preference `recipes.approved`, so a cloud machine runs a committed recipe only as the person
 approved it (it reads them, never writes, and reads again while one waits) and their other Macs don't ask again. A
-recipe the person or their agents saved in Mako comes first and is never asked about. The one place to answer is the
-card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s `approval`): every command, value and
-carried file, and Approve (`mako:recipe-approve`); the strip offers no setup meanwhile, and the primer doesn't send
-agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
+recipe saved in Mako comes first. A draft is held the same way (`draftWaiting`): what an agent below full access
+saves with `recipe_save` runs nothing, not even in its own Thread, and can't be published until the person approves
+that text, so saving can't run through Mako what the harness would ask about; what the person saves in Settings and
+what a full-access agent saves is approved as it's saved (`RecipeApprovals.vouch`), and a published version runs as
+before. The places to answer are the card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s
+`approval`) and the project's page in Settings › Projects (`ProjectRecipeState`'s `approval`, its row saying "Waiting
+for approval"): every command, value and carried file, and Approve (`mako:recipe-approve`); the strip offers no setup
+meanwhile, and the primer doesn't send agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
 with `recipe_approve`, since it can run any command unasked anyway, and below full access only the person approves,
 since approving would run commands past the harness's own asking. `test-thread-processes.ts`, `test-app-capacity.ts`
-(spares) and `test-thread-worktrees.ts` (carry) cover it, and `test-recipe-approval-ui.mjs` draws the card.
+(spares), `test-thread-worktrees.ts` (carry) and `test-recipe-setup.ts` (a machine's snapshot) cover it, and
+`test-recipe-approval-ui.mjs` draws the card, an agent's draft and Settings.
 
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2

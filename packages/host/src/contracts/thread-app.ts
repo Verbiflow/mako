@@ -75,15 +75,16 @@ export interface SetupProgress {
 }
 
 /**
- * A recipe committed with the project that the person hasn't approved as it's written now, so nothing of it runs: the
- * card above a Thread's composer shows it with Approve (`mako:recipe-approve`), its one answer.
+ * A recipe the person hasn't approved as it's written now, so nothing of it runs: one committed with the project, or a
+ * draft an agent below full access saved in Mako. The card above a Thread's composer and Settings › Projects show it
+ * with Approve (`mako:recipe-approve`), its one answer.
  */
 export interface RecipeApprovalView {
   /** The project the approval is kept for: its GitHub repository, or a folder of this computer's. */
   project: string
   /** The text's fingerprint; approving records this one, so an edit made since asks again. */
   fingerprint: string
-  /** The file, in the checkout: `.mako/recipe.json`. */
+  /** Where it's written: `.mako/recipe.json` in the checkout, or `draft version N` in Mako. */
   file: string
   /** Every command it runs, named by where in the recipe it is, such as `setup` or `web`. */
   commands: { label: string; command: string }[]
@@ -93,6 +94,8 @@ export interface RecipeApprovalView {
   carry?: string[]
   /** The person approved another text of it before: someone changed it since. */
   changed?: true
+  /** A draft an agent below full access saved in Mako, rather than the committed file: its version, and who saved it. */
+  draft?: { version: number; by?: string }
 }
 
 export type ThreadAppView =

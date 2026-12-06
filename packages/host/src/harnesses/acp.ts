@@ -491,6 +491,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     }, { kind: `acp:${harness}`, owner: id, session: options.resume ?? null }))
 
     child.once("close", () => {
+      spec.ended?.()
       void approvals?.dispose().catch(() => hostWarn("acp", "Approval observation cleanup failed", { harness, conversation: id }))
       void disposeMcp?.().catch(() => console.error("Provider MCP configuration cleanup failed"))
     })

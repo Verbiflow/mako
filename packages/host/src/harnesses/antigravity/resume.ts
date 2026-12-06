@@ -25,9 +25,11 @@ export const antigravityProbe: ProviderProcessProbe = {
  * Opening a conversation whose agy died while a turn or background work ran (a crash, a kill) makes agy run its model
  * by itself at once, checked 2026-12-02 on agy 1.5.22 against a scripted Gemini endpoint in a scratch home: it tells
  * the model "All your background tasks have been stopped due to server restart ... Please resume your work and
- * restart tasks as needed", with each dead task's exit, and asks it twice. `session/load`, `session/resume` and even a
- * `session/close` of the unloaded conversation each set it off; `agy acp` has no flag that stops it, and a
- * `session/cancel` right after the load stopped the second request but not the first. agy announces none of it over
+ * restart tasks as needed", with each dead task's exit, and asks it twice. It's set off as an agy process starts, in
+ * the app data dir whose summaries say the conversation was running (2026-12-05: `initialize` alone did it, and a
+ * process in another folder that loaded it didn't), so Mako reopens it in the folder it ran in (`claimAgyRunDirectory`);
+ * `agy acp` has no flag that stops it, and a `session/cancel` right after the load stopped the second request but not
+ * the first. agy announces none of it over
  * ACP and reports no end, but its store does: the first run, inside the load, is history saved history draws as a
  * turn of agy's own; the second, after it, is one live (`antigravityOwnTurns`). The message that opens the session is
  * sent at once, and agy folds it into what it started: the model request in flight is dropped, and the person's turn

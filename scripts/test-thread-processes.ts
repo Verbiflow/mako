@@ -441,8 +441,9 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   // With the person's approvals, the same committed recipe waits: an agent below full access can't approve it.
   let projectApproved: RecipeApproved = {}
   let tier: AccessTier = "auto"
+  const gatedApprovals = new RecipeApprovals(gitRunner, { read: () => projectApproved, write: async (next) => { projectApproved = next } })
   const gatedTools = environmentTools({ git: gitRunner, cwd: (id) => id === conversation ? project : undefined, environment, launchedWith: () => undefined, processes, traces, recipesRoot: projectRecipes, settleMs: settle,
-    approvals: new RecipeApprovals(gitRunner, { read: () => projectApproved, write: async (next) => { projectApproved = next } }),
+    approvals: gatedApprovals,
     tier: () => tier,
   })
   await assert.rejects(gatedTools.start(conversation), /commits a recipe \(\.mako\/recipe\.json\), and nothing of it runs until the person approves it.+Only the person approves it: the card above this Thread's composer/)
@@ -454,6 +455,28 @@ process.exit(body.port === Number(process.env.PORT) ? 0 : 1)
   assert.match(await gatedTools.approve(conversation), /^Approved \.mako\/recipe\.json as it's written now/)
   assert.equal(parseYaml(await gatedTools.status(conversation, { recipe: true })).recipe.contents.processes.web.command, recipe.processes.web.command, "approved on full access, it runs")
   assert.equal(await gatedTools.approve(conversation), "Nothing waits for approval: this Thread's recipe runs as it is.")
+  // What an agent below full access saves in Mako waits for the person like a committed recipe, even in its own Thread:
+  // saving can't run through Mako what the harness would ask about. On full access, what it saves runs as it saves it.
+  tier = "auto"
+  const agentRecipe = RecipeSchema.parse({ ...recipe, processes: { ...recipe.processes, web: { ...recipe.processes.web, command: "node server.mjs --agent" } } })
+  assert.match(await gatedTools.save(conversation, agentRecipe, "Run the agent's way"), /^Saved as draft version 1\. This Thread's draft recipe \(version 1\) was saved below full access, so nothing of it runs until the person approves it.+Only the person approves it/)
+  await assert.rejects(gatedTools.start(conversation), /draft recipe \(version 1\) was saved below full access.+It runs: web: node server\.mjs --agent/)
+  await assert.rejects(gatedTools.publish(conversation), /draft recipe \(version 1\) was saved below full access.+Publishing waits for that too/, "nor can it publish it")
+  await assert.rejects(gatedTools.approve(conversation), /Only the person approves it/)
+  const draftWaits = await readRecipe(gitRunner, project, (await environment(conversation, project))!, projectRecipes, undefined, undefined, gatedApprovals)
+  assert.ok(draftWaits.kind === "none" && draftWaits.unapproved?.draft?.version === 1)
+  assert.deepEqual(recipeApprovalView(draftWaits.unapproved).draft, { version: 1 }, "the card says which draft")
+  await gatedApprovals.approve(draftWaits.unapproved.project, draftWaits.unapproved.fingerprint)
+  assert.equal(parseYaml(await gatedTools.status(conversation, { recipe: true })).recipe.contents.processes.web.command, "node server.mjs --agent", "the person approved it, so it runs")
+  const another = RecipeSchema.parse({ ...agentRecipe, checks: { quick: "node -e 1" } })
+  assert.match(await gatedTools.save(conversation, another), /^Saved as draft version 2\. This Thread's draft recipe \(version 2\) was saved below full access/, "another save asks again")
+  tier = "full"
+  const fullRecipe = RecipeSchema.parse({ ...agentRecipe, checks: { quick: "node -e 2" } })
+  assert.match(await gatedTools.save(conversation, fullRecipe), /^Saved as draft version 3, made from|^Saved as draft version 3, the project's first recipe/, "on full access it's saved as it always was")
+  assert.equal(parseYaml(await gatedTools.status(conversation, { recipe: true })).recipe.contents.checks.quick, "node -e 2", "and runs at once")
+  const projectFile = await recipePath(gitRunner, projectRecipes, project)
+  rmSync(recipeVersions(projectFile), { recursive: true, force: true })
+  rmSync(projectFile, { force: true })
 
   // Over the same loopback MCP server and per-conversation token every agent gets.
   const grants = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server, id) => registerEnvironmentTools(server, tools, id)])

@@ -3,6 +3,8 @@
  * its app from, written out.
  */
 
+import type { RecipeApprovalView } from "./thread-app.js"
+
 export interface RecipeProcessView {
   name: string
   command: string
@@ -61,7 +63,8 @@ export interface RecipeVersionView {
 }
 
 export type ProjectRecipeState =
-  | { kind: "none" }
+  /** `approval`: a recipe the person hasn't approved as it's written, so it runs nothing until they do. */
+  | { kind: "none"; approval?: RecipeApprovalView }
   | { kind: "invalid"; message: string; file?: string }
   | {
       kind: "ready"

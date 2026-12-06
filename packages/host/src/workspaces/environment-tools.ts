@@ -30,7 +30,7 @@ import { errorMessage } from "../base/error-message.js"
 import { installCommand, installedDigests, installsDue, movableInstalls } from "./checkout-install.js"
 import { failedWords, type RecipeRefresh } from "./setup-runs.js"
 import { installStatus, settleHanded } from "./spare-install.js"
-import { recipeApprovalView, unapprovedWords, type RecipeApprovals } from "./recipe-approvals.js"
+import { recipeApprovalView, recipeProjectKey, unapprovedWords, type RecipeApprovals } from "./recipe-approvals.js"
 import type { AccessTier } from "../contracts/access.js"
 import {
   checkoutOf,
@@ -52,6 +52,7 @@ import {
   recipeValues,
   recipeVersions,
   RECIPE_PATH,
+  recipeFingerprint,
   recipeIssues,
   RecipeSchema,
   recordProof,
@@ -1510,7 +1511,13 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const named = recipe.cleanup || !worktrees ? [] : perThreadValues(recipe)
     const authority = await deps.recipes?.forWrite(await recipePath(git, deps.recipesRoot, checkout), checkout)
     const saved = await saveDraft(git, deps.recipesRoot, checkout, recipe, environment, { by: whoIs(conversationId), reason }, (deps.now ?? Date.now)(), authority)
+    // What a full-access agent saves is approved as it saves it, as it could run those commands unasked anyway; below
+    // full access the draft waits for the person, so an agent can't run through Mako what its harness would ask about.
+    const fullAccess = deps.tier?.(conversationId) === "full"
+    if (fullAccess && deps.approvals) await deps.approvals.vouch(await recipeProjectKey(git, checkout), recipeFingerprint(saved.version.recipe))
     const after = await readRecipe(git, checkout, environment, deps.recipesRoot, deps.where, deps.recipes, deps.approvals)
+    if (after.kind === "none" && after.unapproved?.draft)
+      return [`Saved as draft version ${saved.version.version}.`, unapprovedWords(after.unapproved, fullAccess)].join(" ")
     if (after.kind !== "ready") throw new Error(`Saved, but it doesn't read back as ready: ${after.kind === "invalid" ? after.message : "no recipe"}`)
     const running = await appUp(environment.app)
     const changes = read.kind === "ready" ? recipeChanges(read.recipe, after.recipe) : []
@@ -1908,12 +1915,14 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     async approve(conversationId) {
       const { read } = await context(conversationId)
       const waiting = read.kind === "none" ? read.unapproved : undefined
-      if (!waiting) return read.kind === "none" ? "This project has no committed recipe waiting for approval." : "Nothing waits for approval: this Thread's recipe runs as it is."
+      if (!waiting) return read.kind === "none" ? "This project has no recipe waiting for approval." : "Nothing waits for approval: this Thread's recipe runs as it is."
       // Below full access the agent's own commands wait for the person; approving would run these past them.
       if (deps.tier?.(conversationId) !== "full") throw new Error(unapprovedWords(waiting, false))
       if (!deps.approvals?.writable) throw new Error("A cloud machine can't approve a recipe: the person approves it from their Mac or phone, on the card above this Thread's composer.")
       await deps.approvals.approve(waiting.project, waiting.fingerprint)
-      return `Approved ${RECIPE_PATH} as it's written now: its setup, processes and checks run for every Thread of the project, and spares install it. An edit to it asks again.`
+      return waiting.draft
+        ? `Approved draft version ${waiting.draft.version} as it's written now: this Thread runs it, and recipe_publish proves it for every Thread. Another save asks again.`
+        : `Approved ${RECIPE_PATH} as it's written now: its setup, processes and checks run for every Thread of the project, and spares install it. An edit to it asks again.`
     },
     async guide(conversationId, section) {
       const cwd = deps.cwd(conversationId)
@@ -2273,7 +2282,7 @@ function placesLine(entry: RecipeVersionView): string | undefined {
 
 /** The recipe in use, written out for a person: where it's kept, when it was saved, and what it runs. */
 async function recipeState(read: Read, app: AppKey, account?: { behind?: string }): Promise<ProjectRecipeState> {
-  if (read.kind === "none") return { kind: "none" }
+  if (read.kind === "none") return read.unapproved ? { kind: "none", approval: recipeApprovalView(read.unapproved) } : { kind: "none" }
   if (read.kind === "invalid") return read.from ? { kind: "invalid", message: read.message, file: read.from } : { kind: "invalid", message: read.message }
   const { recipe } = read
   const saved = read.from === read.saved || read.version !== undefined
@@ -2768,7 +2777,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_approve",
     {
       description:
-        "Call when app_status says the project's committed recipe waits for approval and this Thread is on full access, after reading its commands: approves .mako/recipe.json as written. Below full access only the person approves it.",
+        "Call when app_status says the recipe waits for approval and this Thread is on full access, after reading its commands: approves it as written. Below full access only the person approves it.",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

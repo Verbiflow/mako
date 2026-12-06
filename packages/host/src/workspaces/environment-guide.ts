@@ -25,7 +25,7 @@ Call app_status with recipe: true first. Its recipe section says where the recip
 
 - If the recipe is ready, start the app (step 5). If it works, you're done: say so and stop. Don't rewrite a recipe that works.
 - If it's broken or doesn't work, repair it. Start from what it says, keep what works, change only what's wrong, and save it again.
-- A recipe committed with the project (${RECIPE_PATH}) is used when Mako has none saved, once the person approved its commands as they're written; app_status says when it waits for that. Don't save its commands in Mako to get past the approval: the person approves them on the card above the composer, or recipe_approve does on full access. Saving a recipe of your own in Mako puts yours first.
+- A recipe committed with the project (${RECIPE_PATH}) is used when Mako has none saved, once the person approved its commands as they're written; app_status says when it waits for that. The person approves it on the card above the composer, or recipe_approve does on full access. Saving a recipe of your own in Mako puts yours first; below full access each draft you save waits for the person's approval the same way before it runs, even in this Thread.
 
 Changing a working recipe for a change of your own, such as a new install step, a renamed script, a new port or value, or a new ignored file the app reads (a new env file goes in carry), doesn't need this whole guide: take the recipe app_status with recipe: true shows, edit it, pass the whole of it to recipe_save, try it with app_restart, then recipe_publish. Do it in the same turn as the change, so the next Thread doesn't start from a stale recipe.
 

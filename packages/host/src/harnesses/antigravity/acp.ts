@@ -1,4 +1,7 @@
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { agyExecutable } from "./executable.js"
+import { claimAgyRunDirectory } from "./run-directory.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, ANTIGRAVITY_VOCABULARY, inclusiveTokens } from "@mako/sessions/harnesses"
 import { z } from "zod"
 import { AGY_STEP, agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
@@ -16,18 +19,19 @@ import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
 
 /** What picks Antigravity's account and its store: decided with the launch, never by a Thread's Setup values. */
-export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] as const
+export const AGY_ACCOUNT_VARIABLES = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI", "GEMINI_HOME", "MAKO_AGY_DATA_DIRECTORY", "MAKO_AGY_RUN_DIRECTORY", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] as const
 
 /** How Mako's hooks for agy were proven (`agyHooks`). */
 const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- antigravity` on 1.5.22 and 1.5.15, 2026-12-02: a routed shell call was refused with Mako's words, its routing note reached the next request, a writing call waited for the turn's checkpoint and ran once it let go, and a Fin's turn with no report was sent back once; its hook events probed in a scratch home; on Windows, the Host on Windows job, 2026-12-03: Mako's batch file run by `cmd /c` as agy runs it, and Mako's pinned agy 1.5.22 for Windows refusing a routed shell call with Mako's words against a scripted Gemini endpoint (`scripts/prove-antigravity-hooks-live.ts`)" }
 
 /**
- * The app data dir is always named (`agyDataDirectory`), so which store a launch reads never rests on a build's own
- * default: agy 1.5.19 and later keep a Google sign-in's conversations in `antigravity-cli` without it, where Mako read
- * `antigravity-acp`, so a Google sign-in's conversation wasn't found to reopen.
+ * The app data dir is always named, so which store a launch reads never rests on a build's own default: agy 1.5.19 and
+ * later keep a Google sign-in's conversations in `antigravity-cli` without it, where Mako read `antigravity-acp`, so a
+ * Google sign-in's conversation wasn't found to reopen. It's the account's folder (`agyDataDirectory`), or the folder
+ * beside it a launch runs in while another agy runs there (`claimAgyRunDirectory`).
  */
-export function agyArgs(env: NodeJS.ProcessEnv = {}): string[] {
-  return ["acp", "--process-per-session", "--app-data-dir", agyDataDirectory(env)]
+export function agyArgs(env: NodeJS.ProcessEnv = {}, directory = agyDataDirectory(env)): string[] {
+  return ["acp", "--process-per-session", "--app-data-dir", directory]
 }
 const promptReply = z.object({ usage: z.object({
   inputTokens: z.number().nonnegative(), outputTokens: z.number().nonnegative(),
@@ -105,7 +109,7 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   modelRoutes: { kind: "absent", reason: "The agent lists the models for its Google sign-in or Gemini API key." },
   accountContinuation: { kind: "resumes",
-    via: "Every account Mako keeps runs in an app data dir of its own whose conversations link the one store (`ensureAgyAccountDirectory`), so `session/load` under another account (a saved key, a Google sign-in, the default) opens the same conversation, and its next request sends it with that account's credentials.",
+    via: "Every account Mako keeps runs in an app data dir of its own whose conversations link the one store (`ensureAgyAccountDirectory`), or in a folder beside it linked to it while another agy runs there (`claimAgyRunDirectory`), so `session/load` under another account (a saved key, a Google sign-in, the default) opens the same conversation, and its next request sends it with that account's credentials.",
     verified: "agy 1.5.22 against a scripted Gemini endpoint, `scripts/prove-antigravity-account-switch.ts`, 2026-12-03: a conversation started on saved key A went on under saved key B and under the default account's key, each model request carrying A's turn and only its own key; with each key its own store, as before, `session/load` under B said \"Session not found\"" },
   // ACP shows only the call that starts a subagent; agy keeps its record, standing and steps beside the conversation.
   agents: { kind: "observed", via: "`invoke_subagent`, `swarm` and `run_workflow` calls, the subagent and workflow agent records agy keeps beside the conversation, their summaries and transcripts.",
@@ -148,13 +152,16 @@ export const antigravityAcp: ProviderAcpSource = {
   mirroredUpdateFields: ["args"],
   nativeModes: [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }, { id: "plan", name: "Plan" }],
   available: () => Boolean(agyExecutable()),
-  async launch({ env, routesCalls, dataRoot }) {
+  async launch({ env = {}, routesCalls, dataRoot, resume, warmup }) {
     const command = agyExecutable(env)
     if (!command) return null
     // Mako's hooks, on a launch that routes calls (`agyHooks`; on Windows a batch file that agy's `cmd /c` runs). Without
     // them nothing answers its calls as they're made, so its instructions carry the refused routes as rules.
     const hooks = routesCalls && dataRoot ? await prepareAgyHooks(dataRoot) : undefined
-    return { command, args: [...agyArgs(env), ...hooks ? ["--add-dir", hooks] : []], configureEnvironment() {}, accountVariables: AGY_ACCOUNT_VARIABLES,
+    // A folder no other agy runs in: agy resumes as it starts whatever its folder's summaries say was running.
+    const run = await claimAgyRunDirectory({ gemini: env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), account: agyDataDirectory(env), resume, runsNoTurn: warmup })
+    return { command, args: [...agyArgs(env, run.directory), ...hooks ? ["--add-dir", hooks] : []], accountVariables: AGY_ACCOUNT_VARIABLES,
+      configureEnvironment(launchEnv) { launchEnv.MAKO_AGY_RUN_DIRECTORY = run.directory }, ended: run.release,
       ...!hooks && { callsUnchecked: true },
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },
       ...hooks && { holdsWrites: agyHoldsWrites, async prepareMcp(servers, launchEnv) { routeAgyCalls(servers, launchEnv); return async () => {} } } }

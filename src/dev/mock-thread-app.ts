@@ -262,6 +262,7 @@ export function installMockThreadApp(): void {
     const root = projectOf(folder)
     const project = root.split("/").at(-1) ?? root
     const view = threadAppStore.get().byCwd[CWD]
+    if (root === CWD && view?.kind === "none" && view.approval) return { project, root, recipe: { kind: "none", approval: view.approval } }
     if (root === CWD && (view?.kind === "none" || view?.kind === "setting-up")) return { project, root, recipe: { kind: "none" } }
     if (root === CWD && view?.kind === "invalid") return { project, root, recipe: { kind: "invalid", message: view.message, file: `/Users/you/.mako/recipes/mako-3f9a1c2e.json` } }
     if (root === CWD)
@@ -530,6 +531,9 @@ export function installMockThreadApp(): void {
       break
     case "approval":
       putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, approval: MOCK_APPROVAL })
+      break
+    case "approval-draft":
+      putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, approval: { ...MOCK_APPROVAL, file: "draft version 4", draft: { version: 4, by: "the Thread \u201cRun the API too\u201d (codex)" } } })
       break
     case "approval-changed":
       putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, approval: { ...MOCK_APPROVAL, changed: true } })
