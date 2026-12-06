@@ -294,11 +294,27 @@ assert.ok(!filtered.data.includes("\x1b[6n"))
 assert.ok(!filtered.data.includes("\x1b[?2004$p"))
 assert.match(filtered.data, /FILTER_READY/)
 assert.equal(filtered.session.title, "fixture-title")
+// `yes` reaches the daemon 9 bytes a read; within TERMINAL_OUTPUT_WINDOW_MS of a frame, reads wait for the next one.
+// The last reattaching client acknowledges nothing; held to it, flow control would pause the shell.
+await splitClient.detach(splitB.id)
+const burstEvents: TerminalEvent[] = []
+const burstClient: TerminalDaemonClient = new TerminalDaemonClient(entry, stateDir, (event) => {
+  burstEvents.push(event)
+  if (event.type === "output") void burstClient.acknowledge(event.sessionId, event.sequence).catch(() => {})
+})
+await burstClient.attach(splitB.id)
+await burstClient.write(splitB.id, "yes | head -n 100000; echo BURST_$((1+1))_DONE\n")
+await outputContaining(burstEvents, "BURST_2_DONE")
+burstClient.dispose()
+const burst = burstEvents.filter((event) => event.type === "output" && event.sessionId === splitB.id)
+const burstLines = burst.map((event) => (event.type === "output" ? event.data : "")).join("").split("y\r\n").length - 1
+assert.ok(burstLines >= 100000, `Every line of the burst arrives (${burstLines})`)
+assert.ok(burst.length < 1000, `A burst of 100,000 lines arrives in few frames, not one per read (${burst.length})`)
 await splitClient.kill(splitA.id)
 await splitClient.kill(splitB.id)
 splitClient.dispose()
 assert.deepEqual(splitErrors, [])
-console.log(JSON.stringify({ splitBytes: 2 * 1048576, throughputMs: Math.round(throughputMs), socketRecoveryCycles: 8 }))
+console.log(JSON.stringify({ splitBytes: 2 * 1048576, throughputMs: Math.round(throughputMs), socketRecoveryCycles: 8, burstFrames: burst.length }))
 
 const secondEvents: TerminalEvent[] = []
 const second = new TerminalDaemonClient(entry, stateDir, (event) =>

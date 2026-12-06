@@ -8266,6 +8266,16 @@ and respawns it from its own executable, so an update never keeps serving from
 the bundle it replaced. Terminal scrollback is persisted first; live shells
 are reported interrupted.
 
+The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
+spell goes at once, so a keystroke's echo waits for nothing, and what follows
+within `TERMINAL_OUTPUT_WINDOW_MS` (2 ms) waits for that deadline or a full
+32 KB chunk. A PTY hands output over a read at a time, and `yes` reads 9 bytes
+at a time: 600 KB was 20,000 frames, each numbered, counted and sent
+through the host to the window, and is now about 140. A snapshot holds only
+framed output, so a client attaching meanwhile gets the rest as its next frame;
+a save, the shell's exit and its removal frame what's waiting first.
+`scripts/test-terminal-daemon.ts` holds a 100,000-line burst to few frames.
+
 A request the sync daemon can't read is never dropped: it's logged
 (`mako-syncd: refused a request it couldn't read`) and answered with an error
 its sender shows at once, not at its 3 s timeout. `daemonIsForeign` keeps
