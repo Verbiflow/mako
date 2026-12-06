@@ -3,7 +3,7 @@ import { AccountLimits } from "@/components/identity/account-usage"
 import { PoolMeter } from "@/components/usage/pool-meter"
 import { accountIdentity } from "@/lib/account-identity"
 import { useMinuteClock } from "@/lib/minute-clock"
-import { poolWindows, type PoolAccount } from "@/lib/usage-pool"
+import { poolWindows, shortLabel, type PoolAccount } from "@/lib/usage-pool"
 import { openAccountRow } from "@/state/account-row"
 import { usageKey, useAccounts, type AccountGroup } from "@/state/accounts"
 import { shallowEqual } from "@/state/store"
@@ -21,7 +21,7 @@ export function PlanLimitMeters() {
 export function HarnessPool({ group }: { group: AccountGroup }) {
   const now = useMinuteClock()
   const readings = useAccounts((state) => group.accounts.map((account) => state.usage[usageKey(account.harness, account.name)]), shallowEqual)
-  const pools = useMemo(() => {
+  const { accounts, pools } = useMemo(() => {
     const accounts: PoolAccount[] = group.accounts.flatMap((account, index) => {
       const usage = readings[index]
       if (account.missing || account.signedOut || usage?.status !== "ok" || !usage.windows.length) return []
@@ -34,7 +34,7 @@ export function HarnessPool({ group }: { group: AccountGroup }) {
         ...(account.active && group.accounts.length > 1 && { active: true }),
       }]
     })
-    return poolWindows(accounts, now)
+    return { accounts, pools: poolWindows(accounts, now) }
   }, [group.accounts, readings, now])
   if (!pools.length) return null
   const pooled = Math.max(...pools.map((pool) => pool.segments.length))
@@ -42,7 +42,7 @@ export function HarnessPool({ group }: { group: AccountGroup }) {
   return (
     <div className="flex flex-col gap-6 bg-shell/55 px-4 py-4" data-harness-pool={group.provider.provider}>
       {pools.map((pool) => (
-        <PoolMeter key={pool.key} pool={pool} now={now} manage={manage} named={pool.segments.length === 1 && pooled > 1} />
+        <PoolMeter key={pool.key} pool={pool} now={now} manage={manage} named={pool.segments.length === 1 && pooled > 1 ? shortLabel(pool.segments[0]!.account, accounts) : undefined} />
       ))}
     </div>
   )

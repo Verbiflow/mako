@@ -278,6 +278,7 @@ export function Segmented<T extends string>({
   onChange,
   label,
   disabled = false,
+  size = "sm",
 }: {
   /** Undefined while it isn't known: neither shows chosen. */
   value: T | undefined
@@ -285,9 +286,11 @@ export function Segmented<T extends string>({
   onChange: (next: T) => void
   label?: string
   disabled?: boolean
+  /** A finger's height on a phone. */
+  size?: "sm" | "touch"
 }) {
   return (
-    <div role="group" aria-label={label} className="flex h-6 shrink-0 items-center bg-raised p-[2px]">
+    <div role="group" aria-label={label} className={cn("flex shrink-0 items-stretch bg-raised p-[2px]", size === "touch" ? "h-9" : "h-6")}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -296,7 +299,8 @@ export function Segmented<T extends string>({
           disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            " px-2 text-label font-medium disabled:pointer-events-none disabled:opacity-40",
+            "text-label font-medium disabled:pointer-events-none disabled:opacity-40",
+            size === "touch" ? "px-3" : "px-2",
             "[transition:background-color_120ms_ease,color_120ms_ease]",
             value === option.value
               ? "bg-surface text-foreground"

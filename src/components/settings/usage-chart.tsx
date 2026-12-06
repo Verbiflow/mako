@@ -17,7 +17,8 @@ export function UsageChart({
   series,
   focus,
 }: {
-  window: UsageWindow
+  /** What the chart reads of a window: the desk's own summary, or the account's digests on the phone (`placePeriods`). */
+  window: Pick<UsageWindow, "id" | "resolution" | "periods">
   metric: UsageMetric
   series: readonly UsageSeries[]
   focus: string | null

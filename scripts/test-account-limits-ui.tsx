@@ -15,6 +15,8 @@ import { UsageMeter } from "../src/components/usage/usage-meter"
 import { MeterBar, WindowBar, WindowResets } from "../src/components/usage/meter-bar"
 import { PoolMeter, SegmentDetail } from "../src/components/usage/pool-meter"
 import { PlanLimitMeters } from "../src/components/settings/usage-limits"
+import { UsageScreen } from "../src/web-client/usage-settings"
+import { phoneUsageAnswer } from "../src/dev/phone-usage-fixture"
 import { poolWindows, refillWords, shortLabel, spanWords, type PoolAccount } from "../src/lib/usage-pool"
 
 /**
@@ -335,5 +337,28 @@ assert.match(settingsMarkup, /This Claude Code login expired or was signed out\.
 assert.match(settingsMarkup, /\$37.60 of \$50 extra usage left/, "balances stay on the account's row")
 assert.match(settingsMarkup, /Read 20m ago/, "and a kept reading's age")
 assert.equal((settingsMarkup.match(/data-usage-meter=/g) ?? []).length, 0, "no row repeats the windows the pool draws")
+
+
+// The phone's Settings › Usage, from the account's digests with every Mac asleep: the same pooled meters, every window,
+// pace and refill, then the span's spend as a figure, a chart and a row a place.
+const phone = renderToStaticMarkup(<UsageScreen read={{ kind: "read", answer: phoneUsageAnswer(pooledAt), at: pooledAt }} />)
+assert.match(phone, /data-usage-limit="claude"[^]*3 accounts/, "Claude's three accounts, read on two places")
+assert.match(phone, /data-pool-window="300:"[^>]*data-pool-left="49"[^>]*data-pooled="3"/, "the 5-hour pool: 58, 0 held by a spent weekly, 88")
+assert.match(phone, /data-pool-window="10080:"[^>]*data-pooled="3"/)
+assert.match(phone, /data-pool-window="10080:Opus"/, "a model's own window too")
+assert.match(phone, /personal · ahead of pace/, "a window one account reads names it")
+assert.equal((phone.match(/<button[^>]*data-pool-segment=/g) ?? []).length, 2 * (3 + 3 + 2), "every pooled account a segment in the bar and a row under it, each opening its card")
+assert.match(phone, /min-h-11/, "a row a finger's height")
+assert.match(phone, /data-pace-at=/, "the pace's gap")
+assert.match(phone, /data-meter-refill/, "what the next reset gives back")
+assert.match(phone, /team@example.com<[^]*Team · Read 1h ago/, "a reading's age once it matters")
+assert.doesNotMatch(phone, /% used/)
+assert.match(phone, /aria-pressed="true"[^>]*>30 days</, "the span: 30 days unless chosen")
+assert.match(phone, />24 hours<[^]*>7 days</)
+assert.match(phone, /data-phone-usage-total="true">≈ \$[\d,]+</, "the span's spend, marked as partly estimated")
+assert.match(phone, /data-usage-chart="month"/, "the desk's own chart, from the digests")
+assert.match(phone, />Studio Mac<[^]*>Cloud machines</)
+assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "none", at: pooledAt }} />), /No plan limits read yet/)
+assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "failed", why: "The account couldn't be reached." }} />), /Usage couldn(&#x27;|')t be read/)
 
 console.log("Account limits render grouped by harness as one meter: what's left, the pace's gap, resets, balances, and nothing beside the name")
