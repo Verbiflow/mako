@@ -3781,7 +3781,11 @@ The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
 
 Both take only a gateway-signed connection token for the device's own account
 (checked against the cloud's `/.well-known/jwks.json`, `connection-token.ts`)
-and the same actor rule as the gateway. A browser takes only the tailnet
+and the same actor rule as the gateway. A device removed or signed out
+(`device-removed` on the account's stream) loses every direct connection at
+once: listeners close its connections and refuse its tokens
+(`DirectRoutesHost.revoke`), and clients stop reaching it directly
+(`DirectRoutedSession.removed`). A browser takes only the tailnet
 route: no browser trusts a LAN IP's self-signed certificate, and an https page
 can't open `ws://`. Cloud machines don't listen; the gateway is their only
 entrance. `MAKO_DIRECT_ROUTES=0` turns it off. `npm run

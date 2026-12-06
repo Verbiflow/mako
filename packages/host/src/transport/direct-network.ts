@@ -46,6 +46,8 @@ const SELF_PROBE_MS = 4_000
 const KEYS_STALE_MS = 60_000
 /** And at least this often regardless, so a retired key stops counting. */
 const KEYS_KEPT_MS = 60 * 60_000
+/** The most removed devices held refused: far more than an account removes while a host runs. */
+const REMOVED_KEPT = 1_024
 
 /** Interfaces that aren't the device's own network: tunnels, VPNs, VM and container bridges, Apple's peer links. */
 const NOT_LOCAL_NETWORK = /^(?:lo|bridge|utun|ipsec|ppp|tun|tap|wg|zt|tailscale|vmenet|vmnet|vboxnet|veth|docker|br-|virbr|podman|cni|cali|flannel|lxc|lxd|incus|awdl|llw|anpi|ap\d|gif|stf|vEthernet)/i
@@ -233,6 +235,11 @@ export class DirectRoutesHost {
   #tailnet: { name: string; set: boolean; reached: boolean; why?: string } | undefined
   #timer: ReturnType<typeof setInterval> | undefined
   #checking: Promise<void> | undefined
+  /**
+   * Devices removed from the account while this host ran, refused for good: a removed device's tokens stay good for
+   * minutes, and signing in again makes a new device, never this one back.
+   */
+  readonly #removed = new Set<string>()
 
   constructor(options: DirectRoutesHostOptions) {
     this.#options = options
@@ -253,6 +260,7 @@ export class DirectRoutesHost {
       runtimeId: identity.runtimeId,
       account: () => this.#identity?.account,
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
+      removed: (deviceId) => this.#removed.has(deviceId),
       handle: (operation) => this.#options.handle(operation),
     })
     this.#server = server
@@ -280,6 +288,18 @@ export class DirectRoutesHost {
     if (this.#tailnet?.set) await this.#run(["serve", `--https=${DIRECT_TAILNET_PORT}`, "off"]).catch(() => undefined)
     this.#tailnet = undefined
     hostLog("direct", "direct routes off", { why })
+  }
+
+  /**
+   * Another device was removed from the account or signed out (`device-removed` on the account's stream): its direct
+   * connections here end now, not when its token runs out, and it's refused from then on.
+   */
+  revoke(deviceId: string): void {
+    this.#removed.delete(deviceId)
+    this.#removed.add(deviceId)
+    if (this.#removed.size > REMOVED_KEPT) this.#removed.delete(this.#removed.values().next().value!)
+    const ended = this.#server?.revoke(deviceId) ?? 0
+    hostLog("direct", "a removed device is refused", { device: deviceId, ended })
   }
 
   /** The routes this device says it's reached by, now. */

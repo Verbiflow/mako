@@ -10,11 +10,12 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer, type IncomingMessage } from "node:http"
+import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -24,9 +25,10 @@ import { test } from "./lib/test-share.ts"
 import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
 import { Pool, fetch as undiciFetch } from "undici"
-import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
+import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
+  CLOSE_CODES,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -43,11 +45,14 @@ import {
   offeredCredential,
   problem,
   serveRuntime,
+  subprotocols,
   PROBE_ANSWER_MS,
   SILENT_WHILE_WORKING_MS,
   TREE_NOTICES_LINK_VERSION,
 } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { DirectRoutesSchema } from "@mako/protocol/direct-routes"
+import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
@@ -1872,6 +1877,84 @@ test("a device removed while its session is open signs out, and its session's co
   while (cloud.clients().length) await sleep(10)
   const later = await callThrough(session, studio.accounts, runtimeId)
   assert.equal(later.ok, false, "a signed-out device's session calls nothing")
+})
+
+test("another device removed from the account is never reached directly again by this Mac's sessions", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { runtime: laptop })
+  // How the session says each other device is reached, as Diagnostics reads it in the log.
+  const routes: Array<Record<string, string | number | boolean>> = []
+  const studio = await signedIn(cloud, { log: (message, fields) => void (message === "another device is reached another way" && routes.push({ ...fields })) })
+  const own = mac.accounts.account().state
+  const macId = own.status === "signed-in" ? own.device.id : ""
+  const runtimeId = `d-${macId}`
+  while (cloud.enrolments.length === 0) await sleep(10)
+  const session = studio.accounts.session()
+  await callThrough(session, studio.accounts, runtimeId)
+  await waitFor(() => routes.some((route) => route.runtime === runtimeId), "the other Mac asked how else it's reached")
+  cloud.announce({ type: "device-removed", deviceId: macId, reason: "removed", by: null })
+  await waitFor(() => routes.some((route) => route.runtime === runtimeId && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
+  session.close()
+})
+
+test("another device removed from the account loses its direct connections to this Mac at once", async () => {
+  const cloud = await fakeCloud()
+  delete process.env.MAKO_CLOUD_URL
+  // The gateway's published keys, and a token signed with them for another of the account's devices.
+  const signing = generateKeyPairSync("ed25519")
+  const jwks = JSON.stringify({ keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "k1", alg: "EdDSA" }] })
+  const tokenFor = (device: string) => {
+    const iat = Math.floor(Date.now() / 1000)
+    const head = Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "k1", typ: "JWT" })).toString("base64url")
+    const body = Buffer.from(JSON.stringify({ sub: cloud.account.id, did: device, dkd: "desktop", ent: ["cloud"], iat, exp: iat + 300, iss: "mako:test", aud: "mako:test:connect" })).toString("base64url")
+    return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), signing.privateKey).toString("base64url")}`
+  }
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+    directRoutes: { addresses: () => ["127.0.0.1"], tailscale: async () => ({ code: 127, stdout: "" }), fetch: async () => new Response(jwks, { headers: { "content-type": "application/json" } }) },
+  })
+  after(() => account.stop())
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  const routes = async () => DirectRoutesSchema.parse(JSON.parse(String(await methods.invoke("mako:direct-routes", [], "web", true))))
+  await waitFor(async () => (await routes()).routes.some((route) => route.kind === "lan"), "this Mac listening directly")
+  const said = await routes()
+  const lan = said.routes.find((route) => route.kind === "lan")
+  assert.ok(lan?.cert)
+  const pinned = certificateFingerprint(lan.cert)
+  const open = (device: string) => {
+    const socket = new WebSocket(`${lan.url}/v1/runtimes/${said.runtimeId}/clients`, subprotocols(tokenFor(device)), { agent: new HttpsAgent({ ca: lan.cert, checkServerIdentity: (_host, cert) => (cert.fingerprint256 === pinned ? undefined : new Error("not its certificate")) }) })
+    const opening = new Promise<"open" | number>((resolve) => {
+      socket.once("open", () => resolve("open"))
+      socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
+      socket.once("error", () => resolve(0))
+    })
+    return { socket, opening }
+  }
+  const removed = randomUUID()
+  const kept = randomUUID()
+  const gone = open(removed)
+  const stays = open(kept)
+  assert.equal(await gone.opening, "open")
+  assert.equal(await stays.opening, "open")
+  const closed = new Promise<number>((resolve) => gone.socket.once("close", (code) => resolve(code)))
+  // The account says it was removed: its token is good for minutes yet, and its connection ends now.
+  cloud.announce({ type: "device-removed", deviceId: removed, reason: "removed", by: null })
+  assert.equal(await Promise.race([closed, delay(3_000).then(() => "still open after 3 s")]), CLOSE_CODES.credentialRevoked)
+  assert.equal(await open(removed).opening, 403, "and it's refused from then on")
+  assert.equal(stays.socket.readyState, WebSocket.OPEN, "another device's connection carries on")
+  stays.socket.close()
 })
 
 test("a grant or a revoke while signed in reads the sign-ins again, with nothing else asking", async () => {
