@@ -103,8 +103,29 @@ the paths match (two Macs of one user, the same projects folder) nothing is mapp
 folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
 
 The owner must stay on until the destination answers: a device move has no account to carry it through. It takes
-seconds once the bytes are ahead, and a Mac going to sleep hands its working Threads to the cloud, as today, not to
-another device.
+seconds once the bytes are ahead.
+
+**A Mac going to sleep hands off to the cloud only** (decided 2026-12-06; Settings has no "Hand off to: cloud /
+build-box"). A sleep moves nothing today: each turn is paused and parked, the account is told what it may continue
+(`goingAway`, the quiet note), and the Thread goes on in the cloud only if the Mac stays quiet two minutes with the
+person's switch on, or someone presses Continue in the cloud; back sooner, it goes on here. An always-on device as
+that destination would need the same shape, and the device move can't give it:
+
+- A device move is the owner's to carry until the destination has the hand-over. Made inside the sleep's hold
+  (`SLEEP_HOLD_MS`, 25 s), it would move every working Thread at every lid close, for good, where the cloud's continue
+  leaves a short sleep alone. A first clone or a fetch on the device often takes longer than the hold, and keeping a
+  standby worktree there the whole time agents work (as `CloudReadiness` keeps a cloud machine) sends every change to
+  two places.
+- Made after the Mac went quiet, it's a continue the account makes for the Mac, as the cloud's is
+  (`continues.ts` in the gateway): the account would deliver `mako:move-ready` and the hand-over to the device's
+  runtime, the device would read the Mac's sealed checkpoint and originals, keep the answer in its own store, and the
+  Mac back would hear its Sessions departed to a device rather than a cloud Thread. That is Continue on a device, the
+  same piece a phone needs to send a sleeping Mac's Thread to build-box. Once it exists, the setting is a choice of
+  its destination and nothing more, for sleep and for "when this Mac goes offline" alike; before it, neither has a
+  way to reach a device.
+
+Meanwhile work meant to outlive the lid starts on the device, or moves there before the lid closes (section 5's
+picker, `thread_move`), and then nothing of it depends on the Mac.
 
 **Built:** PR 1, both ends: `CloudMoves` with a device destination, `DeviceArrivals` on the device
 (`conversations/device-moves.ts`), `mako:move-hand-over`, `mako:move-answer` and `mako:move-refuse`, and
