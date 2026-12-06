@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A project's carried files in Mako Cloud, against the production components and the fixture desk signed in with
@@ -123,7 +123,7 @@ async function checkWindow() {
   }
   /** A new Thread on its own branch, signed in with the cloud: its first message makes its worktree and starts it there. */
   const startThread = async (query) => {
-    await window.loadURL(`${base}?mock&cloud=signed-in&invited&making=fast${query}`)
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&making=fast${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark', newThreadsInWorktree: true}))`)
     await until(`Boolean(document.querySelector('.composer-input')) && !document.querySelector('.composer-input').readOnly`, "the composer")
     await click(".composer-input")
@@ -136,7 +136,7 @@ async function checkWindow() {
   const inCloud = `[...document.querySelectorAll('[role="dialog"] main section')].find(section => section.firstElementChild?.textContent.startsWith('In Mako Cloud'))`
   /** Settings › Projects on the mock's own project, at its app, scrolled to its part about the cloud. */
   const appsPage = async (query) => {
-    await window.loadURL(`${base}?mock&app=stopped&cloud=signed-in&invited${query}`)
+    await navigate(window, `${base}?mock&app=stopped&cloud=signed-in&invited${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`import('/src/state/project-settings.ts').then(({openProjectSettings}) => { openProjectSettings('/Users/you/mako', 'app'); return true })`)

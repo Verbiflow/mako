@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // The person's waiting line, where a Thread's agent waits for its turn's wait (`wait` on the `mako` server): on the mock
 // bridge's Apex scene with a wait armed (`?mock&app=apex&idle=1&wait=1`), at a 1352 × 847 desk window and on the phone
@@ -71,7 +71,7 @@ async function check() {
         await new Promise((done) => setTimeout(done, 40))
       }
     }
-    await window.loadURL(url)
+    await navigate(window, url)
     return { window, evaluate, until, shoot }
   }
 

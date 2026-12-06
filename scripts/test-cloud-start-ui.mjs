@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A new Thread's Cloud choice saying what its start starts from and what stays here, against the production components
@@ -126,7 +126,7 @@ async function checkWindow() {
   const click = (selector) => evaluate(`document.querySelector('${selector}').click(), true`)
   /** The desk on `scene`, a new Thread in the mock's project, and Cloud chosen unless asked not to. */
   const open = async (scene, inCloud = true) => {
-    await window.loadURL(`${base}?mock&cloud=signed-in&invited${scene}`)
+    await navigate(window, `${base}?mock&cloud=signed-in&invited${scene}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
     await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)

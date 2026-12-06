@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // An Apex's Fins on the desk and the phone, through production components on the mock bridge (`?mock&app=apex&apexes=none`):
 // the rail lists only the Fins that need the person, under the Apex's row and its pips; a Fin's tab opens it in place with its brief and its
@@ -104,7 +104,7 @@ async function check() {
   const press = (selector) =>
     evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return false; node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 1 })); node.click(); return true })()`)
 
-  await window.loadURL(`${base}?mock&app=apex&apexes=none`)
+  await navigate(window, `${base}?mock&app=apex&apexes=none`)
   // Its Fins hang under the Apex once it's unfolded (folded is the default).
   await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the Apex in the rail")
   await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
@@ -349,7 +349,7 @@ async function check() {
   // it, no other; its Shiver card opens a Fin, whose back reads the Apex's name; Stop asks
   // first, full width.
   window.setContentSize(390, 844)
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&apexes=none`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&apexes=none`)
   await until("Boolean(document.querySelector('[data-thread][data-apex-row]'))", "the Apex's pips in the phone's list")
   // The calm list: the Apex is one row, its Fins that need the person hung under it (folded), its counts its own.
   const list = await evaluate(`(() => { const rows = document.querySelector('[data-list]').cloneNode(true); const asking = [...rows.querySelectorAll('[data-asking-fin]')].map((node) => node.querySelector('[data-asking-title]').textContent); rows.querySelectorAll('[data-fin-row]').forEach((node) => node.remove()); return { text: rows.innerText, asking, apexRows: document.querySelectorAll('[data-thread][data-apex-row]').length, label: document.querySelector('[data-thread][data-apex-row]').dataset.finCounts } })()`)
@@ -414,7 +414,7 @@ async function check() {
   // a click as the person's own answer, under a request ID; the rail marks the Apex with the first; an answered ask
   // leaves. An ask is drawn in one place: the composer holds none while the card is on screen.
   window.setContentSize(1440, 900)
-  await window.loadURL(`${base}?mock&app=apex&apexes=none`)
+  await navigate(window, `${base}?mock&app=apex&apexes=none`)
   await until("document.querySelectorAll('[data-shiver] [data-fin-ask]').length === 2", "the Fins' asks in the Shiver card through the Apex's turn")
   assert.equal(await evaluate("document.querySelectorAll('[data-fin-asks] [data-fin-ask]').length"), 0, "and none over the composer as well")
   const deskAsks = await evaluate(`(() => ({
@@ -444,7 +444,7 @@ async function check() {
   // On the phone the same: the Shiver card stays through the Apex's turn and holds its Fins' asks, each a tap; the dock
   // holds none of them while the card is drawn.
   window.setContentSize(390, 844)
-  await window.loadURL(`${base}scripts/phone-apex.html?app=apex&apexes=none`)
+  await navigate(window, `${base}scripts/phone-apex.html?app=apex&apexes=none`)
   await click("[data-thread][data-apex-row]")
   await until("document.querySelectorAll('[data-shiver] [data-fin-ask]').length === 2", "the Fins' asks in the phone's Shiver card")
   assert.equal(await evaluate("Boolean(document.querySelector('.web-dock [data-ask=fin]'))"), false, "none in the dock as well")
@@ -578,7 +578,7 @@ async function bench(BrowserWindow, base, root) {
     const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { backgroundThrottling: false, ...(counting && { preload, contextIsolation: false, sandbox: false }) } })
     atSize(window, 1440, 900)
     // A cold dev server reloads the page once its dependencies are bundled, aborting this load; the wait below holds.
-    await window.loadURL(`${base}?mock&app=apex&apexes=none${query}`).catch((error) => {
+    await navigate(window, `${base}?mock&app=apex&apexes=none${query}`).catch((error) => {
       if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
     })
     const evaluate = (code) => window.webContents.executeJavaScript(code)

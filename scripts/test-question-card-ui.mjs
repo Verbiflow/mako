@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * An agent's questions over the composer (`question-form.tsx`) and on the phone (`dock.tsx`), on the production
@@ -128,9 +128,9 @@ async function check() {
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
 
   for (const theme of ["dark", "light"]) {
-    await window.loadURL(`${base}?mock`)
+    await navigate(window, `${base}?mock`)
     await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-    await window.loadURL(`${base}?mock`)
+    await navigate(window, `${base}?mock`)
     await until("Array.isArray(window.mockPermissionAnswers)", "the mock bridge")
     const sent = (await answers()).length
 
@@ -229,7 +229,7 @@ async function check() {
     window.setContentSize(390, 844)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
     await window.loadURL("about:blank")
-    await window.loadURL(`${base}scripts/phone-apex.html?app=apex&ask=questions&theme=${theme}&open=${APEX_THREAD}`)
+    await navigate(window, `${base}scripts/phone-apex.html?app=apex&ask=questions&theme=${theme}&open=${APEX_THREAD}`)
     await until("Boolean(document.querySelector('.web-ask [role=radio]'))", "the phone's question card")
     const phone = "document.querySelector('.web-ask')"
     assert.match(await evaluate(`${phone}.querySelector('.web-ask-asker').innerText`), /asks 3 questions$/)

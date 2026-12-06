@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // Shared stores a newer Mako changed, in the window, against the mock bridge, light and dark:
 //
@@ -107,11 +107,11 @@ async function check() {
   const railLine = "document.querySelector('[data-rail-issue-lines] [data-store-format=\"threads\"]')"
   const open = async (query, theme) => {
     guard.at(`opening ${query} in ${theme}`)
-    await window.loadURL(`${process.env.MAKO_STORE_FORMATS_CHECK_URL}?mock&${query}`)
+    await navigate(window, `${process.env.MAKO_STORE_FORMATS_CHECK_URL}?mock&${query}`)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 2, mobile: false })
     await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer")
     await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-    await window.loadURL(`${process.env.MAKO_STORE_FORMATS_CHECK_URL}?mock&${query}`)
+    await navigate(window, `${process.env.MAKO_STORE_FORMATS_CHECK_URL}?mock&${query}`)
     await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer again")
     assert.equal(await evaluate("document.documentElement.classList.contains('light')"), theme === "light", `the window is ${theme}`)
     await until("Boolean(document.querySelector('[data-sonner-toast]'))", "the fixture's plugin toast", 8000).catch(() => {})

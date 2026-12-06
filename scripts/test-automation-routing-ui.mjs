@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // Routing's surfaces on the mock bridge (design §7.2, §25, §33.3): a run of an automation in the Apex it went to (one
 // divider, "why here", Send to the other Apex instead and Move to a Thread, the header the agent read left out); the
@@ -92,7 +92,7 @@ async function shoot() {
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
     window.setSize(1440, 900)
-    await page.loadURL(`${base}?mock&app=apex&fins=overview&routing&theme=${theme}`)
+    await navigate(page, `${base}?mock&app=apex&fins=overview&routing&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     // The host's records of three routed tasks, kept as each was routed: the run, the composer's send, the unsure one.
     const now = Date.now()

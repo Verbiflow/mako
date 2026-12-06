@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // The New Apex form and an Apex's description in its Overview, on the mock bridge's Apex scene (`?mock&app=apex`):
 // the fields it has (Name, What it handles, Folder, Starts on) and the ones it no longer has (Its Fins run, First
@@ -82,7 +82,7 @@ async function shoot() {
     await pause(200)
   }
   for (const theme of ["dark", "light"]) {
-    await window.loadURL(`${base}?mock&app=apex&idle=1`)
+    await navigate(window, `${base}?mock&app=apex&idle=1`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await setTheme(theme)
     await evaluate("[...document.querySelectorAll('span, div')].find((node) => node.childElementCount === 0 && node.textContent.trim() === 'New thread').closest('button, a, [role]').click(); true")

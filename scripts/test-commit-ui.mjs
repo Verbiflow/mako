@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void check()
@@ -217,7 +217,7 @@ async function check() {
   const watchdog = setTimeout(() => app.exit(1), 150_000)
   let connected = false
   try {
-    await window.loadURL(base)
+    await navigate(window, base)
     await until("Boolean(document.querySelector('.composer-input'))")
     assert.equal(
       await evaluate(

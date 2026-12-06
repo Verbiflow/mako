@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // `/goal` in the window, against the mock bridge: the Mako command in the
 // `/` menu, the goal bar's Pause, Resume and Clear, the question before a
@@ -117,7 +117,7 @@ async function check() {
 
   const timer = setTimeout(() => app.exit(1), 90000)
   try {
-    await window.loadURL(`${process.env.MAKO_GOAL_CHECK_URL}?mock`)
+    await navigate(window, `${process.env.MAKO_GOAL_CHECK_URL}?mock`)
     await until("Boolean(document.querySelector('[data-composer] textarea'))", "the composer")
 
     // Before any conversation: `/` offers Mako's goal, and picking it stages the command.

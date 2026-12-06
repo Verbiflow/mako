@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -98,7 +98,7 @@ async function checkWindow() {
   const inView = `(() => { const row = document.querySelector('[data-search-row][data-selected]'); const box = document.getElementById('search-results'); if (!row || !box) return false; const r = row.getBoundingClientRect(), b = box.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1 })()`
   const viewerState = `import('/src/state/viewer.ts').then(({ viewerStore }) => { const s = viewerStore.get(); const pane = s.panes.find(p => p.id === s.focusedPaneId); return { active: s.documents[pane.activeId] && { path: s.documents[pane.activeId].path, line: s.documents[pane.activeId].line, pinned: s.documents[pane.activeId].pinned }, files: pane.tabIds.map(id => s.documents[id]).filter(d => d?.kind === 'file').map(d => ({ path: d.path, pinned: d.pinned })) } })`
 
-  await window.loadURL(`${base}?mock&plugins=none`)
+  await navigate(window, `${base}?mock&plugins=none`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: 'dark', railOpen: true }); return true })`)
 

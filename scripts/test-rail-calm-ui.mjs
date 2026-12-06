@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 import { HANDLE_ALPHABET, HANDLE_LENGTH, threadCode } from "@mako/host/contracts/thread-handles"
 
 /**
@@ -133,7 +133,7 @@ async function checkWindow() {
   const row = (index) => `(document.querySelectorAll('.thread-jump-scope [data-thread-row]')[${index}])`
   const rowKeys = () => evaluate(`[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].filter((row) => row.offsetParent !== null).map((row) => row.dataset.flipKey)`)
   const load = async (query = "") => {
-    await window.loadURL(`${base}?mock${query}`)
+    await navigate(window, `${base}?mock${query}`)
     await until(`document.querySelector('[data-rail-threads-heading]') !== null`, `the rail with ${query || "the default desk"}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`document.querySelectorAll('.thread-jump-scope [data-flip-key^="folder:"]').length >= 2`, "projects drawn")

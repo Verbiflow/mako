@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Grok's folder-trust card as a cloud Thread asks it (`grokTrustAsk(…, "cloud")`), against the production transcript
@@ -84,7 +84,7 @@ async function checkWindow() {
 
   try {
     window.showInactive()
-    await page.loadURL(`${process.env.MAKO_UI_TEST_URL}scripts/live-workflow.html`)
+    await navigate(page, `${process.env.MAKO_UI_TEST_URL}scripts/live-workflow.html`)
     await until("Boolean(document.querySelector('.composer-input'))")
     await evaluate(`(() => { document.head.insertAdjacentHTML('beforeend', '<style>[data-sonner-toaster]{display:none!important}</style>'); return true })()`)
     await evaluate("import('/src/state/prefs.ts').then(({bindTheme}) => { bindTheme(); return true })")

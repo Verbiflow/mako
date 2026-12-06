@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 /**
  * The highlight pool's workers end once no view holds them (`src/lib/highlight-pool.tsx`), through the real pool and
@@ -46,7 +47,7 @@ async function check() {
   await app.whenReady()
   const window = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } })
   // A cold dev server reloads the page once its dependencies are bundled, aborting this load; the wait below holds.
-  await window.loadURL(new URL("scripts/highlight-pool.html", process.env.MAKO_POOL_URL).href).catch((error) => {
+  await navigate(window, new URL("scripts/highlight-pool.html", process.env.MAKO_POOL_URL).href).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
   const deadline = Date.now() + 120_000

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Every event the transcript draws between messages, through production
@@ -77,7 +77,7 @@ async function captureEvents() {
   }
   const base = new URL("/scripts/transcript-browser.html", process.env.MAKO_EVENTS_PAGE)
   base.searchParams.set("mode", "Every event")
-  await page.loadURL(base.href)
+  await navigate(page, base.href)
   await until("document.querySelectorAll('[data-event-case]').length > 0", "event cases")
   await evaluate("document.fonts.ready.then(() => true)")
   // The fixture page's sticky tab bar would sit over each case.

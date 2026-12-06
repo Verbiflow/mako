@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /**
  * What an Apex's Thread shows stays through whatever its session does (`npm run test:fin-view-keeps-ui`): the person
@@ -86,7 +86,7 @@ async function check() {
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
   const capture = async (name) => writeFile(join(shots, `fin-view-keeps-${name}.png`), (await capturedPage(page)).toPNG())
 
-  await window.loadURL(`${process.env.MAKO_KEEPS_UI_URL}?mock&app=apex&resting=1`)
+  await navigate(window, `${process.env.MAKO_KEEPS_UI_URL}?mock&app=apex&resting=1`)
   await until("[...document.querySelectorAll('[data-thread-row]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row")
   await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-composer] .composer-input'))", "the Apex's composer")

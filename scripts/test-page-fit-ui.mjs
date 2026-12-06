@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 /**
  * A page an agent wrote, drawn inline in a turn, settles at one height and stays there (`page-frame.ts`). Each page
@@ -92,7 +93,7 @@ async function check() {
     const fixture = PAGE_FIT_FIXTURES[name]
     for (const scrollbars of ["overlay", "drawn"]) {
       guard.at(`${name} ${scrollbars}`)
-      await page.loadURL(`${base}/scripts/page-fit-browser.html?page=${name}${scrollbars === "drawn" ? "&scrollbars=drawn" : ""}`)
+      await navigate(page, `${base}/scripts/page-fit-browser.html?page=${name}${scrollbars === "drawn" ? "&scrollbars=drawn" : ""}`)
       await until(`window.__pageFit?.reports.length > 0`, `${name}: the first report`)
       await pause(WATCH_MS)
       const inline = await take()

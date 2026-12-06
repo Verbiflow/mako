@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -95,7 +95,7 @@ async function checkWindow() {
   const theme = (name) => evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: '${name}' }); return true })`)
   const row = (text) => `[...document.querySelectorAll('[role=dialog] span')].some((node) => node.textContent === ${JSON.stringify(text)})`
 
-  await window.loadURL(`${base}?mock&plugins=none`)
+  await navigate(window, `${base}?mock&plugins=none`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail draws")
   await theme("dark")
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'agents' })); true`)

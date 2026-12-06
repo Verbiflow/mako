@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * The phone's and the tablet's list in the desk's rail's anatomy (`src/dev/phone-rail-check.tsx`), by trusted touch at
@@ -117,7 +117,7 @@ async function checkRail() {
   const load = async (search, { width, height, scale, agent }) => {
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: true })
     await send("Emulation.setUserAgentOverride", { userAgent: agent ?? "" })
-    await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&${search}`)
+    await navigate(window, `${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&${search}`)
     await until("Boolean(document.querySelector('[data-project-group]'))", `the list (${search})`)
     await evaluate("document.fonts.ready.then(() => true)")
   }
@@ -300,10 +300,10 @@ async function checkRail() {
 
       // In a list of every project a Thread with Fins leads with its project's tile, as any Thread there does, which
       // folds its Fins; with Apexes first, it stays among the Threads and the Apexes offer New Apex.
-      await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=recent`)
+      await navigate(window, `${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=recent`)
       await until(`Boolean(document.querySelector('${row("apex")} [data-apex-mark] [data-project-avatar]'))`, `phone, ${theme}: in Recent the Thread with Fins leads with its project's tile`)
       assert.equal(await evaluate(`Boolean(document.querySelector('${row("apex")} [data-apex-avatar], ${row("apex")} [data-apex-project]'))`), false, `phone, ${theme}: and no Apex avatar`)
-      await window.loadURL(`${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=apexes`)
+      await navigate(window, `${new URL("scripts/phone-rail.html", process.env.MAKO_RAIL_URL).href}?app=apex&theme=${theme}&view=apexes`)
       await until(`Boolean(document.querySelector('[data-list-section="threads"] ${row("apex")}'))`, `phone, ${theme}: with Apexes first, the Thread with Fins is among the Threads`)
       assert.equal(await evaluate(`Boolean(document.querySelector('[data-list-section="apexes"] [data-new-apex-row]')) && !document.querySelector('[data-list-section="apexes"] [data-thread]')`), true, `phone, ${theme}: no Apex made, so the Apexes offer New Apex`)
       await capture(`24-phone-apexes-view-${theme}.png`)

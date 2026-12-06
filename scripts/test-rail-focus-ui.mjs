@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * Folder counts across window focus, against the production rail and a
@@ -87,7 +87,7 @@ async function checkWindow() {
   const counts = () => evaluate(`Object.fromEntries([...document.querySelectorAll('.thread-jump-scope section')].map(section => [section.querySelector('[data-flip-key^="folder:"]')?.dataset.flipKey, section.querySelector('[data-folder-more]')?.dataset.folderMore ?? null]).filter(([key]) => key))`)
   const calls = () => evaluate("({ ...window.__railCalls })")
 
-  await window.loadURL(`${base}?mock`)
+  await navigate(window, `${base}?mock`)
   await until(`document.querySelector('[data-rail-threads-heading]') !== null`, "the rail")
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
   // The host's side: a 1,500-session catalogue answered with the rail list.

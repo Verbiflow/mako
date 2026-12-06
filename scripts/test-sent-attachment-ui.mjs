@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A text file and a picture attached to a message on the mock desk (`?mock`), sent, drawn once each in the person's
@@ -80,7 +80,7 @@ async function check() {
   }
   const watchdog = setTimeout(() => app.exit(1), 120_000)
   try {
-    await window.loadURL(new URL("/?mock", process.env.MAKO_SENT_URL).href)
+    await navigate(window, new URL("/?mock", process.env.MAKO_SENT_URL).href)
     await until("Boolean(document.querySelector('.composer-input'))", "the composer")
     await click(".composer-input")
     await page.debugger.sendCommand("Input.insertText", { text: "What do these say? " })

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /** One frame of a 60 Hz display, the most a compositor's scroll can run ahead of a main-thread read. */
 const DISPLAY_FRAME_MS = 1000 / 60
@@ -335,7 +335,7 @@ async function check() {
     const inputProfile = async (scale) => {
       const zoom = scale / nativeScale
       // Zoom belongs to the origin; applying it on about:blank would be lost on this navigation.
-      await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+      await navigate(window, `${base}/scripts/released-turn-incident-browser.html`)
       await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history input profile")
       page.setZoomFactor(zoom)
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
@@ -375,7 +375,7 @@ async function check() {
     }
     await mkdir(evidence, { recursive: true })
     await inputProfile(2)
-    await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+    await navigate(window, `${base}/scripts/released-turn-incident-browser.html`)
     await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "released history fixture")
     await mkdir(evidence, { recursive: true })
     const incident = (expression) => evaluate(`document.querySelector('iframe').contentWindow.incidentCheck.${expression}`)
@@ -420,7 +420,7 @@ async function check() {
       for (const timing of ["settledScroll", "overlappingScroll"]) {
         for (const amount of [0.5, 80]) {
           guard.at(`released history: scale ${scale} ${timing} ${amount}px`)
-          await window.loadURL(`${base}/scripts/released-turn-incident-browser.html`)
+          await navigate(window, `${base}/scripts/released-turn-incident-browser.html`)
           await until("Boolean(document.querySelector('iframe')?.contentWindow.incidentCheck)", "fresh released history fixture")
           await incident("prepare()")
           const result = await incident(`${timing}(${amount})`)
@@ -440,7 +440,7 @@ async function check() {
     page.setZoomFactor(originalZoom)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: 2, mobile: false })
     guard.at("shared history: two reading panes, selection, drag and bookmarks")
-    await window.loadURL(`${base}/scripts/transcript-residency-browser.html`)
+    await navigate(window, `${base}/scripts/transcript-residency-browser.html`)
     await until("Boolean(document.querySelector('button'))", "shared history fixture")
     await evaluate("document.querySelector('button').click(); true")
     await until("/All history residency checks passed|FAIL/.test(document.querySelector('pre')?.textContent ?? '')", "shared history reading checks")
@@ -455,7 +455,7 @@ async function check() {
       console.log(`=== ${form}`)
       await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-      await window.loadURL(`${base}${path}`).catch((error) => {
+      await navigate(window, `${base}${path}`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
       if (open) await until(open, `${form}: its list`)
@@ -612,7 +612,7 @@ async function check() {
         guard.at(`${form}: crossing into a window, reader ${reader}`)
         await window.loadURL("about:blank")
         await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
-        await window.loadURL(`${base}${path}`).catch((error) => {
+        await navigate(window, `${base}${path}`).catch((error) => {
           if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
         })
         if (open) await until(open, `${form}: its list`)
@@ -679,7 +679,7 @@ async function check() {
       guard.at(`a narrow window: the crossing in pixels, ${up} px up`)
       await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false })
-      await window.loadURL(`${base}/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1`).catch((error) => {
+      await navigate(window, `${base}/scripts/web-desk.html?app=apex&thread=apex&turns=12&idle=1`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
       // An emulated scale draws at 1× but scrolls at the screen's own: the zoom makes the window's real pixels CSS ones
@@ -758,7 +758,7 @@ async function check() {
       guard.at(`${form} across the crossing`)
       await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true })
-      await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=20`).catch((error) => {
+      await navigate(window, `${base}/scripts/transcript-scroll-browser.html?turns=20`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
       await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${form}: the fixture`)
@@ -838,7 +838,7 @@ async function check() {
     const phoneFixture = async (turns) => {
       await window.loadURL("about:blank")
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-      await window.loadURL(`${base}/scripts/transcript-scroll-browser.html?turns=${turns}`).catch((error) => {
+      await navigate(window, `${base}/scripts/transcript-scroll-browser.html?turns=${turns}`).catch((error) => {
         if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
       })
       await until("document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 2", `${turns} turns: the fixture`)

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 /*
  * Every surface that counts an Apex's Fins, drawn from one roster, says the same numbers in the same words: the
@@ -94,7 +94,7 @@ async function check() {
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, " ") ?? ""`)
   const counts = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.finCounts ?? ""`)
 
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   await until("[...document.querySelectorAll('[data-thread-row]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row")
   await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer")
@@ -192,10 +192,10 @@ async function check() {
   await capturedPage(page).then((image) => writeFile(join(root, "shots", "desktop.png"), image.toPNG()))
 
   // The phone's list, on the fixture's twelve Fins, counts them as the desktop's rail does on the same roster.
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   await until("Boolean(document.querySelector('[data-thread-row][data-fin-counts]'))", "the desktop rail's Apex")
   const desktop = await counts("[data-thread-row][data-fin-counts]")
-  await window.loadURL(`${base}scripts/phone-apex.html`)
+  await navigate(window, `${base}scripts/phone-apex.html`)
   await until("Boolean(document.querySelector('[data-apex-row][data-fin-counts]'))", "the phone's Apex row")
   assert.equal(await counts("[data-apex-row][data-fin-counts]"), desktop, "the phone's row counts the Fins as the desktop's rail does")
   agrees("the phone's row", await evaluate("document.querySelector('[data-apex-row][data-fin-counts]').getAttribute('aria-label')"), numbers(desktop))
@@ -203,7 +203,7 @@ async function check() {
   // An older Session of the Apex on screen, its own roster empty, its Thread's Fins in the newest Session's: the chip
   // shows them, as every surface reads a Session's Fins from its Thread (`conversationRoster`). #524's third review
   // found it hidden, counting the Session's own roster.
-  await window.loadURL(`${base}?mock&app=apex`)
+  await navigate(window, `${base}?mock&app=apex`)
   await until("[...document.querySelectorAll('[data-thread-row]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row again")
   await evaluate("[...document.querySelectorAll('[data-thread-row]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-agents-toggle]'))", "the composer's chip on the Apex's newest Session")

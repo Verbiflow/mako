@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // Diff comments both ways on the production Changes pane and the mock bridge's conversation (`?mock&comments=review`):
 // an agent's comment drawn with its harness's mark, the person's question an agent resolved drawn quieter with the
@@ -91,7 +91,7 @@ async function check() {
   const comments = () => evaluate("import('/src/state/review.ts').then(({ reviewStore }) => reviewStore.get().comments.map(({ id, by, resolved, body, owner }) => ({ id, by, resolved: Boolean(resolved), body, owner })))")
 
   // The Apex scene's Thread is a live conversation working in the mock checkout, as a Thread on the desk is.
-  await window.loadURL(`${new URL("?mock&app=apex&comments=review", process.env.MAKO_UI_URL)}`)
+  await navigate(window, `${new URL("?mock&app=apex&comments=review", process.env.MAKO_UI_URL)}`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the rail")
   await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
   await until("Boolean(document.querySelector('[data-composer]'))", "the Thread's composer")

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread's machine as its person meets it, against the production components and the mock desk signed in with
@@ -128,7 +128,7 @@ async function checkWindow() {
   }
 
   // A Thread moved to the cloud, its machine asleep and its setup not finished.
-  await window.loadURL(`${base}?mock&cloud=signed-in&invited&making=fast&machine=asleep&setup=failed`)
+  await navigate(window, `${base}?mock&cloud=signed-in&invited&making=fast&machine=asleep&setup=failed`)
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark', newThreadsInWorktree: true}))`)
   await until(`Boolean(document.querySelector('.composer-input')) && !document.querySelector('.composer-input').readOnly`, "the composer")
   await click(".composer-input")

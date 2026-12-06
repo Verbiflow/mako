@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage } from "./lib/test-window.mjs"
+import { capturedPage, navigate } from "./lib/test-window.mjs"
 
 // A switch to another harness, against the mock bridge (`?mock`), light and
 // dark: the person's words keep their own bubble, and one quiet line above
@@ -89,11 +89,11 @@ async function check() {
 
   try {
     for (const theme of ["dark", "light"]) {
-      await window.loadURL(`${process.env.MAKO_CARRIED_CHECK_URL}?mock`)
+      await navigate(window, `${process.env.MAKO_CARRIED_CHECK_URL}?mock`)
       await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false })
       await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer")
       await evaluate(`localStorage.setItem("mako.prefs.v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("mako.prefs.v1") ?? "{}"), theme: ${JSON.stringify(theme)} })); true`)
-      await window.loadURL(`${process.env.MAKO_CARRIED_CHECK_URL}?mock`)
+      await navigate(window, `${process.env.MAKO_CARRIED_CHECK_URL}?mock`)
       await until(`Boolean(document.querySelector(${JSON.stringify(field)}))`, "the composer again")
       assert.equal(await evaluate("document.documentElement.classList.contains('light')"), theme === "light", `the window is ${theme}`)
       await until("Boolean(document.querySelector('[data-sonner-toast]'))", "the fixture's plugin toast", 8000).catch(() => {})

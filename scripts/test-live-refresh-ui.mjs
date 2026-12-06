@@ -4,7 +4,7 @@ import { writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
   const { createServer } = await import('vite')
@@ -41,7 +41,7 @@ async function check() {
   }
   const timer=setTimeout(()=>app.exit(1),90000)
   try {
-    await w.loadURL(process.env.MAKO_REFRESH_URL+'scripts/live-workflow.html')
+    await navigate(w, process.env.MAKO_REFRESH_URL+'scripts/live-workflow.html')
     await until("Boolean(document.querySelector('.composer-input'))")
     await evaluate(`(async()=>{
       const {acpStore}=await import('/src/state/acp-state.ts');
