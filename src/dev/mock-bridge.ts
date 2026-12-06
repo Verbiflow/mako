@@ -129,7 +129,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
+import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
 const MOCK_PROMPT_SUGGESTION = "Run the full suite and open a pull request"
@@ -4239,6 +4239,7 @@ export function installMockBridge() {
       routes: { forwarded: 9, sent: 2, redirected: 1, direct: 4 },
       answers: { apex: 3, passed: 1, refused: 1, person: 2 },
     }),
+    agentsThreadSpend: async (conversation: string) => (conversation === APEX_CONVERSATION ? apexThreadSpend() : null),
     agentsRedirect: async (_conversation: string, input: { to: string }) => ({ to: input.to, withdrawn: true, delivery: "turn" as const }),
     // As the host draws it: an event in the Apex's conversation, and no turn of the Apex's.
     agentsDirect: async (conversation: string, input: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {

@@ -1513,7 +1513,14 @@ memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good
 reading (`HarnessAccounts.heldStanding`, which reads the selection's file and no
-usage). A figure is at API prices (`STATUS_SPEND_BASIS`). Its tool description
+usage). A figure is at API prices (`STATUS_SPEND_BASIS`). The person reads
+the same sums in the composer meter's popover, on the desk and the laptop
+browser alike: a Thread with Fins gets "With its Fins" under its own spend,
+its own and each Fin's with the Fins under it, the total and the total by
+model, ≈ where Mako estimated, and "N Fins not counted yet" for those memory
+holds no spend of (`Agents.threadSpend`, `threadSpendOf`,
+`mako:agents-thread-spend`, asked of the host running the Thread while the
+popover is open). Its tool description
 and the server's instructions say when to call it: before planning more Fins
 and when asked how it's going, never to poll. `test:agents-status` holds the
 parts and an Apex on the scripted model with a Fin in every state reading it
