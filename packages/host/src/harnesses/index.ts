@@ -27,6 +27,8 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HarnessDescriptor } from "../contracts/providers-acp.js"
 import type { PlaceHarnesses } from "../contracts/place-harnesses.js"
 import { placeHarnesses } from "./place-harnesses.js"
+import { PlaceSignIns } from "./place-sign-in.js"
+import { PlaceSignInInputSchema, PlaceSignInWaitSchema, type PlaceSignInInput, type PlaceSignInStarted, type PlaceSignInWait, type PlaceSignInWaited } from "../contracts/place-sign-in.js"
 
 export type { PrefetchOutcome } from "./start-prefetch.js"
 export { createHarnessHost, detachedHarnessContext } from "./harness-host.js"
@@ -184,10 +186,12 @@ export interface HarnessMethodsDeps {
   /** The folder of the tab in front, where a tuning asked without one is read. */
   workspace(): Promise<string>
   emit(event: HostEvent): void
+  /** This host is a cloud machine: its harnesses run on the account's sign-ins, and another device signs none in here. */
+  cloudMachine: boolean
 }
 
 /** Sign-ins, accounts, profiles and versions of every harness. */
-export function declareHarnessMethods(methods: MethodTable, { harnesses, workspace, emit }: HarnessMethodsDeps): void {
+export function declareHarnessMethods(methods: MethodTable, { harnesses, workspace, emit, cloudMachine }: HarnessMethodsDeps): void {
   const { host } = harnesses
   /* Provider transports with their own sign-in (Cursor's SDK). */
   const listConnections = (refresh = false) =>
@@ -264,8 +268,20 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   // Asked by another of the person's devices before it starts a Thread here: what its harness and model chip offers.
   methods.handle("mako:place-harnesses", async (): Promise<PlaceHarnesses> => {
     const [updates, profiles, accounts] = await Promise.all([harnesses.updates.read(false), harnesses.profiles.snapshots(), harnesses.accounts.catalog()])
-    return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts })
+    return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn: !cloudMachine })
   })
+  // Asked by another of the person's devices whose start or move here waits on a harness that isn't signed in here: its
+  // own sign-in, run here, its page and code handed to that device's person (`contracts/place-sign-in.ts`).
+  const placeSignIns = new PlaceSignIns({
+    logins: { start: (harness, renew) => logins.start(harness, renew), wait: (id) => logins.wait(id), submitCode: (id, code) => logins.submitCode(id, code), cancel: (id) => logins.cancel(id) },
+    accounts: { catalog: () => accounts.catalog(), select: (harness, name) => accounts.select(harness, name) },
+    refresh: async (harness) => {
+      await harnesses.profiles.refresh(harness)
+    },
+    cloudMachine,
+  })
+  methods.handle("mako:place-sign-in", (input: PlaceSignInInput): Promise<PlaceSignInStarted | null> => placeSignIns.act(PlaceSignInInputSchema.parse(input)))
+  methods.handle("mako:place-sign-in-wait", (input: PlaceSignInWait): Promise<PlaceSignInWaited> => placeSignIns.wait(PlaceSignInWaitSchema.parse(input)))
 }
 
 export { ProviderProcessOutlivedError } from "./provider-process.js"

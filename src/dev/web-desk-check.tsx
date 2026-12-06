@@ -251,11 +251,37 @@ function deviceStart(channel: string, args: readonly unknown[], runtime: string)
   if (channel === "place-checkout") return JSON.stringify({ folder: `/home/ada/projects/${String(CheckoutAskSchema.parse(args)[0].remote.split("/").pop()).replace(/\.git$/, "")}` })
   return JSON.stringify({ threadId: crypto.randomUUID() })
 }
+/**
+ * Codex on build-box, installed and not signed in (`?places`), which build-box signs in at this page's ask: its sign-in
+ * begun, the code the page shows taken, and Codex ready there from then. Each call is kept on `window.__webDeviceCalls`.
+ */
+let boxCodexSigned = false
+const BoxSignInAskSchema = z.object({ action: z.string().optional() }).loose()
+const BOX_RUNTIME = "d-5f0d0000-0000-4000-8000-00000000b0b0"
+async function boxSignIn(channel: string, args: readonly unknown[], runtime: string): Promise<string | undefined> {
+  if (runtime !== BOX_RUNTIME) return undefined
+  if (channel === "place-harnesses") return JSON.stringify({ harnesses: [{ harness: "codex", installed: true, installable: false, installing: false, ready: boxCodexSigned, signIn: true, models: [], accounts: [] }] })
+  if (channel === "harness-tuning" && args[0] === "codex" && !boxCodexSigned) {
+    const profile = await macBridge?.harnessTuning("codex", undefined)
+    return JSON.stringify(profile && { ...profile, available: false, signInRequired: true, error: "Sign in to Codex." })
+  }
+  if (channel !== "place-sign-in" && channel !== "place-sign-in-wait") return undefined
+  deviceCalls.push({ channel, runtime, args })
+  const input = BoxSignInAskSchema.parse(args[0])
+  if (channel === "place-sign-in-wait") {
+    if (!boxCodexSigned) await new Promise((resolve) => setTimeout(resolve, 300))
+    return JSON.stringify(boxCodexSigned ? { kind: "signed-in", email: "ada@example.com" } : { kind: "waiting" })
+  }
+  if (input.action === "start") return JSON.stringify({ login: { id: "box-codex", harness: "codex", url: "https://auth.example.com/device", paste: "code", pasteOnly: true } })
+  if (input.action === "code") boxCodexSigned = true
+  return "null"
+}
 const macSession = {
   async call(operation: { op: string; input: { text: string }; target?: { runtimeId?: string } }) {
     const channel = operation.op.slice("host.".length)
     const args = decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args)
-    const text = deviceStart(channel, args, operation.target?.runtimeId ?? "") ?? (await macAnswer(channel, args))
+    const runtime = operation.target?.runtimeId ?? ""
+    const text = (await boxSignIn(channel, args, runtime)) ?? deviceStart(channel, args, runtime) ?? (await macAnswer(channel, args))
     return { ok: true, value: { text } }
   },
 }

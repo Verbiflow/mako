@@ -3,6 +3,7 @@ import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
 import type { PlaceUpdate } from "./place-update.js"
+import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "./place-sign-in.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
@@ -651,6 +652,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
+    deviceSignIn: (device: string, input: PlaceSignInInput) => invokeTrustedHost<PlaceSignInStarted | null>("mako:device-sign-in", device, input),
+    deviceSignInWait: (device: string, id: string) => invokeTrustedHost<PlaceSignInWaited>("mako:device-sign-in-wait", device, id),
     /**
      * Moves the Thread of `conversationId` to the cloud under `move`, a fresh id; asked again with the same id it
      * answers how that move went. Its steps arrive as `thread-move-step` events.

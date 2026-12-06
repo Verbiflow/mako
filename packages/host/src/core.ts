@@ -3327,7 +3327,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: helperRuns.record,
     })
   }
-  declareHarnessMethods(methods, { harnesses, workspace, emit })
+  declareHarnessMethods(methods, { harnesses, workspace, emit, cloudMachine })
   declareSetupMethods(
     methods,
     new SetupViews({

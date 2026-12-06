@@ -41,7 +41,12 @@ stays. A machine that's off when you remove it is out of the account at once,
 and Mako stays on it until `mako-host machine remove` reaches it.
 
 Each agent signs in on the machine itself, as below: a machine doesn't take
-the account's shared sign-ins.
+the account's shared sign-ins, which hand a cloud machine an access token
+while Mako Cloud keeps the refresh token, and copying one to a device would
+rotate it out from under the other. From the Mac or the browser, a harness
+installed here and not signed in offers **Sign in on <machine>**: its own
+sign-in runs here, its page opens where you are, and a code it shows is pasted
+there and sent here.
 
 ## Join with a code
 

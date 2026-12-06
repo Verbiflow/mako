@@ -1,5 +1,6 @@
 import type { CloudStartPlan } from "@mako/host/contracts/cloud-start"
 import type { PlaceHarnesses, PlaceInstall } from "@mako/host/contracts/place-harnesses"
+import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
 
 /**
  * What a cloud start of a folder starts from and leaves here, for `?mock`: `cloud-start=changes` (the default) has 3
@@ -10,8 +11,9 @@ import type { PlaceHarnesses, PlaceInstall } from "@mako/host/contracts/place-ha
  * `remote=none` is a folder with no remote at all, which no other device can clone either.
  *
  * Another device's harnesses (`deviceHarnesses`), the same on each: Claude Code ready with two models and two
- * accounts, Codex installed and not signed in, Cursor not installed and installable, which an install asked from here
- * (`deviceHarnessInstall`) installs at its next reading.
+ * accounts, Codex installed and not signed in, which a sign-in asked from here (`deviceSignIn`) signs in once its
+ * code is pasted back, Grok installed and not signed in with no sign-in from elsewhere, and Cursor not installed and
+ * installable, which an install asked from here (`deviceHarnessInstall`) installs at its next reading.
  */
 export function mockCloudStart() {
   const scene = new URLSearchParams(globalThis.location?.search).get("cloud-start") ?? "changes"
@@ -28,10 +30,15 @@ export function mockCloudStart() {
   }
   const noRemote = new URLSearchParams(globalThis.location?.search).get("remote") === "none"
   const installed = new Set<string>()
+  const signedIn = new Set<string>()
+  const signingIn = new Map<string, string>()
   const deviceHarnesses = async (): Promise<PlaceHarnesses> => ({
     harnesses: [
       { harness: "claude", installed: true, installable: false, installing: false, ready: true, models: [{ id: "sonnet", label: "Sonnet 4.6" }, { id: "opus", label: "Opus 4.6" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "ada@work.example", active: false }] },
-      { harness: "codex", installed: true, installable: false, installing: false, ready: false, why: "Sign in to Codex.", models: [], accounts: [] },
+      signedIn.has("codex")
+        ? { harness: "codex", installed: true, installable: false, installing: false, ready: true, signIn: true, models: [{ id: "gpt-5", label: "GPT-5" }], defaultModel: "gpt-5", accounts: [{ name: "account-1", label: "ada@example.com", active: true }] }
+        : { harness: "codex", installed: true, installable: false, installing: false, ready: false, signIn: true, why: "Sign in to Codex.", models: [], accounts: [] },
+      { harness: "grok", installed: true, installable: false, installing: false, ready: false, signIn: false, why: "Sign in to Grok.", models: [], accounts: [] },
       installed.has("cursor")
         ? { harness: "cursor", installed: true, installable: false, installing: false, ready: true, models: [{ id: "auto", label: "Auto" }], defaultModel: "auto", accounts: [] }
         : { harness: "cursor", installed: false, installable: true, installing: false, ready: false, models: [], accounts: [] },
@@ -42,6 +49,24 @@ export function mockCloudStart() {
     deviceHarnessInstall: async (_device: string, harness: string): Promise<PlaceInstall> => {
       installed.add(harness)
       return { kind: "installing" }
+    },
+    deviceSignIn: async (_device: string, input: PlaceSignInInput): Promise<PlaceSignInStarted | null> => {
+      if (input.action === "start") {
+        const id = `mock-sign-in-${input.harness}`
+        signingIn.set(id, input.harness)
+        return { login: { id, harness: input.harness, url: "https://auth.example.com/device", paste: "code", pasteOnly: true } }
+      }
+      const harness = signingIn.get(input.id)
+      if (harness && input.action === "code") signedIn.add(harness)
+      if (input.action === "cancel") signingIn.delete(input.id)
+      return null
+    },
+    deviceSignInWait: async (_device: string, id: string): Promise<PlaceSignInWaited> => {
+      const harness = signingIn.get(id)
+      if (!harness) return { kind: "cancelled" }
+      if (signedIn.has(harness)) return { kind: "signed-in", email: "ada@example.com" }
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return { kind: "waiting" }
     },
     cloudStartPlan: async (folder: string): Promise<CloudStartPlan> => (noRemote ? { kind: "away", why: "no-remote" } : plan(folder)),
     folderRemote: async (folder: string): Promise<string | null> => (noRemote ? null : `git@github.com:acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}.git`),

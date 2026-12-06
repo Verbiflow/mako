@@ -7073,12 +7073,22 @@ accounts read from it (`mako:device-harnesses`, relayed to its
 carries the model and account chosen there, nothing of this Mac's
 (`deviceStartLoadout`). A harness that can't start there is said beside the place
 with its one fix (`DeviceHarnessLine`, `placeHarnessBlock`): Install on <device>
-(`mako:device-harness-install`, the device's own `mako:harnesses-act`), else Use
-the nearest harness ready there, else Run on this Mac; a send on it is held here
-with the same action, so the device never refuses it. This Mac's install,
-sign-in and version lines stay quiet for a start elsewhere. The web app offers
-the nearest ready there (`withInstead`). `test-account-devices.ts` and
-`test:cloud-start-ui` (sections 8b) cover it.
+(`mako:device-harness-install`, the device's own `mako:harnesses-act`), else
+Sign in on <device> for one installed and not signed in whose sign-in the
+device runs (`PlaceHarness.signIn`, block kind `sign-in`), else Use the nearest
+harness ready there, else Run on this Mac; a send on it is held here with the
+same action, so the device never refuses it. Sign in on <device> runs the
+harness's own `AccountLogins` sign-in on the device (`harnesses/place-sign-in.ts`,
+`mako:place-sign-in` and the read `mako:place-sign-in-wait`, both
+gateway-allowed, refused on a cloud machine): its page opens on the client, a
+pasted code goes back, and no credential leaves the device. The desk relays it
+(`mako:device-sign-in`, `src/state/device-sign-in.ts`, the card
+`DeviceSignInAnchor`); the web app calls the device itself
+(`src/web-client/device-sign-in.tsx`). This Mac's install, sign-in and version
+lines stay quiet for a start elsewhere. The web app offers Sign in on <device>,
+else the nearest ready there (`withInstead`). `test-account-devices.ts` and
+`test:cloud-start-ui` (sections 8b) cover it, and `test:composer-edges-ui` the
+web app's sign-in.
 
 Every Thread with work its remote lacks keeps a cloud checkpoint in the account
 (`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,

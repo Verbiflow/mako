@@ -35,6 +35,9 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
 import { declareDeviceHarnessMethods, placeHarnesses } from "@mako/host/harnesses/place-harnesses"
+import { PlaceSignIns, type PlaceSignInDeps } from "@mako/host/harnesses/place-sign-in"
+import { followPlaceSignIn, PLACE_SIGN_IN_WAIT_MS, type PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
+import type { AccountCatalog, AccountLoginResult } from "@mako/host/contracts/accounts"
 import { answerOf } from "@mako/host/conversations/machine-tool"
 import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
@@ -744,14 +747,16 @@ test("a device's harnesses, as another device's composer offers them, and what k
       profile("claude", { models: [{ id: "sonnet", label: "Sonnet", options: [] }, { id: "old", label: "Old", options: [], unavailable: "Retired." }], defaultModel: "sonnet" }),
       profile("codex", { available: false, signInRequired: true, error: "Sign in to Codex." }),
     ],
-    accounts: { providers: [], accounts: [
+    accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [
       { harness: "claude", name: "default", email: "ada@example.com", dir: "/home/ada/.claude", active: true, source: "mako" },
       { harness: "claude", name: "work", dir: "/home/ada/.mako/accounts/claude/work", active: false, source: "mako" },
     ] },
+    signsIn: true,
   })
   const of = (harness: string) => there.harnesses.find((each) => each.harness === harness)
-  assert.deepEqual(of("claude"), { harness: "claude", installed: true, installable: false, installing: false, ready: true, models: [{ id: "sonnet", label: "Sonnet" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "work", active: false }] }, "its models there, never one it refuses, and its accounts by name and email, never their folders")
-  assert.deepEqual([of("codex")?.ready, of("codex")?.why], [false, "Sign in to Codex."])
+  assert.deepEqual(of("claude"), { harness: "claude", installed: true, installable: false, installing: false, ready: true, signIn: false, models: [{ id: "sonnet", label: "Sonnet" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "work", active: false }] }, "its models there, never one it refuses, and its accounts by name and email, never their folders")
+  assert.deepEqual([of("codex")?.ready, of("codex")?.why, of("codex")?.signIn], [false, "Sign in to Codex.", true], "its own sign-in runs there at another device's ask")
+  assert.equal(of("cursor")?.signIn, false, "nothing to sign in where it isn't installed")
   assert.deepEqual([of("cursor")?.installed, of("cursor")?.installable], [false, true])
   assert.deepEqual([of("grok")?.installed, of("grok")?.installable], [false, false])
   assert.ok(!JSON.stringify(there).includes("/home/ada"), "no account folder leaves the device")
@@ -760,9 +765,14 @@ test("a device's harnesses, as another device's composer offers them, and what k
   const order = ["codex", "cursor", "claude", "grok"]
   assert.equal(placeHarnessBlock(there, "claude", order, label, "build-box"), undefined, "ready there: nothing to say")
   assert.deepEqual(placeHarnessBlock(there, "cursor", order, label, "build-box"), { kind: "install", harness: "cursor", line: "Cursor isn't installed on build-box" })
-  assert.deepEqual(placeHarnessBlock(there, "codex", order, label, "build-box"), { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" })
+  assert.deepEqual(placeHarnessBlock(there, "codex", order, label, "build-box"), { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" }, "signed in there from here, ahead of another harness")
+  assert.deepEqual(placeHarnessWords({ kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" }, label, "build-box"), { line: "Codex isn't signed in on build-box.", action: "Sign in on build-box" })
+  const noSignIn = { harnesses: there.harnesses.map((each) => ({ ...each, signIn: false })) }
+  assert.deepEqual(placeHarnessBlock(noSignIn, "codex", order, label, "build-box"), { kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" }, "a device that can't sign it in from elsewhere: the nearest that's ready")
+  const machine = placeHarnesses({ harnesses: ["codex"], updates: { codex: { binary: "/usr/bin/codex" } }, profiles: [profile("codex", { available: false, signInRequired: true })], accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [] }, signsIn: false })
+  assert.equal(machine.harnesses[0]?.signIn, false, "a cloud machine signs nothing in of its own")
   assert.deepEqual(placeHarnessBlock(there, "grok", order, label, "build-box"), { kind: "switch", harness: "grok", line: "Grok isn't installed on build-box", instead: "claude" }, "nothing installs it there: the nearest that's ready")
-  const nothingReady = { harnesses: there.harnesses.filter((each) => each.harness !== "claude") }
+  const nothingReady = { harnesses: noSignIn.harnesses.filter((each) => each.harness !== "claude") }
   assert.equal(placeHarnessBlock(nothingReady, "codex", order, label, "build-box")?.kind, "here", "none ready there: run it here")
   assert.deepEqual(placeHarnessWords({ kind: "switch", harness: "codex", line: "Codex isn't signed in on build-box", instead: "claude" }, label, "build-box"), { line: "Codex isn't signed in on build-box.", action: "Use Claude Code" })
 
@@ -782,4 +792,75 @@ test("a device's harnesses, as another device's composer offers them, and what k
   assert.deepEqual(InstallAsked.parse(sent[1]!.args[1]), { action: "install", harness: "cursor" })
   installAnswer = { refused: "failed", why: "npm isn't on PATH." }
   assert.deepEqual(await call("mako:device-harness-install", "box-id", "cursor"), { kind: "failed", why: "npm isn't on PATH." })
+})
+
+/** A sign-in's ID as `start` names it. */
+const StartedLogin = z.object({ login: z.object({ id: z.string() }).loose() })
+
+test("a harness signed in on another device from this one: its own sign-in runs there, its page and code relayed", async () => {
+  // The device's side: its own sign-in, begun, a code taken, then the account it landed made the harness's there.
+  const started: Array<{ harness: string; renew?: string }> = []
+  const pasted: string[] = []
+  const selected: Array<[string, string | null]> = []
+  const refreshed: string[] = []
+  let land: (result: AccountLoginResult) => void = () => {}
+  const accounts: AccountCatalog = { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }, { provider: "grok", label: "Grok", mode: "observed", loginCommand: "grok login" }], accounts: [] }
+  const deps = (cloudMachine: boolean): PlaceSignInDeps => ({
+    logins: {
+      start: async (harness, renew) => {
+        started.push({ harness, ...renew !== undefined && { renew } })
+        return { id: `login-${started.length}`, harness, url: "https://auth.example.com/device", openPage: false, paste: "code", pasteOnly: true }
+      },
+      wait: () => new Promise<AccountLoginResult>((resolve) => (land = resolve)),
+      submitCode: (_id, code) => void pasted.push(code),
+      cancel: async () => {},
+    },
+    accounts: { catalog: async () => accounts, select: async (harness, name) => void selected.push([harness, name]) },
+    refresh: async (harness) => void refreshed.push(harness),
+    cloudMachine,
+  })
+  const device = new PlaceSignIns(deps(false))
+  await assert.rejects(new PlaceSignIns(deps(true)).act({ action: "start", harness: "codex" }), /cloud machine/, "a cloud machine runs on the account's sign-ins")
+  await assert.rejects(device.act({ action: "start", harness: "grok" }), /doesn't sign in from another device/)
+  const begun = StartedLogin.parse(await device.act({ action: "start", harness: "codex" }))
+  assert.deepEqual(begun, { login: { id: "login-1", harness: "codex", url: "https://auth.example.com/device", paste: "code", pasteOnly: true } }, "the page and how it hands back: nothing else of the login")
+  assert.deepEqual(await device.wait({ id: "login-1", waitMs: 5 }), { kind: "waiting" })
+  await device.act({ action: "code", id: "login-1", code: "ABCD-1234" })
+  assert.deepEqual(pasted, ["ABCD-1234"])
+  land({ status: "added", name: "account-1", email: "ada@example.com" })
+  assert.deepEqual(await device.wait({ id: "login-1", waitMs: 1_000 }), { kind: "signed-in", email: "ada@example.com" })
+  assert.deepEqual([selected, refreshed], [[["codex", "account-1"]], ["codex"]], "the harness runs on it there from now, read again")
+  assert.deepEqual(await device.wait({ id: "login-1" }), { kind: "signed-in", email: "ada@example.com" }, "asked again, the same end")
+  await assert.rejects(device.wait({ id: "someone-else's" }), /isn't one this device runs/)
+  // Its account there, signed out: signed in again rather than another added.
+  accounts.accounts.push({ harness: "codex", name: "work", dir: "/home/ada/.mako/accounts/codex/work", active: true, source: "mako", signedOut: true })
+  await device.act({ action: "start", harness: "codex" })
+  assert.deepEqual(started.at(-1), { harness: "codex", renew: "work" })
+
+  // The window's side: relayed to the device by its ID, a wait held there well within a call through the account.
+  const sent: Array<{ device: string; channel: string; args: JsonValue[] }> = []
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareDeviceHarnessMethods(table, async (to, channel, args): Promise<JsonValue> => {
+    sent.push({ device: to, channel, args })
+    if (channel === "mako:place-sign-in-wait") return { kind: "waiting" }
+    return JSON.stringify(args[0]).includes('"start"') ? { login: { id: "login-9", harness: "codex", url: "https://auth.example.com/device" } } : null
+  })
+  const relay = async (channel: string, ...args: JsonValue[]): Promise<JsonValue> => AnyJson.parse(decodeRuntimeValue(await table.invoke(channel, args)))
+  assert.deepEqual(await relay("mako:device-sign-in", "box-id", { action: "start", harness: "codex" }), { login: { id: "login-9", harness: "codex", url: "https://auth.example.com/device" } })
+  assert.equal(await relay("mako:device-sign-in", "box-id", { action: "code", id: "login-9", code: "ABCD-1234" }), null)
+  assert.deepEqual(await relay("mako:device-sign-in-wait", "box-id", "login-9"), { kind: "waiting" })
+  assert.deepEqual(sent.map((each) => [each.device, each.channel]), [["box-id", "mako:place-sign-in"], ["box-id", "mako:place-sign-in"], ["box-id", "mako:place-sign-in-wait"]])
+  assert.deepEqual(sent[2]!.args[0], { id: "login-9", waitMs: PLACE_SIGN_IN_WAIT_MS })
+
+  // Followed to its end: asked again while it waits, and past a call that didn't come back.
+  const answers: Array<PlaceSignInWaited | Error> = [{ kind: "waiting" }, new Error("The device didn't answer in time."), { kind: "waiting" }, { kind: "signed-in" }]
+  const end = await followPlaceSignIn(async () => {
+    const next = answers.shift()!
+    if (next instanceof Error) throw next
+    return next
+  }, () => false, async () => {})
+  assert.deepEqual([end, answers.length], [{ kind: "signed-in" }, 0])
+  const lost = await followPlaceSignIn(async () => Promise.reject(new Error("The device is off.")), () => false, async () => {})
+  assert.deepEqual(lost, { kind: "failed", why: "The device is off." }, "three calls lost in a row: said, with the last one's words")
+  assert.equal(await followPlaceSignIn(async () => ({ kind: "waiting" }), () => true), undefined, "let go of by the client: nothing more is asked")
 })

@@ -30,8 +30,9 @@ import { webHarnessLabel } from "./labels"
 import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
 import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
+import { DeviceSignIn } from "./device-sign-in"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type OfferedHarness, type Owner, type Started } from "./start"
+import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Owner, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
@@ -112,6 +113,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   const [projects, setProjects] = useState<StartProject[] | undefined>(undefined)
   const [catalog, setCatalog] = useState<Catalog | undefined>(undefined)
+  // Each harness signed in on the device from here: its harnesses are read again.
+  const [signedIn, setSignedIn] = useState(0)
   const [pickedProject, setPickedProject] = useState<string | undefined>(startIn?.project)
   const [picked, setPicked] = useState<{ harness: string; model: string | undefined } | undefined>(undefined)
   const [picking, setPicking] = useState<Picking>(undefined)
@@ -197,7 +200,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     return () => {
       current = false
     }
-  }, [key, client])
+  }, [key, client, signedIn])
 
   // The project and the loadout as they stand: the person's pick, else the one last started there, else the first
   // project and the desk's first harness with its own default model.
@@ -367,10 +370,19 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           }
         }}
       />
-      <LoadoutSheet anchor={chip} open={picking === "loadout"} onDismiss={() => setPicking(undefined)} offered={offered} harness={preferred?.harness} model={model} onPick={(nextHarness, nextModel) => {
-        setPicked({ harness: nextHarness, model: nextModel })
-        setPicking(undefined)
-      }} />
+      <LoadoutSheet
+        anchor={chip}
+        open={picking === "loadout"}
+        onDismiss={() => setPicking(undefined)}
+        offered={offered}
+        harness={preferred?.harness}
+        model={model}
+        onPick={(nextHarness, nextModel) => {
+          setPicked({ harness: nextHarness, model: nextModel })
+          setPicking(undefined)
+        }}
+        signInOn={place?.kind === "device" ? { gateway: client.gateway, webDeviceId: client.deviceId, deviceId: place.deviceId, name: place.name, signedIn: () => setSignedIn((at) => at + 1) } : undefined}
+      />
     </div>
   )
 }
@@ -504,15 +516,23 @@ function ProjectSheet({ anchor, open, onDismiss, place, projects, chosen, onPick
   )
 }
 
-function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; offered: OfferedHarness[]; harness: string | undefined; model: string | undefined; onPick: (harness: string, model: string | undefined) => void }) {
+/** A device the sheet's harnesses are on, which signs a harness in at this client's ask (`DeviceSignIn`). */
+type SignInOn = { gateway: HostCalling; webDeviceId: string; deviceId: string; name: string; signedIn: () => void }
+
+function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick, signInOn }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; offered: OfferedHarness[]; harness: string | undefined; model: string | undefined; onPick: (harness: string, model: string | undefined) => void; signInOn?: SignInOn | undefined }) {
   // The harness whose models are shown: the chosen one until another is tapped, and again each time it opens.
   const [tapped, setTapped] = useState<string | undefined>(undefined)
+  // The harness being signed in on the device from here, while its sign-in shows.
+  const [signingIn, setSigningIn] = useState<string | undefined>(undefined)
   const shown = tapped ?? harness
   const current = offered.find((each) => each.harness === shown)
-  // A harness the cloud can't take offers the nearest that it can, never a dead end.
+  // A harness the cloud can't take offers the nearest that it can, never a dead end; one installed on the device and
+  // not signed in there is signed in there from here first.
   const instead = current && !current.available ? current.instead : undefined
+  const signIn = current && !current.available && current.signIn && signInOn ? signInOn : undefined
   const close = () => {
     setTapped(undefined)
+    setSigningIn(undefined)
     onDismiss()
   }
   const pick = (next: string, nextModel: string | undefined) => {
@@ -524,14 +544,34 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
       <h3 className="web-sheet-title">Harness and model</h3>
       <div className="web-scroll web-fade-x flex shrink-0 gap-1.5 overflow-x-auto px-4 pb-3" role="tablist" aria-label="Harness">
         {offered.map((each) => (
-          <button key={each.harness} type="button" role="tab" aria-selected={each.harness === shown} disabled={!each.available && !each.pending && !each.instead} onClick={() => (each.models.length || !each.available ? setTapped(each.harness) : pick(each.harness, undefined))} className="web-chip web-chip-tab">
+          <button key={each.harness} type="button" role="tab" aria-selected={each.harness === shown} disabled={!each.available && !each.pending && !each.instead && !(each.signIn && signInOn)} onClick={() => (each.models.length || !each.available ? setTapped(each.harness) : pick(each.harness, undefined))} className="web-chip web-chip-tab">
             <WebHarnessIcon harness={each.harness} className="size-4" />
             {webHarnessLabel(each.harness)}
           </button>
         ))}
       </div>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-        {current && !current.available ? <p className="px-3 py-2 text-ui text-muted-foreground">{current.pending ? "Still checking this harness there…" : (current.error ?? "Not signed in there.")}</p> : null}
+        {current && !current.available && signingIn !== current.harness ? <p className="px-3 py-2 text-ui text-muted-foreground">{current.pending ? "Still checking this harness there…" : (current.error ?? "Not signed in there.")}</p> : null}
+        {current && signIn && signingIn === current.harness ? (
+          <DeviceSignIn
+            gateway={signIn.gateway}
+            webDeviceId={signIn.webDeviceId}
+            deviceId={signIn.deviceId}
+            name={signIn.name}
+            harness={current.harness}
+            onDone={() => {
+              setSigningIn(undefined)
+              signIn.signedIn()
+            }}
+            onDismiss={() => setSigningIn(undefined)}
+          />
+        ) : current && signIn ? (
+          <Choice chosen={false} onClick={() => setSigningIn(current.harness)}>
+            <span className="truncate" data-device-sign-in-offer={current.harness}>
+              Sign in on {signIn.name}
+            </span>
+          </Choice>
+        ) : null}
         {instead ? (
           <Choice chosen={false} onClick={() => pick(instead, undefined)}>
             <span className="truncate">{cloudSwitchLabel(webHarnessLabel(instead))}</span>

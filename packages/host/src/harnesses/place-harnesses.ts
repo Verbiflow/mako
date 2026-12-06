@@ -3,6 +3,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { AccountCatalog } from "../contracts/accounts.js"
 import type { HarnessUpdates } from "../contracts/harness-updates.js"
 import { PlaceHarnessesSchema, PlaceInstallAnswerSchema, type PlaceHarness, type PlaceHarnesses, type PlaceInstall } from "../contracts/place-harnesses.js"
+import { PlaceSignInStartedSchema, PlaceSignInWaitedSchema, PLACE_SIGN_IN_WAIT_MS, type PlaceSignInInput, type PlaceSignInStarted, type PlaceSignInWaited } from "../contracts/place-sign-in.js"
 import type { HarnessProfile } from "../contracts/providers-acp.js"
 import type { HarnessActInput } from "../contracts/thread-tools.js"
 
@@ -13,6 +14,8 @@ export interface PlaceHarnessReadings {
   /** Each harness's profile as held: read without starting a discovery, so an answer never waits on a CLI. */
   profiles: readonly HarnessProfile[]
   accounts: AccountCatalog
+  /** Another device may ask this one to run a harness's own sign-in (`mako:place-sign-in`): never on a cloud machine. */
+  signsIn: boolean
 }
 
 /**
@@ -20,7 +23,7 @@ export interface PlaceHarnessReadings {
  * (`mako:place-harnesses`): installed or not, signed in, each one's models and accounts. An account's label is its
  * email, else its name; never the folder it lives in.
  */
-export function placeHarnesses({ harnesses, updates, profiles, accounts }: PlaceHarnessReadings): PlaceHarnesses {
+export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn }: PlaceHarnessReadings): PlaceHarnesses {
   return {
     harnesses: harnesses.map((harness): PlaceHarness => {
       const update = updates[harness]
@@ -36,6 +39,7 @@ export function placeHarnesses({ harnesses, updates, profiles, accounts }: Place
         installing: update?.phase === "installing",
         ready: installed && !refused,
         ...(why && { why }),
+        signIn: signsIn && installed && accounts.providers.some((each) => each.provider === harness && each.nativeLogin === true),
         models: (profile?.models ?? []).filter((each) => !each.unavailable).map((each) => ({ id: each.id, label: each.label })),
         ...(model && { defaultModel: model }),
         accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: account.email ?? account.label ?? account.name, active: account.active })),
@@ -51,7 +55,8 @@ export type DeviceCall = (device: string, channel: string, args: JsonValue[]) =>
  * `mako:device-harnesses` and `mako:device-harness-install`, a window's: another of the person's devices' harnesses
  * as the composer offers them for a new Thread started there (docs/device-network.md), read from that device's host
  * (`mako:place-harnesses`), and the install the composer offers for one it hasn't, run there as Settings › Harnesses
- * runs one there.
+ * runs one there. `mako:device-sign-in` and `mako:device-sign-in-wait`: a harness installed there and not signed in,
+ * signed in there by its own sign-in (`mako:place-sign-in`), its page and code relayed to the window here.
  */
 export function declareDeviceHarnessMethods(methods: MethodTable, call: DeviceCall): void {
   methods.handle("mako:device-harnesses", async (device: string): Promise<PlaceHarnesses> => PlaceHarnessesSchema.parse(await call(device, "mako:place-harnesses", [])))
@@ -61,4 +66,10 @@ export function declareDeviceHarnessMethods(methods: MethodTable, call: DeviceCa
     if (answer.refused !== undefined) return { kind: "failed", why: answer.why ?? `It couldn't be installed there (${answer.refused}).` }
     return answer.outcome === "finished" ? { kind: "installed" } : { kind: "installing" }
   })
+  methods.handle("mako:device-sign-in", async (device: string, input: PlaceSignInInput): Promise<PlaceSignInStarted | null> => {
+    const answer = await call(device, "mako:place-sign-in", [{ ...input }])
+    return input.action === "start" ? PlaceSignInStartedSchema.parse(answer) : null
+  })
+  methods.handle("mako:device-sign-in-wait", async (device: string, id: string): Promise<PlaceSignInWaited> =>
+    PlaceSignInWaitedSchema.parse(await call(device, "mako:place-sign-in-wait", [{ id, waitMs: PLACE_SIGN_IN_WAIT_MS }])))
 }

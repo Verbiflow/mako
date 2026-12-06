@@ -302,6 +302,8 @@ const reads = [
   "mako:machine-setup-known",
   /** Waits on a sign-in the host finishes by itself, whoever is waiting. */
   "mako:account-login-wait",
+  "mako:place-sign-in-wait",
+  "mako:device-sign-in-wait",
   "mako:native-authoring-catalog",
   "mako:native-authoring-view",
   /** Reads the files a change would touch and writes nothing. */
