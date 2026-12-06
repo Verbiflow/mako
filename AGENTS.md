@@ -4954,7 +4954,11 @@ costs no rate limit) and never GraphQL: whether one merges is GitHub's
 holds back, when its head or `updated_at` moves and every ten minutes after
 (`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
 sections and the polling budget; `test:pulls-ui` the page's and panel's order,
-counts, words and keys.
+counts, words and keys. The page and the panel's list are code of their own
+(`pulls-code.ts`), read as either first draws or on idle after the desk's first
+paint, their surface and the list's skeleton standing in until then; the
+panel's tab reading, its controls and its watch of the board load with the
+desk.
 
 Issues link to Threads (`contracts/thread-issues.ts`, the store's
 `thread_issues`). A person's message whose `#` chip names an issue links its

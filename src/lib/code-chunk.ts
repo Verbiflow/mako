@@ -71,3 +71,19 @@ export function chunk<Module>(load: () => Promise<Module>) {
 }
 
 export type CodeChunk<Module> = ReturnType<typeof chunk<Module>>
+
+/**
+ * Chunks declared beside what draws them rather than in `desk/pieces.ts` (code the web client shares), which the desk
+ * still reads on idle once it has settled (`readDeskPieces`). `desk/pieces.ts` doesn't import them: a check bundled
+ * without code splitting would take in everything they reach.
+ */
+const readLater = new Set<CodeChunk<unknown>>()
+
+/** Reads these on the desk's idle with its own pieces; a window without a desk never reads them early. */
+export function readOnIdle(...codes: CodeChunk<unknown>[]): void {
+  for (const code of codes) readLater.add(code)
+}
+
+export function idleChunks(): readonly CodeChunk<unknown>[] {
+  return [...readLater]
+}

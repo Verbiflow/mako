@@ -27,8 +27,11 @@ import { build } from "vite"
  * `session-lost` failure kind, which every failure row and recovery card reads to name it and offer Continue with history.
  * Raised 1 KB more the same day for a conversation's suggested next prompt, which its state carries from the first
  * batch (`acp-state.ts`, `live-recovery.ts`).
+ * Lowered the same day to 1,156,805 bytes and about 5 KB of room: the Appshot shortcut's default is the desk's
+ * preference (`prefs.ts`), so its start reads none of the shortcut's clash rules or macOS's own shortcuts
+ * (`macos-shortcuts.ts`), and a control preview's sizes (`control-preview-demand.ts`) load apart from its decoder.
  */
-const START_BYTES = 1_167_000
+const START_BYTES = 1_162_000
 /**
  * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
@@ -50,8 +53,13 @@ const START_BYTES = 1_167_000
  * (`folder-notice-slot.ts`).
  * Raised 1 KB more the same day for drawing on a picture before it's sent: Draw in its tile's preview and the way a
  * drawn picture takes its attachment's place draw with the composer; the editor loads when it opens (`image-markup-slot.tsx`).
+ * Lowered the same day from 2,842,570 to 2,776,620 bytes and about 11 KB of room, past the day's 13 KB of
+ * raises: the Pull requests page and the panel's list with their rows, an issue's Threads and the preview
+ * (`pulls-code.ts`; the panel's tab reading, its controls and its watch of the board stay), Search (`search-pane.tsx`),
+ * the context meter's popover (`usage-details.tsx`), Undo's dialog (`turn-undo-code.ts`), the element chooser and the
+ * Workspace menu's branch search load where they're used, or on idle once the window has settled.
  */
-const PAINT_BYTES = 2_843_000
+const PAINT_BYTES = 2_788_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

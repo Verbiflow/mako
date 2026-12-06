@@ -7,7 +7,7 @@ import type { TurnFileWriters, TurnUndoScope } from "@mako/host/contracts/turn-r
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import { ImageThumbs } from "@/components/inspector/binary-diff"
 import { Annotation, GutterAdd } from "@/components/inspector/review"
-import { TurnUndoDialog } from "@/components/inspector/turn-undo"
+import { TurnUndoDialog } from "@/components/inspector/turn-undo-slot"
 import { WriterRow } from "@/components/inspector/turn-writers"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"

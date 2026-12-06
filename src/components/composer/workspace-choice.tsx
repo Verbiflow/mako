@@ -19,7 +19,8 @@ import { moveOffer, moveReadiness, moveToWorktree, useMoveHold } from "@/state/t
 import { useOnScreen } from "@/state/thread-sessions"
 import { threadsStore, useThreads } from "@/state/threads"
 import { chooseWorktreeStart, useWorktrees, useWorktreeStart, useWorktreeStartChoices, wantSpareWorktrees, worktreeAt, type WorktreeStartChoice } from "@/state/worktrees"
-import { BranchSearch } from "./branch-search"
+import { CodePiece } from "@/components/ui/code-piece"
+import { branchSearchCode } from "@/desk/pieces"
 
 /**
  * Where a Thread makes its changes: the project folder itself, or its own
@@ -370,15 +371,19 @@ function NewThreadWorkspace() {
         <StartPoint point={start} choice={choice} onSearch={() => setSearching(true)} onReset={() => chooseWorktreeStart(cwd, null)} />
       ) : undefined}
       panel={searching ? (
-        <BranchSearch
-          cwd={cwd}
-          onBack={() => setSearching(false)}
-          onChoose={(chosen) => {
-            chooseWorktreeStart(cwd, chosen)
-            setOpen(false)
-            setSearching(false)
-          }}
-        />
+        <CodePiece code={branchSearchCode} what="Branch search">
+          {({ BranchSearch }) => (
+            <BranchSearch
+              cwd={cwd}
+              onBack={() => setSearching(false)}
+              onChoose={(chosen) => {
+                chooseWorktreeStart(cwd, chosen)
+                setOpen(false)
+                setSearching(false)
+              }}
+            />
+          )}
+        </CodePiece>
       ) : undefined}
       onEscape={() => setSearching(false)}
       trigger={
