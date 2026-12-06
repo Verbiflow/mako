@@ -645,6 +645,8 @@ export function installMockBridge() {
       store: { kind: "unavailable", reason: "Fixture." },
     }
   }
+  /** What follows the window's first read of the boot, once: a scene's batches the host says after it. */
+  const afterBoot: Array<() => void> = []
   const boot: BootPayload = {
     live: [],
     tabs: [
@@ -710,14 +712,16 @@ export function installMockBridge() {
       acpSessions.set(snapshot.session.id, snapshot.session)
     }
     boot.live.push(...automationSummaries())
-    // The proposer's ask, as the host's control-only batch says it once the window listens.
-    setTimeout(() => {
+    // The proposer's ask, as the host's control-only batch says it once the window listens: a moment after the window
+    // has read the boot, which lists the Thread. Timed from the mock's start, a slow page read the boot after it and
+    // the batch went to a Thread the window didn't hold yet, so the ask never showed.
+    afterBoot.push(() => setTimeout(() => {
       const snapshot = liveSnapshots.get(RUN_THREADS.proposer.conversation)
       if (!snapshot?.control) return
       const next = { ...snapshot, revision: snapshot.revision + 1 }
       liveSnapshots.set(snapshot.session.id, next)
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: snapshot.session.id, revision: next.revision, updates: [], control: snapshot.control })) })
-    }, 600)
+    }, 600))
   }
   /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
   if (cloudThreadScene()) {
@@ -1403,7 +1407,10 @@ export function installMockBridge() {
   window.mako = {
     ...mockApexes(emit),
     ...mockBelonging(),
-    boot: async () => boot,
+    boot: async () => {
+      for (const then of afterBoot.splice(0)) then()
+      return boot
+    },
     threadArchives: async () => ({
       revision: archiveRevision,
       keys: [...archivedThreads],

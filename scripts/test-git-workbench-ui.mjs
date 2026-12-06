@@ -13,12 +13,13 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  // The job's shared dev server where CI started one, its pages compiled already (`ui-vite.mjs`); else its own.
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const { default: electronPath } = await import("electron")
   const root = testScratch("mako-git-workbench-")
   // A Thread already has its supervised Vite app on its own address.
   const threadUrl = process.env.MAKO_THREAD_URL
-  const server = threadUrl ? undefined : await createServer({
+  const server = threadUrl ? undefined : await uiVite({
     cacheDir: join(root, "cache"),
     server: { host: "127.0.0.1", port: 0, watch: null },
   })
@@ -68,7 +69,13 @@ async function check() {
   atSize(window, 1200, 900)
   const page = window.webContents
   page.debugger.attach("1.3")
-  const evaluate = (code) => page.executeJavaScript(code)
+  page.on("console-message", (details) => {
+    if (details.level === "error") console.error(`[ui] ${details.message}`)
+  })
+  // A script that throws in the page says which, where Electron's own error names none.
+  const evaluate = (code) => page.executeJavaScript(code).catch((error) => {
+    throw new Error(`${error.message} in: ${code.slice(0, 400)}`)
+  })
   const fixture = (code) =>
     evaluate(
       `import('/src/dev/git-workbench-check.tsx').then(m => { ${code} })`
@@ -98,10 +105,27 @@ async function check() {
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
   }
+  // Pressed where the target is once the pointer reaches it there and it has held still for three frames. Review's
+  // stream (`@pierre/diffs`' CodeView) turns pointer events off for 120 ms after each scroll, and the diffs landing
+  // above the end scroll it: a press then went to the list behind, and a file's More didn't open. A target that never
+  // settles is pressed after three seconds' worth of frames, where it is then.
   const click = async (selector) => {
-    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     const point = await evaluate(
-      `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if(!el)throw new Error('Missing target'); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()`
+      `new Promise((resolve, reject) => {
+        let last, still = 0, frames = 0
+        const middle = (node) => { const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
+        const read = () => {
+          const all = [...document.querySelectorAll(${JSON.stringify(selector)})]
+          if (!all.length) return reject(new Error('Missing target ' + ${JSON.stringify(selector)}))
+          const reached = all.find((node) => { const at = middle(node); return node.contains(document.elementFromPoint(at.x, at.y)) })
+          const at = middle(reached ?? all[0])
+          still = reached && last && last.x === at.x && last.y === at.y ? still + 1 : 0
+          last = at
+          if (still >= 3 || ++frames > 180) resolve(at)
+          else requestAnimationFrame(read)
+        }
+        read()
+      })`
     )
     for (const type of ["mousePressed", "mouseReleased"])
       await page.debugger.sendCommand("Input.dispatchMouseEvent", {
@@ -522,6 +546,10 @@ async function check() {
     assert.ok(endDiffs > screenDiffs && endDiffs < 140, `Scrolling to the end read ${endDiffs} diffs; it must read the last files and not the ones skipped over`)
     await capture("review-stream-end.png", true)
     await evaluate("window.addEventListener('mako:insert', (event) => { window.reviewMention = event.detail }, { once: true }); void 0")
+    // The stream (`@pierre/diffs`' CodeView) keeps its scroll offset as the diffs above the end land and grow, so on a
+    // slower machine the last file's header can move down out of the rows it draws: at the end again, as a person
+    // would scroll, before pressing its More.
+    await until(`(() => { const node = ${scroller}; node.scrollTop = node.scrollHeight; return Boolean(document.querySelector('[aria-label="More for file-04999.ts"]')) })()`)
     await click('[aria-label="More for file-04999.ts"]')
     await until("[...document.querySelectorAll('[role=menuitem]')].some(node => node.textContent.includes('Ask the agent about this file'))")
     await evaluate("[...document.querySelectorAll('[role=menuitem]')].find(node => node.textContent.includes('Ask the agent about this file')).setAttribute('data-ask', ''); void 0")
