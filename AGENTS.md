@@ -888,7 +888,13 @@ closed, which end any wait) is claimed once per Fin, retained dependency and obs
 (`ThreadStore.claimPullWake`, `agent_pull_wakes`) and delivered to the Fin,
 never its Apex, through `deliver` under a named request as Mako's words
 (the `pull-watch` service actor): one line, "Mako: PR acme/app#371 checks
-settled: 2 failed (lint, e2e). <url>" (`pullWakeNote`), queued after a
+settled: 2 failed (lint, e2e). <url>" (`pullWakeNote`). A check GitHub
+skipped (path filters, an `if:`, a draft) settles as its merge rules count
+it, passed, but ran nothing, so the reader keeps `skipped` and the note
+counts it apart: "2 passed, 3 skipped", or "all 3 skipped (none ran)" when
+nothing ran. A required check that was skipped is present, so it isn't
+missing; one whose workflow a path filter skipped never appears, and is. The
+wake is queued after a
 working Fin's turn, never steered. The reader also preserves `headRefOid` as
 `PullReading.head`; the wake and transcript event name that observed head.
 The wait follows the PR's current head when read, rather than pinning a commit.

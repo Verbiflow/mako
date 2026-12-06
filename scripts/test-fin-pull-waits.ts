@@ -8,7 +8,7 @@ import { frontDoorNote } from "@mako/host/contracts/agent-tools"
 import { childState, ReportSchema, waitingStateWords, type ChildState, type Report, type ThreadParent, type WaitingOn } from "@mako/host/contracts/agents"
 import { childLine, childWord } from "@mako/host/contracts/children"
 import { ChildStateSchema } from "@mako/host/contracts/native-agents"
-import { NO_CHECKS_MS, pullOutcome, pullWakeNote, pullWakeWords, type PullReading } from "@mako/host/contracts/pull-waits"
+import { NO_CHECKS_MS, pullOutcome, pullWakeNote, pullWakeWords, type PullOutcome, type PullReading } from "@mako/host/contracts/pull-waits"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { PULL_WATCH_EVERY_MS, PULL_WATCH_MAX_MS, PullWatch, type PullWait } from "@mako/host/conversations/pull-watch"
@@ -52,6 +52,13 @@ const check = (name: string, state: PullReading["checks"][number]["state"], at?:
   const both = reading({ checks: [check("lint", "failed"), check("e2e", "cancelled"), check("unit", "passed")] })
   assert.deepEqual(pullOutcome(both, "checks", SINCE), { kind: "settled", passed: 1, failed: ["lint"], cancelled: ["e2e"] })
   assert.equal(pullOutcome(reading({ checks: [check("e2e", "cancelled"), check("lint", "running")] }), "checks", SINCE), undefined, "a cancelled check isn't a failure that wakes while others run")
+  // GitHub's merge rules count a skipped check as passed, so it settles, but it ran nothing and is counted apart.
+  const skip = (name: string) => ({ name, state: "passed" as const, skipped: true as const })
+  assert.deepEqual(pullOutcome(reading({ checks: [check("lint", "passed"), check("unit", "passed"), skip("e2e"), skip("deploy"), skip("docs")] }), "checks", SINCE), { kind: "settled", passed: 2, failed: [], skipped: 3 }, "a skipped check isn't counted passed")
+  assert.deepEqual(pullOutcome(reading({ checks: [skip("e2e"), skip("deploy"), skip("docs")] }), "checks", SINCE), { kind: "settled", passed: 0, failed: [], skipped: 3 }, "all skipped still settles: nothing more is coming")
+  assert.deepEqual(pullOutcome(reading({ checks: [skip("e2e"), check("lint", "failed")] }), "checks", SINCE), { kind: "settled", passed: 0, failed: ["lint"], skipped: 1 })
+  assert.deepEqual(pullOutcome(reading({ required: ["ci"], checks: [skip("ci")] }), "checks", SINCE), { kind: "settled", passed: 0, failed: [], skipped: 1 }, "a required check that was skipped ran by GitHub's rules, so it isn't missing")
+  assert.equal(pullOutcome(reading({ required: ["ci"], checks: [skip("docs")] }), "checks", SINCE, SINCE + 1), undefined, "one a path filter kept from appearing at all is missing, as before")
 
   const approved = reading({ reviews: [{ login: "ada", state: "approved", at: SINCE + 20 }] })
   assert.deepEqual(pullOutcome(approved, "review", SINCE), { kind: "review", by: "ada", state: "approved" })
@@ -90,6 +97,25 @@ console.log("outcomes: settled, first failure, review, merged and closed, each m
   assert.equal(mixedNote, `Mako: PR acme/app#371 checks settled: 1 failed (lint), 2 cancelled (e2e, docs). ${URL}`)
   assert.deepEqual(pullWakeWords(mixedNote), { line: "Mako: PR acme/app#371 checks settled: 1 failed (lint), 2 cancelled (e2e, docs).", url: URL })
   assert.equal(pullWakeNote("#3", undefined, { kind: "settled", passed: 1, failed: [], cancelled: [] }), "Mako: PR #3 checks settled: 1 passed.", "no cancelled names, no cancelled words")
+  // Skipped checks are said as skipped, and a head where every check was skipped says none ran.
+  const skippedNotes: [PullOutcome, string][] = [
+    [{ kind: "settled", passed: 2, failed: [], skipped: 3 }, "checks settled: 2 passed, 3 skipped"],
+    [{ kind: "settled", passed: 1, failed: [], skipped: 1 }, "checks settled: 1 passed, 1 skipped"],
+    [{ kind: "settled", passed: 0, failed: [], skipped: 3 }, "checks settled: all 3 skipped (none ran)"],
+    [{ kind: "settled", passed: 0, failed: [], skipped: 1 }, "checks settled: 1 skipped (none ran)"],
+    [{ kind: "settled", passed: 2, failed: [], skipped: 1, cancelled: ["e2e"] }, "checks settled: 2 passed, 1 skipped, 1 cancelled (e2e)"],
+    [{ kind: "settled", passed: 0, failed: [], skipped: 2, cancelled: ["e2e"] }, "checks settled: 0 passed, 2 skipped, 1 cancelled (e2e)"],
+    [{ kind: "settled", passed: 0, failed: ["lint"], skipped: 2 }, "checks settled: 1 failed (lint)"],
+    [{ kind: "settled", passed: 3, failed: [], skipped: 0 }, "checks settled: all 3 passed"],
+  ]
+  for (const [outcome, words] of skippedNotes) {
+    const said = pullWakeNote("acme/app#371", URL, outcome, "e".repeat(40))
+    assert.equal(said, `Mako: PR acme/app#371 ${words}; observed head ${"e".repeat(40)}. ${URL}`)
+    assert.deepEqual(pullWakeWords(said), { line: said.slice(0, -URL.length - 1), url: URL }, `its event line reads "${words}" back`)
+  }
+  // Wordings older builds wrote stay readable in saved transcripts.
+  for (const words of ["checks settled: all 7 passed", "checks settled: 1 passed", "checks settled: 3 passed, 1 cancelled (e2e)", "checks settled: 0 passed, 1 cancelled (e2e)"])
+    assert.deepEqual(pullWakeWords(`Mako: PR acme/app#371 ${words}. ${URL}`), { line: `Mako: PR acme/app#371 ${words}.`, url: URL })
   assert.equal(pullWakeWords("Mako: PR acme/app#371 merged. Please fix it."), undefined, "a person's words that start the same aren't the note")
   assert.equal(pullWakeWords("Check the PR"), undefined)
 
@@ -161,6 +187,11 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   assert.deepEqual(apart?.checks.map((each) => each.state), ["cancelled", "passed"], "a job of the same name in another workflow is another check")
   const events = await runs(run("CI", "test", "FAILURE", "2026-11-13T10:00:00Z"), run("CI", "test", "SUCCESS", "2026-11-13T10:00:05Z"))
   assert.deepEqual(events?.checks.map((each) => each.state), ["failed", "passed"], "a failure is never hidden by another run of its check (push and pull_request runs read alike)")
+  const skipping = await runs(run("CI", "e2e", "SKIPPED", "2026-11-13T10:00:00Z"), run("CI", "lint", "SUCCESS", "2026-11-13T10:00:00Z"), run("CI", "unit", "NEUTRAL", "2026-11-13T10:00:00Z"))
+  assert.deepEqual(skipping?.checks.map(({ name, state, skipped }) => ({ name, state, skipped })), [{ name: "e2e", state: "passed", skipped: true }, { name: "lint", state: "passed", skipped: undefined }, { name: "unit", state: "passed", skipped: undefined }], "the reader keeps that a check was skipped")
+  assert.deepEqual(pullOutcome(skipping!, "checks", SINCE), { kind: "settled", passed: 2, failed: [], skipped: 1 })
+  const none = await runs(run("CI", "e2e", "SKIPPED", "2026-11-13T10:00:00Z"), run("CI", "deploy", "SKIPPED", "2026-11-13T10:00:00Z"))
+  assert.equal(pullWakeNote("acme/app#635", URL, pullOutcome(none!, "checks", SINCE)!), `Mako: PR acme/app#635 checks settled: all 2 skipped (none ran). ${URL}`, "a head whose checks were all skipped isn't said to have passed")
 
   const bare = await readPull({ number: 12, cwd: "/work" }, async (_cwd, args) => (asked.push({ cwd: _cwd, args }), JSON.stringify({ state: "MERGED", url: URL })))
   assert.deepEqual(asked.at(-1)?.args, ["pr", "view", "12", "--json", "state,url,headRefOid,baseRefName,author,statusCheckRollup,latestReviews"], "a bare number is read in the Fin's folder")

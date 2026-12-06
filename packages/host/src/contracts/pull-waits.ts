@@ -17,7 +17,11 @@ export interface PullReading {
   headAt?: number
   /** Its author's login: their own review comments are replies, not a review. */
   author?: string
-  checks: { name: string; state: "passed" | "failed" | "running" | "cancelled" | "unknown"; at?: number }[]
+  /**
+   * `skipped` marks a check GitHub skipped (path filters, an `if:`, a draft): its merge rules count it as passed, so its
+   * state is `passed`, but it ran nothing, and a Fin told it passed would think its change was tested.
+   */
+  checks: { name: string; state: "passed" | "failed" | "running" | "cancelled" | "unknown"; skipped?: true; at?: number }[]
   /**
    * The checks its base branch requires (rulesets and branch protection), by name, when they could be read: its
    * checks have settled only once each of these ran. Absent when unreadable, and then settling is as it was.
@@ -44,7 +48,7 @@ export type PullOutcome =
   | { kind: "no-checks"; minutes: number; missing?: string[] }
   | { kind: "incomplete"; minutes: number; running: string[] }
   | { kind: "unreadable"; minutes: number }
-  | { kind: "settled"; passed: number; failed: string[]; cancelled?: string[] }
+  | { kind: "settled"; passed: number; failed: string[]; cancelled?: string[]; skipped?: number }
   | { kind: "failed"; check: string; running: number }
   | { kind: "review"; by: string; state: "approved" | "changes" | "commented" }
   | { kind: "merged" }
@@ -85,7 +89,11 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   if (!running && missing.length) return failed[0] ? { kind: "failed", check: failed[0].name, running: 0 } : due ? { kind: "no-checks", minutes, missing } : undefined
   // A run cancelled with no newer one after it (the reader drops one a newer run replaced) settled without failing.
   const cancelled = checks.filter((check) => check.state === "cancelled").map((check) => check.name)
-  if (!running) return { kind: "settled", passed: checks.length - failed.length - cancelled.length, failed: failed.map((check) => check.name), ...(cancelled.length && { cancelled }) }
+  // A skipped check settles as GitHub's merge rules count it, passed, but is said apart: it ran nothing. A required one
+  // that was skipped is there by name, so it isn't missing; one whose whole workflow a path filter skipped never
+  // appears at all, and is missing above.
+  const skipped = checks.filter((check) => check.state === "passed" && check.skipped).length
+  if (!running) return { kind: "settled", passed: checks.length - failed.length - cancelled.length - skipped, failed: failed.map((check) => check.name), ...(cancelled.length && { cancelled }), ...(skipped && { skipped }) }
   // Checks can start after a push, so this clock is conservative. With no timestamp, first seeing the head is the bound.
   const firstSeen = seen ?? since
   const headAt = reading.headAt !== undefined && Number.isFinite(reading.headAt) && reading.headAt > 0
@@ -107,8 +115,12 @@ function outcomeWords(outcome: PullOutcome): string {
   switch (outcome.kind) {
     case "settled": {
       const cancelled = outcome.cancelled?.length ? `, ${outcome.cancelled.length} cancelled (${listed(outcome.cancelled)})` : ""
-      if (!outcome.failed.length) return `checks settled: ${outcome.passed === 1 && !cancelled ? "1 passed" : cancelled ? `${outcome.passed} passed` : `all ${outcome.passed} passed`}${cancelled}`
-      return `checks settled: ${outcome.failed.length} failed (${listed(outcome.failed)})${cancelled}`
+      if (outcome.failed.length) return `checks settled: ${outcome.failed.length} failed (${listed(outcome.failed)})${cancelled}`
+      const skipped = outcome.skipped ?? 0
+      // Every check skipped: settled, but nothing was tested, and the words say so.
+      if (skipped && !outcome.passed && !cancelled) return `checks settled: ${skipped === 1 ? "1 skipped" : `all ${skipped} skipped`} (none ran)`
+      const passed = cancelled || skipped ? `${outcome.passed} passed` : outcome.passed === 1 ? "1 passed" : `all ${outcome.passed} passed`
+      return `checks settled: ${passed}${skipped ? `, ${skipped} skipped` : ""}${cancelled}`
     }
     case "no-checks":
       return outcome.missing?.length ? `required checks missing after ${outcome.minutes}m: ${listed(outcome.missing)}` : `checks: none after ${outcome.minutes}m`
@@ -132,7 +144,8 @@ export function pullWakeNote(pull: string, url: string | undefined, outcome: Pul
   return `${PULL_WAKE_HEAD}${pull} ${outcomeWords(outcome)}${head ? `; observed head ${head}` : ""}.${url ? ` ${url}` : ""}`
 }
 const PULL_WAKE_HEAD = "Mako: PR "
-const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|1 passed|\d+ passed|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging`
+// Saved transcripts keep every wording a build ever wrote, so a wording only gains alternatives here, never loses one.
+const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging`
 const PULL_WAKE = new RegExp(String.raw`^Mako: PR ([\w.-]+\/[\w.-]+#\d+|#\d+) (${OUTCOME_WORDS})(; observed head [a-f0-9]{40,64})?\.(?: (https?:\/\/\S+))?$`)
 
 /** A wake's note read back from its words, as a saved transcript keeps it: what its event line says, and the link. */

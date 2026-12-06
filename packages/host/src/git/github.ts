@@ -779,7 +779,9 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
     checks: checks.map((raw) => {
       const check = toCheck(raw)
       const at = timeOf(raw.completedAt ?? raw.startedAt)
-      return { name: check.name, state: check.state, ...(at !== undefined && { at }) }
+      // Skipped rides beside the state, not as one: the watch's observation cursor keys on name, state and time, so an
+      // outcome claimed before this kept it doesn't come round again.
+      return { name: check.name, state: check.state, ...(check.skipped && { skipped: true as const }), ...(at !== undefined && { at }) }
     }),
     reviews: reviews.map((raw) => {
       const at = timeOf(raw.submittedAt)
