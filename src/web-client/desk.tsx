@@ -1,3 +1,4 @@
+import { useFolderHoldNotice } from "@/components/composer/folder-notice"
 import { useAccountRoomNotice, useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
 import { BOARD_MAX_FOLDERS } from "@mako/host/contracts/project-pulls"
 import { PullsPageView } from "@/components/pulls/pulls-page"
@@ -174,6 +175,8 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   useEffect(() => registerNotice("limit-continue", useLimitContinueNotice, -4), [])
   useEffect(() => registerNotice("limit-back", useLimitBackNotice, -4), [])
   useEffect(() => registerNotice("account-room", useAccountRoomNotice, -4), [])
+  // Messages waiting for their Thread's folder: its way back, the path asked for here, where there's no folder chooser.
+  useEffect(() => registerNotice("folder-hold", useFolderHoldNotice, -6), [])
 
   return (
     <AskBringBack value={askBringBack}>

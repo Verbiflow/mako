@@ -92,7 +92,7 @@ import type { RecordRef } from "@mako/sessions/entries"
 import type { NativeRequest, NativeRequestInput } from "./native-requests.js"
 import type { ForkInput, TransferInput } from "./conversation-control.js"
 import type { HarnessDescriptor, ContextBreakdown, HarnessProfile, LivePermissionResponse, PromptAttachment } from "./providers-acp.js"
-import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume } from "./live-conversations.js"
+import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
 import type { ConversationSettings } from "./turn-continuation.js"
 import type { KeepAwakeSettings, KeepAwakeState } from "./keep-awake.js"
 import type { LiveHistoryRead, LiveHistoryChunk } from "./live-history.js"
@@ -564,6 +564,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<SignInReadiness | null>("mako:live-sign-in-readiness", id),
     liveSignInResume: (id: string, anyway: boolean) =>
       invokeTrustedHost<SignInResume>("mako:live-sign-in-resume", id, anyway),
+    /** Remake worktree, for messages waiting on a Thread's worktree that's gone; then they go. */
+    liveFolderRemake: (id: string) => invokeTrustedHost<FolderRecovery>("mako:live-folder-remake", id),
+    /** Choose folder: where a conversation's missing folder (or its worktree's project) is now; then what waited goes. */
+    liveFolderChoose: (id: string, folder: string) => invokeTrustedHost<FolderRecovery>("mako:live-folder-choose", id, folder),
     liveEarlier: (id: string) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-earlier", id),
     liveBind: (id: string, path: string) =>

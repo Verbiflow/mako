@@ -763,7 +763,22 @@ gone (`worktreeRemadeText`); its sender reads it in the receipt. When it
 can't be made again (its project or its commit gone) the message is
 delivered all the same, saying exactly why, and the start goes on as for any
 removed worktree (`test-worktree-retention-fins.ts`, in
-`test:thread-worktrees`). A
+`test:thread-worktrees`). Any Thread's worktree removed outside Mako, by hand
+or by `git worktree prune`, is made again the same way before a start or a wake
+(`ThreadWorktreeService.remakeGone`, read from its start's receipt), on its
+branch, or from its remote's when the branch was deleted here, with a quiet
+line in the transcript saying where and that installed packages and build
+output went with the folder. A start that still finds its folder gone sends
+nothing: its messages wait for the folder (`FolderHold`, rule 18 of
+`docs/delivery-queue.md`) under one line above the composer, on the desk and
+in the web app alike (`useFolderHoldNotice`, the phone's `FolderWaitCard`),
+offering the one thing that brings it back: nothing for a disk that isn't
+mounted, which the host follows and sends by itself once it is; Remake
+worktree for a worktree Mako couldn't make; Choose folder for a folder or a
+worktree's project that moved (`remakeFrom`, which checks the folder holds the
+Thread's branch or commit), its path asked for where there's no folder
+chooser (`test-missing-folder.ts`; `test:folder-hold-ui` draws each line on the
+mock desk, light and dark). A
 stop also pauses what was queued for the Fin (`halt`), and a stop of one
 stopped already ends whatever still runs there. A paused message first in
 line holds the ones behind it (the person editing it keeps its place), and

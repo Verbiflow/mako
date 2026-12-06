@@ -3,6 +3,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { resumable, type ProviderBinding } from "../contracts/conversation-control.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
+import { folderHeld } from "../contracts/folder-hold.js"
 import { goalWorking } from "../contracts/live-goals.js"
 import { heldWork } from "../contracts/background-work.js"
 import { disconnectNativeAgents, isActiveNativeAgent, isBusyProviderWork } from "../contracts/native-agents.js"
@@ -788,7 +789,7 @@ export class LiveHibernation {
       const requests = this.access.failedStart(resident, { error }, true)
       // A message that goes again by itself leaves the session asleep, not failed: the next attempt wakes it. So does a
       // wake ahead of a message not yet queued: that message's own wake meets the same failure, and holds it to retry.
-      const waits = retriesBegun(resident.snapshot.requests, requests) ||
+      const waits = retriesBegun(resident.snapshot.requests, requests) || folderHeld(resident.snapshot.requests, requests) ||
         (ahead && !resident.snapshot.requests.some((request) => request.status === "queued"))
       resident.snapshot = {
         ...resident.snapshot,

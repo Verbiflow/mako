@@ -137,7 +137,8 @@ export function requestRecovery(
   else if (failed && (request.failure === "transcript-rejected" || request.failure === "session-lost")) primary = { kind: "history" }
   else if (resend) primary = resend
   else if (settings) primary = settings
-  else if (failed && request.failure === "missing-folder") primary = { kind: "copy" }
+  // Nothing reached the agent: sent again, it waits for the folder under the line that brings it back (`FolderHold`).
+  else if (failed && request.failure === "missing-folder") primary = { kind: "resend", label: "Send again" }
   else primary = { kind: "restore" }
 
   const candidates: Array<RecoveryAction | undefined> = [
@@ -248,7 +249,7 @@ function recoveryGuidance(
     case "launch-failed":
       return `${agent} wouldn't start, so nothing was sent; what it said is under Details.`
     case "missing-folder":
-      return `This thread's folder is gone, so ${agent} can't start here; restore it, or copy the message to a thread in a folder that exists.`
+      return `This thread's folder was gone, so ${agent} never got it; sent again, it waits for the folder under the line above the composer that brings it back.`
     case "transport-limit":
       return `Mako couldn't read a response this large from ${agent}; the message is kept, and an updated Mako can reopen the session.`
     case "resume-failed":

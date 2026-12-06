@@ -378,6 +378,9 @@ const replays = [
   "mako:live-continue",
   /** `LiveConversations.holdUntil`, through `submit`: the request id; the repeated words are the failed request's. */
   "mako:live-hold-until",
+  /** `LiveFolderHolds.remake` and `choose`: a worktree made again is there for a repeat, which finds nothing waiting. */
+  "mako:live-folder-remake",
+  "mako:live-folder-choose",
   /** `LiveConversations.continueWithHistory`: the refused request names its copy and switch; a repeat finds them made. */
   "mako:live-continue-with-history",
   /** `LiveConversations.start`: the conversation id; a second start returns the session. */

@@ -460,6 +460,12 @@ export interface LiveRequest {
    * second failure counts on from this one; gone once it's sent.
    */
   retry?: RequestRetry
+  /**
+   * A `held` message whose conversation's folder was gone when its start looked (`FolderHold`): it waits, unsent, until
+   * the folder is there again, by whatever brings it back (a disk mounted, the worktree made again, the folder chosen
+   * where it moved), and then goes by itself (`LiveFolderHolds`). Gone once it's released.
+   */
+  folder?: import("./folder-hold.js").FolderHold
   /** A digest of an Apex's Fins' news (`AgentWakes`): the notices it carries, which a notice arriving before it's sent joins. */
   digest?: {
     notices: Notice[]
@@ -510,11 +516,19 @@ export interface LiveRequest {
   context?: ContextManifest[]
 }
 
+/** What a way back for a missing folder did (`LiveFolderHolds`): the folder is there and what waited goes, or why not. */
+export type FolderRecovery =
+  /** `note`: what a worktree made again lost, said once ("installed packages and build output went with the folder"). */
+  | { kind: "back"; note?: string }
+  | { kind: "failed"; why: string }
+
 export interface LiveSummary {
   /** A journaled compaction incident must recover even when no window opens its conversation. */
   hasCompactionRecovery?: boolean
   /** A sign-out holds work here, including an accepted cut with no queued messages. No transcript read needed. */
   hasSignInHold?: boolean
+  /** The folder a message here waits for (`FolderHold.path`), followed from the host's start, read in or not. */
+  folderHold?: string
   /** Saved session questions keep their conversation controls available after process exit. */
   hasSessionQuestions?: boolean
   /** Every native session file the conversation's bindings read, loaded or not. */

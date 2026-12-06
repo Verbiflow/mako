@@ -1,3 +1,4 @@
+import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
 import type { WalPrimer, WalCheckpoint } from "./wal-primer.js"
 import { ProviderFailureEvidenceSchema, StoredFailureFields, readStoredFailure, savedFailure, storedFailureEvidence, type ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
@@ -57,6 +58,9 @@ import { sharedBase } from "./shared-entries.js"
 import { EntryPager, type PagedRows, type PagedTable } from "./paged-entries.js"
 import { atOnce, inSlices, StepsStopped, type Steps } from "@mako/sessions/slices"
 import { holdDue, holdOf, sooner, transferDue } from "../contracts/request-hold.js"
+
+/** The folder a held message waits for, read from the journal's requests for its summary (`LiveSummary.folderHold`). */
+const HeldFolderRowSchema = z.object({ path: z.string() }).optional()
 
 export const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
   id: z.string(),
@@ -220,6 +224,7 @@ export const LiveRequestSchema = z.object({
   signIn: z.object({ id: z.string().uuid().optional(), verification: z.number().int().nonnegative().optional(), ready: z.string().uuid().optional(), harness: z.string(), account: z.string(), credential: z.string(), at: z.number() }).optional(),
   wake: z.object({ at: z.number(), after: z.string(), since: z.number().optional() }).optional(),
   retry: RequestRetrySchema.optional(),
+  folder: FolderHoldSchema.optional(),
   digest: z.object({ notices: z.array(NoticeSchema), lines: z.array(z.string()).optional(), sentAt: z.number().optional(), heard: z.literal(true).optional(), resting: z.literal(true).optional(), nextTry: z.number().optional() }).optional(),
   interruption: z
     .object({
@@ -632,7 +637,7 @@ export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLog
  * router's word on a conversation it relays or reads from the account's copy, never a journal's. `parent` is its
  * Thread's edge, read from the Thread store whenever it's listed, and `children` its children's count, read from them.
  */
-type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
+type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
 
 /**
  * Whether `next` holds metadata `previous` did not. Fields are compared by
@@ -1197,7 +1202,8 @@ export class LiveJournal {
     const unsettled = this.unsettled()
     const cut = this.cut()
     const hasSignInHold = this.db.prepare(`SELECT 1 FROM requests WHERE value LIKE '%"signIn":%' AND json_extract(value, '$.signIn') IS NOT NULL AND json_extract(value, '$.status') != 'canceled' LIMIT 1`).get() !== undefined
-    return { ...summary, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true } }
+    const folderHold = HeldFolderRowSchema.parse(this.db.prepare(`SELECT json_extract(value, '$.folder.path') AS path FROM requests WHERE value LIKE '%"folder":%' AND json_extract(value, '$.folder.path') IS NOT NULL AND json_extract(value, '$.status') = 'held' LIMIT 1`).get())?.path
+    return { ...summary, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
   }
 
   /**

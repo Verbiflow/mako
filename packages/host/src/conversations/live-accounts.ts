@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { ExecutionAccountChanged, resumes, type VerifiedSignIn } from "../harnesses/index.js"
+import { ExecutionAccountChanged, MissingWorkingDirectoryError, resumes, type VerifiedSignIn } from "../harnesses/index.js"
 import type { AccountRemovalSession, AccountRemovalWait } from "../contracts/accounts.js"
 import type { AccountSwitchWait, LiveRequest, LiveSnapshot, SignInHold, SignInReadiness, SignInResume } from "../contracts/live-conversations.js"
 import { isBusyProviderWork } from "../contracts/native-agents.js"
@@ -11,6 +11,8 @@ import { SessionBusyError } from "../contracts/session-hold.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { SessionHeldError } from "../threads/index.js"
 import { holdForSignIn, releaseSignIn, signInPause } from "../contracts/sign-in-hold.js"
+import { holdForFolder } from "../contracts/folder-hold.js"
+import { folderGone } from "./live-folder-holds.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import { continueTurnPrompt } from "../contracts/turn-continuation.js"
 import { promptFingerprint } from "./live-assets.js"
@@ -48,8 +50,9 @@ export class LiveAccounts {
   stop(): void { this.stopped = true }
 
   /**
-   * Queued work once a launch failed: it waits for the user when the account signed out, waits and goes again by
-   * itself when the cause clears by itself and the session can reopen (`retryCause`), and fails otherwise.
+   * Queued work once a launch failed: it waits for the user when the account signed out, waits for the folder when its
+   * folder is gone (`FolderHold`), waits and goes again by itself when the cause clears by itself and the session can
+   * reopen (`retryCause`), and fails otherwise.
    */
   failedStart(resident: Resident, boundary: FailureBoundary, resuming: boolean): LiveRequest[] {
     const message = errorMessage(boundary)
@@ -57,6 +60,13 @@ export class LiveAccounts {
     const failure = classifyStartFailure(message, resuming, evidence)
     if (failure === "auth" && !(boundary.error instanceof ExecutionAccountChanged))
       return holdForSignIn(resident.snapshot.requests, this.signInHold(resident))
+    if (failure === "missing-folder" && resident.snapshot.requests.some((request) => request.status === "queued")) {
+      // Nothing reached the harness: the messages wait, unsent, for the folder, and the hold says what brings it back.
+      const path = boundary.error instanceof MissingWorkingDirectoryError ? boundary.error.cwd : resident.snapshot.session.cwd
+      const gone = folderGone(path, resident.folderRemake)
+      hostLog("live", "messages wait for their conversation's folder", { conversation: resident.snapshot.session.id, path, gone: gone.kind })
+      return holdForFolder(resident.snapshot.requests, { path, gone, at: Date.now() })
+    }
     const busy = boundary.error instanceof SessionBusyError || boundary.error instanceof SessionHeldError
     // A start with nothing to resume is retried too: its release starts it again (`LiveLaunches.relaunch`).
     const cause = resuming || !launched(activeBinding(resident)) ? transientCause(message, failure, busy, evidence) : undefined

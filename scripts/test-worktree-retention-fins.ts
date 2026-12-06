@@ -297,7 +297,7 @@ try {
     await retire()
     await rename(repo, `${repo}.moved`)
     const gone = await service.restoreRetired(worktree)
-    assert.deepEqual(gone, { kind: "failed", path: worktree, why: `its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.` })
+    assert.deepEqual(gone, { kind: "failed", path: worktree, why: `its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`, project: repo })
     assert.equal(existsSync(worktree), false)
     assert.equal(world.store.retiredWorktrees().length, 1, "the record waits for the next try")
     await rename(`${repo}.moved`, repo)

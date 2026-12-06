@@ -2847,6 +2847,8 @@ const inputs = {
         })
         .optional(),
     ]),
+  "mako:live-folder-choose": () => z.tuple([z.string(), z.string()]),
+  "mako:live-folder-remake": () => z.tuple([z.string()]),
   "mako:live-fork": () =>
     z.tuple([
       z.string(),
@@ -5281,6 +5283,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-files-find", "conversations"],
   ["mako:live-files-folders", "conversations"],
   ["mako:live-files-grep", "conversations"],
+  ["mako:live-folder-choose", "conversations"],
+  ["mako:live-folder-remake", "conversations"],
   ["mako:live-fork", "conversations"],
   ["mako:live-goal", "conversations"],
   ["mako:live-hold-until", "conversations"],
