@@ -22,22 +22,37 @@ import type { ScriptedReply } from "./scripted-model.ts"
  * Then, each step timed:
  * 1. a Thread starts on the Mac in its own worktree of `--repository`, and its turn edits the checkout: a tracked file
  *    changed and left uncommitted, an untracked file, and a commit the remote doesn't have;
- * 2. it moves to the second device (`mako:thread-move` with `to: {device}`), which clones the repository itself; there
+ * 2. it's weighed for the second device as an open Thread's place picker weighs it (`mako:thread-move-check`), then
+ *    moves there (`mako:thread-move` with `to: {device}`), which clones the repository itself; there
  *    its worktree holds the same three changes at the same commit, and its next turn's model hears the first turn's
  *    words: the transcript arrived;
  * 3. a turn on the second device, sent from the Mac's client as the person at the Mac sends one, edits again and commits;
- * 4. the second device moves it back to the Mac, asked on that device's own host, and the Mac's worktree has both
- *    devices' work; a turn there runs on the Mac and hears every earlier turn;
+ * 4. it moves back from the Mac's picker: the Mac weighs and asks the move of the device that runs it, which takes it
+ *    back to the Mac (`CloudConversations` relays both), and the Mac's worktree has both devices' work; a turn there
+ *    runs on the Mac and hears every earlier turn;
  * 5. a Thread started on the second device from the Mac's client (`mako:live-start` with `device`), and one from the
  *    web app: the proof prints `WEB {"device","repository","word","prompt"}` and waits for the second device's model to
  *    hear the word, which whoever drives the proof sends from the web app's New, the second device chosen;
- * 6. a Thread on Codex, which the second device lacks, is refused with the fix (installing it there) before
- *    anything is released, and moves once the fix is applied through the account (`mako:harness-install` on that
- *    device), as the picker's Install there does;
+ * 6. a Thread on Codex, which the second device lacks: the picker's check says so with its fix, the move is refused
+ *    before anything is released, and once Codex is installed there through the account (`mako:device-harness-install`)
+ *    the check says it isn't signed in there, with Sign in; the sign-in is asked from the Mac (`mako:device-sign-in`),
+ *    the device runs Codex's own sign-in and its page comes back to the Mac. The person finishing that page at OpenAI
+ *    is the one thing stood in for: the proof cancels it and writes the key sign-in Codex's `login --with-api-key`
+ *    would, on the device, which reads Codex again. Then the check says ready, the move goes and a turn runs there;
+ *    with the web app, the phone then switches that Thread to OpenCode from its composer's chip, and its next turn runs
+ *    on OpenCode there (`SWITCHWEB`);
  * 7. an Apex with a Fin at work on the second device moves there with its tree carried, and the Fin's report wakes it
  *    where it runs now;
  * 8. an agent's own `thread_move` to the second device by its name, on full access, and the Thread's next turn runs
- *    there.
+ *    there;
+ * 9. a project folder of two repositories (`--repository` and `--second`): a Thread in its own worktrees of both edits
+ *    each, moves to the second device, which clones the whole project and mirrors the folder, a turn there edits both
+ *    again, and it comes back with both devices' work in each repository;
+ * 10. with the web app, Move to… on the phone: the proof prints `MOVEWEB {"device","title","thread","word"}` for a
+ *    Thread on the Mac and waits for it to arrive on the second device, which whoever drives it chooses in the phone's
+ *    Move to…;
+ * 11. with `--account cloud`, a cloud Thread straight to the second device: a Thread moved from the Mac to the cloud is
+ *    taken by the second device (`mako:thread-return` there), which never ran it, and its next turn runs there.
  *
  * Every word a turn is asked for is one only this run knows, so where each turn ran is plain: each device's model hears
  * only its own device's turns. The report (`report.json`: each step with its time and what it found) and both hosts'
@@ -46,9 +61,10 @@ import type { ScriptedReply } from "./scripted-model.ts"
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-device-moves.ts --cloud https://… --out <folder> \
  *     [--image <device image>] [--root <empty folder>] [--repository https://github.com/octocat/Hello-World] \
- *     [--account cloud|free] [--relay-port <ignored>] [--keep]
+ *     [--second https://github.com/octocat/Spoon-Knife] [--account cloud|free] [--relay-port <ignored>] [--keep]
  *
- * It prints `JOIN {"device","url","code"}` for each device, `STEP …` lines, one `WEB …`, then `DONE {"ok",…}`.
+ * It prints `JOIN {"device","url","code"}` for each device, `STEP …` lines, then with the web app `WEB …`, `MOVEWEB …`
+ * and on a Linux machine `SWITCHWEB {"device","title","thread","harness","prompt","word"}`, then `DONE {"ok",…}`.
  */
 const { values } = parseArgs({
   options: {
@@ -57,6 +73,8 @@ const { values } = parseArgs({
     cloud: { type: "string" },
     image: { type: "string" },
     repository: { type: "string", default: "https://github.com/octocat/Hello-World" },
+    // The project folder's second repository, beside `--repository`.
+    second: { type: "string", default: "https://github.com/octocat/Spoon-Knife" },
     account: { type: "string", default: "cloud" },
     // Taken as the placed Fins proof takes it, so one driver runs either; this proof reaches the cloud directly.
     "relay-port": { type: "string" },
@@ -74,6 +92,11 @@ const root = values.root ? resolve(values.root) : await mkdtemp(join(homedir(), 
 if ((await readdir(root).catch(() => [])).length) throw new Error(`${root} isn't empty: give the proof a folder of its own`)
 await mkdir(root, { recursive: true })
 const run = promisify(execFile)
+/** The project folder's repositories, by their folder names there. */
+const REPOS = { first: repoName(values.repository), second: repoName(values.second) }
+function repoName(url: string): string {
+  return new URL(url).pathname.split("/").at(-1)?.replace(/\.git$/, "") ?? "project"
+}
 const say = (word: string, value?: JsonValue) => console.log(value === undefined ? word : `${word} ${JSON.stringify(value)}`)
 
 // Letters alone: the scripted models hear "single word X" for X in capitals.
@@ -82,10 +105,14 @@ const W = (name: string) => `${name}${tag}`
 const WORDS = {
   first: W("ALPHA"), linux: W("BRAVO"), home: W("CHARLIE"), startedThere: W("DELTA"), web: W("ECHO"), codex: W("FOXTROT"),
   apex: W("GOLF"), fin: W("HOTEL"), agent: W("INDIA"), afterAgent: W("JULIET"), codexThere: W("KILO"),
+  duo: W("MIKE"), duoThere: W("NOVEMBER"), duoHome: W("OSCAR"), moveWeb: W("PAPA"), moveWebThere: W("QUEBEC"),
+  switchWeb: W("ROMEO"), cloud: W("SIERRA"), cloudThere: W("TANGO"),
 }
 const ONE_WORD = /Reply with the single word ([A-Za-z0-9]+)\./g
 /** A turn that edits the checkout: `EDITS <word>` asks for the three kinds of change a move must carry. */
 const EDITS = /Make the device proof's edits for ([A-Za-z0-9]+)\./g
+/** A turn in a project folder of two repositories: `DUO <word>` asks for a change in each, one of them committed. */
+const DUO = /Make the project proof's edits for ([A-Za-z0-9]+)\./g
 /** A turn whose agent moves its own Thread: `thread_move` to the named device, then a short command, then its word. */
 const MOVE = /Move this Thread to the device ([A-Za-z0-9-]+) with thread_move \(proof ([A-Za-z0-9]+)\)\./g
 
@@ -94,6 +121,13 @@ const edits = (word: string) => [
   { token: `readme-${word}`, command: `echo readme-${word} >> README` },
   { token: `new-${word}.txt`, command: `echo new-${word} > new-${word}.txt` },
   { token: `commit-${word}.txt`, command: `echo commit-${word} > commit-${word}.txt && git add commit-${word}.txt && git -c user.name=Proof -c user.email=proof@example.invalid commit -q -m commit-${word}` },
+]
+
+/** The project proof's edits for a word: an uncommitted change in the first repository, an untracked file and a commit in the second. */
+const duoEdits = (word: string, first: string, second: string) => [
+  { token: `duo-readme-${word}`, command: `echo duo-readme-${word} >> ${first}/README` },
+  { token: `duo-new-${word}.txt`, command: `echo duo-new-${word} > ${second}/duo-new-${word}.txt` },
+  { token: `duo-commit-${word}.txt`, command: `cd ${second} && echo duo-commit-${word} > duo-commit-${word}.txt && git add duo-commit-${word}.txt && git -c user.name=Proof -c user.email=proof@example.invalid commit -q -m duo-commit-${word}` },
 ]
 
 /** A gate the Fin's model waits at, so it's at work when its Apex moves. */
@@ -111,6 +145,11 @@ async function reply(text: string): Promise<ScriptedReply> {
     // OpenCode keeps MCP tools in Code Mode, so the agent's call goes through its `execute`.
     if (!text.includes(key)) return { call: { id: `call_move_${token}`, name: "execute", arguments: { code: `return await tools.mako.thread_move(${JSON.stringify({ to: "device", device, clientKey: key })})` } } }
     if (!text.includes(`slept-${token}`)) return { call: { id: `call_sleep_${token}`, name: "shell", arguments: { command: `sleep 8; echo slept-${token}` } } }
+  }
+  const duo = [...text.matchAll(DUO)].at(-1)?.[1]
+  if (duo) {
+    const next = duoEdits(duo, REPOS.first, REPOS.second).find((edit) => !text.includes(edit.token))
+    if (next) return { call: { id: `call_${next.token.replace(/\W/g, "_")}`, name: "shell", arguments: { command: next.command } } }
   }
   const editing = [...text.matchAll(EDITS)].at(-1)?.[1]
   if (editing) {
@@ -156,6 +195,9 @@ const SnapshotSchema = z.object({
 }).loose()
 type Snapshot = z.infer<typeof SnapshotSchema>
 const OutcomeSchema = z.object({ kind: z.string(), reason: z.string().optional(), device: z.object({ id: z.string(), name: z.string().optional() }).loose().optional(), conversation: z.string().optional() }).loose()
+const ReturnSchema = z.object({ kind: z.string(), reason: z.string().optional() }).loose()
+const CheckSchema = z.object({ kind: z.string(), reason: z.string().optional(), block: z.object({ kind: z.string(), harness: z.string(), line: z.string(), instead: z.string().optional() }).loose().optional() }).loose()
+const SignInSchema = z.object({ login: z.object({ id: z.string(), harness: z.string(), url: z.string().optional(), paste: z.string().optional() }).loose() }).loose()
 const StartedSchema = z.object({ child: z.string().optional(), name: z.string(), state: z.string(), place: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose()
 const ListedSchema = z.object({ children: z.array(z.object({ child: z.string(), name: z.string(), place: z.string().optional(), state: z.object({ kind: z.string() }).loose() }).loose()) }).loose()
 
@@ -187,6 +229,29 @@ function holds(found: Awaited<ReturnType<typeof checkout>>, word: string, commit
   if (!found.readme.includes(`readme-${word}`)) return `README lacks ${word}'s line: ${found.readme.join(" | ")}`
   if (!found.status.includes(`?? new-${word}.txt`)) return `new-${word}.txt isn't untracked: ${found.status.join(", ")}`
   if (committed === "unpushed" && !found.unpushed.includes(`commit-${word}`)) return `commit-${word} isn't an unpushed commit: ${found.unpushed.join(", ")}`
+  return undefined
+}
+
+/** What a project folder's two worktrees hold of the project proof's edits: each one's status, head and unpushed commits. */
+async function duoCheckout(device: ProofDevice, folder: string) {
+  const each = async (name: string) => {
+    const at = `${folder}/${name}`
+    return {
+      status: (await device.shell("git status --porcelain", at)).split("\n").filter(Boolean),
+      head: (await device.shell("git rev-parse HEAD", at)).trim(),
+      unpushed: (await device.shell("git log --format=%s HEAD --not --remotes", at)).split("\n").filter(Boolean),
+      readme: name === REPOS.first ? (await device.shell("tail -n 3 README", at)).split("\n").filter(Boolean) : [],
+    }
+  }
+  const first = await each(REPOS.first)
+  const second = await each(REPOS.second)
+  return { folder, first, second, heads: [first.head, second.head] }
+}
+/** Whether a project folder holds a word's edits: the first repository's change uncommitted, the second's file untracked and commit unpushed. */
+function duoHolds(found: Awaited<ReturnType<typeof duoCheckout>>, word: string): string | undefined {
+  if (!found.first.status.includes(" M README") || !found.first.readme.includes(`duo-readme-${word}`)) return `${REPOS.first}'s README lacks ${word}'s uncommitted line: ${found.first.status.join(", ")} | ${found.first.readme.join(" | ")}`
+  if (!found.second.status.includes(`?? duo-new-${word}.txt`)) return `${REPOS.second}'s duo-new-${word}.txt isn't untracked: ${found.second.status.join(", ")}`
+  if (!found.second.unpushed.includes(`duo-commit-${word}`)) return `${REPOS.second}'s duo-commit-${word} isn't an unpushed commit: ${found.second.unpushed.join(", ")}`
   return undefined
 }
 
@@ -238,10 +303,16 @@ try {
     return { conversation, folder, thread: ended.shot.threadId, session: ended.shot.sessionId }
   }
   /** A move asked of `from`'s host, as the person's client asks it, and its outcome. */
-  async function move(from: ProofDevice, conversation: string, to: { device: string; name: string }) {
+  async function move(from: ProofDevice, conversation: string, to: { device: string; name: string } | null) {
     const began = performance.now()
-    const outcome = OutcomeSchema.parse(await from.call("mako:thread-move", [conversation, randomUUID(), null, to]))
+    const outcome = OutcomeSchema.parse(await from.call("mako:thread-move", [conversation, randomUUID(), null, ...(to ? [to] : [])]))
     return { outcome, ms: Math.round(performance.now() - began) }
+  }
+  /** What the place picker reads as it opens: the move weighed by the host that's asked (`mako:thread-move-check`). */
+  async function weigh(from: ProofDevice, conversation: string, to: { device: string; name: string }) {
+    const began = performance.now()
+    const check = CheckSchema.parse(await from.call("mako:thread-move-check", [conversation, to]))
+    return { check, ms: Math.round(performance.now() - began) }
   }
   /** Where a moved conversation runs on `device`: its snapshot there, once that device has it. */
   const arrived = (device: ProofDevice, conversation: string) => until(`the conversation on ${device.name}`, async () => {
@@ -259,11 +330,13 @@ try {
   })
 
   // 2. To the second device, and what arrived there.
-  const there = await step(`it moves to ${other.name}`, async () => {
+  const there = await step(`it's weighed for ${other.name} as the place picker opens, ready, and moves there`, async () => {
+    const weighed = await weigh(mac, first.conversation, toOther)
+    if (weighed.check.kind !== "ready") throw new Error(`the picker's check said ${JSON.stringify(weighed.check)}`)
     const moved = await move(mac, first.conversation, toOther)
     if (moved.outcome.kind !== "moved") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
     const shot = await arrived(other, first.conversation)
-    return { ...moved, folder: shot.session.cwd ?? "" }
+    return { ...moved, checkMs: weighed.ms, folder: shot.session.cwd ?? "" }
   })
   await step(`on ${other.name}: the worktree holds the uncommitted change, the untracked file and the unpushed commit, at the Mac's commit`, async () => {
     const found = await checkout(other, there.folder)
@@ -289,14 +362,17 @@ try {
   })
 
   // 4. Back to the Mac, asked on the second device's own host.
-  const back = await step(`${other.name} moves it back to the Mac`, async () => {
-    const moved = await move(other, first.conversation, toMac)
+  const back = await step(`it moves back from the Mac's picker: the Mac weighs and asks it of ${other.name}, which runs it`, async () => {
+    // As the desk's picker for a Thread another device runs: both asked of the Mac, which relays them to that device.
+    const weighed = await weigh(mac, first.conversation, toMac)
+    if (weighed.check.kind !== "ready") throw new Error(`the picker's check said ${JSON.stringify(weighed.check)}`)
+    const moved = await move(mac, first.conversation, toMac)
     if (moved.outcome.kind !== "moved") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
     const shot = await until("the Mac to run it again", async () => {
       const found = await snapshot(mac, first.conversation).catch(() => undefined)
       return found?.session.cwd && found.session.cwd === first.folder ? found : undefined
     }, 60_000)
-    return { ...moved, folder: shot.session.cwd }
+    return { ...moved, checkMs: weighed.ms, folder: shot.session.cwd }
   })
   await step("on the Mac: its worktree has both devices' work, and its next turn runs there with every earlier turn", async () => {
     const found = await checkout(mac, first.folder)
@@ -339,8 +415,17 @@ try {
   // Only a Linux machine lacks one for sure: a host on this computer fetches Mako's copy of each harness the person has
   // installed here (`fetchOwnCopies`), Codex among them, by itself.
   if (other.kind === "container") {
-  const codex = await step("a Thread on Codex starts on the Mac", () => startOnMac("codex", `Codex proof ${tag}`, `Reply with the single word ${WORDS.codex}.`, WORDS.codex))
+  const codex = await step("a Thread on Codex starts on the Mac", async () => {
+    // Codex, once installed there, isn't signed in there: the machine has no sign-in of Codex's until one is made there.
+    await other.shell("rm -f ~/.codex/auth.json")
+    return startOnMac("codex", `Codex proof ${tag}`, `Reply with the single word ${WORDS.codex}.`, WORDS.codex)
+  })
   const codexThere = async () => PlaceHarnessesSchema.parse(await mac.call("mako:device-harnesses", [ids.other.id])).harnesses.find((each) => each.harness === "codex")
+  await step(`the picker's check says Codex isn't installed on ${other.name}, with Install`, async () => {
+    const weighed = await weigh(mac, codex.conversation, toOther)
+    if (weighed.check.kind !== "harness" || weighed.check.block?.kind !== "install") throw new Error(`the check said ${JSON.stringify(weighed.check)}`)
+    return weighed
+  })
   await step(`its move to ${other.name}, which lacks Codex, is refused before anything is released, and the device's own word offers Install there`, async () => {
     const moved = await move(mac, codex.conversation, toOther)
     if (moved.outcome.kind !== "kept-here") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
@@ -352,18 +437,54 @@ try {
     if (!there || there.installed || !there.installable) throw new Error(`${other.name} says of Codex: ${JSON.stringify(there)}`)
     return { ...moved, there }
   })
-  await step(`the fix: Codex installed on ${other.name} from the Mac, as Install on ${other.name} does, then the move goes and a turn runs there`, async () => {
+  await step(`the fix: Codex installed on ${other.name} from the Mac, as Install there does; the check then says it isn't signed in there, with Sign in`, async () => {
     const began = performance.now()
     const asked = await mac.call("mako:device-harness-install", [ids.other.id, "codex"])
     const installed = await until(`Codex to be installed on ${other.name}`, async () => ((await codexThere())?.installed ? true : undefined), 10 * 60_000)
     const installMs = Math.round(performance.now() - began)
+    const weighed = await until("the check to weigh Codex installed", async () => {
+      const found = await weigh(mac, codex.conversation, toOther)
+      return found.check.kind === "harness" && found.check.block?.kind === "install" ? undefined : found
+    }, 2 * 60_000)
+    if (weighed.check.kind !== "harness" || weighed.check.block?.kind !== "sign-in") throw new Error(`the check said ${JSON.stringify(weighed.check)}`)
+    return { asked: JSON.parse(JSON.stringify(asked ?? null)), installed, installMs, check: weighed.check }
+  })
+  await step(`Sign in there, asked from the Mac: ${other.name} runs Codex's own sign-in and its page comes back; the person's page at OpenAI stood in for; then the check says ready`, async () => {
+    const began = performance.now()
+    const started = SignInSchema.parse(await mac.call("mako:device-sign-in", [ids.other.id, { action: "start", harness: "codex" }]))
+    const pageMs = Math.round(performance.now() - began)
+    if (!started.login.url) throw new Error(`no page came back: ${JSON.stringify(started)}`)
+    const page = new URL(started.login.url)
+    // The stand-in for the person finishing that page: their sign-in, as Codex's key sign-in saves it on the device,
+    // and the device reading Codex again, as a landed sign-in does. The page's own sign-in is let go first.
+    await mac.call("mako:device-sign-in", [ids.other.id, { action: "cancel", id: started.login.id }])
+    await other.shell(`cat > ~/.codex/auth.json <<'EOF'\n${JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "device-proof" })}\nEOF`)
+    await other.call("mako:harness-tuning", ["codex", (await other.shell("echo $HOME")).trim(), true])
+    const weighed = await until("the check to say ready", async () => {
+      const found = await weigh(mac, codex.conversation, toOther)
+      return found.check.kind === "ready" ? found : undefined
+    }, 2 * 60_000)
+    return { page: `${page.origin}${page.pathname}`, paste: started.login.paste ?? null, pageMs, checkMs: weighed.ms, stoodIn: "the person finishing Codex's page at OpenAI" }
+  })
+  await step(`the move goes and a turn runs there`, async () => {
     const moved = await move(mac, codex.conversation, toOther)
     if (moved.outcome.kind !== "moved") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
     await arrived(other, codex.conversation)
     await mac.call("mako:live-prompt", [codex.conversation, randomUUID(), `Reply with the single word ${WORDS.codexThere}.`, []])
     await turnEnded(other, codex.conversation, WORDS.codexThere)
-    return { asked: JSON.parse(JSON.stringify(asked ?? null)), installed, installMs, moveMs: moved.ms }
+    return { moveMs: moved.ms }
   })
+  if (!values["skip-web"]) {
+    await step(`the phone switches it to OpenCode from its composer's chip, and its next turn runs on OpenCode on ${other.name}`, async () => {
+      const prompt = `Reply with the single word ${WORDS.switchWeb}.`
+      say("SWITCHWEB", { device: other.name, title: `Codex proof ${tag}`, ...codex.thread && { thread: codex.thread }, harness: "opencode", prompt, word: WORDS.switchWeb })
+      await until(`${other.name}'s model to hear the phone's message`, async () => (heardOn(other, WORDS.switchWeb) ? true : undefined), 10 * 60_000)
+      if (heardOn(mac, WORDS.switchWeb)) throw new Error("it ran on the Mac")
+      const ended = await turnEnded(other, codex.conversation, WORDS.switchWeb)
+      if (ended.shot.session.harness !== "opencode") throw new Error(`it went on on ${ended.shot.session.harness}`)
+      return { harness: ended.shot.session.harness }
+    })
+  }
   }
 
   // 7. An Apex with a Fin at work on the second device moves there, its tree carried.
@@ -407,6 +528,94 @@ try {
     if (heardOn(mac, next)) throw new Error("its next turn ran on the Mac")
     return { msToArrive: movedMs, folder: shot.session.cwd, movingTurnEndedOn: where }
   })
+
+  // 9. A project folder of two repositories, there and back.
+  const duoProject = join(root, "mac", "home", "projects", `duo-${tag.toLowerCase()}`)
+  const duo = await step("a Thread starts on the Mac in its own worktrees of a project folder of two repositories, and its turn edits both", async () => {
+    await mkdir(duoProject, { recursive: true })
+    await run("git", ["clone", "-q", values.repository, join(duoProject, REPOS.first)])
+    await run("git", ["clone", "-q", values.second, join(duoProject, REPOS.second)])
+    const conversation = randomUUID()
+    await mac.call("mako:live-start", ["opencode", duoProject, { conversationId: conversation, worktree: true, title: `Project proof ${tag}`, modeId: full, initialRequest: { id: randomUUID(), text: `Make the project proof's edits for ${WORDS.duo}. Then reply with the single word ${WORDS.duo}.`, attachments: [] } }])
+    const ended = await turnEnded(mac, conversation, WORDS.duo)
+    const folder = ended.shot.session.cwd ?? ""
+    const found = await duoCheckout(mac, folder)
+    const missing = duoHolds(found, WORDS.duo)
+    if (missing) throw new Error(`the turn's edits aren't all there: ${missing}`)
+    return { conversation, folder, checkout: found }
+  })
+  const duoThere = await step(`weighed and moved to ${other.name}, which clones the whole project: each repository's worktree holds its edits`, async () => {
+    const weighed = await weigh(mac, duo.conversation, toOther)
+    if (weighed.check.kind !== "ready") throw new Error(`the picker's check said ${JSON.stringify(weighed.check)}`)
+    const moved = await move(mac, duo.conversation, toOther)
+    if (moved.outcome.kind !== "moved") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
+    const shot = await arrived(other, duo.conversation)
+    const folder = shot.session.cwd ?? ""
+    const found = await duoCheckout(other, folder)
+    const missing = duoHolds(found, WORDS.duo)
+    if (missing) throw new Error(`on ${other.name}: ${missing}`)
+    if (found.heads.join() !== duo.checkout.heads.join()) throw new Error(`its heads are ${found.heads.join()}, the Mac's were ${duo.checkout.heads.join()}`)
+    return { moveMs: moved.ms, checkMs: weighed.ms, folder, checkout: found }
+  })
+  await step(`a turn on ${other.name} edits both repositories again, and the project comes back to the Mac with both devices' work`, async () => {
+    await mac.call("mako:live-prompt", [duo.conversation, randomUUID(), `Make the project proof's edits for ${WORDS.duoThere}. Then reply with the single word ${WORDS.duoThere}.`, []])
+    await turnEnded(other, duo.conversation, WORDS.duoThere)
+    if (heardOn(mac, WORDS.duoThere)) throw new Error("the turn ran on the Mac")
+    const moved = await move(mac, duo.conversation, toMac)
+    if (moved.outcome.kind !== "moved") throw new Error(`the way back came to ${JSON.stringify(moved.outcome)}`)
+    await until("the Mac to run it again", async () => {
+      const found = await snapshot(mac, duo.conversation).catch(() => undefined)
+      return found?.session.cwd === duo.folder ? found : undefined
+    }, 60_000)
+    const found = await duoCheckout(mac, duo.folder)
+    for (const word of [WORDS.duo, WORDS.duoThere]) {
+      const missing = duoHolds(found, word)
+      if (missing) throw new Error(`back on the Mac, ${word}: ${missing}`)
+    }
+    await mac.call("mako:live-prompt", [duo.conversation, randomUUID(), `Reply with the single word ${WORDS.duoHome}.`, []])
+    await turnEnded(mac, duo.conversation, WORDS.duoHome)
+    return { backMs: moved.ms, thereFolder: duoThere.folder, checkout: found }
+  })
+
+  // 10. Move to… on the phone.
+  if (!values["skip-web"]) {
+    const webMove = await step("a Thread on the Mac for the phone's Move to…", () => startOnMac("opencode", `Phone move proof ${tag}`, `Reply with the single word ${WORDS.moveWeb}.`, WORDS.moveWeb))
+    await step(`Move to… on the phone moves it to ${other.name}, and its next turn runs there`, async () => {
+      say("MOVEWEB", { device: other.name, title: `Phone move proof ${tag}`, ...webMove.thread && { thread: webMove.thread }, word: WORDS.moveWeb })
+      const began = performance.now()
+      // Run there, in its own folder there: a device that only follows a Thread another runs reads it at that one's folder.
+      const shot = await until(`the Thread on ${other.name}`, async () => {
+        const found = await snapshot(other, webMove.conversation).catch(() => undefined)
+        return found?.session.cwd && found.session.cwd !== webMove.folder ? found : undefined
+      }, 10 * 60_000)
+      const arrivedMs = Math.round(performance.now() - began)
+      await mac.call("mako:live-prompt", [webMove.conversation, randomUUID(), `Reply with the single word ${WORDS.moveWebThere}.`, []])
+      await turnEnded(other, webMove.conversation, WORDS.moveWebThere)
+      if (heardOn(mac, WORDS.moveWebThere)) throw new Error("its next turn ran on the Mac")
+      return { msFromAsk: arrivedMs, folder: shot.session.cwd }
+    })
+  }
+
+  // 11. A cloud Thread straight to the second device, which never ran it.
+  if (values.account === "cloud") {
+    const cloudThread = await step("a Thread on the Mac moves to the cloud", async () => {
+      const started = await startOnMac("opencode", `Cloud take proof ${tag}`, `Reply with the single word ${WORDS.cloud}.`, WORDS.cloud)
+      const moved = await move(mac, started.conversation, null)
+      if (moved.outcome.kind !== "moved") throw new Error(`the move came to ${JSON.stringify(moved.outcome)}`)
+      return { ...started, conversation: moved.outcome.conversation ?? started.conversation, moveMs: moved.ms }
+    })
+    await step(`${other.name} takes the cloud Thread straight from the cloud, and its next turn runs there`, async () => {
+      const began = performance.now()
+      const outcome = ReturnSchema.parse(await other.call("mako:thread-return", [cloudThread.conversation, randomUUID()]))
+      const takeMs = Math.round(performance.now() - began)
+      if (outcome.kind !== "back") throw new Error(`the take came to ${JSON.stringify(outcome)}`)
+      const shot = await arrived(other, cloudThread.conversation)
+      await mac.call("mako:live-prompt", [cloudThread.conversation, randomUUID(), `Reply with the single word ${WORDS.cloudThere}.`, []])
+      await turnEnded(other, cloudThread.conversation, WORDS.cloudThere)
+      if (heardOn(mac, WORDS.cloudThere)) throw new Error("its next turn ran on the Mac")
+      return { takeMs, folder: shot.session.cwd, upMs: cloudThread.moveMs }
+    })
+  }
   ok = true
 } catch (error) {
   report.problem = error instanceof Error ? error.message : String(error)

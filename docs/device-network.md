@@ -95,8 +95,7 @@ Each step is the cloud's, in order:
 4. **Handed over.** What changed since goes the same way, then the owner sends the destination the hand-over
    (`mako:move-hand-over`: a `MoveHandOverRequest`, its arrival first, then each start, each paused turn's
    continuation and each waiting message, all encoded as for the cloud). Each start names its Session's title here,
-   since a harness whose own session keeps none (Codex's) would go on untitled there and the account's list would call
-   the Thread "Codex session" (found by the live proof). The destination:
+   since a harness whose own session keeps none (Codex's) would go on untitled there. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
      the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
    - claims the move in its store (`ThreadStore.claim`), each Session one generation on, and records the answer;
@@ -173,6 +172,20 @@ of the amd64 container under Rosetta lost the Linux host to SIGTRAP (signal 5) i
 OpenCode resumed the Thread an agent had moved there, while the proof was being built. Built from main it didn't come back: 0 in
 15 runs of the amd64 image under Rosetta, with and without core dumps on, and 0 in 10 native arm64 runs that reached
 that step (2026-12-06), so which process trapped was never caught.
+
+PR 11, the proof widened to the newest pieces, between the Mac's host and a native arm64 Linux container on staging
+(31 steps, 2026-12-06): each move asked as the place picker asks it, weighed first (`mako:thread-move-check`, 0.6 to
+1 s) and the way back asked of the Mac, which relays both to the device running it; a Codex Thread refused with
+Install there, installed from the Mac (5 s), then weighed "isn't signed in" with Sign in, the device running Codex's
+own sign-in at the Mac's ask and its page (auth.openai.com) coming back in 0.2 s; a project folder of two
+repositories there and back (5.6 s there, 5.1 s back), both devices' work in each; Move to… on the phone (3.3 s from
+the press to "Moved to"); the phone carrying a Thread on the Linux host from Codex onto OpenCode from its composer's
+chip; and a cloud Thread taken straight by the Linux host, which never ran it (5.2 s). The one thing stood in for is
+the person finishing Codex's page at OpenAI: the proof cancels that sign-in and writes the key sign-in Codex's
+`login --with-api-key` would. It found Codex with no login there read ready (Codex lists its models whatever its
+login; its own login with no credentials now reads signed out, and a device refuses a harness whose active account
+does). Open: a Thread started on Codex with a title is listed as "Codex session" on the phone before and after it
+moves, though each start of a hand-over now names its Session's title; where the account's list loses it isn't found.
 
 ## 3. Starting anywhere
 
@@ -368,3 +381,5 @@ turn is handed off.
    cloud Thread brought back to any device.
 10. Use <harness> on a move's row on the phone and in the laptop's browser, and the phone's composer choosing the
     harness a Thread goes on with, as the desk's does.
+11. The live proof of PRs 8 to 10 between two hosts on staging: the picker's check, sign-in on another device, a
+    project of two repositories, the phone's Move to… and harness switch, and a cloud Thread taken by a device.
