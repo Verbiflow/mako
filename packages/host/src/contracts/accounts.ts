@@ -36,8 +36,6 @@ export interface HarnessAccount {
   name: string
   /** The email a human recognizes: a label, never what tells two logins apart (`identity` does). */
   email?: string
-  /** What names a login that has no email, such as the cloud project an Agent Platform account bills: a label too. */
-  label?: string
   accountId?: string
   /**
    * Who the login is at its provider, by the provider's own ids: Claude's organization and account, a ChatGPT
@@ -196,40 +194,6 @@ export interface AccountProviderInfo {
   apiKey?: true
   /** Why accounts can't be added in Mako, said once beside the provider's login. */
   readOnlyReason?: string
-  /** Other ways it signs an account in, beside its own sign-in and an API key (`AccountLoginKinds`). */
-  kinds?: AccountKindInfo[]
-}
-
-/** One thing an account kind asks for before it signs in: a cloud project, a location, a key file's path. */
-export interface AccountKindField {
-  id: string
-  label: string
-  placeholder?: string
-  /** What the field starts with. */
-  value?: string
-  optional?: true
-  /** One line beneath the field: what leaving it empty does. */
-  hint?: string
-}
-
-/**
- * Another way a harness signs an account in, such as Antigravity's Gemini Enterprise and Agent Platform. Settings
- * offers it beside the harness's own sign-in and asks for only its `fields`; with none it starts at one click.
- */
-export interface AccountKindInfo {
-  id: string
-  label: string
-  /** The button that starts it: "Sign in with Gemini Enterprise". */
-  action: string
-  fields: AccountKindField[]
-  /** It signs in on a page in the browser; without, what was entered is all it signs in with. */
-  browser?: true
-}
-
-/** The kind a new account signs in as, with what the person entered for its fields. */
-export interface AccountLoginKind {
-  id: string
-  fields: Record<string, string>
 }
 
 export interface AccountCatalog {

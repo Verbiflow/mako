@@ -29,7 +29,6 @@ import { hasReset, nextReset, type AccountLimitOffer } from "@mako/host/contract
 import type {
   AccountHarness,
   AccountLogin,
-  AccountLoginKind,
   AccountLoginResult,
   AccountProvider,
   AccountRemoval,
@@ -69,8 +68,6 @@ export interface AccountGroup {
 interface SignInTarget {
   harness: AccountHarness
   renew?: string
-  /** The kind a new account signs in as, kept so Try again asks the same. */
-  kind?: AccountLoginKind
 }
 
 export type AccountSignIn =
@@ -341,17 +338,16 @@ export const accounts = {
    * finishes, fails or is cancelled. Starting another replaces whichever
    * was waiting.
    */
-  async signIn(harness: AccountHarness, renew?: string, kind?: AccountLoginKind) {
+  async signIn(harness: AccountHarness, renew?: string) {
     const current = accountsStore.get().signIn
     if (current?.phase === "starting") return
     if (current?.phase === "waiting") void getMako().cancelAccountLogin(current.login.id).catch(() => {})
     const started: SignInTarget = { harness }
     if (renew !== undefined) started.renew = renew
-    else if (kind) started.kind = kind
     accountsStore.set({ signIn: { ...started, phase: "starting" }, added: undefined, renewed: undefined })
     let login: AccountLogin
     try {
-      login = started.kind ? await getMako().startAccountKindLogin(harness, started.kind) : await getMako().startAccountLogin(harness, renew)
+      login = await getMako().startAccountLogin(harness, renew)
     } catch (error) {
       if (accountsStore.get().signIn?.harness === harness)
         accountsStore.set({ signIn: { ...started, phase: "failed", message: error instanceof Error ? error.message : String(error) } })
@@ -416,8 +412,7 @@ export const accounts = {
       return
     }
     accountsStore.set({ added: usageKey(harness, result.name) })
-    const added = accountsStore.get().accounts.find((account) => account.harness === harness && account.name === result.name)
-    toast.success(`Added ${result.email ?? added?.label ?? "the account"}`, {
+    toast.success(`Added ${result.email ?? "the account"}`, {
       id: addedToast(usageKey(harness, result.name)),
       duration: ACTION_TOAST_MS,
       description: "Use it now to switch every session; open ones follow with their next message.",

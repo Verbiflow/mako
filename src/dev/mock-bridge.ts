@@ -90,7 +90,7 @@ import { matchPullRequests, pullSearchLimit, type PullRequestListing } from "@ma
 import { matchIssues, type IssueListing } from "@mako/host/contracts/issue-search"
 import { mockSetupMoment } from "./mock-thread-app"
 import { skillDeliveryFor } from "@mako/host/contracts/skill-reach"
-import type { AccountLogin, AccountLoginKind, AccountLoginResult, AccountProviderInfo, AccountRemovalPlan, AccountRemovalSession, AccountUsage, HarnessAccount, ResetCreditOutcome } from "@mako/host/contracts/accounts"
+import type { AccountLogin, AccountLoginResult, AccountProviderInfo, AccountRemovalPlan, AccountRemovalSession, AccountUsage, HarnessAccount, ResetCreditOutcome } from "@mako/host/contracts/accounts"
 import type { ThreadFileContext } from "@mako/host/contracts/conversation-session"
 import type {
   LiveSessionState,
@@ -2392,15 +2392,7 @@ export function installMockBridge() {
           loginCommand: "opencode auth login",
           readOnlyReason: "OpenCode keeps its logins inside the database that holds its sessions, so a second OpenCode login would split your OpenCode history.",
         },
-        { provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "agy acp --login", apiKey: true, nativeLogin: true, kinds: [
-          { id: "enterprise", label: "Gemini Enterprise", action: "Sign in with Gemini Enterprise", fields: [], browser: true },
-          { id: "agent-platform", label: "Agent Platform", action: "Use Agent Platform", fields: [
-            { id: "project", label: "Google Cloud project ID", placeholder: "my-project" },
-            { id: "location", label: "Location", value: "global" },
-            { id: "credentials", label: "Service account key", placeholder: "/path/to/key.json", optional: true,
-              hint: "Leave empty to use the Application Default Credentials from gcloud auth application-default login." },
-          ] },
-        ] },
+        { provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "agy acp --login", apiKey: true },
       ] satisfies AccountProviderInfo[]
       const pasteKinds = new Map<string, NonNullable<AccountLogin["paste"]>>([["claude", "code"], ["grok", "address"], ["devin", "code"]])
       const pageUrls = new Map([
@@ -2409,7 +2401,6 @@ export function installMockBridge() {
         ["cursor", "https://cursor.com/loginDeepControl?challenge=fixture"],
         ["grok", "https://auth.x.ai/oauth2/authorize?client_id=fixture"],
         ["devin", "https://app.devin.ai/auth/cli/continue?state=fixture"],
-        ["antigravity", "https://accounts.google.com/o/oauth2/auth?client_id=fixture"],
       ])
       let list: HarnessAccount[] = [
         { harness: "claude", name: "default", email: "personal@example.com", dir: "~/.claude", active: true, route: "native" },
@@ -2478,17 +2469,13 @@ export function installMockBridge() {
       if (mockInstallHarness) list = list.filter((account) => account.harness !== mockInstallHarness)
       const logins = new Map<string, { login: AccountLogin; finish: (result: AccountLoginResult) => void; result: Promise<AccountLoginResult> }>()
       let added = 0
-      // The kind each fixture sign-in in flight was started as, for the account it adds.
-      const loginKinds = new Map<string, AccountLoginKind>()
-      const startLogin = async (harness: string, renew?: string, kind?: AccountLoginKind): Promise<AccountLogin> => {
+      const startLogin = async (harness: string, renew?: string): Promise<AccountLogin> => {
         await new Promise((resolve) => setTimeout(resolve, 700))
         const id = `fixture-login-${Date.now()}`
-        if (kind) loginKinds.set(id, kind)
         const login: AccountLogin = {
           id,
           harness,
-          // Agent Platform loads its credentials with no page to open.
-          ...kind?.id !== "agent-platform" && { url: pageUrls.get(harness) ?? "https://example.com/fixture-sign-in" },
+          url: pageUrls.get(harness) ?? "https://example.com/fixture-sign-in",
           // A real window would open these; the fixture leaves the browser alone.
           openPage: false,
         }
@@ -2521,17 +2508,9 @@ export function installMockBridge() {
           return
         }
         added += 1
-        const name = `account-fixture${added}`
-        const kind = loginKinds.get(id)
-        loginKinds.delete(id)
-        if (kind?.id === "agent-platform") {
-          const label = `${kind.fields.project || "my-project"} · ${kind.fields.location || "global"}`
-          list = [...list, { harness, name, label, plan: "Agent Platform", dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
-          running.finish({ status: "added", name })
-          return
-        }
         const email = `teammate${added > 1 ? added : ""}@example.com`
-        list = [...list, { harness, name, email, ...kind && { plan: "Gemini Enterprise" }, dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
+        const name = `account-fixture${added}`
+        list = [...list, { harness, name, email, dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
         running.finish({ status: "added", name, email })
       }
       fixtureAccounts = () => list
@@ -2600,7 +2579,6 @@ export function installMockBridge() {
           return pending
         },
         startAccountLogin: (harness: string, renew?: string) => startLogin(harness, renew),
-        startAccountKindLogin: (harness: string, kind: AccountLoginKind) => startLogin(harness, undefined, kind),
         waitAccountLogin: async (id: string) => {
           const running = logins.get(id)
           if (!running) throw new Error("This sign-in already ended.")

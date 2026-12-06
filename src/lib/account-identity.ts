@@ -23,7 +23,6 @@ export function authName(type: ProviderAccount["authType"]): string {
 export function accountIdentity(account: ProviderAccount): string {
   if (account.missing) return "Account no longer available"
   if (account.email) return account.email
-  if (account.label) return account.label
   if (account.source === "model-provider")
     return `${providerName(account.providerId ?? account.name)} ${authName(account.authType)}`
   if (account.authType === "api") return `API key · ${account.name.slice(-6)}`

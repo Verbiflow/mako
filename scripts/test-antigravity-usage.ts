@@ -17,7 +17,6 @@ import { ensureAgyAccountDirectory } from "@mako/host/harnesses/antigravity/acco
 import { AGY_CLI_DATA, AntigravityProvider, agyConversationPath, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
-import { sameLogin } from "@mako/host/contracts/accounts"
 import { outline, parseAgyUsage, readAgyUsage } from "@mako/host/harnesses/antigravity/usage"
 
 const LogLine = z.object({ level: z.string(), scope: z.string(), message: z.string(), fields: z.record(z.string(), z.json()).optional() })
@@ -127,9 +126,6 @@ assert.equal(outline([1]), "array")
 assert.equal(outline(null), "null")
 console.log("PASS: output that isn't the quota is named by its keys and kinds, never its values")
 
-/** How the scripted ACP agy below says it ran. */
-const RanAgy = z.object({ args: z.array(z.string()), credentials: z.string().nullable(), project: z.string().nullable(), key: z.string().nullable() })
-
 // The read itself, through the host's command runner, against a scripted `agy` on PATH.
 const scratch = await mkdtemp(join(tmpdir(), "mako-agy-usage-"))
 try {
@@ -196,8 +192,7 @@ esac
   // agy keeps its sign-in in a file, and its conversations the shared store's.
   const gemini = join(scratch, ".gemini")
   const shared = join(gemini, AGY_CLI_DATA)
-  const kept = { PATH: process.env.PATH, HOME: process.env.HOME, AGY_FIXTURE: process.env.AGY_FIXTURE, GEMINI_API_KEY: process.env.GEMINI_API_KEY, GEMINI_HOME: process.env.GEMINI_HOME,
-    GOOGLE_CLOUD_PROJECT: process.env.GOOGLE_CLOUD_PROJECT, GOOGLE_APPLICATION_CREDENTIALS: process.env.GOOGLE_APPLICATION_CREDENTIALS }
+  const kept = { PATH: process.env.PATH, HOME: process.env.HOME, AGY_FIXTURE: process.env.AGY_FIXTURE, GEMINI_API_KEY: process.env.GEMINI_API_KEY, GEMINI_HOME: process.env.GEMINI_HOME }
   try {
     Object.assign(process.env, env("signed-in"))
     delete process.env.GEMINI_API_KEY
@@ -277,101 +272,6 @@ cat "${scratch}/signed-in.json"
     assert.ok(!existsSync(join(gemini, agySignInDirectory("work"))) && !existsSync(root.dir("antigravity", "work")))
     assert.equal(await readFile(join(shared, "conversations", "2c3d4e5f-6071-4829-9a3b-4c5d6e7f8091.db"), "utf8"), "made under work")
     console.log("PASS: a Google sign-in kept beside the default signs in to its own folder, shows its Google email, runs and reads its quota there (its home in HOME and USERPROFILE), and leaves its conversations when removed")
-
-    // Gemini Enterprise and Agent Platform: agy's other sign-ins, each through ACP's `authenticate` in the account's own
-    // app data dir, on the settings agy reads there. The scripted agy speaks just enough ACP, and writes down how it ran.
-    assert.deepEqual(accounts.loginKinds?.map((kind) => [kind.id, kind.fields.map((field) => field.id)]),
-      [["enterprise", []], ["agent-platform", ["project", "location", "credentials"]]], "each kind asks only for what it needs")
-    const ran = join(scratch, "acp-ran")
-    await writeFile(join(bin, "agy"), `#!${process.execPath}
-const { appendFileSync, mkdirSync, writeFileSync } = require("node:fs")
-const { execFileSync } = require("node:child_process")
-const { join } = require("node:path")
-const dir = process.argv[process.argv.indexOf("--app-data-dir") + 1]
-appendFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), credentials: process.env.GOOGLE_APPLICATION_CREDENTIALS ?? null,
-  project: process.env.GOOGLE_CLOUD_PROJECT ?? null, key: process.env.GEMINI_API_KEY ?? null }) + "\\n")
-const reply = (id, body) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...body }) + "\\n")
-let buffered = ""
-process.stdin.on("data", (chunk) => {
-  buffered += chunk
-  for (let at = buffered.indexOf("\\n"); at >= 0; at = buffered.indexOf("\\n")) {
-    const message = JSON.parse(buffered.slice(0, at))
-    buffered = buffered.slice(at + 1)
-    if (message.method === "initialize") reply(message.id, { result: { protocolVersion: 1, authMethods: [] } })
-    else if (message.method === "authenticate" && message.params.methodId === "agent-platform") {
-      if (process.env.GOOGLE_APPLICATION_CREDENTIALS) reply(message.id, { result: {} })
-      else reply(message.id, { error: { code: -32603, message: "Couldn't sign in: failed to load Application Default Credentials: google: could not find default credentials. Sign in once with the Antigravity CLI on this machine (agy), or configure GEMINI_API_KEY or Application Default Credentials, then try again." } })
-    } else if (message.method === "authenticate" && message.params.methodId === "oauth-business") {
-      execFileSync(process.platform === "darwin" ? "open" : "xdg-open", ["https://accounts.google.com/o/oauth2/auth?client_id=fixture&redirect_uri=http://localhost:1234/auth/callback"])
-      setTimeout(() => {
-        mkdirSync(join(process.env.HOME, ".gemini", dir), { recursive: true })
-        writeFileSync(join(process.env.HOME, ".gemini", dir, "antigravity-oauth-token"), JSON.stringify({ auth_method: "business", id_token_email: "someone@example.com", token: {} }))
-        reply(message.id, { result: {} })
-      }, 700)
-    } else reply(message.id, { error: { code: -32601, message: "no" } })
-  }
-})
-`)
-    await chmod(join(bin, "agy"), 0o755)
-    const lastRun = async () => RanAgy.parse(JSON.parse((await readFile(ran, "utf8")).trim().split("\n").at(-1)!))
-    const settings = async (name: string) => JSON.parse(await readFile(join(gemini, agySignInDirectory(name), "settings.json"), "utf8"))
-    const pages: string[] = []
-    const run = async (launch: Awaited<ReturnType<NonNullable<typeof accounts.prepareAccountLogin>>>) => {
-      assert.ok(launch.kind === "task", "another kind signs in through ACP, not a terminal")
-      await launch.run({ page: (url) => pages.push(url) }, new AbortController().signal)
-    }
-    // What the person typed is checked before anything is made.
-    const platformKind = (fields: Record<string, string>) => ({ id: "agent-platform", fields })
-    await assert.rejects(accounts.prepareAccountLogin!({ name: "Bad", renew: false, kind: platformKind({ project: "x", location: "global" }) }), /project's ID/)
-    await assert.rejects(accounts.prepareAccountLogin!({ name: "Bad", renew: false, kind: platformKind({ project: "my-project", location: "global", credentials: join(scratch, "nowhere.json") }) }), /No service account key/)
-    await assert.rejects(accounts.prepareAccountLogin!({ name: "Bad", renew: false, kind: { id: "vertex", fields: {} } }), /doesn't sign in that way/)
-    assert.ok(!existsSync(root.dir("antigravity", "bad")), "nothing is made for what doesn't check out")
-    // Agent Platform on Application Default Credentials that aren't there: agy's refusal, without its advice for its
-    // own terminal, names what to run instead.
-    process.env.GOOGLE_CLOUD_PROJECT = "the-terminal-project"
-    delete process.env.GOOGLE_APPLICATION_CREDENTIALS
-    await assert.rejects(run(await accounts.prepareAccountLogin!({ name: "Adc", renew: false, kind: platformKind({ project: "my-project", location: "" }) })),
-      /^Error: No Application Default Credentials were found\. Run gcloud auth application-default login, or enter a service account key, then try again\.$/)
-    assert.deepEqual(await settings("adc"), { auth: { type: "agent-platform" }, gcp: { project: "my-project", location: "global" } }, "an empty location is global")
-    await accounts.removeAccount("adc")
-    // With a service account key: the key is its credentials, and the project is only the one its settings name.
-    const keyFile = join(scratch, "service-account.json")
-    await writeFile(keyFile, "{}")
-    process.env.GOOGLE_APPLICATION_CREDENTIALS = join(scratch, "the-terminal-adc.json")
-    await run(await accounts.prepareAccountLogin!({ name: "Platform", renew: false, kind: platformKind({ project: "my-project", location: "us-central1", credentials: keyFile }) }))
-    assert.deepEqual(await lastRun(), { args: ["acp", "--app-data-dir", agySignInDirectory("platform")], credentials: keyFile, project: null, key: null })
-    assert.deepEqual(await settings("platform"), { auth: { type: "agent-platform" }, gcp: { project: "my-project", location: "us-central1" } })
-    await accounts.confirmAccountLogin!({ name: "platform", renew: false })
-    await clearLoginPending(root.dir("antigravity", "platform"))
-    const platform = (await accounts.listAccounts(null)).find((account) => account.name === "platform")
-    assert.deepEqual([platform?.label, platform?.plan, platform?.email, platform?.signedOut], ["my-project · us-central1", "Agent Platform", undefined, undefined])
-    // agy keeps its own settings in the same file: they stay, and the sign-in's are put back at each launch.
-    await writeFile(join(gemini, agySignInDirectory("platform"), "settings.json"), JSON.stringify({ auth: { type: "oauth-personal" }, ui: { theme: "dark" } }))
-    const platformEnv = await accounts.accountEnv("platform", { ...process.env, GEMINI_API_KEY: "the terminal's key" })
-    assert.deepEqual(await settings("platform"), { auth: { type: "agent-platform" }, ui: { theme: "dark" }, gcp: { project: "my-project", location: "us-central1" } })
-    assert.deepEqual([platformEnv.GOOGLE_APPLICATION_CREDENTIALS, platformEnv.GOOGLE_CLOUD_PROJECT, platformEnv.GEMINI_API_KEY, agyDataDirectory(platformEnv)],
-      [keyFile, undefined, undefined, agySignInDirectory("platform")])
-    assert.deepEqual(await accounts.accountUsage("platform"), { status: "unavailable", detail: "Agent Platform bills its use to your Google Cloud project." })
-    // Its settings gone, it's signed out and says so where it launches.
-    await rm(join(gemini, agySignInDirectory("platform"), "settings.json"))
-    assert.equal((await accounts.listAccounts(null)).find((account) => account.name === "platform")?.signedOut, true)
-    await assert.rejects(accounts.accountEnv("platform", { ...process.env }), /signed out/)
-    console.log("PASS: an Agent Platform account checks what was typed, signs in through ACP on its key or says how to get Application Default Credentials, runs on its own project's settings and has no quota to read")
-
-    // Gemini Enterprise: one click; Google's page agy opens is caught on its way to the browser and handed to the window.
-    await run(await accounts.prepareAccountLogin!({ name: "Licensed", renew: false, kind: { id: "enterprise", fields: {} } }))
-    assert.deepEqual(pages, ["https://accounts.google.com/o/oauth2/auth?client_id=fixture&redirect_uri=http://localhost:1234/auth/callback"])
-    assert.ok(!existsSync(join(root.dir("antigravity", "licensed"), "browser")), "the catch for the page goes with the sign-in")
-    assert.deepEqual(await settings("licensed"), { auth: { type: "oauth-business" } })
-    assert.equal((await lastRun()).credentials, null, "no Google Cloud credentials sign it in")
-    await accounts.confirmAccountLogin!({ name: "licensed", renew: false })
-    await clearLoginPending(root.dir("antigravity", "licensed"))
-    const licensed = (await accounts.listAccounts(null)).find((account) => account.name === "licensed")!
-    assert.deepEqual([licensed.email, licensed.plan], ["someone@example.com", "Gemini Enterprise"])
-    // Signing in again asks the same way, with nothing to type.
-    assert.equal((await accounts.prepareAccountLogin!({ name: "licensed", renew: true })).kind, "task")
-    assert.ok(!sameLogin(licensed, { email: "someone@example.com", identity: "google:someone@example.com" }), "one person's Enterprise license and Google sign-in are two accounts")
-    console.log("PASS: a Gemini Enterprise account signs in at one click, its page caught for the window, and is told apart from the same person's Google sign-in")
 
     // A saved key's launch makes its folder a link to the shared store too.
     await accounts.addApiKey!("key.3c4d5e6f-7081-492a-8b3c-5d6e7f809102", "AIzaSy-test-fixture")

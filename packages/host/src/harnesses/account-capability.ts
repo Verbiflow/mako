@@ -1,6 +1,4 @@
 import type {
-  AccountKindInfo,
-  AccountLoginKind,
   AccountRemoval,
   AccountUsage,
   AccountProviderInfo,
@@ -99,17 +97,10 @@ export type AccountLoginLaunch = AccountLoginCommand | AccountLoginTask
 export interface AccountLoginTarget {
   name: string
   renew: boolean
-  /** The kind a new account signs in as (`loginKinds`); absent for the harness's own sign-in and for a renewal. */
-  kind?: AccountLoginKind
 }
 
 interface NativeLogin {
   nativeLogin: true
-  /**
-   * The other ways it signs an account in, each a `target.kind` of `prepareAccountLogin`. A renewal names none: the
-   * account keeps the kind it was added as.
-   */
-  loginKinds?: readonly AccountKindInfo[]
   prepareAccountLogin(target: AccountLoginTarget): Promise<AccountLoginLaunch>
   /**
    * Prove the sign-in landed and make it the profile's: a command without

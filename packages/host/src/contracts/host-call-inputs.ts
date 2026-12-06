@@ -381,11 +381,6 @@ const inputs = {
   "mako:account-capture": () => z.tuple([z.string(), z.string()]),
   "mako:account-cooldowns": () => z.tuple([z.string(), z.string()]),
   "mako:account-keep": () => z.tuple([z.string(), z.string()]),
-  "mako:account-kind-login-start": () =>
-    z.tuple([
-      z.string(),
-      z.object({ id: z.string(), fields: z.record(z.string(), z.string()) }),
-    ]),
   "mako:account-login-cancel": () => z.tuple([z.string()]),
   "mako:account-login-code": () => z.tuple([z.string(), z.string()]),
   "mako:account-login-start": () =>
@@ -4967,7 +4962,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:account-capture", "harnesses"],
   ["mako:account-cooldowns", "harnesses"],
   ["mako:account-keep", "harnesses"],
-  ["mako:account-kind-login-start", "harnesses"],
   ["mako:account-login-cancel", "harnesses"],
   ["mako:account-login-code", "harnesses"],
   ["mako:account-login-start", "harnesses"],

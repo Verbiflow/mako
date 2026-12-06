@@ -9,7 +9,6 @@ import {
   type AccountSignIn,
   type ProviderAccount,
 } from "@/state/accounts"
-import type { AccountKindInfo } from "@/lib/types"
 import { FIELD, Action, ListCard } from "@/components/ui/kit"
 import { Collapse } from "@/components/ui/collapse"
 import { Shimmer } from "@/components/ui/shimmer"
@@ -91,7 +90,6 @@ export function ProviderAccounts({
             signIn={signIn}
             label={provider.label}
             who={renewing ? accountIdentity(renewing) : undefined}
-            kind={provider.kinds?.find((kind) => kind.id === signIn.kind?.id)}
           />
         ) : group ? (
           <Action
@@ -113,7 +111,6 @@ export function ProviderAccounts({
           </ListCard>
         )
       ) : null}
-      {addable && provider.kinds?.map((kind) => <KindSignIn key={kind.id} harness={providerId} kind={kind} />)}
       {provider.apiKey && <ApiKeyForm harness={providerId} label={provider.label} />}
       {selectable && several ? (
         <p className="text-label leading-relaxed text-faint">
@@ -198,52 +195,6 @@ function AccountActions({ account, renewable }: { account: ProviderAccount; rene
   )
 }
 
-/**
- * Another way the harness signs an account in (`AccountKindInfo`): one click when it asks nothing, else a form with
- * only its own fields. The form stays as typed while the sign-in runs and after it fails, so a fix is one edit; it
- * closes once the account is added.
- */
-function KindSignIn({ harness, kind }: { harness: string; kind: AccountKindInfo }) {
-  const initial = () => Object.fromEntries(kind.fields.map((field) => [field.id, field.value ?? ""]))
-  const [open, setOpen] = useState(false)
-  const [values, setValues] = useState<Record<string, string>>(initial)
-  const running = useAccounts((state) =>
-    state.signIn?.harness === harness && state.signIn.kind?.id === kind.id ? state.signIn.phase : undefined
-  )
-  const [sent, setSent] = useState(false)
-  if (sent && running === undefined) {
-    setSent(false)
-    setOpen(false)
-    setValues(initial())
-  }
-  const start = () => {
-    setSent(true)
-    void accountActions.signIn(harness, undefined, { id: kind.id, fields: values })
-  }
-  if (!kind.fields.length)
-    return <Action size="xs" className="-ml-1.5 self-start font-normal" disabled={running === "starting" || running === "waiting"} onClick={start}>{kind.action}</Action>
-  if (!open) return <Action size="xs" className="-ml-1.5 self-start font-normal" onClick={() => setOpen(true)}>{kind.action}</Action>
-  const busy = running === "starting" || running === "waiting"
-  const missing = kind.fields.some((field) => !field.optional && !values[field.id]?.trim())
-  return <form className="flex flex-col gap-2" aria-label={kind.label} onSubmit={(event) => {
-    event.preventDefault()
-    if (!busy && !missing) start()
-  }}>
-    {kind.fields.map((field, index) => (
-      <label key={field.id} className="flex flex-col gap-1 text-label">
-        {field.optional ? `${field.label} (optional)` : field.label}
-        <input autoComplete="off" spellCheck={false} className={FIELD} value={values[field.id] ?? ""} placeholder={field.placeholder}
-          onChange={(event) => setValues({ ...values, [field.id]: event.target.value })} disabled={busy} autoFocus={index === 0} />
-        {field.hint && <span className="text-faint">{field.hint}</span>}
-      </label>
-    ))}
-    <div className="flex gap-2">
-      <Action size="xs" type="submit" tone="solid" disabled={busy || missing}>{busy ? "Signing in…" : "Sign in"}</Action>
-      <Action size="xs" type="button" disabled={busy} onClick={() => { setOpen(false); setValues(initial()) }}>Cancel</Action>
-    </div>
-  </form>
-}
-
 function ApiKeyForm({ harness, label }: { harness: string; label: string }) {
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState("")
@@ -289,7 +240,7 @@ function pageHost(url: string | undefined): string | undefined {
  * browser, and takes whatever the page hands back by hand: a code, or the
  * address the browser ended on.
  */
-export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn; label: string; who?: string; kind?: AccountKindInfo }) {
+export function SignInCard({ signIn, label, who }: { signIn: AccountSignIn; label: string; who?: string }) {
   if (signIn.phase === "failed")
     return (
       <div role="alert" className={cn(CARD, "flex items-start gap-3")}>
@@ -302,7 +253,7 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
             {signIn.message}
           </p>
           <div className="mt-3 flex flex-wrap gap-1.5">
-            <Action tone="solid" size="xs" onClick={() => void accountActions.signIn(signIn.harness, signIn.renew, signIn.kind)}>
+            <Action tone="solid" size="xs" onClick={() => void accountActions.signIn(signIn.harness, signIn.renew)}>
               Try again
             </Action>
             <Action size="xs" onClick={() => accountActions.cancelSignIn()}>
@@ -316,20 +267,14 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
   const login = waiting?.login
   const pasteFirst = login?.pasteOnly === true && login.paste !== undefined
   const host = pageHost(login?.url)
-  // A kind that signs in with what was entered alone has no page: the card says it's checking.
-  const checking = kind !== undefined && !kind.browser
-  const title = checking
-    ? <Shimmer text={`Checking your ${kind.label} credentials…`} />
-    : !waiting
-      ? <Shimmer text={`Opening ${label} sign-in…`} />
-      : pasteFirst
-        ? "Sign in, then paste the code"
-        : "Continue in your browser"
-  const body = checking
-    ? `${label} is signing in with them. The account shows up here when it has, and your current login stays as it is.`
-    : signIn.renew
-      ? `Sign in as ${who ?? "this account"} to bring it back. Sessions already running keep the login they started with.`
-      : `Sign in with the ${label} account you want to add. It shows up here when you're done, and your current login stays as it is.`
+  const title = !waiting
+    ? <Shimmer text={`Opening ${label} sign-in…`} />
+    : pasteFirst
+      ? "Sign in, then paste the code"
+      : "Continue in your browser"
+  const body = signIn.renew
+    ? `Sign in as ${who ?? "this account"} to bring it back. Sessions already running keep the login they started with.`
+    : `Sign in with the ${label} account you want to add. It shows up here when you're done, and your current login stays as it is.`
   return (
     <div role="status" aria-live="polite" className={cn(CARD, "flex items-start gap-3")}>
       <Spinner className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

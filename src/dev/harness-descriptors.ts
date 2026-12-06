@@ -2200,7 +2200,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
     "unique": [],
     "cloud": {
       "kind": "available",
-      "via": "Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`); a Google, Gemini Enterprise or Agent Platform sign-in stays on the Mac.",
+      "via": "Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`).",
       "verified": "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."
     }
   }

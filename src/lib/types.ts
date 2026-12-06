@@ -4,7 +4,7 @@ export type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native
 export type { NativeActivity } from "@mako/host/contracts/native-activity"
 export type { LiveAction, LiveActionInput } from "@mako/host/contracts/live-actions"
 export type { RewindPreview, RewindInput } from "@mako/host/contracts/workspace-snapshots"
-export type { AccountHarness, AccountKindField, AccountKindInfo, AccountLogin, AccountLoginKind, AccountLoginResult, AccountProvider, AccountRemoval, AccountRemovalEvent, AccountRemovalPlan, AccountRemovalSession, AccountUsage, AccountProviderInfo, HarnessAccount, UsageBalance, UsageResetCredits, ResetCreditOutcome, UsageWindow } from "@mako/host/contracts/accounts"
+export type { AccountHarness, AccountLogin, AccountLoginResult, AccountProvider, AccountRemoval, AccountRemovalEvent, AccountRemovalPlan, AccountRemovalSession, AccountUsage, AccountProviderInfo, HarnessAccount, UsageBalance, UsageResetCredits, ResetCreditOutcome, UsageWindow } from "@mako/host/contracts/accounts"
 export type { TransferInput } from "@mako/host/contracts/conversation-control"
 export type { HarnessDescriptor, LivePermissionRequest, PromptAttachment, LiveSessionCommand, LiveSessionMode, LiveSessionState, LiveSessionUsage, ContextBreakdown, ContextCategory, TokenCounts, LiveSteering, HarnessModel, HarnessModelOption, HarnessModelVariant, HarnessProfile, HarnessSelectValue } from "@mako/host/contracts/providers-acp"
 export type { LiveUpdate } from "@mako/sessions/live-content"

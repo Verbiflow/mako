@@ -67,7 +67,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
       codeMode: { mako: makoLacks("Mako does not decode a separate code mode.") },
     },
     severalAccounts: {
-      several: { kind: "supported", isolation: { kind: "login-only", via: "The terminal's Google sign-in in agy's default app data dir (`antigravity-cli`), and each Google sign-in, Gemini Enterprise sign-in, Agent Platform project or Gemini API key added in Mako in an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`), where agy keeps that sign-in (`antigravity-oauth-token`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`), the settings it signs in by (`settings.json`'s `auth.type` and `gcp`) and its state; its `conversations`, `brain`, `annotations` and `implicit` link `antigravity-cli`'s (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in one beside it, `mako-antigravity-runs/<folder>/<n>`, every entry but its summaries, state and logs linked to the account's (`claimAgyRunDirectory`)." } },
+      several: { kind: "supported", isolation: { kind: "login-only", via: "The terminal's Google sign-in in agy's default app data dir (`antigravity-cli`), and each Google sign-in or Gemini API key added in Mako in an `--app-data-dir` of its own (`MAKO_AGY_DATA_DIRECTORY`), where agy keeps that sign-in (`antigravity-oauth-token`, with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`) and its state; its `conversations`, `brain`, `annotations` and `implicit` link `antigravity-cli`'s (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in one beside it, `mako-antigravity-runs/<folder>/<n>`, every entry but its summaries, state and logs linked to the account's (`claimAgyRunDirectory`)." } },
       limits: {
         refusal: "A 429, `RESOURCE_EXHAUSTED` or `QUOTA_EXHAUSTED` error, its reset from `quotaResetTimeStamp`, in the Go map agy words its error with or in the JSON body it may give after it.",
         reading: "`agy usage --json` for each Google sign-in, per model group: a sign-in Mako keeps read in a home of its own whose `antigravity-cli` links its sign-in; a key has no plan to read.",
@@ -82,7 +82,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
       // A project's `.agents/skills` loads, `~/.agents/skills` doesn't (agy 1.5.22, `npm run harness:skills`, 2026-12-03).
       workspaceFolder: ".gemini", targetUserRoot: () => skillRoot("config"), readsUniversalRoot: false, readsUniversalWorkspace: true },
     skillEditing: { provider: acp.provider, route: "skill-registry", operations: ["import", "remove"] },
-    cloud: cloudAvailable("Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`); a Google, Gemini Enterprise or Agent Platform sign-in stays on the Mac.", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."),
+    cloud: cloudAvailable("Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."),
     hooks: notBuilt("Mako does not edit Antigravity hooks."),
     commands: notBuilt("Antigravity supplies commands to the running session."),
     toolEditing: lacks("The runtime supplies native tools."),

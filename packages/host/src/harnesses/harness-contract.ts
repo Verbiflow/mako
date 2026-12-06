@@ -314,8 +314,8 @@ export const HARNESS_CONTRACT = {
   },
   signIn: {
     area: "accounts", label: "Sign-in",
-    asks: "Signing in from Mako: the harness's own login, a pasted key, another kind of account it signs in (`loginKinds`, each asking only for its own fields), or a connection Settings drives.",
-    declared: "`accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`), `connection`",
+    asks: "Signing in from Mako: the harness's own login, a pasted key, or a connection Settings drives.",
+    declared: "`accounts` (`prepareAccountLogin`, `addApiKey`), `connection`",
     proof: "`scripts/test-sign-in-pause.ts`; the harness's account tests",
     read: ({ definition }) => {
       const ways: string[] = []

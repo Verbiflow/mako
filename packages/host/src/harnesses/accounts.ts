@@ -230,10 +230,7 @@ export class HarnessAccounts {
           mode: capability.mode,
           loginCommand: capability.loginCommand,
         }
-        if (capability.mode === "selectable" && capability.nativeLogin) {
-          info.nativeLogin = true
-          if (capability.loginKinds?.length) info.kinds = capability.loginKinds.map((kind) => ({ ...kind, fields: kind.fields.map((field) => ({ ...field })) }))
-        }
+        if (capability.mode === "selectable" && capability.nativeLogin) info.nativeLogin = true
         if (capability.mode === "selectable" && capability.addApiKey) info.apiKey = true
         if (capability.readOnlyReason) info.readOnlyReason = capability.readOnlyReason
         return info
@@ -359,8 +356,6 @@ export class HarnessAccounts {
    */
   async prepareLogin(harness: AccountHarness, target: AccountLoginTarget): Promise<{ launch: AccountLoginLaunch; previousEmail?: string }> {
     if (isApiKeyAccount(target.name)) throw new Error("Add a new API key to change credentials.")
-    if (target.kind && (target.renew || !this.nativeLogin(harness).loginKinds?.some((kind) => kind.id === target.kind?.id)))
-      throw new Error(`${this.label(harness)} doesn't sign in that way.`)
     if (target.renew && isApiKeyAccount(target.name)) throw new Error("Add a new API key in Settings to replace this one.")
     return this.changing(harness, target.name, async () => {
       const capability = this.nativeLogin(harness)
