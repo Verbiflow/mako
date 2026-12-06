@@ -170,12 +170,17 @@ function union(types, stack) {
   }
   return choices.length === 1 ? choices[0] : `z.union([${choices.join(",")}])`
 }
+/** What this writes, each read back by `--check`. */
+const HOST_INPUTS = "packages/host/src/contracts/host-call-inputs.ts"
+const HOST_CHANNELS = "packages/host/src/contracts/host-channels.ts"
+const DESKTOP_INPUTS = "packages/host/src/contracts/desktop-call-inputs.ts"
+const GENERATED = [HOST_INPUTS, HOST_CHANNELS, DESKTOP_INPUTS].map((file) => file.slice(file.lastIndexOf("/")))
 const sources = program
   .getSourceFiles()
   .filter(
     (file) =>
       (file.fileName.startsWith(resolve("electron")) || file.fileName.startsWith(hostSource)) &&
-      !file.fileName.endsWith("host-call-inputs.ts")
+      !GENERATED.some((generated) => file.fileName.endsWith(generated))
   )
 /**
  * A client answers its own calls from a table typed by this one
@@ -194,6 +199,20 @@ for (const file of sources) {
   collect(file, false)
 }
 if (!clientCalls.size) throw new Error("No CLIENT_CALLS list in the host's sources")
+/**
+ * The calls Electron's main process answers or reads itself besides the client calls
+ * (`contracts/desktop-own-calls.ts`): the only ones whose schemas main loads.
+ */
+const desktopOwnCalls = new Set()
+for (const file of sources) {
+  const collect = (node, inside) => {
+    const listing = inside || (ts.isVariableDeclaration(node) && node.name.getText() === "DESKTOP_OWN_CALLS")
+    if (listing && ts.isStringLiteral(node)) desktopOwnCalls.add(node.text)
+    ts.forEachChild(node, (child) => collect(child, listing))
+  }
+  collect(file, false)
+}
+if (!desktopOwnCalls.size) throw new Error("No DESKTOP_OWN_CALLS list in the host's sources")
 for (const file of sources) {
   const visit = (node) => {
     if (
@@ -325,15 +344,71 @@ export class HostCallInputs {
   }
 }
 `
-const file = "packages/host/src/contracts/host-call-inputs.ts"
-const options = await resolveConfig(file)
-const output = await format(source, { ...options, filepath: file })
-if (process.argv.includes("--check")) {
-  if ((await readFile(file, "utf8")) !== output)
-    throw new Error(
-      "Host input schemas are stale. Run npm run generate:host-inputs."
-    )
-} else await writeFile(file, output)
+for (const call of desktopOwnCalls)
+  if (!inputs.has(call)) throw new Error(`DESKTOP_OWN_CALLS names ${call}, which no handler declares`)
+
+/**
+ * Every call's name alone, for Electron's main process: it registers a handler for each and forwards the arguments of
+ * every call but its own unread, so it never loads the schemas above (190 KB, the largest file it read at start).
+ */
+const channelsSource = `// Generated from host handler parameter types by scripts/generate-host-inputs.mjs.
+// Regenerate after changing a handler's arguments; never edit this list by hand.
+import type { HostChannel } from "./host-call-inputs.js"
+
+/** Every call a window makes, by name: what \`hostChannels\` lists, without loading the schemas beside it. */
+export const HOST_CHANNELS = [
+${sorted.map(([channel]) => `  ${JSON.stringify(channel)},`).join("\n")}
+] as const satisfies readonly HostChannel[]
+`
+
+/**
+ * The schemas of the calls Electron's main process answers or reads itself (the client calls and
+ * `DESKTOP_OWN_CALLS`), the same as the host's for those calls. Main checks only these; the host checks the rest.
+ */
+const desktopCalls = sorted.filter(([channel]) => clientCalls.has(channel) || desktopOwnCalls.has(channel))
+const desktopSource = `// Generated from host handler parameter types by scripts/generate-host-inputs.mjs.
+// Regenerate after changing a handler's arguments; never edit this table by hand.
+import { z } from "zod"
+
+/** The calls Electron's main process answers or reads the arguments of itself; it forwards every other call unread. */
+const inputs = {
+${desktopCalls.map(([channel, args]) => `  ${JSON.stringify(channel)}: () => z.tuple([${args.join(",")}]),`).join("\n")}
+}
+
+export type DesktopCall = keyof typeof inputs
+export type DesktopCallInput<Channel extends DesktopCall> = ReturnType<(typeof inputs)[Channel]>
+
+export function isDesktopCall(name: string): name is DesktopCall {
+  return Object.hasOwn(inputs, name)
+}
+
+/** A call's argument schema, built anew. */
+function desktopCallSchema<Channel extends DesktopCall>(channel: Channel): DesktopCallInput<Channel> {
+  // SAFETY: inputs[channel] is the builder DesktopCallInput<Channel> is the return type of; TypeScript loses that correlation when calling through a generic key.
+  return inputs[channel]() as DesktopCallInput<Channel>
+}
+
+/** The schemas of main's own calls, each built at its first use and kept for as long as their holder lives. */
+export class DesktopCallInputs {
+  readonly #built = new Map<DesktopCall, z.ZodType>()
+
+  of<Channel extends DesktopCall>(channel: Channel): DesktopCallInput<Channel> {
+    let schema = this.#built.get(channel)
+    if (!schema) this.#built.set(channel, (schema = desktopCallSchema(channel)))
+    // SAFETY: \`#built\` only holds what desktopCallSchema(channel) returned for this same key.
+    return schema as DesktopCallInput<Channel>
+  }
+}
+`
+
+let stale = false
+for (const [file, text] of [[HOST_INPUTS, source], [HOST_CHANNELS, channelsSource], [DESKTOP_INPUTS, desktopSource]]) {
+  const options = await resolveConfig(file)
+  const output = await format(text, { ...options, filepath: file })
+  if (!process.argv.includes("--check")) await writeFile(file, output)
+  else if (!existsSync(file) || (await readFile(file, "utf8")) !== output) stale = true
+}
+if (stale) throw new Error("Host input schemas are stale. Run npm run generate:host-inputs.")
 console.log(
-  `${inputs.size} host method argument schemas ${process.argv.includes("--check") ? "verified" : "generated"}`
+  `${inputs.size} host method argument schemas, ${desktopCalls.length} of them Electron main's, ${process.argv.includes("--check") ? "verified" : "generated"}`
 )

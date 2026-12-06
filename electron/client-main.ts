@@ -6,7 +6,8 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
-import { HostCallInputs, hostChannels } from "@mako/host/contracts/host-call-inputs"
+import { HOST_CHANNELS } from "@mako/host/contracts/host-channels"
+import { DesktopCallInputs, isDesktopCall } from "@mako/host/contracts/desktop-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { MachineOfferSchema, UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { AGENT_VIEWS_ENV, SHUTDOWN_HOLD_MS, type DesktopRole } from "@mako/host/contracts/desktop-channel"
@@ -727,21 +728,23 @@ async function serveWindows() {
     const moved = await adoptDeskOrigin({ userData: uiRoot, dist: rendererBundle })
     if (moved.kind === "failed") console.warn(`[mako-client] renderer storage move failed: ${moved.error}`)
   }
-  const inputs = new HostCallInputs()
-  for (const channel of hostChannels) {
+  const own = new DesktopCallInputs()
+  for (const channel of HOST_CHANNELS) {
     ipcMain.handle(channel, async (event, ...raw: unknown[]) => {
       await hostReady
       // A window is a page: a fixture desk refuses it what it refuses a page in a browser, before its arguments are read (`fixture-desk-policy.ts`).
       const refusal = runtime.info.fixture ? fixtureDeskRefusal(channel) : undefined
       if (refusal) throw new FixtureDeskRefusedError(refusal)
-      const args = inputs.of(channel).parse(raw)
+      // Main checks the arguments of what it answers or acts on itself, and only those (`DESKTOP_OWN_CALLS`). Every
+      // other call crosses to the host as the window sent it, and the host checks it there (`HostMethods`).
+      if (isDesktopCall(channel)) own.of(channel).parse(raw)
       const client = clients.get(event.sender.id)
       if (!client) throw new Error("This Mako client has closed")
       crashes.breadcrumb(`renderer=${event.sender.id} invoke ${channel}`)
       // Every answer but a preview's and its video's crosses to the window as its encoding (`answerCrossesEncoded`): the host's is forwarded unread, this process's own is encoded here.
       // Reporting must work even when the shared host is unavailable.
       if (channel === "mako:report-crash") {
-        const [kind, payload] = inputs.of("mako:report-crash").parse(args)
+        const [kind, payload] = own.of(channel).parse(raw)
         const error = new Error(payload.message)
         error.stack = payload.stack
         crashes.record(kind, error, `renderer=${event.sender.id} ${payload.source ?? ""}`)
@@ -751,23 +754,24 @@ async function serveWindows() {
       if (channel === "mako:crashes") return encodeRuntimeValue(await crashes.list())
       if (channel === "mako:crashes-dir") return encodeRuntimeValue(crashes.directory)
       if (channel === "mako:clear-crashes") return encodeRuntimeValue(await crashes.clear())
-      if (channel === "mako:shutdown-ack" && draftShutdown.acknowledge(z.string().parse(args[0]), String(event.sender.id))) return
-      if (isClientCall(channel)) return encodeRuntimeValue(await answerClientCall(clientAnswers, channel, event, inputs.of(channel).parse(raw)))
+      if (channel === "mako:shutdown-ack" && draftShutdown.acknowledge(own.of(channel).parse(raw)[0], String(event.sender.id))) return
+      if (isClientCall(channel)) return encodeRuntimeValue(await answerClientCall(clientAnswers, channel, event, own.of(channel).parse(raw)))
       if (channel === "mako:pick-folder") {
         const parent = BrowserWindow.fromWebContents(event.sender)
-        const [defaultPath] = inputs.of("mako:pick-folder").parse(args)
+        const [defaultPath] = own.of(channel).parse(raw)
         const options: Electron.OpenDialogOptions = { properties: ["openDirectory", "createDirectory"] }
         if (defaultPath) options.defaultPath = defaultPath
         const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
         return encodeRuntimeValue(result.canceled ? null : result.filePaths[0])
       }
       if (!runtime.info.methods.includes(channel)) throw new Error("This action requires a newer shared host. Existing agents have not been restarted.")
+      // An older host's preview takes fewer arguments: main counts them, never reads them.
       if (channel === "mako:control-preview")
-        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewPages ? args : runtime.info.previewHeld ? args.slice(0, 5) : runtime.info.previewSizing ? args.slice(0, 4) : args.slice(0, 3)), client.link)
+        return invokeWithRecovery(channel, () => invokeRuntimePreview(runtime.socket, client.id, runtime.info.previewPages ? raw : runtime.info.previewHeld ? raw.slice(0, 5) : runtime.info.previewSizing ? raw.slice(0, 4) : raw.slice(0, 3)), client.link)
       // A desk page this app made, captured here for the window whose preview shows it: on the host's word that it does,
       // so its pixels never cross the host. None for a page another app made.
       if (channel === "mako:control-preview-page") {
-        const [conversationId, page] = inputs.of("mako:control-preview-page").parse(args)
+        const [conversationId, page] = own.of(channel).parse(raw)
         const contents = deskPages?.(page)
         if (!contents || !runtime.info.previewPages) return encodeRuntimeValue(null)
         const shown = PageShownSchema.parse(decodeRuntimeValue(await invokeRuntimeEncoded(runtime.socket, client.id, channel, [conversationId, page])))
@@ -777,14 +781,14 @@ async function serveWindows() {
       if (channel === "mako:control-preview-frame") {
         const frames = runtime.info.previewFrames ? previewFramesSocket(runtime.socket) : undefined
         if (!frames) return "ended"
-        const [stream, key, after] = inputs.of("mako:control-preview-frame").parse(args)
+        const [stream, key, after] = own.of(channel).parse(raw)
         return requestPreviewFrame(frames, stream, key, after).catch(() => "ended" as const)
       }
       if (channel === "mako:control-video")
-        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, args), client.link)
+        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, raw), client.link)
       const correlationId = randomUUID()
       const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
-      const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, args, attempt, { history: true, correlationId }), client.link)
+      const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link)
       if (channel === "mako:boot") {
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
