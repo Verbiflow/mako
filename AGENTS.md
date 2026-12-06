@@ -6896,9 +6896,7 @@ the oldest excess or any one idle for ten minutes, or for its harness's own
 window where its driver declares one (`idleWindow`): Cursor's is two minutes,
 since its idle child holds about 190 MB after a conversation and a new one
 opens the agent again in about 0.3 s, which typing hides
-(`npm run bench:cursor-idle`). A process its account stops working in is let
-go at the time its driver names (`renewBy`), its window or not, and one whose
-turn ends past it at once (`test:warm-wakes`). The number is `warmLimit`
+(`npm run bench:cursor-idle`). The number is `warmLimit`
 (`warm-limit.ts`): an eighth of the memory left after the person's reserve and
 the Fins at work, and never more than 3 GB, divided by what a provider holds
 there (a Fin's light memory from `FinCostModel`, 0.8 GB before it has measured
@@ -7722,23 +7720,7 @@ quiet line; a process that can't go on (a sign-in token gone stale in it, a
 prompt it ran without its model, `agentGone`'s "Agent connection was lost")
 is ended, and its exit reads as a dropped connection that continues the turn
 once from the saved session. A sign-out the agent's own log confirms fails as
-`auth` instead, whose card offers Sign in, and so does the same 401 in the
-first turn of the process Mako started for it (`AcpTurnWatchInput.restarted`):
-the cause goes with the native session to its next launch, whose first turn
-gets no second restart. What the agent said as its reply of the failure (agy's
-"⚠ agent executor error") waits for that decision (`Live.heldFailures`): a turn
-Mako carries on never shows "Turn failed", only the quiet line or the
-continuation. An agent that signs in as the account it's launched on
-(`accountSignIn`: agy) and answers `auth_required` as its session opens has
-that account signed out, so the start fails as `auth`, whose card offers Sign
-in, never asking which of the agent's own methods to use; where its log says
-it only couldn't reach Google to check (a refresh that timed out, t3code
-#41406) the start fails as `network`, and goes again by itself. A launch whose
-account stops working in a process that runs on (`AcpLaunch.lifetime`: agy on
-Agent Platform stops reaching its model an hour in, t3code #48319) tells the
-driver when to let it go (`renewBy`), from 45 minutes, and hibernation does so
-between turns, the next message waking a new process; a turn still running at
-55 minutes is carried on in a new process as a restart's is. Stall recovery reads the same
+`auth` instead, whose card offers Sign in. Stall recovery reads the same
 store first: a reply that had finished ends the turn completed, a failure
 kept there ends it as that failure; and `AcpStallWatch` doesn't count time
 the Mac slept as silence. A steer sent while the agent waits on an approval
@@ -7747,7 +7729,7 @@ agent that runs its slash commands wherever a prompt names them
 (`commandsAnywhere`: agy ran a quoted `/goal` and looped on it) is sent each
 one past the prompt's first word with a word joiner after its slash, inert,
 and its store reads it back as written.
-`test-antigravity-failures.ts`, `test-acp-stall.ts` and `test-acp-turn-recovery.ts` cover them.
+`test-antigravity-failures.ts` and `test-acp-stall.ts` cover them.
 
 Every `ChatMessage` projected from a native store carries a `MessageAnchor`
 (`packages/host/src/contracts/message-anchor.ts`): the entry's index plus the

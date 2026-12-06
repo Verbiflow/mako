@@ -2515,8 +2515,8 @@ export function installMockBridge() {
         const login: AccountLogin = {
           id,
           harness,
-          // Agent Platform loads its credentials with no page to open, signing in again too (the kind it was added as).
-          ...(kind?.id ?? list.find((account) => account.harness === harness && account.name === renew)?.kind) !== "agent-platform" && { url: pageUrls.get(harness) ?? "https://example.com/fixture-sign-in" },
+          // Agent Platform loads its credentials with no page to open.
+          ...kind?.id !== "agent-platform" && { url: pageUrls.get(harness) ?? "https://example.com/fixture-sign-in" },
           // A real window would open these; the fixture leaves the browser alone.
           openPage: false,
         }
@@ -2554,12 +2554,12 @@ export function installMockBridge() {
         loginKinds.delete(id)
         if (kind?.id === "agent-platform") {
           const label = `${kind.fields.project || "my-project"} · ${kind.fields.location || "global"}`
-          list = [...list, { harness, name, label, plan: "Agent Platform", kind: "agent-platform", dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
+          list = [...list, { harness, name, label, plan: "Agent Platform", dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
           running.finish({ status: "added", name })
           return
         }
         const email = `teammate${added > 1 ? added : ""}@example.com`
-        list = [...list, { harness, name, email, ...kind && { plan: "Gemini Enterprise", kind: kind.id }, dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
+        list = [...list, { harness, name, email, ...kind && { plan: "Gemini Enterprise" }, dir: `~/.mako/accounts/${harness}/${name}`, active: false, source: "mako", route: "managed" }]
         running.finish({ status: "added", name, email })
       }
       fixtureAccounts = () => list

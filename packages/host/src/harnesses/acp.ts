@@ -132,15 +132,6 @@ interface Live {
   answeredModel?: string
   /** Mako ended the process to carry its turn on in a new one (`AcpTurnEnd` `restart`): what the exit reports. */
   restartCause?: string
-  /** This process carries on a turn Mako ended the last one for (`restartCause`), until its first turn begins. */
-  restartedFor?: string
-  /**
-   * What the agent said as its reply that draws as the turn failing (`ProviderAcpSource.agentMessage`), while the
-   * turn's store may yet say Mako carries it on (`watchTurn`): drawn once the turn fails, never if it goes on.
-   */
-  heldFailures?: (() => void)[]
-  /** Ends a turn still running when the process's account stops working in it (`AcpLaunch.lifetime`). */
-  lifetimeTimer?: NodeJS.Timeout
   /** Mako is cancelling the request that hung and carrying the turn on. */
   recovering?: boolean
   /** The session's calls the agent reported starting and hasn't ended: a command, a subagent, a search. */
@@ -371,18 +362,7 @@ export interface AcpEngineDependencies {
   trustedLate?(conversationId: string): void
   /** Where the person's trust in a project is kept beyond this host (`HarnessContext.projectTrust`). */
   projectTrust?: ProjectTrust
-  /** Hears when a session's process should be let go between turns, or that it no longer needs to be (`AcpLaunch.lifetime`). */
-  renewBy?(conversationId: string, at: number | undefined): void
 }
-
-/**
- * How long a restart's cause stays with the session it carried on (`Live.restartedFor`): long enough for the
- * continuation Mako sends once the process is gone (`AUTO_CONTINUE_DELAY_MS`, then the reopen), and no longer, so a
- * restart hours later is a first again.
- */
-const RESTART_CARRIED_MS = 10 * 60_000
-/** How often a turn the lifetime would cut while it waits on the person is looked at again. */
-const LIFETIME_WAIT_MS = 30_000
 
 export type AcpEngine = ReturnType<typeof createAcpEngine>
 
@@ -394,8 +374,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
   const closingSessions = new Map<string, Promise<void>>()
   // What the harness last said loads in a folder, for this engine's life (`AcpCallHooks.writes.personCodeRuns`).
   const personCodeAnswers = new Map<string, boolean>()
-  // The native sessions whose process Mako just ended to carry their turn on in a new one, and why (`Live.restartedFor`).
-  const restarts = new Map<string, { cause: string; at: number }>()
 
   async function requestElicitation(
     live: Live,
@@ -576,30 +554,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     }
     sessions.set(id, live)
     dependencies.writeHolds?.attend(id, holdsWrites)
-    // The session's last process was ended to carry its turn on here: a turn that needs that again fails as itself.
-    const carried = options.resume ? restarts.get(options.resume) : undefined
-    if (options.resume) restarts.delete(options.resume)
-    if (carried && Date.now() - carried.at < RESTART_CARRIED_MS) live.restartedFor = carried.cause
-    // An account whose sign-in stops working in a process that runs on: let go between turns from `renewAfterMs`, a
-    // turn still running at `cutAfterMs` carried on in a new process (`AcpLaunch.lifetime`).
-    const lifetime = spec.lifetime
-    if (lifetime) {
-      dependencies.renewBy?.(id, launchedAt + lifetime.renewAfterMs)
-      const cut = () => {
-        live.lifetimeTimer = undefined
-        if (live.state.status !== "running" || !live.turn || live.restartCause || live.state.connection !== "connected") return
-        // A turn waiting on the person keeps its card: it's looked at again shortly, and carried on once it's answered.
-        if (live.pendingPermissions.size) {
-          live.lifetimeTimer = setTimeout(cut, LIFETIME_WAIT_MS)
-          live.lifetimeTimer.unref()
-          return
-        }
-        hostWarn("acp", "the account's sign-in stops working in this process; carrying the running turn on in a new one", { harness, conversation: id, ageMs: Date.now() - launchedAt })
-        restart(live, lifetime.reason)
-      }
-      live.lifetimeTimer = setTimeout(cut, Math.max(0, launchedAt + lifetime.cutAfterMs - Date.now()))
-      live.lifetimeTimer.unref()
-    }
     let open: (sessionId: string | null) => void = () => undefined
     const opened = new Promise<string | null>((resolve) => { open = resolve })
     live.startup.signal.addEventListener("abort", () => open(null), { once: true })
@@ -626,12 +580,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     child.on("exit", (code, signal) => {
       live.storedEnd?.()
       live.storedEnd = undefined
-      clearTimeout(live.lifetimeTimer)
-      if (spec.lifetime) dependencies.renewBy?.(id, undefined)
-      // A failure the agent said as its reply was held for its turn's end: one Mako ended the process to carry on is
-      // never drawn, any other exit draws it, as the turn ends on it.
-      const held = live.heldFailures?.splice(0) ?? []
-      if (!live.restartCause) for (const draw of held) draw()
       live.agents?.dispose()
       live.liveFiles?.dispose()
       live.stall?.dispose()
@@ -875,13 +823,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         if (TURN_CONTENT.has(params.update.sessionUpdate)) live.waitingSteers = []
         const frame = record({ method: "session/update", params })
         recorded = true
-        const decoded = decoder.update(params, live.turn?.stopping === true)
-        // The agent's reply says its turn failed, but its store, read as the turn ends, may say Mako carries it on
-        // (`watchTurn`): the marker waits for that, so a turn that goes on by itself never shows it.
-        const failure = live.turn && !live.providerTurn && live.turnWatch && params.update.sessionUpdate === "agent_message_chunk" &&
-          params.update.content.type === "text" && source.agentMessage?.(params.update.content.text) !== undefined
-        if (failure) (live.heldFailures ??= []).push(() => withFrame(frame, () => deliverDecoded(decoded, sink)))
-        else withFrame(frame, () => deliverDecoded(decoded, sink))
+        withFrame(frame, () => deliverDecoded(decoder.update(params, live.turn?.stopping === true), sink))
       } finally {
         if (!recorded) record({ method: "session/update", params })
       }
@@ -1055,20 +997,11 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (forking) hostLog("acp", "forked natively", { harness, conversation: id, from: options.fork?.nativeId, session: resume })
       // A session the agent loads or forks keeps the instructions it opened with, so only a new one is asked about.
       if (!resume) await askFolderTrust(live, workingDir, env, options.unattended === true, trace)
-      const accountSignIn = source.accountSignIn
       const session = await openAuthenticatedSession({
         methods: initialized.authMethods ?? [],
         configured: spec.authenticateWith,
         signal: live.startup.signal,
         unattended: options.unattended,
-        // Its sign-in is the account's: Mako's Sign in fixes it, or, where only checking it failed, a try in a while.
-        ...accountSignIn && { refuse: (cause: unknown) => {
-          const unchecked = accountSignIn.unchecked(env, launchedAt)
-          hostWarn("acp", unchecked ? "the agent couldn't check its account's sign-in" : "the agent's account is signed out", { harness, conversation: id })
-          return unchecked
-            ? new HostFailureError("network", unchecked, { cause })
-            : new HostFailureError("auth", "The account this session runs on is signed out, or its sign-in was refused. Sign in again, then send the message.", { cause })
-        } },
         select: async (methods) => {
           const requestId = `${id}-authenticate-${Date.now()}`
           const request: LivePermissionRequest = {
@@ -1300,11 +1233,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (live.state.status === "closed" || live.turn?.acceptsSteering)
         throw new Error("The session changed while preparing the prompt")
     })
-    // What the agent's store says of the turn as it ends (`ProviderAcpSource.watchTurn`), watched from here. The first
-    // turn of a process Mako started to carry a turn on knows why, and gets no second restart for it.
-    const restartedFor = live.restartedFor
-    live.restartedFor = undefined
-    const watch = source.watchTurn?.({ ...live.turnWatchInput, ...restartedFor !== undefined && { restarted: restartedFor } })
+    // What the agent's store says of the turn as it ends (`ProviderAcpSource.watchTurn`), watched from here.
+    const watch = source.watchTurn?.(live.turnWatchInput)
     const model = live.state.settings?.model ?? undefined
     const facts = { command: /^\s*\/\S/.test(text), modelAnswered: model !== undefined && live.answeredModel === model }
     let resumed = false
@@ -1317,11 +1247,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         return undefined
       }
       const said = { harness: live.harness, conversation: id, error: end.error }
-      if ((end.kind === "resume" && !resumed) || (end.kind === "restart" && !live.restartCause && restartedFor === undefined))
-        // Mako carries the turn on: what the agent said of its failure is never drawn, and the quiet line or the
-        // continuation says it instead.
-        live.heldFailures = []
-      else drawHeldFailures(live)
       if (end.kind === "resume" && !resumed) {
         resumed = true
         hostWarn("acp", "a model request failed partway; carrying the turn on in the same session", said)
@@ -1335,23 +1260,21 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           return response
         } }
       }
-      if (end.kind === "restart" && !live.restartCause && restartedFor === undefined) {
+      if (end.kind === "restart" && !live.restartCause) {
         // The process can't go on; its exit reads as a dropped connection, and the turn goes on by itself in a new one
         // from the saved session, once (`LiveAutoContinue`).
         hostWarn("acp", "the agent can't go on in this process; ending it so the turn goes on in a new one", said)
-        restart(live, end.error)
+        live.restartCause = end.error
+        void endProviderProcess(live.child)
         return { kind: "held" }
       }
       hostWarn("acp", "the agent's store says the turn failed", said)
-      // A second request that failed partway in the same turn, or a process that can't go on twice (in this process, or
-      // in the first turn of the one Mako started for it), fails as itself.
+      // A second request that failed partway in the same turn, or a process that can't go on twice, fails as itself.
       if (end.kind !== "failed") return { kind: "failed", error: end.error, failureEvidence: providerTextEvidence(end.error) }
       return { kind: "failed", error: end.error, failureEvidence: end.failureEvidence ?? providerTextEvidence(end.error), ...end.failureLink && { failureLink: end.failureLink } }
     }
     const turn = new AcpPromptTurn((result) => {
       if (live.turn !== turn || live.state.status === "closed" || live.state.connection === "disconnected") return
-      // A turn that ended without its store's word (stopped, or its prompt refused) draws what the agent said of it.
-      drawHeldFailures(live)
       const verdict = turnVerdict(result)
       // A prompt that failed because the connection closed is the process
       // ending, and its exit reports the turn with the disconnect in one
@@ -1390,7 +1313,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.turnWatch = watch
     live.turnOutput = false
     live.agentGone = undefined
-    live.heldFailures = undefined
     update(live, { status: "running", nativeRunId: turn.id, nativeForkId: undefined, error: undefined, lastStop: undefined, settings: applied.settings, configOptions: normalizeAcpOptions(applied.options) })
     engine.emitUpdate(live, { kind: "user", text })
     live.sent?.(said, attachments.length)
@@ -1418,23 +1340,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.record({ response: "session/prompt", result: response })
     const usage = live.usage.observe(...source.promptUsage(response))
     if (usage) update(live, { usage })
-  }
-
-  /**
-   * Ends a process that can't go on, so its exit reads as a dropped connection and the turn goes on by itself in a new
-   * one from the saved session, once (`LiveAutoContinue`). The new process's first turn knows why (`restartedFor`).
-   */
-  function restart(live: Live, cause: string): void {
-    live.restartCause = cause
-    const now = Date.now()
-    for (const [session, { at }] of restarts) if (now - at >= RESTART_CARRIED_MS) restarts.delete(session)
-    if (live.sessionId) restarts.set(live.sessionId, { cause, at: now })
-    void endProviderProcess(live.child)
-  }
-
-  /** Draws the failures the agent said during the turn, held for its end (`Live.heldFailures`). */
-  function drawHeldFailures(live: Live): void {
-    for (const draw of live.heldFailures?.splice(0) ?? []) draw()
   }
 
   /** Draws a marker Mako says of the turn, recorded where it was drawn so a replay draws it there too. */

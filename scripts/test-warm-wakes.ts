@@ -496,55 +496,6 @@ async function harnessIdleWindow(): Promise<void> {
   }
 }
 
-// ── A process its account stops working in (`renewBy`, Antigravity on Agent Platform): at rest, it's let go at its time
-// rather than its window's end, and one whose turn ends past it at once; the next message wakes it in a new process.
-async function processRenewal(): Promise<void> {
-  const folder = mkdtempSync(join(root, "renewal-"))
-  const closed: string[] = []
-  const starts: { id: string; resume?: string; environment?: ThreadEnvironment }[] = []
-  let owner: LiveConversations
-  const lasting = restingDriver(() => owner, folder, closed, starts)
-  let renewAt = Date.now() + 60 * 60_000
-  const renewing: ProviderLiveDriver = {
-    ...lasting,
-    provider: "renewing-provider",
-    renewBy: () => renewAt,
-    start: async (cwd, options) => ({ ...(await lasting.start(cwd, options)), harness: "renewing-provider" }),
-  }
-  owner = new LiveConversations({
-    appPath: folder, root: join(folder, "journals"), driver: (provider) => (provider === "renewing-provider" ? renewing : lasting), history: async () => null, emit: () => {},
-    providerWarmLimit: 8,
-    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
-  })
-  const connection = (id: string) => owner.snapshot(id)?.session.connection
-  const turn = async (provider: string, id: string, start = true) => {
-    if (start) await owner.start(provider, folder, { conversationId: id, title: "A thread" })
-    const request = randomUUID()
-    owner.submit(id, request, "a turn")
-    await until("a turn", () => owner.snapshot(id)?.requests.some((asked) => asked.id === request && asked.status === "completed") === true)
-  }
-  const renewed = randomUUID()
-  const other = randomUUID()
-  try {
-    await turn("test-provider", other)
-    renewAt = Date.now() + 400
-    await turn("renewing-provider", renewed)
-    assert.equal(connection(renewed), "connected", "warm until its time")
-    await until("the process to be let go at its time, its ten-minute window far off", () => connection(renewed) === "hibernated", 5_000)
-    assert.deepEqual(closed, [renewed])
-    assert.equal(connection(other), "connected", "a harness that runs on keeps its window")
-    // Its next message wakes it in a new process; a turn that ends past its time lets it go at once.
-    renewAt = Date.now() - 1
-    await turn("renewing-provider", renewed, false)
-    assert.equal(starts.at(-1)?.resume, renewed, "it woke on its own native session")
-    await until("a process past its time to be let go as its turn ends", () => connection(renewed) === "hibernated", 2_000)
-    assert.deepEqual(closed, [renewed, renewed])
-    console.log("process renewal: a process its account stops working in is let go between turns at its time, and the next message wakes a new one")
-  } finally {
-    await owner.stop()
-  }
-}
-
 // ── A held credential read kept standing while a conversation is warm, by a check that never reads the secret again.
 async function heldReadsStayFresh(): Promise<void> {
   let now = 1_000
@@ -964,7 +915,6 @@ try {
   await pressureShrinksThePool()
   await wakeReusesLaunchValues()
   await harnessIdleWindow()
-  await processRenewal()
   await heldReadsStayFresh()
   await prewarmBeginsTheAccountCheck()
   await expectRefusesWhatWontGo()

@@ -599,12 +599,6 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   idleWindow?: { ms: number; evidence: string }
   /**
-   * When a session's process should be let go between turns (host epoch ms), where its account stops working in a
-   * process that runs on (Antigravity on Agent Platform, `AcpLaunch.lifetime`): from then a ready one hibernates at
-   * once, and the next message wakes it in a new process (`live-hibernation.ts`). Undefined for a process that runs on.
-   */
-  renewBy?(id: string): number | undefined
-  /**
    * Stops one roster entry the provider can stop alone (one it observed as
    * `stoppable`), leaving the session and the rest of its work running.
    */

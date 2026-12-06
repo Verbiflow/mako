@@ -136,7 +136,6 @@ async function managedSignIns(root: AccountRoot, selection: string | null): Prom
     const kind = await readAccountKind(root.dir("antigravity", name)).catch(() => undefined)
     const plan = kindPlan(kind)
     if (plan) account.plan = plan
-    if (kind) account.kind = kind.kind
     if (kind?.kind === "agent-platform") {
       account.label = `${kind.project} · ${kind.location}`
       account.identity = `agent-platform:${kind.project}:${kind.location}:${kind.credentials ?? "adc"}`

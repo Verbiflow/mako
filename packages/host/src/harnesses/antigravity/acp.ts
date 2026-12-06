@@ -11,8 +11,7 @@ import { antigravityCompaction } from "./compaction.js"
 import { antigravityOwnTurns } from "./own-turns.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
-import { agyAgentGone, agySignInUnchecked, agyTurnWatch } from "./turn-watch.js"
-import { agyOnAgentPlatform } from "./account-kinds.js"
+import { agyAgentGone, agyTurnWatch } from "./turn-watch.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
 import { AGY_SPAWNS } from "./routing.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
@@ -34,17 +33,6 @@ const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- 
 export function agyArgs(env: NodeJS.ProcessEnv = {}, directory = agyDataDirectory(env)): string[] {
   return ["acp", "--process-per-session", "--app-data-dir", directory]
 }
-/**
- * agy on Agent Platform (Application Default Credentials) stops reaching its model 60 minutes into a process: from then
- * every prompt keeps only the person's message and ends `end_turn` in about 100 ms, its log saying "Failed to get OAuth
- * token: failed to compute token: Post \"https://oauth2.googleapis.com/token\": context canceled" (t3code #48319, 10 of 10
- * processes on agy 1.5.22; google-antigravity/antigravity-cli#1722). It's the process's age, not the token's: in a
- * scratch home on agy 1.5.24 (2026-12-05) a service account key's and an `authorized_user`'s 45-second tokens were each
- * fetched again as they expired. So a process at rest is let go from 45 minutes, as t3code's is, and a turn still
- * running at 55 is carried on in a new one.
- */
-const AGENT_PLATFORM_LIFETIME = { renewAfterMs: 45 * 60_000, cutAfterMs: 55 * 60_000,
-  reason: "Antigravity's Agent Platform sign-in stops working an hour into its process, so Mako carried the turn on in a new one" }
 const promptReply = z.object({ usage: z.object({
   inputTokens: z.number().nonnegative(), outputTokens: z.number().nonnegative(),
   cachedReadTokens: z.number().nullish(), cachedWriteTokens: z.number().nullish(), thoughtTokens: z.number().nullish(),
@@ -67,10 +55,6 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   watchTurn: agyTurnWatch,
   agentGone: agyAgentGone,
-  // agy 1.5.24 in a scratch home, 2026-12-05: a Google sign-in Mako keeps with no sign-in file, one whose refresh token
-  // Google refused, and one whose refresh never got an answer each opened no session ("Authentication required"); its
-  // log tells the last apart (`agySignInUnchecked`).
-  accountSignIn: { unchecked: agySignInUnchecked },
   commandsAnywhere: { verified: "agy 1.5.22 against a scripted Gemini endpoint in a scratch home, 2026-12-05: \"Reply with exactly: Goals /goal …\" ran `/goal` (its instructions in the request, 11 model requests on a stop hook) and a quoted `/compact` was appended to the prompt; with a word joiner after each slash the model read the words plainly, in one request" },
   // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.
   agentMessage: agyExecutorFailure,
@@ -172,11 +156,9 @@ export const antigravityAcp: ProviderAcpSource = {
     // them nothing answers its calls as they're made, so its instructions carry the refused routes as rules.
     const hooks = routesCalls && dataRoot ? await prepareAgyHooks(dataRoot) : undefined
     // A folder no other agy runs in: agy resumes as it starts whatever its folder's summaries say was running.
-    const gemini = env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini")
-    const run = await claimAgyRunDirectory({ gemini, account: agyDataDirectory(env), resume, runsNoTurn: warmup })
+    const run = await claimAgyRunDirectory({ gemini: env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), account: agyDataDirectory(env), resume, runsNoTurn: warmup })
     return { command, args: [...agyArgs(env, run.directory), ...hooks ? ["--add-dir", hooks] : []], accountVariables: AGY_ACCOUNT_VARIABLES,
       configureEnvironment(launchEnv) { launchEnv.MAKO_AGY_RUN_DIRECTORY = run.directory }, ended: run.release,
-      ...!env.GEMINI_API_KEY && await agyOnAgentPlatform(join(gemini, agyDataDirectory(env))) && { lifetime: AGENT_PLATFORM_LIFETIME },
       ...!hooks && { callsUnchecked: true },
       ...env?.GEMINI_API_KEY && { authenticateWith: "gemini-api-key" },
       ...hooks && { holdsWrites: agyHoldsWrites, async prepareMcp(servers, launchEnv) { routeAgyCalls(servers, launchEnv); return async () => {} } } }

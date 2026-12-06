@@ -91,7 +91,7 @@ export function ProviderAccounts({
             signIn={signIn}
             label={provider.label}
             who={renewing ? accountIdentity(renewing) : undefined}
-            kind={provider.kinds?.find((kind) => kind.id === (signIn.kind?.id ?? renewing?.kind))}
+            kind={provider.kinds?.find((kind) => kind.id === signIn.kind?.id)}
           />
         ) : group ? (
           <Action
@@ -326,9 +326,7 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
         ? "Sign in, then paste the code"
         : "Continue in your browser"
   const body = checking
-    ? signIn.renew
-      ? `${label} is signing ${who ?? "this account"} in with them again. Sessions already running keep the login they started with.`
-      : `${label} is signing in with them. The account shows up here when it has, and your current login stays as it is.`
+    ? `${label} is signing in with them. The account shows up here when it has, and your current login stays as it is.`
     : signIn.renew
       ? `Sign in as ${who ?? "this account"} to bring it back. Sessions already running keep the login they started with.`
       : `Sign in with the ${label} account you want to add. It shows up here when you're done, and your current login stays as it is.`

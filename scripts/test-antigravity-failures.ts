@@ -13,8 +13,7 @@ import { AGY_RUNS, AGY_STEP, agyApiError, agyDataDirectory, agyFailureEvent, agy
 import type { Entry } from "@mako/sessions"
 import { AcpDecoder } from "@mako/host/harnesses/acp-decoder"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { agyAgentGone, agyKeyringVerdict, agySignedOut, agySignInUnchecked, agyTurnError, agyTurnWatch } from "@mako/host/harnesses/antigravity/turn-watch"
-import { writeAgySettings } from "@mako/host/harnesses/antigravity/account-kinds"
+import { agyAgentGone, agySignedOut, agyTurnError, agyTurnWatch } from "@mako/host/harnesses/antigravity/turn-watch"
 import { classifyProviderText } from "@mako/host/contracts/provider-failure"
 import { inertPromptCommands } from "@mako/host/harnesses/acp-source"
 
@@ -119,30 +118,8 @@ await mkdir(besideLogs, { recursive: true })
 await writeFile(join(besideLogs, "acp-server-20261205_105000-36100.log"), 'I1205 10:50:01.000000 9 keyring.go:76] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"\n')
 assert.equal(agySignedOut(beside, launched), true, "a launch in a run folder reads that folder's log")
 assert.equal(agySignedOut(env, launched), false, "and its account's folder doesn't take it as its own")
-// agy 1.5.24's own lines as a session opened (a scratch home, 2026-12-05): a refresh token Google refused, and a refresh
-// whose answer never came, which logs its timeout and then the cancelled request. Each answered "Authentication required".
-const refusedAtStart = 'I1205 19:44:39.966803     354 keyring.go:64] keyringAuth: loaded token, expiry=2020-01-01 00:00:00 +0000 UTC expired=true\nI1205 19:44:40.255118     354 keyring.go:76] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"\n'
-const unreachedAtStart = [
-  "I1205 19:44:48.504018     347 keyring.go:64] keyringAuth: loaded token, expiry=2020-01-01 00:00:00 +0000 UTC expired=true",
-  "W1205 19:44:58.506722      40 keyring.go:111] keyringAuth: timed out after 10s, skipping keyring auth",
-  "I1205 19:44:58.506913      40 boot.go:103] Silent sign-in failed; session requests fail with auth_required until the client signs in.",
-  'I1205 19:45:08.509320     370 keyring.go:76] keyringAuth: saved token invalid: Post "https://oauth2.googleapis.com/token": context canceled', ""].join("\n")
-const noSignIn = "W1205 19:37:53.838844      99 cache.go:269] Cache(userInfo): Singleflight refresh failed: error getting token source: You are not logged into Antigravity.\nI1205 19:37:53.898779      41 boot.go:103] Silent sign-in failed; session requests fail with auth_required until the client signs in.\n"
-const startLog = join(logs, "acp-worker-20261205_194439-71843.log")
-await rm(logs, { recursive: true, force: true })
-await mkdir(logs, { recursive: true })
-await writeFile(startLog, refusedAtStart)
-assert.equal(agyKeyringVerdict(env, launched), "refused")
-assert.equal(agySignInUnchecked(env, launched), undefined, "Google refused it: signed out, Sign in fixes it")
-await writeFile(startLog, unreachedAtStart)
-assert.equal(agyKeyringVerdict(env, launched), "unreached", "the refresh never reached Google")
-assert.match(agySignInUnchecked(env, launched) ?? "", /couldn't reach Google/, "so the start is the network's, and goes again by itself")
-assert.equal(agySignedOut(env, launched), false)
-await writeFile(startLog, noSignIn)
-assert.equal(agyKeyringVerdict(env, launched), undefined, "no sign-in file: no keyring line")
-assert.equal(agySignInUnchecked(env, launched), undefined, "signed out")
 await rm(home, { recursive: true, force: true })
-console.log("PASS: only Google refusing the saved token reads as a sign-out; a refresh that never reached Google, at a turn or as a session opens, is the network")
+console.log("PASS: only Google refusing the saved token reads as a sign-out")
 
 // What the store says of a turn as it ends, and of one gone silent.
 const folder = await mkdtemp(join(tmpdir(), "mako-agy-turn-"))
@@ -180,15 +157,6 @@ add.run(AGY_STEP.userInput, null)
 add.run(AGY_STEP.errorMessage, failing(notFound))
 assert.equal(lost.ended(facts)?.kind, "failed", "a 404 with no answer of the model's before it fails")
 assert.equal(lost.ended({ ...facts, modelAnswered: true })?.kind, "resume", "one after the model answered an earlier turn on this model goes on")
-// The first turn of the process Mako started after a stale sign-in, meeting the 401 again: a sign-in failure, not a loop.
-const restartedWatch = agyTurnWatch({ locate: () => path, env: { HOME: folder }, launchedAt: Date.now(), restarted: "Antigravity's sign-in went stale in its process (401 UNAUTHENTICATED)" })
-const freshWatch = agyTurnWatch({ locate: () => path, env: { HOME: folder }, launchedAt: Date.now() })
-add.run(AGY_STEP.userInput, null)
-add.run(AGY_STEP.errorMessage, failing(unauthenticated))
-assert.equal(freshWatch.ended(facts)?.kind, "restart", "a first 401 restarts the process")
-const again = restartedWatch.ended(facts)
-assert.equal(again?.kind, "failed", "a 401 right after the restart fails the turn")
-assert.equal(classifyProviderText(again?.error ?? "").kind, "auth", "as a sign-in, whose card offers Sign in")
 db.close()
 await rm(folder, { recursive: true, force: true })
 console.log("PASS: the store ends a turn: a prompt agy ran without its model restarts it, a silent turn's finished reply completes it, its error fails it as itself")
@@ -199,33 +167,6 @@ assert.equal(agyAgentGone(`${gone}\n`), gone)
 assert.equal(agyAgentGone("The agent connection code lives in conn.go."), undefined)
 assert.deepEqual(live(`${gone}\n`), [{ kind: "event", label: "Turn failed", detail: gone, tone: "error" }])
 console.log("PASS: agy losing its agent reads as the turn failing, and Mako ends the process to carry it on")
-
-// agy signs in as the account it's launched on: a sign-out as its session opens offers Sign in (`accountSignIn`). On
-// Agent Platform its process stops reaching the model an hour in (t3code #48319): a launch there says when to let it go.
-assert.ok(antigravityAcp.accountSignIn, "agy's sign-in is the account's")
-{
-  const launchHome = await mkdtemp(join(tmpdir(), "mako-agy-lifetime-"))
-  // An `agy` on PATH the launch finds and never runs.
-  await mkdir(join(launchHome, "bin"))
-  await writeFile(join(launchHome, "bin", "agy"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-  const launchEnv = (more: NodeJS.ProcessEnv) => ({ HOME: launchHome, PATH: join(launchHome, "bin"), MAKO_HARNESS_BUILDS: "none", ...more })
-  const launchOf = async (more: NodeJS.ProcessEnv) => {
-    const launch = await antigravityAcp.launch({ appPath: process.cwd(), execPath: process.execPath, cwd: launchHome, env: launchEnv(more), warmup: true })
-    launch?.ended?.()
-    return launch
-  }
-  const platform = { MAKO_AGY_DATA_DIRECTORY: "mako-antigravity-account.cloud" }
-  await writeAgySettings(join(launchHome, ".gemini", platform.MAKO_AGY_DATA_DIRECTORY), { kind: "agent-platform", project: "my-project", location: "global" })
-  const onPlatform = await launchOf(platform)
-  assert.ok(onPlatform, "agy launches")
-  assert.deepEqual([onPlatform.lifetime?.renewAfterMs, onPlatform.lifetime?.cutAfterMs], [45 * 60_000, 55 * 60_000], "let go between turns from 45 minutes, a running turn carried on at 55")
-  await writeAgySettings(join(launchHome, ".gemini", "mako-antigravity-account.work"), { kind: "enterprise" })
-  assert.equal((await launchOf({ MAKO_AGY_DATA_DIRECTORY: "mako-antigravity-account.work" }))?.lifetime, undefined, "a Gemini Enterprise sign-in refreshes as it runs")
-  assert.equal((await launchOf({ MAKO_AGY_DATA_DIRECTORY: "mako-antigravity-account.google" }))?.lifetime, undefined, "so does a Google sign-in")
-  assert.equal((await launchOf({ ...platform, GEMINI_API_KEY: "key" }))?.lifetime, undefined, "and a key runs on")
-  await rm(launchHome, { recursive: true, force: true })
-}
-console.log("PASS: agy's sign-out at launch is the account's, and an Agent Platform launch is let go before its hour")
 
 // agy runs a slash command it lists wherever a prompt names it (agy 1.5.22, 2026-12-05: a quoted `/goal` looped 11
 // model requests): Mako sends each that isn't the prompt's first word inert, a word joiner after its slash.

@@ -75,14 +75,6 @@ export interface AcpLaunch {
   callsUnchecked?: true
   /** The launch's process exited: what the launch holds for it, such as a folder only it may run in, is let go. */
   ended?(): void
-  /**
-   * How long the agent's process can work for this launch's account, where its sign-in goes stale in a process that
-   * runs on (agy's Agent Platform credentials past 60 minutes, t3code #48319): from `renewAfterMs` a process at rest is
-   * let go between turns (`ProviderLiveDriver.renewBy`), and the next message wakes a new one; at `cutAfterMs` a turn
-   * still running is carried on in a new process from the saved session, as a stale sign-in's is (`AcpTurnEnd`
-   * `restart`), its exit saying `reason`.
-   */
-  lifetime?: { renewAfterMs: number; cutAfterMs: number; reason: string }
   /** `holdsWrites`: what this launch's `holdsWrites` answered, for a config that installs its hook to match. */
   prepareMcp?(servers: readonly McpServer[], env: NodeJS.ProcessEnv, holdsWrites?: boolean): Promise<() => Promise<void>>
   /**
@@ -260,15 +252,6 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    */
   watchTurn?(input: AcpTurnWatchInput): AcpTurnWatch
   /**
-   * An agent that signs in as the account Mako launched it on, never by a method picked in the session (agy reads a
-   * Google sign-in from the account's own folder, and a key or an Agent Platform project from its environment and
-   * settings): an `auth_required` as its session opens is that account signed out, which Mako's Sign in fixes, so the
-   * start fails as `auth` rather than asking which of the agent's own methods to use. `unchecked` reads the agent's own
-   * record since the launch (`since`, host epoch ms) for a sign-in it only couldn't check, its reason (agy's refresh
-   * that never reached Google, t3code #41406): that start fails as `network`, and goes again by itself.
-   */
-  accountSignIn?: { unchecked(env: NodeJS.ProcessEnv, since: number): string | undefined }
-  /**
    * The words an agent says, as its reply, when it lost what runs its turns and can't go on in this process (agy's
    * "Agent connection was lost and could not be re-established: …", after which it answers every prompt "Session not
    * found"): its reason, else undefined. Mako ends the process once the prompt ends, and the turn goes on in a new
@@ -440,12 +423,6 @@ export interface AcpTurnWatchInput {
   env: NodeJS.ProcessEnv
   /** Host epoch ms the launch started: the agent's logs before it are another launch's. */
   launchedAt: number
-  /**
-   * This launch's first turn carries on one whose process Mako ended so it could go on in a new one (`AcpTurnEnd`
-   * `restart`), for this cause: what needed the restart, said again, is the account's or the agent's own fault, and
-   * fails the turn as itself.
-   */
-  restarted?: string
 }
 
 /** What Mako knows of the turn as one of its prompts ends, beside the store (`AcpTurnWatch.ended`). */
