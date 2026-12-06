@@ -80,6 +80,7 @@ const SUITES = [
   [20, "test:ask-steps-ui", MAC],
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
+  [15, "test:shell-run-ui", MAC],
   [8, "test:fins-fresh-on-return-ui", MAC],
   [12, "test:recipe-approval-ui", MAC],
   // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
