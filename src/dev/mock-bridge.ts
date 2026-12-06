@@ -59,7 +59,8 @@ import { reviewDisplayText, type ReviewTarget } from "@mako/host/contracts/live-
 import { REVIEW_FENCE, type ReviewReport } from "@mako/sessions/review"
 import { confirmAccount, type ExecutionContext } from "@mako/host/contracts/execution-context"
 import type { AccountRemovalOutcome, AccountRemovalWait } from "@mako/host/contracts/accounts"
-import type { SignInHold, SignInReadiness } from "@mako/host/contracts/live-conversations"
+import type { FolderRecovery, SignInHold, SignInReadiness } from "@mako/host/contracts/live-conversations"
+import type { FolderHold } from "@mako/host/contracts/folder-hold"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import { z } from "zod"
 import type { SessionSettings } from "@mako/sessions/settings"
@@ -593,6 +594,21 @@ export function installMockBridge() {
     liveSnapshots.set(id, next)
     acpSessions.set(id, next.session)
     emit({ type: "live-batch", batch: { id, revision: next.revision, updates, session: next.session, requests: next.requests } })
+  }
+  /** What waited for a mock folder goes, as the host sends it once the folder is back. */
+  const releaseMockFolder = (id: string, note?: string): FolderRecovery => {
+    const snapshot = liveSnapshots.get(id)
+    if (!snapshot) return { kind: "back" }
+    const updates: LiveUpdate[] = []
+    const requests = snapshot.requests.map((request): LiveRequest => {
+      if (!request.folder) return request
+      const rest = { ...request }
+      delete rest.folder
+      updates.push(...mockReply(snapshot.session, request, snapshot.session.settings).updates)
+      return { ...rest, status: "completed" }
+    })
+    emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "connected" }, revision: snapshot.revision + 1, requests, blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)) }, updates)
+    return note ? { kind: "back", note } : { kind: "back" }
   }
   const signInReadiness = (id: string): SignInReadiness | null => {
     const hold = signInPauses.get(id)
@@ -3249,6 +3265,18 @@ export function installMockBridge() {
       if (!snapshot) throw new Error("Missing mock session")
       return snapshot
     },
+    // As the host does: the folder made again or chosen, what waited for it goes. The project chosen must be where it moved.
+    liveFolderRemake: async (id: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      return releaseMockFolder(id, "on its branch mako/retry-billing-webhooks. Its files are that commit's: installed packages and build output went with the folder, so install again before you build or test.")
+    },
+    liveFolderChoose: async (id: string, folder: string) => {
+      const hold = liveSnapshots.get(id)?.requests.find((request) => request.folder)?.folder
+      if (hold?.gone.kind === "moved" && hold.gone.project && folder !== MOCK_MOVED_PROJECT)
+        return { kind: "failed" as const, why: `${folder} doesn't hold this Thread's branch mako/retry-billing-webhooks, so it isn't the project the worktree was made from. Choose the folder ${hold.gone.project} moved to.` }
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return releaseMockFolder(id)
+    },
     liveSignInReadiness: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 150))
       return signInReadiness(id)
@@ -3434,6 +3462,14 @@ export function installMockBridge() {
           blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)),
         }, updates)
         return cut
+      }
+      // "the folder is gone", "the worktree is gone", "the project moved", "the disk is unplugged": the start finds the
+      // folder gone, as the host's does, and the message waits for it (`FolderHold`) under the line that brings it back.
+      const gone = mockFolderGone(text, snapshot.session.cwd)
+      if (gone) {
+        const waiting: LiveRequest = { id: requestId, text, attachments, status: "held", folder: gone }
+        emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "hibernated" }, revision: snapshot.revision + 1, requests: [...snapshot.requests, waiting] })
+        return waiting
       }
       // "fail as rate-limited", "fail as auth after it started", "hit the usage limit": a turn that fails the way
       // that kind does, with the provider's own words, so each failure row can be looked at.
@@ -4327,7 +4363,8 @@ export function installMockBridge() {
       mockTelemetry = { ...mockTelemetry, ...choice }
       return { ...mockTelemetry }
     },
-    pickFolder: async () => (mockReturnOutdated.value === "project-gone" ? MOCK_MOVED_PROJECT : null),
+    // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
+    pickFolder: async () => (mockReturnOutdated.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
     externalEditors: async () => [
       { id: "zed", label: "Zed", available: true },
@@ -4869,6 +4906,16 @@ const MOCK_FAILURES = new Map<ProviderFailureKind, string>([
   ["session-lost", "Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13"],
   ["unknown", "The agent ended the turn without a result."],
 ])
+
+/** The folder hold a mock message asks for, by its words; see the livePrompt branch that plays it. */
+function mockFolderGone(text: string, cwd: string): FolderHold | undefined {
+  const at = Date.now()
+  if (/the folder is gone/i.test(text)) return { path: MOCK_MOVED_PROJECT, gone: { kind: "moved" }, at }
+  if (/the project moved/i.test(text)) return { path: MOCK_RETURN_WORKTREE, gone: { kind: "moved", project: MOCK_MOVED_PROJECT }, at }
+  if (/the worktree is gone/i.test(text)) return { path: MOCK_RETURN_WORKTREE, gone: { kind: "worktree", branch: "mako/retry-billing-webhooks", why: `Git couldn't add it to ${MOCK_MOVED_PROJECT}: another Git process holds the repository's lock (index.lock).` }, at }
+  if (/the disk is unplugged/i.test(text)) return { path: `/Volumes/Work/Code/${cwd.split("/").filter(Boolean).at(-1) ?? "billing-api"}`, gone: { kind: "volume", volume: "/Volumes/Work" }, at }
+  return undefined
+}
 
 /** The failure a mock message asks for, by its words; see the livePrompt branch that plays it. */
 function mockFailure(text: string): { kind: ProviderFailureKind | "uncertain" | "host-quit"; error?: string; started: boolean; unsent: boolean; limit?: number } | undefined {

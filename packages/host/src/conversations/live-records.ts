@@ -1099,8 +1099,14 @@ function callers(stack: string | undefined): string {
   return (stack ?? "").split("\n").slice(1).filter((line) => !line.includes("live-records")).slice(0, 4).map((line) => /at (?:async )?(\S+)/.exec(line)?.[1]).filter(Boolean).join(" < ")
 }
 
+/** The folder a held message waits for, for the listing (`LiveSummary.folderHold`). */
+function folderHeldAt(requests: readonly LiveRequest[]): Pick<LiveSummary, "folderHold"> {
+  const path = requests.find((request) => request.folder && request.status === "held")?.folder?.path
+  return path === undefined ? {} : { folderHold: path }
+}
+
 /** What a listing line says that is read by scanning a conversation's requests and its control: the costly part of it. */
-type SummaryFacts = Pick<LiveSummary, "hasCompactionRecovery" | "hasSignInHold" | "hasSessionQuestions" | "nativePaths" | "nativeIds" | "wakeAt" | "promptedAt">
+type SummaryFacts = Pick<LiveSummary, "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "hasSessionQuestions" | "nativePaths" | "nativeIds" | "wakeAt" | "promptedAt">
 
 /** A pure reading of a snapshot's requests and control, so it holds for as long as both are the same objects. */
 function summaryFacts(snapshot: Pick<LiveSnapshot, "requests" | "control">): SummaryFacts {
@@ -1109,6 +1115,7 @@ function summaryFacts(snapshot: Pick<LiveSnapshot, "requests" | "control">): Sum
   return {
     ...compactionPending(snapshot.control?.compactionRecovery) && { hasCompactionRecovery: true },
     hasSignInHold: snapshot.requests.some(request => request.signIn && request.status !== "canceled"),
+    ...folderHeldAt(snapshot.requests),
     hasSessionQuestions: Boolean(snapshot.control?.questions?.length),
     nativePaths: snapshot.control?.bindings.flatMap((binding) =>
       binding.path ? [binding.path] : []

@@ -80,15 +80,24 @@ export class LiveRelocations {
   }
 
   /**
-   * Before a native start, and before `returnFromRemovedWorktree`: a conversation of a Fin whose worktree Mako retired
-   * once it had finished gets that worktree made again at the same path, so its session resumes where it began, on its
-   * branch, and never in the project's own checkout. Undefined, with nothing to wait for, when its folder is there or
-   * was never retired. When it can't be made again the start goes on as for any removed worktree, and its transcript
-   * says why (`restoreWorktree`).
+   * Before a native start, and before `returnFromRemovedWorktree`: a conversation whose Thread worktree is gone (Mako
+   * retired it once its Fin finished, or it was removed outside Mako) gets that worktree made again at the same path, so
+   * its session resumes where it began, on its branch, and never in the project's own checkout. Undefined, with nothing
+   * to wait for, when its folder is there. When it can't be made again the start goes on as for any removed worktree,
+   * and why is kept for the hold its messages wait under if that start finds the folder gone (`folderRemake`).
    */
   restoreRetiredWorktree(resident: Resident): Promise<void> | undefined {
     if (resident.driver || resident.opening || resident.closing) return undefined
-    return this.access.dependencies.restoreWorktree?.(resident.snapshot.session.id, resident.snapshot.session.cwd)
+    return this.remake(resident, resident.snapshot.session.cwd)
+  }
+
+  /** `restoreRetiredWorktree` for a start already under way (`LiveLaunches`), in the folder it starts in. */
+  remake(resident: Resident, cwd: string): Promise<void> | undefined {
+    const remaking = this.access.dependencies.restoreWorktree?.(resident.snapshot.session.id, cwd)
+    if (!remaking) return undefined
+    return remaking.then((made) => {
+      resident.folderRemake = made?.kind === "failed" ? { path: cwd, why: made.why, ...(made.project && { project: made.project }) } : undefined
+    }, () => undefined)
   }
 
   /** Before a native start: a conversation whose worktree was removed goes on in the project folder it was made from. */

@@ -184,6 +184,23 @@ schedules, and a failing schedule is pinned there.
     once across a restart (`Agents.owedOf`, worked out from the journal and the
     store, never kept). The person's own messages to a Fin owe it nothing here.
 
+18. **A message whose folder is gone waits for it, unsent.** A start that finds
+    its conversation's folder gone (`MissingWorkingDirectoryError`) sent nothing,
+    so the queued rows wait, held in their place, for the folder (`FolderHold`,
+    `LiveRequest.folder`), and nothing sent after goes ahead of them. The session
+    reads ready, not failed. Before that start, a Thread's own worktree that's gone,
+    retired from a finished Fin or removed outside Mako by hand or by `git worktree
+    prune`, is made again where it was whenever Git still has its commit
+    (`ThreadWorktreeService.remakeGone`), with a quiet line in the transcript
+    saying so and what the folder lost; only one it can't make again is held. The
+    hold names why the folder is gone and so what brings it back: a disk that isn't
+    mounted (it comes back with the disk), a worktree Mako couldn't make (Remake
+    worktree), or a folder or a worktree's project that moved (Choose folder). While
+    any row waits, the host follows the folder by events from the nearest folder
+    that's there, loaded or not, across a restart too (`LiveSummary.folderHold`,
+    `LiveFolderHolds`), and once it's back the rows queue again in order and go. A
+    Stop's pause outlasts the folder's; a row's Try now lets it go to look again.
+
 ## What each failure leaves
 
 Host failures carry a typed kind; mixed catches and decoder sinks never infer a

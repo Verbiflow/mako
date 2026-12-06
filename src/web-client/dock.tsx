@@ -4,6 +4,7 @@ import { PartOfApexLine } from "@/components/apexes/part-of-apex"
 import { useApexOffer } from "@/state/apex-belonging"
 import { FinOfApexNote } from "./apex-fins"
 import { FinAskCard, LimitContinueCard } from "./fin-ask"
+import { FolderWaitCard } from "./folder-wait"
 import { FinsNeedYou } from "@/components/composer/fin-asks"
 import { sendDirect, useAddressee, useThreadAsks } from "@/state/apex-fins"
 import { useLeadsFins } from "@/state/fin-pips"
@@ -180,6 +181,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
         ) : null}
       </ExitScene>
       {!ask && !fin ? <LimitContinueCard /> : null}
+      {!ask && !fin ? <FolderWaitCard /> : null}
       {unsent.length ? (
         <ul role="list" aria-label="Messages not sent" className="mx-auto flex w-full max-w-content flex-col gap-1.5 px-3 pb-1">
           {unsent.map((message) => (

@@ -337,7 +337,8 @@ export function retiredRef(thread: ThreadId): string {
 /** How a retired worktree came back, or why it couldn't, in words its Fin and the person read. */
 export type WorktreeRestored =
   | { kind: "restored"; path: string; branch?: string; head: string; note: string }
-  | { kind: "failed"; path: string; why: string }
+  /** `project`: the main checkout it's made from, when that is what's gone (moved or deleted): choosing where it is now makes it again (`remakeFrom`). */
+  | { kind: "failed"; path: string; why: string; project?: string }
 
 export interface WorktreeRetirement {
   path: string

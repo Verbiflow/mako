@@ -156,6 +156,8 @@ export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body
             ? "Runs there once it's back"
             : delivery[0] && "signIn" in delivery[0] && delivery[0].signIn
               ? "Sends after Resume"
+              : delivery[0] && "folder" in delivery[0] && delivery[0].folder
+                ? "Sends once its folder is back"
               : delivery[0] && "wake" in delivery[0] && delivery[0].wake
                 ? `Sends at ${clockText(delivery[0].wake.at)}`
               : delivery[0]?.status === "held" && "retry" in delivery[0] && delivery[0].retry
@@ -412,7 +414,7 @@ function QueueRow({
             {continuation ? "Continues the turn where it stopped" : notThePerson ?? (body || `${request.attachments.length} attachments`)}
           </p>
           <div className="flex shrink-0 items-center gap-0.5 text-faint">
-            {request.status === "held" && !request.signIn && !limitWait ? <button type="button" data-queued-action="resume" aria-label={request.wake ? "Send this message now" : "Resume queued message"} disabled={busy} onClick={() => void change("resume")} className="pressable h-6 px-2 text-label text-foreground hover:bg-fill-hover disabled:opacity-40">{request.wake ? "Send now" : "Resume"}</button> : null}
+            {request.status === "held" && !request.signIn && !limitWait ? <button type="button" data-queued-action="resume" aria-label={request.wake ? "Send this message now" : request.folder ? "Look for the folder again and send" : "Resume queued message"} disabled={busy} onClick={() => void change("resume")} className="pressable h-6 px-2 text-label text-foreground hover:bg-fill-hover disabled:opacity-40">{request.wake ? "Send now" : request.folder ? "Try now" : "Resume"}</button> : null}
             {canSteer ? (
               <button
                 type="button"
@@ -458,6 +460,8 @@ function QueueRow({
             ? request.wake.since !== undefined
               ? "Your Fins' news, going when the rest finish or with your next message."
               : "Your Fins' news, going in a moment with whatever else they say."
+            : request.folder
+            ? "Sends by itself once its folder is back."
             : request.wake
             ? `Sends by itself at ${clockText(request.wake.at)}, when the usage limit resets`
             : request.retry

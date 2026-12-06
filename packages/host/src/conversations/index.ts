@@ -23,6 +23,7 @@ import { makoRecords } from "@mako/sessions/record-streams"
 import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
+import { isFolder } from "../base/folder-return.js"
 import { join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
@@ -417,19 +418,26 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   let belonging: ApexBelonging | undefined
   let automationRoutes: AutomationRoutes | undefined
   /**
-   * Makes again the worktree Mako retired from under a finished Fin, for conversation `id` about to run in `cwd`, and
-   * says in its transcript how that went, once: the person reading the Fin's Thread sees where it works now, or why it
-   * isn't in a worktree of its own. Undefined, nothing asked of Git, for a folder no retired worktree held.
+   * Makes again the Thread worktree conversation `id` is about to run in, at `cwd`, when it's gone (`remakeGone`): one
+   * Mako retired from under a finished Fin, or one removed outside Mako, by hand or by `git worktree prune`. It says in
+   * the transcript how that went, once, in a quiet line: the person reading the Thread sees where it works now and what
+   * the folder lost, or, for a Fin's, why it isn't in a worktree of its own. A failure for any other worktree is said by
+   * the hold its messages wait under (`FolderHold`). Undefined, nothing asked of Git, for a folder that's there and no
+   * retired worktree held: every start asks.
    */
   const remakeWorktree = (id: string, cwd: string): Promise<WorktreeRestored | undefined> | undefined => {
     const worktrees = workspaces.worktrees
-    if (!worktrees || !threads.store?.retiredWorktrees().some((retired) => cwd === retired.path || cwd.startsWith(`${retired.path}/`))) return undefined
-    return worktrees.restoreRetired(cwd).then((restored) => {
-      if (restored?.kind === "restored") live.recordNote(id, "Worktree made again", `Mako removed this worktree after its ${FIN_WORD} finished, and made it again at ${restored.path} ${restored.note}`)
-      else if (restored) live.recordNote(id, "Worktree couldn't be made again", `Mako removed this worktree after its ${FIN_WORD} finished: ${restored.why} It goes on in its project's folder where its harness resumes there.`)
+    const retired = threads.store?.retiredWorktrees().some((each) => cwd === each.path || cwd.startsWith(`${each.path}/`)) ?? false
+    if (!worktrees || (!retired && existsSync(cwd))) return undefined
+    return worktrees.remakeGone(cwd).then((restored) => {
+      if (restored?.kind === "restored")
+        live.recordNote(id, "Worktree made again", retired
+          ? `Mako removed this worktree after its ${FIN_WORD} finished, and made it again at ${restored.path} ${restored.note}`
+          : `This Thread's worktree was removed outside Mako, so Mako made it again at ${restored.path} ${restored.note}`)
+      else if (restored && retired) live.recordNote(id, "Worktree couldn't be made again", `Mako removed this worktree after its ${FIN_WORD} finished: ${restored.why} It goes on in its project's folder where its harness resumes there.`)
       return restored
     }, (error) => {
-      hostWarn("worktrees", "a finished Fin's worktree couldn't be made again", { conversation: id, error: error instanceof Error ? error.message : String(error) })
+      hostWarn("worktrees", "a Thread's worktree couldn't be made again", { conversation: id, error: error instanceof Error ? error.message : String(error) })
       return undefined
     })
   }
@@ -494,7 +502,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     harnessLabel: (harness) => harnessLabel(host, harness),
     resumeVerdict: assessResume,
     projectFolderOfRemoved: (folder) => threads.origins.projectFolderOfRemoved(folder),
-    restoreWorktree: (id, cwd) => (existsSync(cwd) ? undefined : remakeWorktree(id, cwd)?.then(() => undefined)),
+    folderMissing: (folder) => !isFolder(folder),
+    restoreWorktree: (id, cwd) => (existsSync(cwd) ? undefined : remakeWorktree(id, cwd)),
+    remakeWorktreeFrom: async (id, cwd, chosen) => {
+      const made = await workspaces.worktrees?.remakeFrom(cwd, chosen)
+      if (made?.kind === "restored") live.recordNote(id, "Worktree made again", `This Thread's project moved to ${chosen}, so Mako made its worktree again from there, at ${made.path} ${made.note}`)
+      return made
+    },
     settled: (id) => {
       workspaceSnapshots.budget.changed()
       deps.settled(id)
@@ -1191,6 +1205,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-clear-queue", (id: string) => live.clearQueue(id))
   methods.handle("mako:live-sign-in-readiness", (id: string) => live.signInReadiness(id))
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
+  methods.handle("mako:live-folder-remake", (id: string) => live.folderRemake(id))
+  methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
   methods.handle("mako:live-earlier", (id: string) => live.earlier(id))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
   methods.handle("mako:read-live-file", (id: string, path: string, purpose?: FileReadPurpose) => {

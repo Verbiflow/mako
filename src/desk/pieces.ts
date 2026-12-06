@@ -28,6 +28,8 @@ export const runWordsCode = chunk(() => import("@/components/automations/automat
 /** What a new Thread's cloud start starts from and leaves here, beside its Local/Cloud choice (`run-place-choice.tsx`). */
 export const cloudStartCode = chunk(() => import("@/components/composer/cloud-start-line"))
 
+/** The line above the composer while a Thread's messages wait for its folder, read once one does (`folder-notice-slot.ts`). */
+export const folderNoticeCode = chunk(() => import("@/components/composer/folder-notice"))
 /** An agent's asks over the composer, their cards and words, read once a Thread on screen has one (`agent-asks-slot.tsx`). */
 export const agentAsksCode = chunk(() => import("@/components/composer/agent-ask-card"))
 /** A committed recipe's card over the composer, its commands and Approve (`recipe-approval-slot.tsx`). */

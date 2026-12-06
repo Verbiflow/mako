@@ -1,6 +1,7 @@
 import type { RequestRetry } from "./delivery-retry.js"
 import type { ConversationControl } from "./conversation-control.js"
 import type { LiveRequest, RequestWake, SignInHold } from "./live-conversations.js"
+import type { FolderHold } from "./folder-hold.js"
 
 /**
  * Why a message in a conversation's queue waits, one reading of the fields a
@@ -11,6 +12,8 @@ import type { LiveRequest, RequestWake, SignInHold } from "./live-conversations.
  *   ahead of it, and only they release it.
  * - `sign-in`: its account signed out. The session's work waits together for
  *   their Resume, in order.
+ * - `folder`: its conversation's folder was gone when its start looked. It waits, in its place, until the folder is
+ *   there again, and then goes by itself (`FolderHold`).
  * - `retry`: its harness couldn't take it for now (`RetryCause`). It goes again
  *   at `at`, first: nothing goes ahead of it. New input keeps provider waits; other retries become due now.
  * - `resting`: a digest no model heard, past what Mako retries. It goes with the next turn that can run, first: a new
@@ -27,18 +30,20 @@ import type { LiveRequest, RequestWake, SignInHold } from "./live-conversations.
 export type Hold =
   | { kind: "edit" }
   | { kind: "sign-in"; hold: SignInHold }
+  | { kind: "folder"; folder: FolderHold }
   | { kind: "retry"; retry: RequestRetry }
   | { kind: "resting"; at?: number }
   | { kind: "until"; wake: RequestWake }
   | { kind: "paused"; by: "stop" | "mako" }
 
 /** The hold a held request is under, or undefined for one that isn't held. */
-export function holdOf(request: Pick<LiveRequest, "status" | "signIn" | "editing" | "retry" | "wake" | "pause" | "digest">): Hold | undefined {
+export function holdOf(request: Pick<LiveRequest, "status" | "signIn" | "editing" | "retry" | "wake" | "pause" | "digest" | "folder">): Hold | undefined {
   if (request.status !== "held") return undefined
   if (request.signIn) return { kind: "sign-in", hold: request.signIn }
   if (request.editing) return { kind: "edit" }
   // A Stop overrides every hold that would go by itself: nothing it paused goes until a deliberate resume.
   if (request.pause === "stop") return { kind: "paused", by: "stop" }
+  if (request.folder) return { kind: "folder", folder: request.folder }
   if (request.retry) return { kind: "retry", retry: request.retry }
   if (request.digest?.resting) return { kind: "resting", ...(request.digest.nextTry !== undefined && { at: request.digest.nextTry }) }
   if (request.wake) return { kind: "until", wake: request.wake }
@@ -59,7 +64,7 @@ export function goesNext(request: Parameters<typeof holdOf>[0], keepProviderWait
 
 /** Whether a message held so keeps its place in line: nothing behind it goes first. */
 export function keepsLine(hold: Hold): boolean {
-  return hold.kind === "edit" || hold.kind === "sign-in" || hold.kind === "retry" || hold.kind === "resting" || (hold.kind === "paused" && hold.by === "mako")
+  return hold.kind === "edit" || hold.kind === "sign-in" || hold.kind === "folder" || hold.kind === "retry" || hold.kind === "resting" || (hold.kind === "paused" && hold.by === "mako")
 }
 
 /** When a message held so goes by itself, or undefined when only someone's word releases it. */
@@ -74,11 +79,11 @@ export function holdDue(hold: Hold): number | undefined {
  */
 export function released<T extends LiveRequest>(request: T): T {
   if (request.status !== "held" || request.signIn) return request
-  return { ...request, status: "queued", wake: undefined, editing: undefined, pause: undefined }
+  return { ...request, status: "queued", wake: undefined, editing: undefined, pause: undefined, folder: undefined }
 }
 
 /** The message a conversation sends next, once nothing else holds it back; undefined when none would go. */
-export function nextInLine<T extends Pick<LiveRequest, "status" | "signIn" | "editing" | "retry" | "wake" | "pause">>(requests: readonly T[], newestOnly: boolean): T | undefined {
+export function nextInLine<T extends Pick<LiveRequest, "status" | "signIn" | "editing" | "retry" | "wake" | "pause" | "folder">>(requests: readonly T[], newestOnly: boolean): T | undefined {
   let next: T | undefined
   for (const request of requests) {
     if (request.status === "queued") {
