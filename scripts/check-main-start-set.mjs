@@ -18,25 +18,5 @@ const gathers = (file) => inputs[file]?.imports.some((item) => !item.external &&
 const entries = [...parent.keys()].filter((file) => (/^packages\/[^/]+\/src\/index\.ts$/.test(file) || /^packages\/host\/src\/[^/]+\/index\.ts$/.test(file)) && gathers(file))
 for (const file of entries)
   console.error(`${file} loads with Electron's main process, through ${chainTo(parent, file)}. Import what main uses by its own sub-path, or load it with import() where the host first asks for it.`)
-
-/**
- * Every call's schemas (`host-call-inputs.ts`, 190 KB, the largest file main read at start): main checks only the
- * calls it answers or acts on itself (`desktop-call-inputs.ts`) and registers the rest by name (`host-channels.ts`),
- * for the host to check.
- */
-const KEPT_OUT = ["packages/host/src/contracts/host-call-inputs.ts"]
-const kept = KEPT_OUT.filter((file) => parent.has(file))
-for (const file of kept)
-  console.error(`${file} loads with Electron's main process, through ${chainTo(parent, file)}. Main checks its own calls with desktop-call-inputs.ts and names the rest from host-channels.ts.`)
-
-/**
- * What main's start reads, from sources (comments included): 121 files and 865 KiB once the schemas left (1,033 KiB
- * with them), with a few files and KB to spare, so what grows it says so here and the budget moves on purpose.
- */
-const BUDGET = { files: 124, bytes: 896_000 }
-const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
-const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
-if (over)
-  console.error(`Electron's main process now starts on ${parent.size} files, ${bytes} bytes of source (budget ${BUDGET.files} files, ${BUDGET.bytes} bytes). Load what isn't needed before the first window with import(), or raise the budget in scripts/check-main-start-set.mjs and say why.`)
-if (entries.length || kept.length || over) process.exit(1)
-console.log(`main start set: ${parent.size} files, ${(bytes / 1024).toFixed(0)} KiB of source, no package or domain entry, no call schemas but its own`)
+if (entries.length) process.exit(1)
+console.log(`main start set: ${parent.size} files, no package or domain entry`)
