@@ -1149,8 +1149,7 @@
   margin-bottom: 2px;
 }
 /* Cancel is a thumb's height, reaching past the line's own 34 px rather than making it taller. */
-.web-composer-editing-cancel,
-.web-composer-editing-action {
+.web-composer-editing-cancel {
   @apply -my-[5px] h-11 px-2.5;
 }
 

@@ -4,13 +4,14 @@ import { retryWords, waitsForReset } from "@mako/host/contracts/delivery-retry"
 import { DIGEST_WAITS } from "@mako/host/contracts/children"
 import { harnessLabel } from "@/lib/harness-label"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
-import { queuedBody, useEditingHere, useEditingInQueue } from "@/state/queued-edit"
+import { draftText, rememberDraft, clearSubmittedDraft } from "@/state/drafts"
 import { useThreads } from "@/state/threads"
-import { useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 import {
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   ClockIcon,
   PencilIcon,
@@ -20,6 +21,11 @@ import {
 import { acp, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { promptDelivery, queuedNotThePerson, type PendingPrompt } from "@/state/prompt-delivery"
 import { discardWaiting, editQueuedPrompt, sendWaitingNow, type QueueTarget } from "@/state/acp-queue"
+import { parsePlanContext } from "@/lib/proposed-plan"
+import { readMessage } from "@/lib/context/wire"
+import { stripThreadReferenceAppendix } from "@/lib/thread-references"
+import { parseAttachmentAppendix } from "@/lib/attachments"
+import { stripSkillAppendix } from "@/lib/skill-references"
 
 const EMPTY: PendingPrompt[] = []
 
@@ -34,11 +40,10 @@ function QueueSlot({ id, arrives, children }: { id: string; arrives: boolean; ch
 }
 
 /**
- * `onEdit`: the pencil, which takes the message into the composer the queue sits over (`queued-edit.ts`), with its
- * words as the person wrote them (`queuedBody`). It answers once the message is held for the edit; what it throws is
- * said under the row.
+ * `onEdit`: where a queued message is edited instead of in its row (the phone's composer, which takes its words and
+ * saves them in place); without it, the row opens its own field.
  */
-export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body: string, target: QueueTarget) => Promise<void> }) {
+export function PromptQueue({ onEdit }: { onEdit?: (request: PendingPrompt, body: string) => void } = {}) {
   const liveDelivery = useAcp(
     (state) => {
       const current = activeAcp(state)
@@ -155,8 +160,6 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
                 ? "Sends once its folder is back"
               : delivery[0] && "wake" in delivery[0] && delivery[0].wake
                 ? `Sends at ${clockText(delivery[0].wake.at)}`
-              : delivery[0]?.status === "held" && "editing" in delivery[0] && delivery[0].editing
-                ? "Waits for the edit"
               : delivery[0]?.status === "held" && "retry" in delivery[0] && delivery[0].retry
                 ? `Trying again at ${clockText(delivery[0].retry.at)}`
               : delivery[0]?.status === "held"
@@ -269,17 +272,31 @@ function QueueRow({
   target: QueueTarget
   request: PendingPrompt
   editable: boolean
-  onEdit: (request: PendingPrompt, body: string, target: QueueTarget) => Promise<void>
+  onEdit: ((request: PendingPrompt, body: string) => void) | undefined
 }) {
-  const body = queuedBody(request.text)
+  // The body must stay a prefix of the queued text: an edit is spliced onto
+  // the appendices that follow it, so the placeholders a referenced
+  // conversation left are kept here rather than restored to tokens.
+  const wire = readMessage(request.text)
+  const rawBody = wire.items.length
+    ? wire.body
+    : parsePlanContext(stripThreadReferenceAppendix(stripSkillAppendix(request.text))).body
+  const parsedBody = wire.items.length ? rawBody : parseAttachmentAppendix(rawBody).body
+  const body = request.text.startsWith(parsedBody) ? parsedBody : rawBody
   // Mako's words picking up a turn cut short are not the person's to read as theirs, or to edit.
   const continuation = savedContinuation(request.text) !== undefined
   // An agent's message or Mako's note waiting its turn reads as who wrote it, in a line; it isn't the person's to edit.
   const notThePerson = continuation ? undefined : queuedNotThePerson(request.text)
-  // Being edited in this device's composer: the row stays where it is, marked, its actions the composer's now.
-  const editingHere = useEditingHere(target, request.id)
-  // Another of this queue's messages is: one edit at a time, so its words are never set aside for a second.
-  const editingAnother = useEditingInQueue(target) && !editingHere
+  const [editing, setEditing] = useState(false)
+  const [editingSource, setEditingSource] = useState<PendingPrompt>()
+  const editKey = `queue:${target.kind === "live" ? target.id : target.path}:${request.id}`
+  const [draft, setDraft] = useState(() => draftText(editKey) || body)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+  useLayoutEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [waiting, setWaiting] = useState(false)
@@ -303,23 +320,34 @@ function QueueRow({
       setBusy(false)
     }
   }
-  async function change(kind: "remove" | "resume") {
+  async function change(kind: "edit" | "remove" | "pause" | "resume") {
     setBusy(true)
     setError(undefined)
     try {
-      await editQueuedPrompt(target, request, { kind })
-      if (kind === "remove") window.dispatchEvent(new CustomEvent("mako:focus-composer"))
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-  async function edit() {
-    setBusy(true)
-    setError(undefined)
-    try {
-      await onEdit(request, body, target)
+      await editQueuedPrompt(
+        target,
+        editing && editingSource && (kind === "edit" || kind === "resume")
+          ? editingSource
+          : request,
+        kind === "edit"
+          ? {
+              kind,
+              text: draft + (editingSource ?? request).text.slice(body.length),
+            }
+          : { kind }
+      )
+      if (kind === "pause") {
+        const saved = draftText(editKey) || body
+        setDraft(saved)
+        rememberDraft(editKey, saved)
+        setEditingSource(request)
+        setEditing(true)
+      } else {
+        clearSubmittedDraft(editKey, draft)
+        setEditing(false)
+        if (kind === "remove")
+          window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -330,17 +358,61 @@ function QueueRow({
     // Laid out as it is from its first frame, not as a turn of the transcript (`.contain-turn`): that stands at 120 px
     // until it's found on screen, so a queue of two messages came up 31 px too tall for a frame and the conversation
     // above, with its "Jump to latest", moved up and back under the pointer.
-    <div className="group/queued px-3 py-2" data-queued-editing={editingHere ? "" : undefined}>
-      <div className="flex items-start gap-2">
-        <p className={`line-clamp-2 min-w-0 flex-1 text-ui leading-relaxed whitespace-pre-wrap ${editingHere ? "text-faint" : "text-muted-foreground"}`}>
-          {continuation ? "Continues the turn where it stopped" : notThePerson ?? (body || `${request.attachments.length} attachments`)}
-        </p>
-        {editingHere ? (
-          <span className="flex h-6 shrink-0 items-center gap-1 px-1 text-label text-sea" data-queued-edit-mark>
-            <PencilIcon className="size-3" />
-            Editing
-          </span>
-        ) : (
+    <div className="group/queued px-3 py-2">
+      {editing ? (
+        <div className="space-y-2">
+          <textarea
+            aria-label="Edit queued message"
+            autoFocus
+            value={draft}
+            disabled={busy}
+            onChange={(event) => {
+              setDraft(event.target.value)
+              rememberDraft(editKey, event.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!busy) void change("resume")
+              }
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                if (!busy && draft.trim()) void change("edit")
+              }
+            }}
+            rows={3}
+            className="w-full resize-none bg-surface px-2 py-1.5 text-ui leading-relaxed text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <div className="flex items-center justify-end gap-2 text-label">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void change("resume")}
+              className="pressable px-2 py-1 text-faint hover:bg-fill-hover hover:text-foreground"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || (!draft.trim() && !request.attachments.length)}
+              onClick={() => void change("edit")}
+              className="pressable flex items-center gap-1 bg-fill-selected px-2 py-1 text-foreground disabled:opacity-40"
+            >
+              <CheckIcon className="size-3" />
+              Save message
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-start gap-2">
+          <p className="line-clamp-2 min-w-0 flex-1 text-ui leading-relaxed whitespace-pre-wrap text-muted-foreground">
+            {continuation ? "Continues the turn where it stopped" : notThePerson ?? (body || `${request.attachments.length} attachments`)}
+          </p>
           <div className="flex shrink-0 items-center gap-0.5 text-faint">
             {request.status === "held" && !request.signIn && !limitWait ? <button type="button" data-queued-action="resume" aria-label={request.wake ? "Send this message now" : request.folder ? "Look for the folder again and send" : "Resume queued message"} disabled={busy} onClick={() => void change("resume")} className="pressable h-6 px-2 text-label text-foreground hover:bg-fill-hover disabled:opacity-40">{request.wake ? "Send now" : request.folder ? "Try now" : "Resume"}</button> : null}
             {canSteer ? (
@@ -360,10 +432,11 @@ function QueueRow({
               type="button"
               data-queued-action="edit"
               aria-label="Edit queued message"
-              title={editingAnother ? "Save or cancel the message you're editing first" : "Edit queued message"}
-              disabled={!editable || busy || editingAnother || continuation || notThePerson !== undefined}
+              title="Edit queued message"
+              disabled={!editable || busy || continuation || notThePerson !== undefined}
               className="pressable grid size-6 place-items-center hover:bg-fill-hover hover:text-foreground disabled:opacity-30"
-              onClick={() => void edit()}
+              ref={editButton}
+              onClick={() => (onEdit ? onEdit(request, body) : void change("pause"))}
             >
               <PencilIcon className="size-3" />
             </button>
@@ -379,9 +452,9 @@ function QueueRow({
               <XIcon className="size-3.5" />
             </button>
           </div>
-        )}
-      </div>
-      {request.status === "held" && !editingHere && !request.signIn && !limitWait ? (
+        </div>
+      )}
+      {request.status === "held" && !editing && !request.signIn && !limitWait ? (
         <p className="mt-1 text-label text-faint" data-queue-wake={request.wake?.at ?? request.retry?.at} data-queue-retry={request.retry?.cause}>
           {request.wake?.after === DIGEST_WAITS
             ? request.wake.since !== undefined
@@ -396,13 +469,13 @@ function QueueRow({
               : request.digest?.resting
                 ? request.digest.nextTry === undefined ? "Your Fins' news, going with your next message." : `Your Fins' news, going with your next message or at ${clockText(request.digest.nextTry)}.`
               : request.editing
-                ? "Being edited on another device. Nothing behind it goes until it's saved; Resume sends it as it was."
+                ? "Held while you edit it. Nothing behind it goes until you save or resume it."
                 : request.pause === "stop"
                   ? "Paused by Stop. Messages you send now go ahead of it; Resume sends it."
                   : "Paused when Mako stopped. Resume sends it, then what waits behind it."}
         </p>
       ) : null}
-      {target.kind === "live" && !editable && !request.status ? (
+      {target.kind === "live" && !editable && !editing && !request.status ? (
         <OutboxLine conversation={target.id} request={request} />
       ) : null}
       {request.attachments.length ? (

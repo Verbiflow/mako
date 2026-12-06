@@ -1,4 +1,4 @@
-import { ArrowUpIcon, CheckIcon, CornerDownLeftIcon, PlayIcon, SquareIcon } from "lucide-react"
+import { ArrowUpIcon, CornerDownLeftIcon, PlayIcon, SquareIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Spinner } from "@/components/ui/spinner"
 import type { ComposerActionKind } from "@/lib/composer-action"
@@ -45,7 +45,6 @@ export function ComposerActionButton({
   const stop = action === "stop"
   const queue = action === "queue"
   const steer = action === "steer"
-  const save = action === "save"
   const resume = action === "resume" && resumeLabel !== undefined && onResume !== undefined
   if (resume)
     return (
@@ -70,9 +69,7 @@ export function ComposerActionButton({
     ? stopping
       ? "Stopping…"
       : "Stop"
-    : held ?? (save
-      ? "Save queued message"
-      : queue
+    : held ?? (queue
       ? "Queue message"
       : steer
         ? "Steer the running turn"
@@ -96,8 +93,6 @@ export function ComposerActionButton({
         <SquareIcon className="size-3 fill-current" strokeWidth={0} />
       ) : held !== undefined ? (
         <Spinner className="size-4" />
-      ) : save ? (
-        <CheckIcon className="size-4" strokeWidth={2.2} />
       ) : queue ? (
         <CornerDownLeftIcon className="size-4" />
       ) : (

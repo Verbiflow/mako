@@ -24,36 +24,17 @@ export interface RejectedDraft {
   plans?: ProposedPlan[]
 }
 
-/**
- * A queued message being edited in a composer (`queued-edit.ts`): the composer works on the edit's own draft while its
- * own draft, under `key`, waits as it was. Kept with the drafts, so a reload or another Thread opened meanwhile comes
- * back to the same edit.
- */
-export interface QueuedEditRecord {
-  /** The composer's own draft key: its words, files and chips wait there, untouched, until the edit ends. */
-  key: string
-  target: { kind: "live"; id: string } | { kind: "native"; path: string }
-  requestId: string
-  /** The words the host held when the edit began: a save replaces them only if they still stand. */
-  expectedText: string
-  /** Where the caret stood in the draft set aside, in the draft's own offsets. */
-  caret?: number
-  /** The message's words, files and chips are in the edit's draft; until then the composer puts them there. */
-  loaded?: true
-}
-
 interface DraftState {
   rejected: RejectedDraft[]
   drafts: SessionDraft[]
-  queueEdits: QueuedEditRecord[]
 }
 
 const KEY = "mako.session-drafts.v1"
 function restoredDrafts(): DraftState {
   const raw = readDraftStorage(KEY)
-  if (!raw) return { drafts: [], rejected: [], queueEdits: [] }
+  if (!raw) return { drafts: [], rejected: [] }
   try {
-    const saved = z
+    return z
       .object({
         drafts: z.array(
           z.object({
@@ -72,26 +53,10 @@ function restoredDrafts(): DraftState {
             plans: z.array(ProposedPlanSchema).optional(),
           })
         ),
-        queueEdits: z
-          .array(
-            z.object({
-              key: z.string(),
-              target: z.discriminatedUnion("kind", [
-                z.object({ kind: z.literal("live"), id: z.string() }),
-                z.object({ kind: z.literal("native"), path: z.string() }),
-              ]),
-              requestId: z.string(),
-              expectedText: z.string(),
-              caret: z.number().int().nonnegative().optional(),
-              loaded: z.literal(true).optional(),
-            })
-          )
-          .optional(),
       })
       .parse(JSON.parse(raw))
-    return { ...saved, queueEdits: saved.queueEdits ?? [] }
   } catch {
-    return { drafts: [], rejected: [], queueEdits: [] }
+    return { drafts: [], rejected: [] }
   }
 }
 
@@ -228,7 +193,6 @@ draftsStore.subscribe(() => {
     KEY,
     JSON.stringify({
       drafts: state.drafts,
-      queueEdits: state.queueEdits,
       rejected: state.rejected.map((draft) => ({
         ...draft,
         attachments: draft.attachments.map(savedAttachment),

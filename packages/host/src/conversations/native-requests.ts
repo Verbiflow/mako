@@ -128,7 +128,7 @@ export class NativeRequests {
     if (
       command.change.kind === "edit" &&
       !command.change.text.trim() &&
-      !(command.change.attachments ?? request.input.attachments).length
+      !request.input.attachments.length
     )
       throw new Error("A message cannot be empty.")
     switch (command.change.kind) {
@@ -150,7 +150,6 @@ export class NativeRequests {
           input: NativeRequestInputSchema.parse({
             ...request.input,
             text: command.change.text,
-            attachments: command.change.attachments ?? request.input.attachments,
           }),
         })
         break

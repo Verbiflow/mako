@@ -3659,29 +3659,6 @@ attachment that is still `pending`, so sending mid-staging drops a file with no
 notice, and `clear()` revokes preview URLs — which is why detaching for a
 possible restore is separate from discarding for good.
 
-A queued message is edited in the composer, never in its row of "Up next"
-(`src/state/queued-edit.ts`, on the desk, in a laptop's browser and on the
-phone). The pencil holds it on the host (`editQueued` `pause`,
-`LiveRequest.editing`), so a turn ending mid-edit sends what was ahead of it
-and nothing after: it keeps its place and what's behind it waits too
-(`keepsLine`). Its words, files and chips go in the composer under a draft of
-their own (`queuedEditKey`), and the draft being written waits under its own
-key exactly as it was (words, files, chips and, from the textarea, the
-caret), so ending the edit is switching back. The edit is kept with the
-drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
-comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
-the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
-into the running turn, as the row's ↑ does, whichever way `steerOnEnter`
-turns the two keys for a new message; Escape or Cancel releases it as it
-was. Its row stays, marked Editing; another device sees it held for an edit,
-with Resume. Where it stands is read from the host's queue
-(`editStanding`): one sent or removed before the save (another device, or a
-race) says "Already sent · Send this as a new message", and one another
-device saved first says "Changed on another device · Save yours over it";
-Enter does what the line offers, and a refused save keeps the words in the
-field. `npm run test:queued-edit-ui` plays the host's queue rule in the page
-and holds all of it, phone included.
-
 The web app's phone composer keeps the same promise across a page the system
 may kill at any moment (`src/web-client/drafts.ts`): each Session's draft and
 New's are kept in `localStorage` by account and place, written a quarter second
@@ -3695,7 +3672,9 @@ losing it or sending it twice: re-asked under its ID, which the host settles by
 (`steerTo`): its action takes the composer's ID, and with no turn left to
 steer, or a steer the host refused before the harness heard it, the words go
 as the next message under that ID; the host takes one ID once, as a steer or
-as a message. The host admits messages to a conversation in the order they
+as a message. A queued message edited in the composer isn't paused: ✓ replaces
+its words only if the host still holds them as they were, as the desk's queue
+edits do. The host admits messages to a conversation in the order they
 arrived (`admitInOrder`), whatever each resolves first. A host that comes back
 after a crash pauses what was still queued, as a quit does, and Resume wakes
 the conversation. `npm run test:send-race` sends from the Mac, a phone and

@@ -254,21 +254,7 @@ const sharedInput4 = () =>
     requestId: z.string(),
     expectedText: z.string(),
     change: z.union([
-      z.object({
-        kind: z.literal("edit"),
-        text: z.string(),
-        attachments: z
-          .array(
-            z.object({
-              name: z.string(),
-              mimeType: z.string(),
-              size: z.number().optional(),
-              data: z.string().optional(),
-              path: z.string().optional(),
-            })
-          )
-          .optional(),
-      }),
+      z.object({ kind: z.literal("edit"), text: z.string() }),
       z.object({ kind: z.literal("remove") }),
       z.object({ kind: z.literal("pause") }),
       z.object({ kind: z.literal("resume") }),

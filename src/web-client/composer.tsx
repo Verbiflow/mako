@@ -18,7 +18,6 @@ import { noteSending, openingText, readDraft, settleSending, writeDraft } from "
 import { HeldSendContext } from "./held-send"
 import { outboxHolds } from "./outbox"
 import { sendPresentation } from "./send-action"
-import type { EditStanding } from "@/state/queued-edit"
 import { SendButton } from "./send-button"
 
 /** Held this long, the mic is push-to-talk: it listens while held and stops on release. A tap toggles it. */
@@ -41,18 +40,11 @@ export interface Steering {
   steer: (text: string, attachments: PromptAttachment[], id: string) => Promise<boolean>
 }
 
-/**
- * A queued message whose words are in the field to change (`queued-edit.ts`): ✓ saves them in its place in the queue.
- * Gone from the queue first, ✓ sends them as a new message; saved first from another device, ✓ puts them over that.
- */
+/** A queued message whose words are in the field to change: ✓ saves them in its place in the queue. */
 export interface EditingQueued {
   id: string
-  /** The words the field takes when the edit begins. */
   text: string
-  /** Where the words being changed are kept as they're written, apart from the field's own draft. */
-  draftKey: string
-  standing: EditStanding
-  save: (text: string, how?: "queue" | "steer") => Promise<boolean>
+  save: (text: string) => Promise<boolean>
   cancel: () => void
 }
 
@@ -171,41 +163,23 @@ export function Composer({
   }, [text])
   // A chip's picture goes with its attachment (removed, or sent), and every one with the composer.
   useEffect(() => () => previews.releaseAll(), [previews])
-  // While a queued message is edited, its words are kept under the edit's own key and the field's draft stays as it was.
-  useDraft(editing ? editing.draftKey : draftKey, text)
+  useDraft(editing ? undefined : draftKey, text)
 
-  // A queued message to edit: its words take the field, and what was being written (words, files, the caret's place)
-  // waits aside until it's done, then comes back as it was.
-  const [edited, setEdited] = useState<{ id?: string; aside: string; picked: Picked[]; caret?: number }>({ aside: "", picked: [] })
-  const caretBack = useRef<number | undefined>(undefined)
+  // A queued message to edit: its words take the field, and what was being written waits aside until it's done.
+  const [edited, setEdited] = useState<{ id?: string; aside: string }>({ aside: "" })
   if (editing?.id !== edited.id) {
     if (editing) {
-      setEdited(edited.id === undefined ? { id: editing.id, aside: text, picked, caret: input.current?.selectionStart } : { ...edited, id: editing.id })
+      setEdited({ id: editing.id, aside: edited.id === undefined ? text : edited.aside })
       setText(editing.text)
-      setPicked([])
     } else {
-      setEdited({ aside: "", picked: [] })
+      setEdited({ aside: "" })
       setText(edited.aside)
-      setPicked(edited.picked)
-      caretBack.current = edited.caret
     }
   }
-  const editingKey = editing?.draftKey
-  const lastEditKey = useRef<string | undefined>(undefined)
+  const editingId = editing?.id
   useEffect(() => {
-    const was = lastEditKey.current
-    lastEditKey.current = editingKey
-    // The edit over, its words are let go: after `useDraft` kept them one last time as the key changed.
-    if (was !== undefined && was !== editingKey) writeDraft(was, "")
-    const node = input.current
-    if (editingKey !== undefined) node?.focus({ preventScroll: true })
-    else if (was !== undefined && node) {
-      const at = Math.min(caretBack.current ?? node.value.length, node.value.length)
-      caretBack.current = undefined
-      node.focus({ preventScroll: true })
-      node.setSelectionRange(at, at)
-    }
-  }, [editingKey])
+    if (editingId !== undefined) input.current?.focus({ preventScroll: true })
+  }, [editingId])
 
   // Settled words are appended to whatever the field holds as they arrive; what's still being heard is only shown.
   const settled = useCallback((words: string) => setText((current) => appendHeard(current, words)), [])
@@ -222,9 +196,7 @@ export function Composer({
     node?.focus()
     requestAnimationFrame(() => node?.setSelectionRange(suggested.text.length, suggested.text.length))
   }
-  // Gone from the queue before the save, the words can only go as a new message: the button is the one a send has.
-  const saving = editing !== undefined && (editing.standing.kind === "editing" || editing.standing.kind === "changed")
-  const presentation = sendPresentation({ running, hasContent, editingQueued: saving, canSteer: steering?.canSteer === true, steerByDefault, sendLabel, answering, straight })
+  const presentation = sendPresentation({ running, hasContent, editingQueued: editing !== undefined, canSteer: steering?.canSteer === true, steerByDefault, sendLabel, answering, straight })
   // A file still being read isn't in `picked` yet: the message waits for it rather than going without it.
   const reads = reading === 0 ? undefined : reading === 1 ? "Reading a file" : `Reading ${reading} files`
   const ready = hasContent && !over && !disabled && sendable && reads === undefined
@@ -239,7 +211,7 @@ export function Composer({
     if (editing) {
       if (!full.trim()) return
       taken.current = full
-      const saved = await editing.save(full.trim(), how ?? (presentation.kind === "steer" ? "steer" : undefined))
+      const saved = await editing.save(full.trim())
       taken.current = undefined
       return saved
     }
@@ -482,7 +454,15 @@ export function Composer({
         }}
       >
         <div className={cn(COMPOSER_BOX, "web-composer-field", dictation.listening && "web-listening")} data-editing={editing ? "" : undefined}>
-          {editing ? <EditingLine editing={editing} onAct={() => void send()} /> : null}
+          {editing ? (
+            <div className="web-composer-editing" role="status">
+              <PencilIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Editing a queued message</span>
+              <button type="button" className="web-quiet-button web-composer-editing-cancel text-label" onClick={editing.cancel}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
           {header}
           {attachments}
           {markup}
@@ -544,39 +524,6 @@ export function Composer({
         {/* Under a finger the status line is a thumb's 44 px, its facts as tall (`web-client.css`). */}
         <ComposerStatus className="web-composer-status pointer-coarse:mb-0 pointer-coarse:h-11">{status}</ComposerStatus>
       </form>
-    </div>
-  )
-}
-
-/**
- * Over the field while it holds a queued message's words: what it's for and Cancel. Gone from the queue before the
- * save, or saved first from another device, it says so, with what ✓ does now as a button of its own.
- */
-function EditingLine({ editing, onAct }: { editing: EditingQueued; onAct: () => void }) {
-  const said =
-    editing.standing.kind === "sent"
-      ? { what: "Already sent", act: "Send this as a new message" }
-      : editing.standing.kind === "removed"
-        ? { what: "Removed from the queue", act: "Send this as a new message" }
-        : editing.standing.kind === "changed"
-          ? { what: "Changed on another device", act: "Save yours over it" }
-          : undefined
-  return (
-    <div className="web-composer-editing" role="status" data-queued-edit={editing.standing.kind}>
-      <PencilIcon aria-hidden className="size-3.5 shrink-0" />
-      {said ? (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className="shrink-0 text-foreground">{said.what}</span>
-          <button type="button" className="web-quiet-button web-composer-editing-action min-w-0 truncate text-label text-foreground" data-queued-edit-action onClick={onAct}>
-            {said.act}
-          </button>
-        </span>
-      ) : (
-        <span className="min-w-0 flex-1 truncate">Editing a queued message</span>
-      )}
-      <button type="button" className="web-quiet-button web-composer-editing-cancel text-label" onClick={editing.cancel}>
-        Cancel
-      </button>
     </div>
   )
 }

@@ -3253,15 +3253,13 @@ export function installMockBridge() {
           if (request.id !== input.requestId) return request
           if (request.status !== "queued" && request.status !== "held")
             throw new Error("This message has already started")
-          if (request.text !== input.expectedText && !(input.change.kind === "edit" && input.change.text === request.text))
-            throw new Error("This queued message changed. Review its latest text before editing.")
           switch (input.change.kind) {
             case "edit":
-              return { ...request, status: request.signIn ? "held" : "queued", editing: undefined, text: input.change.text, attachments: input.change.attachments ?? request.attachments }
+              return { ...request, status: request.signIn ? "held" : "queued", text: input.change.text }
             case "pause":
-              return { ...request, status: "held", wake: undefined, editing: true }
+              return { ...request, status: "held", wake: undefined }
             case "resume":
-              return { ...request, status: request.signIn ? "held" : "queued", wake: undefined, editing: undefined }
+              return { ...request, status: request.signIn ? "held" : "queued", wake: undefined }
             case "remove":
               return { ...request, status: "canceled", signIn: undefined }
             case "at":

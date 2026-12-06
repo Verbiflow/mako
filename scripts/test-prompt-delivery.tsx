@@ -21,16 +21,12 @@ import { useLimitContinueNotice, useAccountLimitNotice } from "../src/components
 import { useFailureNotice } from "../src/components/viewer/failure-notice"
 import { FailureRow } from "../src/components/transcript/failure-row"
 import { PromptQueue } from "../src/components/composer/prompt-queue"
-import { draftsStore } from "../src/state/drafts"
-import { editStanding, queuedBody, queuedEditKey } from "../src/state/queued-edit"
 import { projectLive } from "../src/state/live-projection"
 import { agentActivity } from "../src/state/agent-activity"
 import type { LiveSnapshot, LiveRequest } from "../src/lib/types"
 import type { Entry } from "@mako/sessions/entries"
 // What the window's own code writes of a conversation goes through the door (`receiveLive`), or the suite fails.
 failAroundTheDoor(acpStore, receivingLive, readingLive)
-/** The pencil, which these renders never press. */
-const noEdit = async () => {}
 
 const id = "11111111-1111-4111-8111-111111111111"
 const request: LiveRequest = {
@@ -74,7 +70,7 @@ assert.equal(
 )
 assert.equal(promptDelivery(current()).queued.length, 0)
 assert.equal(
-  renderToStaticMarkup(<PromptQueue onEdit={noEdit} />),
+  renderToStaticMarkup(<PromptQueue />),
   "",
   "An idle send has no queue UI before any host call"
 )
@@ -88,7 +84,7 @@ assert.equal(current().projection?.messages.length, 1)
 assert.equal(current().projection?.messages[0]?.id, optimistic?.id)
 assert.equal(current().pendingPrompts?.length, 0)
 assert.equal(
-  renderToStaticMarkup(<PromptQueue onEdit={noEdit} />),
+  renderToStaticMarkup(<PromptQueue />),
   "",
   "Provider startup must not become a queued-message card"
 )
@@ -117,12 +113,11 @@ assert.equal(
   "A follow-up cannot split the active answer"
 )
 assert.equal(promptDelivery(current()).queued[0]?.id, second.id)
-const queue = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
+const queue = renderToStaticMarkup(<PromptQueue />)
 assert.match(queue, /Up next/)
 assert.match(queue, /Also check keyboard navigation/)
 assert.match(queue, /Edit queued message/)
 assert.match(queue, /Remove queued message/)
-assert.doesNotMatch(queue, /<textarea/, "a queued message is edited in the composer, never in its row")
 removePendingPrompt(id, second.id)
 assert.equal(promptDelivery(current()).queued.length, 0)
 assert.equal(
@@ -437,7 +432,7 @@ assert.equal(
   pendingBlock?.type === "text" ? pendingBlock.text : undefined,
   "Visible before settings discovery completes"
 )
-assert.equal(renderToStaticMarkup(<PromptQueue onEdit={noEdit} />), "")
+assert.equal(renderToStaticMarkup(<PromptQueue />), "")
 const visibleId = current().projection?.messages.at(-1)?.id
 assert.equal(
   await Promise.race([
@@ -562,7 +557,7 @@ console.log("PASS: a message waiting for this Mac to hear its account is the one
   const continuation: LiveRequest = { ...second, status: "held", text: continueTurnPrompt("connection-lost", "mako"), retry, continues: { requestId: failed.id, reason: "connection-lost", auto: true } }
   acpStore.set({ activeKey: outageId })
   applyLiveSnapshot({ ...snapshot, revision: 1, session: { ...snapshot.session, id: outageId }, requests: [failed, continuation] })
-  const pending = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
+  const pending = renderToStaticMarkup(<PromptQueue />)
   assert.match(pending, /data-queue-retry="provider-unavailable"/)
   assert.match(pending, /Sends again by itself at/)
   assert.match(pending, /service failed on its side/)
@@ -582,7 +577,7 @@ console.log("PASS: a gateway outage shows its automatic retry time and reason, w
   applyLiveSnapshot({ ...snapshot, revision: 1, session: { ...snapshot.session, id: conversationId }, requests: [failed, continuation],
     blocks: [{ type: "user", requestId: failed.id, text: failed.text }, { type: "event", label: "Rate limited", detail: "Reached your usage limit", limit: { resetsAt: reset } }] })
   const live = current()
-  const queue = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
+  const queue = renderToStaticMarkup(<PromptQueue />)
   assert.equal(queue, "", "the automatic continuation isn't a second queue/status row")
   const status = renderToStaticMarkup(<ProducedNotice use={useLimitContinueNotice} />)
   assert.match(status, /Out until /, "the line says what's out and until when")
@@ -655,43 +650,3 @@ console.log("PASS: explicit access refusal is immediate; exhausted ambiguous aut
   for (const text of [queuedNotThePerson(`${APEX_NOTE_PREFIX}fin:a (“A”) joined your Shiver.`), queuedNotThePerson(`${fromAgent(YOUR_LEAD)}\nHi`)]) assert.doesNotMatch(text ?? "", /\[mako ·/)
 }
 console.log("PASS: Up next names Mako's notes and agents' messages by who wrote them")
-
-{
-  // A queued message is edited in the composer (`queued-edit.ts`): its row stays, marked, and the rest of the queue
-  // waits its turn to be edited; another device's edit reads as that, with Resume; and where it stands is read from
-  // the host's queue, so a save knows when it can only go as a new message.
-  const conversationId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-  const ahead: LiveRequest = { ...second, id: "eeeeeeee-0000-4000-8000-000000000001", text: "Check the docs build" }
-  const edited: LiveRequest = { ...second, id: "eeeeeeee-0000-4000-8000-000000000002", text: "Fix the retry boundary", status: "held", editing: true }
-  const behind: LiveRequest = { ...second, id: "eeeeeeee-0000-4000-8000-000000000003", text: "Update the changelog" }
-  const running: LiveRequest = { ...request, id: "eeeeeeee-0000-4000-8000-000000000004", status: "dispatching" }
-  acpStore.set({ activeKey: conversationId })
-  applyLiveSnapshot({ ...snapshot, revision: 1, session: { ...snapshot.session, id: conversationId, status: "running" }, requests: [running, ahead, edited, behind] })
-  const elsewhere = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
-  assert.match(elsewhere, /Being edited on another device/, "another device's edit says so")
-  assert.match(elsewhere, /data-queued-action="resume"/, "and Resume lets it go as it was")
-  assert.match(elsewhere, /Waits for the edit|After this turn/)
-  const target = { kind: "live" as const, id: conversationId }
-  const record = { key: `draft:${conversationId}`, target, requestId: edited.id, expectedText: edited.text, caret: 4 }
-  draftsStore.set({ queueEdits: [record] })
-  const here = renderToStaticMarkup(<PromptQueue onEdit={noEdit} />)
-  assert.match(here, /data-queued-editing=""/, "the row being edited here is marked")
-  assert.match(here, /data-queued-edit-mark/)
-  assert.doesNotMatch(here, /Being edited on another device|data-queued-action="resume"/, "here, the composer's Save and Cancel are its actions")
-  assert.match(here, /Save or cancel the message you(&#x27;|')re editing first/, "one edit at a time: the other pencils wait")
-  assert.equal(queuedEditKey(record), `queue-edit:${conversationId}:${edited.id}`)
-  assert.deepEqual(editStanding(record), { kind: "editing" })
-  const heard = (status: LiveRequest["status"], extra: Partial<LiveRequest> = {}) => ({ live: [{ ...edited, status, editing: undefined, ...extra }], native: [] })
-  assert.deepEqual(editStanding(record, heard("queued")), { kind: "editing" }, "resumed elsewhere, it's still this edit's")
-  assert.deepEqual(editStanding(record, heard("dispatching")), { kind: "sent" })
-  assert.deepEqual(editStanding(record, heard("completed")), { kind: "sent" })
-  assert.deepEqual(editStanding(record, heard("canceled")), { kind: "removed" })
-  assert.deepEqual(editStanding(record, heard("canceled", { joinedInto: ahead.id })), { kind: "sent" }, "gone with another message's turn, it was sent")
-  assert.deepEqual(editStanding(record, heard("queued", { text: "Their words" })), { kind: "changed", text: "Their words" })
-  assert.deepEqual(editStanding(record, { live: [], native: [] }), { kind: "editing" }, "not read yet: nothing to say")
-  draftsStore.set({ queueEdits: [] })
-  const appended = "Fix it [Attachment 1]\n---\n[Attachment 1] trace.png — image/png, 68 B. Saved at /fixture/trace.png; read it from there."
-  assert.equal(queuedBody(appended), "Fix it [Attachment 1]", "the phone edits the words; what Mako appended goes as it was")
-  assert.ok(appended.startsWith(queuedBody(appended)))
-}
-console.log("PASS: a queued message edited in the composer: its row marked, one edit at a time, another device's edit said, where it stands read from the host")

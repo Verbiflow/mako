@@ -1960,7 +1960,7 @@ export class LiveConversations {
     if (
       command.change.kind === "edit" &&
       !command.change.text.trim() &&
-      !(command.change.attachments ?? request.attachments).length
+      !request.attachments.length
     )
       throw new Error("A message cannot be empty.")
     let next: LiveRequest
@@ -1996,8 +1996,6 @@ export class LiveConversations {
           retry: undefined,
           editing: undefined,
           text: command.change.text,
-          // The files the composer it was edited in carries now, kept here as a new message's are (`admit`).
-          attachments: command.change.attachments ? this.assets.retainPrompt(command.change.attachments) : request.attachments,
           displayText: undefined,
           nativeDelivery: undefined,
           nativePrompt: undefined,

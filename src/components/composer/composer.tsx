@@ -1,7 +1,7 @@
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
-import { sendTo, type QueueTarget } from "@/state/acp-queue"
+import { sendTo } from "@/state/acp-queue"
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
@@ -22,8 +22,6 @@ import {
   interruptSendingDraft,
 } from "@/state/send-recovery"
 import { PromptQueue } from "./prompt-queue"
-import { QueuedEditBar } from "./queued-edit-bar"
-import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedEditKey, queuedEditOf, saveQueuedEdit, useEditStanding, useQueuedEdit, type QueuedEdit } from "@/state/queued-edit"
 import { useReadingCopy, WAITING_PLACEHOLDER } from "./copy-notice"
 import { promptDelivery } from "@/state/prompt-delivery"
 import { savedMessageDraft, type RestoreSavedMessageEvent, type RestoreUnsentEvent } from "@/lib/saved-message-draft"
@@ -255,12 +253,7 @@ export function Composer() {
   const [confirmingRoute, setConfirmingRoute] = useState(false)
   const liveDraftKey = useAcp((state) => activeAcp(state)?.draftKey)
   const newSessionKey = useThreadGroups((state) => sessionDraftKey(openSessionDraft(state)))
-  // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
-  // field works on instead while this one waits, exactly as it was.
-  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
-  const queuedEdit = useQueuedEdit(ownDraftKey)
-  const editStand = useEditStanding(queuedEdit)
-  const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
+  const draftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
   const draftReady = Boolean(liveDraftKey || viewingPath || newSessionKey || workspaceCwd)
   const status = useSession(
     useCallback(
@@ -598,34 +591,6 @@ export function Composer() {
     return () => window.removeEventListener("mako:add-context", add)
   }, [addRecord])
 
-  // The pencil took a queued message here: its words, files and chips go in the edit's own draft, once, and the field
-  // is the person's to change. A reload finds them there, as they were left.
-  const clearAttachments = attachments.clear
-  useLayoutEffect(() => {
-    if (!queuedEdit || queuedEdit.loaded || draftKey !== queuedEditKey(queuedEdit)) return
-    const held = heldMessage(queuedEdit)
-    if (!held) return
-    const saved = savedMessageDraft({ id: queuedEdit.requestId, text: held.text, displayText: held.displayText, attachments: held.attachments })
-    clearAttachments()
-    const text = pasteAttachments(saved.text, saved.attachments)
-    rememberDraft(draftKey, text)
-    replaceDraftPlans(draftKey, saved.plans)
-    markQueuedEditLoaded(queuedEdit.key)
-    focusComposerSoon(textarea, text.length, viewRef)
-  }, [queuedEdit, draftKey, pasteAttachments, clearAttachments])
-  // The composer's own draft back after an edit, the caret where it stood when the pencil was pressed.
-  const caretAfterEdit = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const caret = caretAfterEdit.current
-    if (caret === null || queuedEdit) return
-    caretAfterEdit.current = null
-    const node = textarea.current
-    if (!node) return
-    node.focus({ preventScroll: true })
-    const at = toViewOffset(view, Math.min(caret, draft.length))
-    node.setSelectionRange(at, at)
-  }, [queuedEdit, view, draft])
-
   const addAttachments = attachments.add
   // A picture drawn on before sending, in its attachment's place.
   const replaceAttachment = useCallback((item: Attachment, file: File) => void addAttachments([{ ...item, file }], item), [addAttachments])
@@ -874,15 +839,12 @@ export function Composer() {
           ? { thread: viewingRef.path }
           : { conversation: activeAcp(acpStore.get())?.key })
       } else {
-        const currentOwnKey =
+        const currentDraftKey =
           activeAcp(acpStore.get())?.draftKey ??
           threadsStore.get().opening?.ref.path ??
           threadsStore.get().viewing?.ref.path ??
           sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ??
           projectDraftKey(sessionStore.get().meta?.cwd ?? "")
-        // A queued message being edited there has the field: a save it refused comes back into the edit's own draft.
-        const editing = queuedEditOf(currentOwnKey)
-        const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
         // This callback still owns the submitted attachment bucket, even after navigation.
         const restored = restoreEmptyDraft(
           submittedDraftKey,
@@ -913,69 +875,11 @@ export function Composer() {
     [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
   )
 
-  /**
-   * The pencil on one of the queue's rows: the host holds it for the edit, and the field takes it, while the draft
-   * being written waits under its own key, the caret's place kept with it.
-   */
-  const beginEdit = useCallback(async (request: { id: string; text: string }, _body: string, target: QueueTarget) => {
-    // A textarea keeps its selection when it loses focus to the pencil.
-    const node = textarea.current
-    const caret = node ? toDraftOffset(viewRef.current, node.selectionEnd) : draftRef.current.length
-    await beginQueuedEdit({ key: ownDraftKey, target, request, caret })
-  }, [ownDraftKey])
-
-  /** Cancel or Escape: the message goes as it was, and the draft set aside is back. */
-  const cancelEdit = useCallback(async () => {
-    const edit = queuedEditOf(ownDraftKey)
-    if (!edit) return
-    clearAttachments()
-    caretAfterEdit.current = edit.caret ?? null
-    await cancelQueuedEdit(ownDraftKey)
-  }, [ownDraftKey, clearAttachments])
-
-  /**
-   * Enter or Save: the edited message back in its place in the queue, which then goes on. ⌘↩ (`steer`) saves it and
-   * sends it into the running turn now, as the row's ↑ does. One that left the queue meanwhile goes as a new message,
-   * as the line over the field says; one another device changed first takes these words over its own.
-   */
-  const saveEdit = useCallback(async (mode?: "steer" | "followUp") => {
-    const edit = queuedEditOf(ownDraftKey)
-    if (!edit) return
-    const standing = editStanding(edit)
-    let done = false
-    if (standing.kind === "sent" || standing.kind === "removed") {
-      await submitDraft(mode, async (message, files) => {
-        done = mode === "steer" && acp.canSteer() ? await acp.steer(message, files) : await sendAsNew(edit, message, files)
-        return done
-      })
-    } else {
-      await submitDraft(undefined, async (message, files) => {
-        try {
-          await saveQueuedEdit(edit, message, files, standing.kind === "changed" ? standing.text : undefined)
-        } catch (error) {
-          // Gone or changed meanwhile, the line over the field says so with its one action; anything else, here.
-          if (editStanding(edit).kind === "editing") toast.error(error instanceof Error ? error.message : String(error), { id: `queued-edit:${edit.requestId}` })
-          return false
-        }
-        done = true
-        if (mode === "steer") void acp.steerQueued(edit.requestId)
-        return true
-      })
-    }
-    if (!done) return
-    caretAfterEdit.current = edit.caret ?? null
-    endQueuedEdit(ownDraftKey)
-  }, [ownDraftKey, submitDraft])
-
   const planDecision = usePlanDecision()
   const submit = useCallback(async (mode?: "steer" | "followUp") => {
     if (preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
-      if (queuedEditOf(ownDraftKey)) {
-        await saveEdit(mode)
-        return
-      }
       // Addressed to an Apex: it goes to that Apex's conversation as the person's, and the Apex opens.
       const apex = apexAddresseeStore.get().to[draftKey]
       if (apex) {
@@ -1013,7 +917,7 @@ export function Composer() {
     } finally {
       preparingSends.current.delete(draftKey)
     }
-  }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
+  }, [draftKey, submitDraft, planDecision, draft, attachments.items.length, cwd])
   // A chip that asked to be sent (`ContextInput.send`) sends the draft it joined.
   useEffect(() => {
     const send = () => void submit()
@@ -1022,16 +926,16 @@ export function Composer() {
   }, [submit])
   const carries = attachments.items.length === 0
   useEffect(() => {
-    const go = () => switchToNewest(ownDraftKey, carries)
+    const go = () => switchToNewest(draftKey, carries)
     window.addEventListener("mako:stale-send-switch", go)
     return () => window.removeEventListener("mako:stale-send-switch", go)
-  }, [ownDraftKey, carries])
+  }, [draftKey, carries])
   // The field now holds another Session's words: a line asking about the last one goes, and words carried here land.
   useEffect(() => {
     const { session } = currentOnScreen()
     forgetAsking(session)
-    receiveCarried(session, ownDraftKey)
-  }, [ownDraftKey])
+    receiveCarried(session, draftKey)
+  }, [draftKey])
 
   const pick = useCallback(
     (value: string, context?: ContextInput) => {
@@ -1147,20 +1051,7 @@ export function Composer() {
           Math.max(end, ...touched.map((range) => range.end))
         )
     }
-    // Editing a queued message, Escape cancels the edit, never the turn; Enter saves it in its place, and ⌘↩ saves it
-    // into the running turn now, whichever way round the two go for a new message (`steerOnEnter`).
-    if (queuedEdit && event.key === "Escape") {
-      event.preventDefault()
-      void cancelEdit()
-      return
-    }
-    if (queuedEdit && event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault()
-      void submit(event.metaKey || event.ctrlKey ? "steer" : undefined)
-      return
-    }
     if (
-      !queuedEdit &&
       event.key === "ArrowUp" &&
       node &&
       node.selectionStart === 0 &&
@@ -1302,9 +1193,7 @@ export function Composer() {
   })
   const resume = useComposerResume(liveOwnsComposer && !turnRunning && hostConnected && !held)
   const addressee = useAddressee((state) => (liveKey ? state.to[liveKey] : undefined))
-  const primaryAction = queuedEdit
-    ? editStand?.kind === "sent" || editStand?.kind === "removed" ? "send" : "save"
-    : composerActionKind({
+  const primaryAction = composerActionKind({
     running: turnRunning && hostConnected && !held,
     hasContent,
     steer: enterAction === "steer",
@@ -1326,7 +1215,7 @@ export function Composer() {
   const liveThread = useAcp((state) => (activeLiveAcp(state)?.requests?.length ? undefined : activeLiveAcp(state)?.threadId))
   const unbriefed = useApexes((state) => (liveThread ? state.byThread[liveThread]?.name : undefined))
   // The next prompt the Thread's host suggests, in the empty composer of a Session the person drives from here.
-  const suggested = usePromptSuggestion(!queuedEdit && !hasContent && liveOwnsComposer && !held && !copyOn && !addressee && !apexAddressee && !planDecision && !planning && !turnRunning)
+  const suggested = usePromptSuggestion(!hasContent && liveOwnsComposer && !held && !copyOn && !addressee && !apexAddressee && !planDecision && !planning && !turnRunning)
   const takeSuggestion = () => {
     if (!suggested) return
     dismissSuggestion(suggested.conversation, suggested.after)
@@ -1335,9 +1224,7 @@ export function Composer() {
     node?.focus()
     requestAnimationFrame(() => node?.setSelectionRange(suggested.text.length, suggested.text.length))
   }
-  const placeholder = queuedEdit
-    ? "The queued message's new words"
-    : apexAddressee
+  const placeholder = apexAddressee
     ? `Message ${apexAddressee.name}`
     : unbriefed && liveOwnsComposer && !held
     ? `What is ${unbriefed} for, and what should it start on?`
@@ -1397,7 +1284,7 @@ export function Composer() {
           <ReviewPickerSlot cwd={cwd} />
         </div>
         <div data-composer-row className="mx-3">
-          <PromptQueue onEdit={beginEdit} />
+          <PromptQueue />
         </div>
 
         {status.queued > 0 ? (
@@ -1477,9 +1364,6 @@ export function Composer() {
            * native caret, IME, undo, and spellcheck — a contenteditable would
            * trade all four for the same visual result.
            */}
-          {queuedEdit && editStand ? (
-            <QueuedEditBar standing={editStand} canSteer={liveOwnsComposer && canSteer} onCancel={() => void cancelEdit()} onAct={() => void submit()} />
-          ) : null}
           <ChildComposerNote />
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
@@ -1662,16 +1546,6 @@ export function Composer() {
       </div>
     </div>
   )
-}
-
-/**
- * An edited message that left the queue before its save, sent as a new one, as the line over the field offered: to
- * the live conversation, or the native session it waited in.
- */
-async function sendAsNew(edit: QueuedEdit, message: string, files: PromptAttachment[]): Promise<boolean> {
-  if (edit.target.kind === "live") return acp.send(message, files)
-  const viewing = threadsStore.get().viewing?.ref
-  return viewing?.path === edit.target.path ? threads.reply(viewing, message, files) : false
 }
 
 /** A prompt the person wrote, to recall: not empty, and not Mako's words picking up a turn cut short (`savedContinuation`). */

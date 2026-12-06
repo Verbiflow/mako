@@ -462,7 +462,6 @@
     "test:fin-row-time": "tsx --tsconfig tsconfig.app.json scripts/test-fin-row-time.ts",
     "test:steer-notices": "tsx --tsconfig tsconfig.app.json scripts/test-steer-notices.ts",
     "test:composer-edges-ui": "node scripts/test-composer-edges-ui.mjs",
-    "test:queued-edit-ui": "node scripts/test-queued-edit-ui.mjs",
     "test:browser-settings-ui": "node scripts/test-browser-settings-ui.mjs",
     "test:fin-decisions": "tsx scripts/test-fin-decisions.ts",
     "test:turn-waits": "tsx scripts/test-turn-waits.ts && tsx scripts/test-fin-result-ends-wait.ts && tsx scripts/test-stopped-fin-wait.ts && tsx scripts/test-turn-waits-engine.ts && tsx scripts/test-shiver-wait.ts && esbuild scripts/test-turn-wait-line.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --log-level=warning --outfile=node_modules/.tmp/test-turn-wait-line.mjs && node --max-old-space-size=256 node_modules/.tmp/test-turn-wait-line.mjs",

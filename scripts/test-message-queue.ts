@@ -164,26 +164,8 @@ try {
     "held"
   )
   journal.close()
-  // An edit made in the composer carries its files: kept here as a new message's are; an edit of the words alone keeps
-  // the files the message had.
-  const fifth = randomUUID()
-  const bytes = (words: string) => Buffer.from(words).toString("base64")
-  owner.submit(id, fifth, "Fifth", [{ name: "before.txt", mimeType: "text/plain", data: bytes("before") }])
-  const fifthNow = () => owner.snapshot(id)?.requests.find((request) => request.id === fifth)
-  owner.editQueued(id, { requestId: fifth, expectedText: "Fifth", change: { kind: "pause" } })
-  owner.editQueued(id, { requestId: fifth, expectedText: "Fifth", change: { kind: "edit", text: "Fifth, with the new file", attachments: [{ name: "after.txt", mimeType: "text/plain", data: bytes("after") }] } })
-  assert.deepEqual(fifthNow()?.attachments.map((attachment) => attachment.name), ["after.txt"], "the edit's files replace the message's")
-  assert.ok(fifthNow()?.attachments[0]?.path, "kept as a file of the conversation's, as a new message's are")
-  assert.equal(fifthNow()?.editing, undefined)
-  owner.editQueued(id, { requestId: fifth, expectedText: "Fifth, with the new file", change: { kind: "edit", text: "Fifth, words only" } })
-  assert.deepEqual(fifthNow()?.attachments.map((attachment) => attachment.name), ["after.txt"], "words alone keep the files")
-  assert.throws(
-    () => owner.editQueued(id, { requestId: fifth, expectedText: "Fifth, words only", change: { kind: "edit", text: " ", attachments: [] } }),
-    /cannot be empty/,
-    "no words and no files is no message"
-  )
   console.log(
-    "Live queue: pause across completion, edited dispatch, stale-edit and dispatch races, durable removal, journal rollback and an edit's files passed"
+    "Live queue: pause across completion, edited dispatch, stale-edit and dispatch races, durable removal and journal rollback passed"
   )
 } finally {
   await owner.stop()

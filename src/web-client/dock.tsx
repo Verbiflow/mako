@@ -17,9 +17,7 @@ import type { LivePermissionRequest, PromptAttachment } from "@mako/host/contrac
 import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
 import { PromptQueue } from "@/components/composer/prompt-queue"
 import { useReadingCopy, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
-import type { QueueTarget } from "@/state/acp-queue"
-import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedBody, queuedEditKey, saveQueuedEdit, useEditStanding, useQueuedEdit } from "@/state/queued-edit"
-import { readDraft } from "./drafts"
+import { editQueuedPrompt } from "@/state/acp-queue"
 import { descriptorFor } from "@/state/descriptors"
 import { usePrefs } from "@/state/prefs"
 import { useThreads } from "@/state/thread-store"
@@ -159,7 +157,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const steerByDefault = usePrefs((prefs) => prefs.steerOnEnter)
   const harnessId = useAcp((state) => activeLiveAcp(state)?.harness)
   const switching = useSwitching((state) => state.pending.has(conversation))
-  const editing = useEditingQueued(draftKey, send, steering)
+  const editing = useEditingQueued(conversation)
   // Read from its Mac's copy while that Mac is off: a message waits in the account for it, its words alone, so nothing
   // to attach and no choices to make here, as on the desk.
   const waits = useReadingCopy() !== null
@@ -295,64 +293,44 @@ function useSteering(): Steering {
 interface QueuedEditor {
   /** The queued message whose words are in the field now. */
   current: EditingQueued | undefined
-  begin: (request: PendingPrompt, body: string, target: QueueTarget) => Promise<void>
+  begin: (request: PendingPrompt, body: string) => void
 }
 
 /**
- * A queued message edited in the composer rather than in its row, as on the desk (`queued-edit.ts`): the host holds it,
- * and what's queued behind it, while its words are in the field, and the words being written wait aside. ✓ puts the
- * new words in its place, and the queue goes on; Cancel lets it go as it was. Gone from the queue before the save, ✓
- * sends the words as a new message; saved first from another device, ✓ puts these over that. The edit is kept with the
- * drafts, so a reload or another Thread opened meanwhile comes back to it. Its files stay as they were.
+ * A queued message edited in the composer rather than in its row: its words take the field while it stays in line, and
+ * ✓ puts the new words in its place only if the host still holds it as it was (the edit names the words it replaces),
+ * as the desk's queue edits. Nothing pauses it meanwhile, so a screen left, a reload or a second message picked can't
+ * stall the queue behind it. If it started first, the new words are kept under the composer to send on their own.
  */
-function useEditingQueued(draftKey: string, send: (text: string, attachments: PromptAttachment[], id: string) => Promise<boolean>, steering: Steering): QueuedEditor {
-  const edit = useQueuedEdit(draftKey)
-  const standing = useEditStanding(edit)
-  const begin = useCallback((request: PendingPrompt, _body: string, target: QueueTarget) => beginQueuedEdit({ key: draftKey, target, request }), [draftKey])
-  const sendRef = useRef(send)
-  const steeringRef = useRef(steering)
-  useEffect(() => {
-    sendRef.current = send
-    steeringRef.current = steering
-  })
-  // Its words are in the edit's own draft from here on: a reload takes them from there.
-  useEffect(() => {
-    if (edit && !edit.loaded) markQueuedEditLoaded(edit.key)
-  }, [edit])
+function useEditingQueued(conversation: string): QueuedEditor {
+  const [editing, setEditing] = useState<{ request: PendingPrompt; body: string } | undefined>(undefined)
+  const target = useMemo(() => ({ kind: "live" as const, id: conversation }), [conversation])
+  const begin = useCallback((request: PendingPrompt, body: string) => setEditing({ request, body }), [])
   const current = useMemo((): EditingQueued | undefined => {
-    if (!edit || !standing) return undefined
-    const body = queuedBody(edit.expectedText)
-    const kept = `${draftKey}:${queuedEditKey(edit)}`
+    if (!editing) return undefined
+    const { request, body } = editing
     return {
-      id: edit.requestId,
-      text: edit.loaded ? (readDraft(kept)?.text ?? body) : body,
-      draftKey: kept,
-      standing,
-      save: async (text, how) => {
-        // The words the person changed, before what Mako appended to them, which goes as it was.
-        const words = text + edit.expectedText.slice(body.length)
-        const now = editStanding(edit)
-        if (now.kind === "sent" || now.kind === "removed") {
-          const files = heldMessage(edit)?.attachments ?? []
-          const id = crypto.randomUUID()
-          const went = how === "steer" && steeringRef.current.canSteer ? await steeringRef.current.steer(words, files, id) : await sendRef.current(words, files, id)
-          if (went) endQueuedEdit(draftKey)
-          return went
-        }
+      id: request.id,
+      text: body,
+      save: async (text) => {
+        const words = text + request.text.slice(body.length)
         try {
-          await saveQueuedEdit(edit, words, undefined, now.kind === "changed" ? now.text : undefined)
+          await editQueuedPrompt(target, request, { kind: "edit", text: words })
+          setEditing(undefined)
+          return true
         } catch (error) {
-          // Gone or changed meanwhile, the line over the field says so, with what ✓ does now; anything else, here.
-          if (editStanding(edit).kind === "editing") toast.error(error instanceof Error ? error.message : String(error))
-          return false
+          const still = acpStore.get().conversations[conversation]?.requests?.some((each) => each.id === request.id && (each.status === "queued" || each.status === "held"))
+          // Still in line: the field keeps the words for ✓ again. Gone from it, they're kept to send as a message.
+          if (still) return false
+          toast.error(error instanceof Error ? error.message : String(error))
+          setEditing(undefined)
+          if (words !== request.text) keepUnsent({ id: crypto.randomUUID(), conversation, text: words, attachments: [] })
+          return true
         }
-        if (how === "steer") void acp.steerQueued(edit.requestId)
-        endQueuedEdit(draftKey)
-        return true
       },
-      cancel: () => void cancelQueuedEdit(draftKey),
+      cancel: () => setEditing(undefined),
     }
-  }, [edit, standing, draftKey])
+  }, [editing, target, conversation])
   return { current, begin }
 }
 

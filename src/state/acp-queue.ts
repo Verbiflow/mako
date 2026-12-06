@@ -435,7 +435,7 @@ export type QueueTarget =
 
 export async function editQueuedPrompt(
   target: QueueTarget,
-  request: Pick<PendingPrompt, "id" | "text">,
+  request: PendingPrompt,
   change: QueuedPromptEdit["change"]
 ): Promise<void> {
   const input = { requestId: request.id, expectedText: request.text, change }
