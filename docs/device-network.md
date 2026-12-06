@@ -176,7 +176,7 @@ Mac's harnesses from that Mac (`macCatalog`).
 | The device is asleep | "Asleep since 2:14 PM" | None needed to choose it later: a message waits for it in the account as today. A move or a start isn't offered until it's back; the row says "Wakes when you open the lid", and the list moves it there once it's back. |
 | The device is off | "Off since Tuesday" | The same; a Thread there offers Continue in the cloud, as today |
 | It lacks the harness | "Codex isn't installed on build-box" | **Install Codex there** (`mako:harness-install` on that device), then the move goes on |
-| The harness isn't signed in there | "Codex isn't signed in on build-box" | **Move it on Claude Code**, the nearest harness signed in there, taken by the next message as the cloud's `instead` is |
+| The harness isn't signed in there | "Codex isn't signed in on build-box" | **Sign in on build-box**: the harness's own sign-in runs there, its page opens here and any code it shows goes back (`mako:place-sign-in`). A harness that doesn't sign in from elsewhere, or a cloud machine: **Move it on Claude Code**, the nearest harness signed in there, taken by the next message as the cloud's `instead` is |
 | The harness can't resume in another folder | "Devin can't go on in another folder" | The same switch |
 | The repository isn't cloned there | nothing: the device clones it from the remote as the move begins | none needed |
 | The project has no remote the device can clone | "This project has no remote build-box can clone" | **Push it** once its remote is set, through the Git panel's publish |
@@ -208,6 +208,24 @@ gateway-allowed `mako:place-update`, the same check and Install once agents fini
 reading "Updating…" until the account lists it current (`askDeviceUpdate`); anything else says what to do on the
 device. Wake is a slot (`src/state/device-wake.ts`, `provideDeviceWake`): with nothing in it, an asleep or silent row
 says how it's woken there; once the Wake work fills it, those rows offer its action.
+
+**Built:** signing in there from here. A harness installed on a device and not signed in, whose sign-in Mako runs
+(`nativeLogin`), is said with **Sign in on build-box** ahead of the nearest harness (`placeHarnessBlock` kind
+`sign-in`, `PlaceHarness.signIn`). The device runs the harness's own sign-in (`AccountLogins`, as Settings › Agents
+does there, `harnesses/place-sign-in.ts`) at the ask of the client the person is at: the page opens there, a code or
+the address the browser ended on is pasted there and sent to the device, and nothing else of the login travels; once
+it lands, the device makes that account the harness's and reads it again, and the client reads the device's harnesses
+until it's ready. `mako:place-sign-in` starts, takes the code or cancels; `mako:place-sign-in-wait` is a read held 20
+seconds and asked again, since a call through the account is answered within a minute and a sign-in takes longer. The
+desk relays both (`mako:device-sign-in`, `mako:device-sign-in-wait`) and shows the card over the line
+(`DeviceSignInAnchor`); the web app and the phone call the device and show it in the harness sheet. A cloud machine
+refuses: its harnesses run on the account's sign-ins.
+
+The account's shared sign-ins aren't offered to a person's own device. A cloud machine gets an access token, its
+refresh token kept by Mako Cloud, which refreshes for it under the machine's credential; a device opting in would need
+the refresh token copied to it, which the harnesses' own sign-ins don't allow (a refresh on one rotates it out from
+under the other), or the gateway serving access to devices continuously. A device signs in with its own login, from
+here.
 
 ## 5. The place picker
 

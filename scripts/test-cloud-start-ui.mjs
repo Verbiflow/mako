@@ -369,11 +369,12 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelector('[data-device-model-picker]').getAttribute('aria-label')`), "Model on build-box: Sonnet 4.6", "build-box's default model, not this Mac's")
   assert.equal(await deviceLine(), null, "nothing to say while Claude Code can start there")
   await press("[data-device-model-picker]")
-  await until(`document.querySelectorAll('[data-device-harness]').length === 3`, "build-box's three harnesses")
+  await until(`document.querySelectorAll('[data-device-harness]').length === 4`, "build-box's four harnesses")
   const rows = await evaluate(`[...document.querySelectorAll('[data-device-harness]')].map((row) => [row.dataset.deviceHarness, row.dataset.deviceHarnessState, row.innerText.replace(/\\s+/g, ' ').trim()])`)
-  assert.deepEqual(rows.map(([harness, state]) => [harness, state]).sort(), [["claude", "ready"], ["codex", "signed-out"], ["cursor", "missing"]])
+  assert.deepEqual(rows.map(([harness, state]) => [harness, state]).sort(), [["claude", "ready"], ["codex", "signed-out"], ["cursor", "missing"], ["grok", "signed-out"]])
   assert.match(rows.find(([harness]) => harness === "cursor")[2], /Install on build-box$/)
-  assert.match(rows.find(([harness]) => harness === "codex")[2], /Not signed in there$/)
+  assert.match(rows.find(([harness]) => harness === "codex")[2], /Sign in on build-box/, "signed in there from here")
+  assert.match(rows.find(([harness]) => harness === "grok")[2], /Not signed in there$/, "a harness build-box can't sign in from elsewhere")
   await both("cloud-start-16-machine-harnesses", [...composer, '[role="menu"]'])
   // Opus there, on the work account there: what the start carries, nothing of this Mac's.
   await press('[data-device-harness="claude"]')
@@ -393,16 +394,36 @@ async function checkWindow() {
   const [loaded] = await evaluate("window.__mockDeviceStarts")
   assert.deepEqual([loaded.harness, loaded.tuning, loaded.account], ["claude", { model: "opus" }, "work"], "build-box's model and account")
 
-  // Codex, installed there and not signed in: the line offers the nearest that's ready there; a send is held here.
+  // Codex, installed there and not signed in: the line offers Sign in on build-box; a send is held here meanwhile.
   await open("", false)
   await choose(box)
   await setHarness("codex")
-  await until(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock === 'switch'`, "Codex's line")
-  assert.equal(await text("[data-device-start]"), "Codex isn't signed in on build-box Use Claude Code")
+  await until(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock === 'sign-in'`, "Codex's line")
+  assert.equal(await text("[data-device-start]"), "Codex isn't signed in on build-box Sign in on build-box")
   await both("cloud-start-18-machine-signed-out", [...composer, "[data-device-start]"])
   await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
   assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('codex', '/Users/you/mako', 'look into the flaky login test', []))`), false, "held here")
   assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0, "build-box was never asked")
+  // Its sign-in runs on build-box, its page opens here, and the code it shows goes back to build-box.
+  await click('[data-device-start-act="sign-in"]')
+  await until(`document.querySelector('[data-device-sign-in]')?.dataset.deviceSignIn === 'waiting'`, "the sign-in's card over the line")
+  assert.match(await text("[data-device-sign-in]"), /^Sign in to Codex for build-box Its page opened in your browser\..*Open sign-in page Copy link Cancel Then paste the code the page shows Continue$/)
+  await both("cloud-start-18b-machine-sign-in", [...composer, "[data-device-sign-in]"])
+  await evaluate(`(() => {
+    const field = document.querySelector('[data-device-sign-in-paste]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'ABCD-1234')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await frames()
+  await click('[data-device-sign-in-act="send"]')
+  await until(`!document.querySelector('[data-device-sign-in]') && !document.querySelector('[data-device-start]')`, "signed in there, nothing to say")
+  assert.equal(await evaluate(`import('/src/state/device-harnesses.ts').then(({ deviceHarnessesStore }) => Object.values(deviceHarnessesStore.get().byDevice)[0].harnesses.find((each) => each.harness === 'codex').ready)`), true, "build-box read again: Codex ready there")
+
+  // Grok, installed there and not signed in, which build-box doesn't sign in from elsewhere: the nearest that's ready.
+  await setHarness("grok")
+  await until(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock === 'switch'`, "Grok's line")
+  assert.equal(await text("[data-device-start]"), "Grok isn't signed in on build-box Use Claude Code")
   await click('[data-device-start-act="switch"]')
   await until(`!document.querySelector('[data-device-start]')`, "switched to Claude Code, nothing to say")
   assert.equal(await evaluate(`import('/src/state/threads.ts').then(({ threadsStore }) => threadsStore.get().composerHarness)`), "claude")

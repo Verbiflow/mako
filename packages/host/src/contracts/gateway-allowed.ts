@@ -127,6 +127,11 @@ const ALLOWED: readonly string[] = [
   // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its
   // Mako update and installs it once its turns end, as its own Install once agents finish does. Nothing else.
   "mako:place-update",
+  // A harness installed here and not signed in, signed in from the device the person is at (`PlaceSignIns`): its own
+  // sign-in runs here, only its page and what the person pastes back travel, and nothing reads or sends a token. A
+  // cloud machine refuses it: its harnesses run on the account's sign-ins.
+  "mako:place-sign-in",
+  "mako:place-sign-in-wait",
   // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
   // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
   "mako:list-files",

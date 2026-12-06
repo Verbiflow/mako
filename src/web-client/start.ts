@@ -11,6 +11,7 @@ import type { SessionModel } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { PlaceCheckoutSchema } from "@mako/host/contracts/place-checkout"
+import { PlaceHarnessesSchema } from "@mako/host/contracts/place-harnesses"
 import { whileBusy } from "./busy"
 import { CONSOLE_LOG, type Gateway } from "./gateway"
 import { WEB_HARNESSES, webHarnessLabel } from "./labels"
@@ -52,6 +53,11 @@ export interface OfferedHarness {
    * there to be refused.
    */
   instead?: string
+  /**
+   * Installed on that device and not signed in, and the device runs its sign-in at this client's ask
+   * (`PlaceHarness.signIn`): the sheet offers Sign in on <device> ahead of the nearest harness.
+   */
+  signIn?: true
 }
 
 /** What a place offers a new Thread: its harnesses, in the person's order there. */
@@ -91,9 +97,16 @@ export function withInstead(listed: readonly OfferedHarness[], order: readonly s
 export function macCatalog(gateway: Gateway, webDeviceId: string, deviceId: string, folder: string | undefined, told: (catalog: Catalog) => void): Promise<void> {
   const harnesses = new Map<string, OfferedHarness>(WEB_HARNESSES.map((harness) => [harness, { harness, available: false, pending: true, models: [] }]))
   let order: string[] = savedOrder(webPreference("harnessOrder") ?? [], WEB_HARNESSES)
-  const tell = () => told({ harnesses: withInstead([...harnesses.values()], [...order, ...WEB_HARNESSES]), order })
+  // The harnesses the device signs in at this client's ask: what an older one doesn't say, it isn't asked to.
+  let signsIn = new Set<string>()
+  const tell = () => told({ harnesses: withInstead([...harnesses.values()], [...order, ...WEB_HARNESSES]).map((each) => (!each.available && !each.pending && signsIn.has(each.harness) ? { ...each, signIn: true as const } : each)), order })
   tell()
   const asked = [
+    macCall<unknown>(gateway, webDeviceId, deviceId, "mako:place-harnesses", []).then((said) => {
+      const there = PlaceHarnessesSchema.safeParse(said).data
+      signsIn = new Set(there?.harnesses.filter((each) => each.installed && !each.ready && each.signIn === true).map((each) => each.harness))
+      tell()
+    }, () => undefined),
     macCall<string[]>(gateway, webDeviceId, deviceId, "mako:harness-order-saved", []).then((saved) => {
       order = savedOrder(saved, WEB_HARNESSES)
       tell()

@@ -5,6 +5,7 @@ import { harnessLabel } from "@/lib/harness-label"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { cloudAccountStore } from "@/state/cloud-account"
 import { installOnDevice, readDeviceHarnesses } from "@/state/device-harnesses"
+import { signInOnDevice } from "@/state/device-sign-in"
 import { currentHarnessOrder } from "@/state/harness-order"
 import { chooseRunPlace } from "@/state/place-choice"
 import { setComposerHarness } from "@/state/thread-tuning"
@@ -15,11 +16,12 @@ export function deviceName(device: string): string {
 }
 
 /**
- * The one action that lets a new Thread on `block.harness` start on the device: install it there, switch to the
- * nearest harness that's ready there, or, with none, start it on this Mac.
+ * The one action that lets a new Thread on `block.harness` start on the device: install it there, sign it in there
+ * from here, switch to the nearest harness that's ready there, or, with none, start it on this Mac.
  */
 export function placeHarnessFix(device: string, name: string, block: PlaceHarnessBlock): Promise<void> | void {
   if (block.kind === "install") return installOnDevice(device, name, block.harness)
+  if (block.kind === "sign-in") return signInOnDevice(device, name, block.harness)
   if (block.kind === "switch") return setComposerHarness(block.instead)
   chooseRunPlace(HERE_PLACE)
 }

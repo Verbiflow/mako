@@ -19,6 +19,11 @@ export const PlaceHarnessSchema = z.lazy(() => z.object({
   ready: z.boolean(),
   /** Why it isn't ready, in the harness's words, when it's installed and isn't. */
   why: z.string().optional(),
+  /**
+   * Its own sign-in runs there at another device's ask (`mako:place-sign-in`): the page and any code come back to the
+   * device that asked. Absent from a device before it, which then offers no sign-in from elsewhere.
+   */
+  signIn: z.boolean().optional(),
   models: z.array(z.object({ id: z.string(), label: z.string() })),
   defaultModel: z.string().optional(),
   /** Its accounts there; `active` is the one a new Thread starts on. */
@@ -31,11 +36,12 @@ export type PlaceHarnesses = z.infer<typeof PlaceHarnessesSchema>
 
 /**
  * What keeps a new Thread on `harness` from starting on a device, said before the send with the one action that fixes
- * it: installing it there, or else switching to the nearest harness in the person's order that's ready there, or
- * else starting it on this Mac.
+ * it: installing it there, signing it in there from here (its own sign-in, run there, its page opened here), or else
+ * switching to the nearest harness in the person's order that's ready there, or else starting it on this Mac.
  */
 export type PlaceHarnessBlock =
   | { kind: "install"; harness: string; line: string }
+  | { kind: "sign-in"; harness: string; line: string }
   | { kind: "switch"; harness: string; line: string; instead: string }
   | { kind: "here"; harness: string; line: string }
 
@@ -52,6 +58,7 @@ export function placeHarnessBlock(catalog: PlaceHarnesses, harness: string, orde
   const installed = there?.installed === true
   const line = installed ? `${label(harness)} isn't signed in on ${device}` : `${label(harness)} isn't installed on ${device}`
   if (!installed && there && (there.installable || there.installing)) return { kind: "install", harness, line }
+  if (installed && there?.signIn === true) return { kind: "sign-in", harness, line }
   const instead = nearestPlaceHarness(catalog, order, harness)
   return instead ? { kind: "switch", harness, line, instead } : { kind: "here", harness, line }
 }
@@ -64,7 +71,7 @@ export interface PlaceHarnessWords {
 
 /** The words a send held for a device's harness leaves, beside its one action. */
 export function placeHarnessWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): PlaceHarnessWords {
-  const action = block.kind === "install" ? `Install on ${device}` : block.kind === "switch" ? `Use ${label(block.instead)}` : localWords("Run on this Mac")
+  const action = block.kind === "install" ? `Install on ${device}` : block.kind === "sign-in" ? `Sign in on ${device}` : block.kind === "switch" ? `Use ${label(block.instead)}` : localWords("Run on this Mac")
   return { line: `${block.line}.`, action }
 }
 
