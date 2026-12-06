@@ -21,8 +21,6 @@ export const apexDialogCode = chunk(() => import("@/components/apexes/apex-dialo
 export const agentLoadCode = chunk(() => import("@/components/composer/agent-load"))
 /** The update, restart and quit sheet (`application-dialog-slot.tsx`). */
 export const applicationDialogCode = chunk(() => import("@/components/settings/application-dialog"))
-/** The composer's `@`, `/`, `$` and `#` menu (`mention-menu-slot.tsx`). */
-export const mentionMenuCode = chunk(() => import("@/components/composer/mention-menu"))
 /** `/review`'s choices (`review-picker-slot.tsx`). */
 export const reviewPickerCode = chunk(() => import("@/components/composer/review-picker"))
 /** An automation run's line and its calendar words (`automation-run-line.tsx`). */
@@ -74,6 +72,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * handed back, not read again.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, mentionMenuCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
   for (const code of pieces) void code.read().catch(() => undefined)
 }
