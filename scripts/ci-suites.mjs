@@ -109,10 +109,6 @@ const SUITES = [
   // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
   // took away): each passed alone on a Mac, its seconds from there. Over a minute there, and so not here yet:
   // test:project-variables-ui, test:pulls-ui, test:stage-panes-ui, test:turn-fold-ui and test:turn-wait-ui.
-  // test:recovery-notice-ui and test:machine-notice-ui hung there, silent until a time limit stopped them (4 s and
-  // 41 s on this Mac). test:phone-composer-ui failed once on reduced motion, which `withMotion` fixed, then once more
-  // on the runner: the sheet didn't close on a flick. test:apex-handoff-ui passed four runner runs, then read the
-  // sender's held line empty just after it showed.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
@@ -157,6 +153,13 @@ const SUITES = [
   [40, "test:cloud-desk-ui", MAC],
   [30, "test:app-setup-ui", MAC],
   [25, "test:git-ui", MAC],
+  // Each passed here but not on the runner until it asked for motion, sized its window past the runner's screen and
+  // said the step it was on when stopped: the notices waited on animations reduced motion held still, and hung there
+  // with no word; the phone's flick read the runner's pauses between its touches as a slow finger.
+  [10, "test:recovery-notice-ui", MAC],
+  [41, "test:machine-notice-ui", MAC],
+  [36, "test:phone-composer-ui", MAC],
+  [32, "test:apex-handoff-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],

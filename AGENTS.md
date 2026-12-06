@@ -7441,8 +7441,8 @@ machine's own refresh on open and wake takes too, routed to the machine as its a
 setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
 how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
 (`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
-never naming a machine, and goes by itself once the Thread's next turn has run and ended. `test:cloud-machine-ui` and
-`test:machine-notice-ui` cover them.
+never naming a machine, and goes by itself once the Thread's next turn has run and ended: a turn already running as it
+came doesn't count. `test:cloud-machine-ui` and `test:machine-notice-ui` cover them.
 
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either

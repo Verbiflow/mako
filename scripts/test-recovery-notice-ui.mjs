@@ -4,19 +4,20 @@ import { writeFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 if (!process.versions.electron) {
-  const { createServer } = await import('vite')
+  const { uiVite } = await import('./lib/ui-vite.mjs')
   const root = testScratch('mako-recovery-ui-')
-  const server = await createServer({ cacheDir: join(root, 'cache'), server: {host:'127.0.0.1',port:0,hmr:false,watch:{ignored:['**']}} })
+  const server = await uiVite({ cacheDir: join(root, 'cache'), server: {host:'127.0.0.1',port:0,hmr:false,watch:{ignored:['**']}} })
   await server.listen()
   await writeFile(join(root,'package.json'),JSON.stringify({main:fileURLToPath(import.meta.url)}))
   const env={...process.env,MAKO_RECOVERY_URL:server.resolvedUrls.local[0],MAKO_RECOVERY_ROOT:root}
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child=spawn(resolve('node_modules/.bin/electron'),[root],{env,stdio:'inherit'})
-    process.exitCode=await new Promise((r,j)=>{child.once('exit',r);child.once('error',j)})
+    process.exitCode=await new Promise((r,j)=>{child.once('exit',(code,signal)=>r(electronExit('The recovery notice UI check',code,signal)));child.once('error',j)})
   } finally { await server.close(); await rm(join(root,"cache"),{recursive:true,force:true}) }
 } else {
   void checkWindow().catch(async error => { console.error(error); const {app}=await import('electron');app.exit(1) })
@@ -26,18 +27,25 @@ async function checkWindow() {
   const {app,BrowserWindow}=await import('electron')
   const root=process.env.MAKO_RECOVERY_ROOT
   app.setPath('userData',join(root,'profile'))
+  // The CI Mac asks for reduced motion, which holds the app's animations still; and a hidden window that throttles
+  // its timers pauses them too. Each wait for them to end then never returned, and the check hung there silently.
+  withMotion(app)
   await app.whenReady()
-  const w=new BrowserWindow({show:false,width:1060,height:800,webPreferences:{contextIsolation:true,nodeIntegration:false}})
+  const w=new BrowserWindow({show:false,width:1060,height:800,webPreferences:{contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+  atSize(w,1060,800)
   const page=w.webContents
   page.debugger.attach('1.3')
+  // Past its time, or on anything thrown, it says the step it was on.
+  const guard=guardElectronCheck({app,page,name:'The recovery notice UI check',ms:240_000})
   const evaluate=(s)=>page.executeJavaScript(s)
-  const until=async(s)=>{const end=Date.now()+15000;while(!await evaluate(s)){if(Date.now()>end)throw Error(s);await new Promise(r=>setTimeout(r,40))}}
-  const click=async(selector)=>{await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)");const point=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);for(const type of ['mousePressed','mouseReleased'])await page.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point})}
+  /** Every finite animation on the page ended, or 2 s gone: one held still never ends, and a wait on it is silent. */
+  const animationsEnd=async()=>assert.ok(await evaluate("Promise.race([Promise.all(document.getAnimations().filter(a=>a.effect?.target instanceof Element && a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true),new Promise(r=>setTimeout(()=>r(false),2000))])"),"the page's animations end")
+  const until=async(s)=>{guard.at(s);const end=Date.now()+15000;while(!await evaluate(s)){if(Date.now()>end)throw Error(s);await new Promise(r=>setTimeout(r,40))}}
+  const click=async(selector)=>{guard.at(`a click on ${selector}`);await animationsEnd();const point=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);for(const type of ['mousePressed','mouseReleased'])await page.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point})}
   const seed=async(harness='codex',id='newest')=>evaluate(`(async()=>{const {acpStore}=await import('/src/state/acp-state.ts'); const {threadsStore}=await import('/src/state/thread-store.ts'); threadsStore.set({composerHarness:${JSON.stringify(harness)}}); const state=acpStore.get(); const live=state.conversations[state.activeKey]; acpStore.set({conversations:{...state.conversations,[state.activeKey]:{...live,harness:${JSON.stringify(harness)},session:{...live.session,harness:${JSON.stringify(harness)},status:'failed',connection:'disconnected',error:'Selected model is at capacity.'},requests:[{id:'earlier',status:'failed',failure:'network',text:'Check the earlier change.',attachments:[],error:'Connection ended.'},{id:${JSON.stringify(id)},status:'failed',failure:'rate-limited',text:'Review my changes and help resolve the merge.',attachments:[],error:'Selected model is at capacity. Please try a different model.'}],pendingPrompts:[],sending:false,permission:null}}});return true})()`)
-  const evidence=resolve(process.env.MAKO_RECOVERY_EVIDENCE ?? 'docs/audits/2026-09-22/recovery-notice-ui')
+  const evidence=resolve(process.env.MAKO_RECOVERY_EVIDENCE ?? join(root,'shots'))
   await mkdir(evidence,{recursive:true})
-  const capture=async(name)=>{w.showInactive();await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await evaluate("Promise.all(document.getAnimations().filter(a=>a.effect?.target instanceof Element && a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))).then(()=>true)");await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
-  const timer=setTimeout(()=>{console.error('Timed out');app.exit(1)},360000)
+  const capture=async(name)=>{guard.at(`the ${name} picture`);w.showInactive();await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');await animationsEnd();await writeFile(join(evidence,name),(await capturedPage(page)).toPNG())}
   try {
     await navigate(w, process.env.MAKO_RECOVERY_URL+'scripts/live-workflow.html')
     await until("Boolean(document.querySelector('.composer-input'))")
@@ -459,5 +467,6 @@ async function checkWindow() {
     await evaluate("(async()=>{const {acpStore}=await import('/src/state/acp-state.ts');const s=acpStore.get(),l=s.conversations[s.activeKey];acpStore.set({conversations:{...s.conversations,[s.activeKey]:{...l,requests:[...l.requests,{id:'resolved',status:'completed',text:'A later successful turn',attachments:[]}]}}});return true})()")
     await until("document.querySelectorAll('[data-failure-row]').length===0")
     console.log('PASS: failure rows where the messages failed, warning tone for capacity, details on demand, overflow and saved messages, all-six provider fixtures, narrow screenshot')
-  } finally {clearTimeout(timer);w.destroy();app.quit()}
+    console.log(`Recovery notice UI evidence: ${evidence}`)
+  } finally {guard.done();w.destroy();app.quit()}
 }

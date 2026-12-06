@@ -126,7 +126,12 @@ export function settle(element: HTMLElement, frame: Keyframe): void {
   for (const [key, value] of Object.entries(frame)) if (key !== "offset" && key !== "easing" && key !== "composite" && value !== undefined && value !== null) element.style.setProperty(key, String(value))
 }
 
-/** A finger's speed along one axis, in px/ms, from its last 100 ms: a release is judged by how it was moving, not where. */
+/**
+ * A finger's speed along one axis, in px/ms, from its last 100 ms: a release is judged by how it was moving, not where.
+ * Each sample is stamped with its event's `timeStamp`, when the finger was there, not when the page got to it: a page
+ * busy for a moment mid-flick takes the moves late and together, and timed by their handling a fast flick read slow
+ * (a sheet flicked away settled back) or a slow drag fast.
+ */
 export class Velocity {
   readonly #samples: Array<{ at: number; value: number }> = []
 
