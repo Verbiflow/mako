@@ -1,0 +1,45 @@
+name: Probe Electron handles (throwaway)
+on:
+  push:
+    branches: [perf-electron-linux-probe]
+permissions:
+  contents: read
+jobs:
+  handles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/install-dependencies
+      - run: npm run build
+      - run: sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg lsof > /dev/null
+      - name: Media
+        run: |
+          mkdir -p "$RUNNER_TEMP/media"
+          cd "$RUNNER_TEMP/media"
+          ffmpeg -loglevel error -y -f lavfi -i testsrc=size=1280x720:rate=30 -t 40 -c:v libx264 -pix_fmt yuv420p -b:v 4M clip.mp4
+          ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=30" -vf "noise=alls=30:allf=t" -t 30 -c:v libx264 -pix_fmt yuv420p -b:v 10M -maxrate 10M -bufsize 20M big.mp4
+          for i in $(seq 1 12); do ffmpeg -loglevel error -y -f lavfi -i "testsrc=size=1600x1000:rate=1" -frames:v 1 -vf "hue=h=$((i*30))" img$i.png; done
+          ls -la
+      - name: A long session of files through mako-file and mako-app
+        run: env -u XDG_CONFIG_HOME xvfb-run -a npx tsx scripts/probe/electron-handles.mjs "$PWD" "$HOME/handles-out" --phases=startup,idle,files --churn=1000
+        env:
+          MEASURE_MEDIA: ${{ runner.temp }}/media
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: handles-${{ matrix.run }}
+          path: ~/handles-out/report.json
+          if-no-files-found: ignore
