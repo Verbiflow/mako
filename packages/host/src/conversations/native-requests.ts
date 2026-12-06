@@ -33,7 +33,7 @@ interface Dependencies {
   /** Whether the host takes new work; closed while it stops its agents to quit, restart or install. */
   admission?: Admission
 }
-const row = z.object({ payload: z.string(), fingerprint: z.string() })
+const row = z.lazy(() => z.object({ payload: z.string(), fingerprint: z.string() }))
 
 /** The host owns native acceptance and sequencing too. Restart never replays an uncertain run. */
 export class NativeRequests {

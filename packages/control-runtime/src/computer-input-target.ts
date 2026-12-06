@@ -2,16 +2,16 @@ import { z } from "zod"
 import type { ComputerDriverClient } from "./computer-driver-client.js"
 import { nodePlatform } from "./platform.js"
 
-const target = z.object({
+const target = z.lazy(() => z.object({
   pid: z.number().int().positive(),
   window_id: z.number().int().positive(),
-})
-const apps = z.object({
+}))
+const apps = z.lazy(() => z.object({
   structuredContent: z.object({
     apps: z.array(z.object({ pid: z.number().int(), active: z.boolean() })),
   }),
-})
-const windows = z.object({
+}))
+const windows = z.lazy(() => z.object({
   structuredContent: z.object({
     windows: z.array(
       z.object({
@@ -23,7 +23,7 @@ const windows = z.object({
       })
     ),
   }),
-})
+}))
 
 /** Foreground delivery is global input in the native driver. Refuse an already-mismatched window. */
 export async function verifyForegroundInput(

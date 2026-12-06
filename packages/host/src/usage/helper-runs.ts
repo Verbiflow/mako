@@ -11,13 +11,13 @@ const KEEP_MS = 90 * 86_400_000
 /** What `HelperRuns.list` reads of a month's file at most, from its end. */
 const LIST_TAIL_BYTES = 1024 * 1024
 
-const TokenCountsSchema = z.object({
+const TokenCountsSchema = z.lazy(() => z.object({
   input: z.number().nonnegative(),
   cacheRead: z.number().nonnegative(),
   cacheWrite: z.number().nonnegative(),
   output: z.number().nonnegative(),
   reasoning: z.number().nonnegative().optional(),
-})
+}))
 
 export const HelperRunSchema = z.object({
   id: z.string(),

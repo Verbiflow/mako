@@ -88,7 +88,7 @@ export function processKeychain(keyring: () => Promise<typeof Keyring>, { persis
 const SECURITY = "security"
 /** `errSecItemNotFound`, as `security`'s exit status. */
 const NOT_FOUND = 44
-const ExitSchema = z.object({ code: z.number() })
+const ExitSchema = z.lazy(() => z.object({ code: z.number() }))
 const run = hostCommand
 /**
  * How long a secret's read may take. `-g` asks the person when the item doesn't trust `security`, and an unanswered

@@ -9,7 +9,7 @@ import type { JsonObject } from "../../contracts/json.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { parseObject, tokenTotal, usageCounts, yieldToMain, type UsageEvent, type UsageScan, type ProviderUsageHistory } from "../../usage/index.js"
 
-const OpenCodeRowSchema = z.object({
+const OpenCodeRowSchema = z.lazy(() => z.object({
   id: z.string(),
   session_id: z.string(),
   time_created: z.number(),
@@ -18,7 +18,7 @@ const OpenCodeRowSchema = z.object({
   directory: z.string().nullable(),
   worktree: z.string().nullable(),
   session_model: z.string().nullable(),
-})
+}))
 
 type OpenCodeRow = z.infer<typeof OpenCodeRowSchema>
 

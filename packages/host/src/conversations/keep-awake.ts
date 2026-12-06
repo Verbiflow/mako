@@ -13,7 +13,7 @@ import { KEEP_AWAKE_BATTERY_FLOOR, type KeepAwakeHold, type KeepAwakeSettings, t
 import type { LiveBatch } from "../contracts/live-conversations.js"
 import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
 
-const SettingsFileSchema = z.object({ version: z.literal(1), on: z.boolean(), lidClosed: z.boolean() })
+const SettingsFileSchema = z.lazy(() => z.object({ version: z.literal(1), on: z.boolean(), lidClosed: z.boolean() }))
 const DEFAULTS: KeepAwakeSettings = { on: true, lidClosed: false }
 /** Batches that can change whether an agent works arrive in bursts as a turn starts or ends: one count for each burst. */
 const COALESCE_MS = 150

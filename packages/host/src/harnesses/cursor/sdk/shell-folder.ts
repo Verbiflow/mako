@@ -82,7 +82,7 @@ function routePipedCommand(child: ChildProcess, cwd: string, route: ShellRoute):
 export type ShellRoute = (command: string, cwd: string) => { kind: "allow" } | { kind: "warn" | "deny"; message: string; rule?: string } | undefined
 
 /** `spawn(command, args, options)` with a folder; other call shapes are not shells the SDK starts. */
-const ShellSpawnSchema = z.tuple([z.string(), z.array(z.string()), z.looseObject({ cwd: z.string() })]).rest(z.unknown())
+const ShellSpawnSchema = z.lazy(() => z.tuple([z.string(), z.array(z.string()), z.looseObject({ cwd: z.string() })]).rest(z.unknown()))
 
 /** `spawn` as the guard forwards it, whichever overload the caller used. */
 type ForwardedSpawn = (...parameters: unknown[]) => ChildProcess

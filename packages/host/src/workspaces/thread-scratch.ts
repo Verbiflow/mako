@@ -13,13 +13,13 @@ export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
   mode: z.enum(["preview", "remove"]), dataMode: z.enum(["preview", "remove"]).default("preview"), idleDays: z.number().int().min(1).max(3650), kept: z.array(ThreadIdSchema).max(10_000),
 }).strict())
-const RecordSchema = z.object({
+const RecordSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, generation: z.string().uuid(), usedAt: z.number().finite(),
   retiring: z.boolean().optional(),
   identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/) }).strict().optional(),
-}).strict()
+}).strict())
 type Record = z.infer<typeof RecordSchema>
-const OwnerReceiptSchema = z.object({ pid: z.number().int().positive().max(2_147_483_647) })
+const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
 /** A guard the person may waive (Settings › Storage, "Needs your OK"): a waiting period, or an ancestor still open. */
 class ScratchWaits extends ScratchRefused {}

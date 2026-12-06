@@ -23,7 +23,7 @@ export interface WriterContext {
   stores: readonly string[]
 }
 
-const SessionSchema = z.object({ harness: z.string(), nativeId: z.string(), path: z.string(), cwd: z.string().optional(), currentCwd: z.string().optional(), worktrees: z.array(z.object({ path: z.string() })).optional(), updatedAt: z.string().optional(), threadId: z.string().optional(), sessionId: z.string().optional() })
+const SessionSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), path: z.string(), cwd: z.string().optional(), currentCwd: z.string().optional(), worktrees: z.array(z.object({ path: z.string() })).optional(), updatedAt: z.string().optional(), threadId: z.string().optional(), sessionId: z.string().optional() }))
 export const WriterContextSchema = z.lazy(() => z.object({ sessions: z.array(SessionSchema), running: z.record(z.string(), z.object({ status: z.string() })), stores: z.array(z.string()) }))
 /**
  * What the host answers when the writer asks for its context: nothing new since the version the writer holds, or the
@@ -94,11 +94,11 @@ export interface WriterSnapshot {
   memory: WriterMemory
 }
 
-const HostSchema = z.object({ pid: z.number().int().positive(), dataRoot: z.string(), label: z.string() })
-const RoleSchema = z.discriminatedUnion("kind", [
+const HostSchema = z.lazy(() => z.object({ pid: z.number().int().positive(), dataRoot: z.string(), label: z.string() }))
+const RoleSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("starting") }), z.object({ kind: z.literal("failed"), why: z.string() }), z.object({ kind: z.literal("owner") }),
   z.object({ kind: z.literal("follower"), owner: HostSchema }), z.object({ kind: z.literal("private"), why: z.string() }),
-])
+]))
 export const WriterSnapshotSchema = z.lazy(() => z.object({
   path: z.string(), address: z.string(), role: RoleSchema,
   sharing: z.object({ role: z.enum(["starting", "failed", "owner", "follower", "private"]), folder: z.string(), owner: HostSchema.optional(), followers: z.array(HostSchema), unsent: z.number().int().nonnegative(), failure: z.string().optional() }),
@@ -110,7 +110,7 @@ export const WriterSnapshotSchema = z.lazy(() => z.object({
 }))
 export const WriterPathsSchema = z.lazy(() => z.array(z.string()))
 export const WriterCollectionSchema = z.lazy(() => z.object({ dropped: z.number(), bytes: z.number() }).optional())
-const BackfillSchema = z.object({ sessions: z.number(), calls: z.number(), entries: z.number(), lines: z.number(), ms: z.number(), partial: z.boolean() }).optional()
+const BackfillSchema = z.lazy(() => z.object({ sessions: z.number(), calls: z.number(), entries: z.number(), lines: z.number(), ms: z.number(), partial: z.boolean() }).optional())
 export type WriterCommandResult = WriterSnapshot | Collected | string[] | undefined
 export const WriterCommandResults = {
   snapshot: WriterSnapshotSchema,
@@ -163,7 +163,7 @@ export const ToWriterSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), subscription: z.number().int(), event: z.enum(["changed", "gone", "dropped", "head"]), paths: z.array(z.string()).optional(), why: z.enum(["dropped", "polling", "listening"]).optional(), lagMs: z.number().nonnegative() }),
 ]))
 export type ToWriter = z.infer<typeof ToWriterSchema>
-const LogLineSchema = z.object({ level: z.enum(["info", "warn", "error"]), scope: z.string(), message: z.string(), fields: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null(), z.undefined()])).optional() })
+const LogLineSchema = z.lazy(() => z.object({ level: z.enum(["info", "warn", "error"]), scope: z.string(), message: z.string(), fields: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null(), z.undefined()])).optional() }))
 export const FromWriterSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("log"), line: LogLineSchema }),
   z.object({ type: z.literal("ready"), snapshot: z.unknown() }),

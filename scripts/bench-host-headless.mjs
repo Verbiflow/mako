@@ -24,10 +24,11 @@ import { hostProcesses } from "./lib/host-processes.mjs"
  *
  *   node scripts/bench-host-headless.mjs [--runtime node|helper] [--program mako-host.js] [--runs 5]
  *                                        [--settle 20] [--idle 60] [--cpu-prof <dir>] [--heap-snapshot <dir>]
- *                                        [--json <file>]
+ *                                        [--fs-sites] [--json <file>]
  *
  * `--runtime helper` runs the checkout's dist-electron entry under Electron's Helper in Node mode, as a Mac does;
- * the default is this Node running packages/host/dist/mako-host.js, as Linux and cloud machines do. `--program`
+ * the default is this Node running packages/host/dist/mako-host.js, as Linux and cloud machines do. `--fs-sites`
+ * names where each file system request the idle host made was asked (a stack each, so it slows a busy host); `--program`
  * measures an installed `mako-host.js` under this Node (in a container). It needs a built checkout
  * (`npm run build:electron`) and asserts nothing: scripts/check-host-headless.mjs holds the numbers to budgets.
  */
@@ -37,7 +38,7 @@ const recorder = join(repo, "scripts/lib/host-start-recorder.mjs")
 let quiet = false
 const say = (line) => quiet || process.stderr.write(`${line}\n`)
 
-export async function benchHeadlessHost({ runtime = "node", program, runs = 5, settleS = 20, idleS = 60, cpuProf, heapSnapshot } = {}) {
+export async function benchHeadlessHost({ runtime = "node", program, runs = 5, settleS = 20, idleS = 60, cpuProf, heapSnapshot, fsSites = false } = {}) {
   if (!["node", "helper"].includes(runtime)) throw new Error(`--runtime is node or helper, not ${runtime}`)
   const electron = runtime === "helper" ? helperOf(createRequire(import.meta.url)("electron")) : undefined
   const executable = electron ?? process.execPath
@@ -92,7 +93,7 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
       ...extra.cpuProf ? ["--cpu-prof", "--cpu-prof-dir", extra.cpuProf, "--cpu-prof-interval", "500"] : []]
     const began = performance.now()
     const host = spawn(executable, [...nodeArgs, entry], {
-      env: { ...env, ...extra.record && { MAKO_START_RECORD: extra.record }, ...extra.heapSnapshot && { MAKO_START_HEAP_SNAPSHOT: extra.heapSnapshot } },
+      env: { ...env, ...extra.record && { MAKO_START_RECORD: extra.record, ...fsSites && { MAKO_START_RECORD_FS: "1" } }, ...extra.heapSnapshot && { MAKO_START_HEAP_SNAPSHOT: extra.heapSnapshot } },
       stdio: ["ignore", "ignore", "pipe"],
     })
     running = host
@@ -171,6 +172,7 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
         callbacks: idle.callbacks,
         threads: busyThreads(before.threads, after.threads, idle.windowMs),
         timers: idle.sites,
+        watchEvents: idle.watchEvents ?? {},
         work: idle.work,
         osWakeupsPerSecond: wakeups ? await wakeups : undefined,
         contextSwitchesPerSecond: before.switches === undefined ? undefined : Math.round(((after.switches - before.switches) / (idle.windowMs / 1000)) * 10) / 10,
@@ -190,8 +192,17 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
       const thread = JSON.parse(await readFile(join(scratch, name), "utf8"))
       // A worker writes once, as the host stops: its callbacks and timers are its whole life's, start included.
       const timers = Object.entries(thread.sites).slice(0, 4).map(([site, count]) => `${count}× ${site.replace(/\s*<.*$/, "")}`)
-      return { thread: thread.thread, main: thread.main, modules: thread.modules.length, bytes: thread.modules.reduce((a, b) => a + b.bytes, 0), first: thread.modules.find((item) => !item.url.startsWith("node:"))?.url.replace(/^.*\/(packages|node_modules)\//, "$1/"), ...!thread.main && { lifeMs: thread.windowMs, callbacks: thread.callbacks, timers } }
+      // What it counted between the settled and idle signals (the second and third): its idle window.
+      const settledMark = thread.marks?.find((mark) => mark.signal === 2)
+      const idleMark = thread.marks?.find((mark) => mark.signal === 3)
+      const idleEvents = idleMark ? since(idleMark.watchEvents, settledMark?.watchEvents) : undefined
+      return { thread: thread.thread, main: thread.main, modules: thread.modules.length, bytes: thread.modules.reduce((a, b) => a + b.bytes, 0), first: thread.modules.find((item) => !item.url.startsWith("node:"))?.url.replace(/^.*\/(packages|node_modules)\//, "$1/"), ...!thread.main && { lifeMs: thread.windowMs, callbacks: thread.callbacks, timers, watchEvents: thread.watchEvents ?? {}, ...idleEvents && { idleWatchEvents: idleEvents, idleCallbacks: since(idleMark.callbacks, settledMark?.callbacks) } } }
     }))
+    // Every file event a thread heard while the host idled, the main thread's and each worker's: a watch that hears
+    // the host's own writes wakes its thread for nothing.
+    const heard = [["main", result.idle.watchEvents], ...result.threads.filter((thread) => thread.idleWatchEvents).map((thread) => [`thread ${thread.thread} (${thread.first})`, thread.idleWatchEvents])]
+    result.idle.fileEvents = Object.fromEntries(heard.flatMap(([thread, events]) => Object.entries(events).map(([path, count]) => [`${thread}: ${path.replaceAll(scratch, "<scratch>")}`, count])).sort((a, b) => b[1] - a[1]))
+    result.idle.fileEventsPerMinute = Math.round((Object.values(result.idle.fileEvents).reduce((a, b) => a + b, 0) / (idle.windowMs / 60_000)) * 10) / 10
     return result
   } finally {
     end()
@@ -251,6 +262,9 @@ export function moduleSummary(modules, repo) {
     repo: repo.length,
   }
 }
+
+/** Each count in `now` less what `then` had of it, keeping only what grew. */
+const since = (now, then = {}) => Object.fromEntries(Object.entries(now).map(([key, count]) => [key, count - (then[key] ?? 0)]).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]))
 
 const megabytes = (memory) => Object.fromEntries(Object.entries(memory).map(([key, value]) => [key, Math.round(value / 104857.6) / 10]))
 
@@ -365,6 +379,7 @@ export function describe(result) {
     `  threads: ${result.idle.threads.join(", ") || "none ran"}`,
     `  by kind: ${Object.entries(result.idle.callbacks).map(([kind, count]) => `${kind} ${count}`).join(", ")}`,
     `  named work begun: ${Object.entries(result.idle.work.opened).map(([label, count]) => `${count}× ${label}`).join(", ") || "none"}; open at its end: ${result.idle.work.open.join(", ") || "none"}`,
+    `  file events heard, every thread: ${result.idle.fileEventsPerMinute} a minute${Object.entries(result.idle.fileEvents).slice(0, 6).map(([heard, count]) => `; ${count}× ${heard}`).join("")}`,
     "  timers that fired:",
     ...Object.entries(result.idle.timers).slice(0, 30).map(([site, count]) => `    ${count}× ${site}`),
     `memory settled: rss ${result.memory.settled.rss} MB, heap ${result.memory.settled.heapUsed} MB; idle: rss ${result.memory.idle.rss} MB, heap ${result.memory.idle.heapUsed} MB, its own ${result.children.ownMb} MB (footprint or PSS)`,
@@ -390,6 +405,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       "heap-snapshot": { type: "string" },
       json: { type: "string" },
       quiet: { type: "boolean", default: false },
+      "fs-sites": { type: "boolean", default: false },
     },
     strict: true,
   })
@@ -402,6 +418,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     idleS: Number(options.idle),
     cpuProf: options["cpu-prof"] && resolve(options["cpu-prof"]),
     heapSnapshot: options["heap-snapshot"] && resolve(options["heap-snapshot"]),
+    fsSites: options["fs-sites"],
   })
   console.log(describe(result))
   if (options.json) await writeFile(options.json, JSON.stringify(result, null, 2))

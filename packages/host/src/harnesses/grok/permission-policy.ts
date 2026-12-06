@@ -71,9 +71,9 @@ export function grokLaunchNotices(policy: GrokPermissionPolicy, home: string): T
 
 const ACTIONS: readonly GrokRuleAction[] = ["deny", "ask", "allow"]
 
-const RuleList = z.array(z.string().min(1)).catch([])
+const RuleList = z.lazy(() => z.array(z.string().min(1)).catch([]))
 
-const GrokConfigSchema = z.object({
+const GrokConfigSchema = z.lazy(() => z.object({
   permission: z.object({
     allow: RuleList.optional(),
     ask: RuleList.optional(),
@@ -84,7 +84,7 @@ const GrokConfigSchema = z.object({
       pattern: z.string().min(1).optional(),
     })).catch([]).optional(),
   }).optional(),
-})
+}))
 
 /** Every permission rule Grok will apply to a session started in `cwd`. */
 export function grokPermissionPolicy(paths: GrokPermissionPaths): GrokPermissionPolicy {

@@ -398,7 +398,7 @@ export function routedCall(block: ToolCallBlock): Routed | undefined {
   const { to, forward, text } = call.data
   return { to: finName(to), forward: forward === true, ...(text?.trim() && { text: text.trim() }) }
 }
-const RoutedArgsSchema = z.looseObject({ to: z.string().min(1), forward: z.boolean().optional(), text: z.string().optional(), kind: z.enum(["ask", "answer", "handoff", "fyi"]).optional(), re: z.string().optional(), task: z.string().optional() })
+const RoutedArgsSchema = z.lazy(() => z.looseObject({ to: z.string().min(1), forward: z.boolean().optional(), text: z.string().optional(), kind: z.enum(["ask", "answer", "handoff", "fyi"]).optional(), re: z.string().optional(), task: z.string().optional() }))
 /** Whom an `agents_send` to another top-level Thread names, after its `apex:` or `thread:`; undefined for a Fin. */
 function peerOf(to: string): string | undefined {
   const prefix = ["apex:", "thread:"].find((each) => to.startsWith(each))
@@ -438,13 +438,13 @@ const JsonObjectText = z.string().transform((text, context) => {
   context.addIssue({ code: "custom", message: "not an object's JSON" })
   return z.NEVER
 })
-const RoutedCallSchema = z.union([RoutedArgsSchema, JsonObjectText.pipe(RoutedArgsSchema)])
+const RoutedCallSchema = z.lazy(() => z.union([RoutedArgsSchema, JsonObjectText.pipe(RoutedArgsSchema)]))
 
 /** Where an `agents_send` landed, read from its result's text: undefined for a refusal, or a result a harness kept only in part. */
 export function routedAnswer(text: string): RoutedAnswer | undefined {
   return JsonObjectText.pipe(RoutedAnswerSchema).safeParse(text).data
 }
-const RoutedAnswerSchema = z.object({ child: z.string(), request: z.string(), delivery: z.enum(["turn", "steer", "queued", "interrupt"]) })
+const RoutedAnswerSchema = z.lazy(() => z.object({ child: z.string(), request: z.string(), delivery: z.enum(["turn", "steer", "queued", "interrupt"]) }))
 export type RoutedAnswer = z.infer<typeof RoutedAnswerSchema>
 
 /** What the person is shown a child as: the one reading `rollup`, the strip, the panel and the phone group it by. */

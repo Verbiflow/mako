@@ -12,8 +12,8 @@ export const SHELL_OUTPUT_LIMIT = 256 * 1024
 const READ_BYTES = 64 * 1024
 
 /** Undefined for anything but a call's shell, rather than a failed `safeParse`, which builds an `Error`. */
-const ShellOwner = z.object({ sessionID: z.string(), callID: z.string() }).optional().catch(undefined)
-const CallShell = z.object({ shellID: z.string() }).optional().catch(undefined)
+const ShellOwner = z.lazy(() => z.object({ sessionID: z.string(), callID: z.string() }).optional().catch(undefined))
+const CallShell = z.lazy(() => z.object({ shellID: z.string() }).optional().catch(undefined))
 
 interface Running {
   file: string

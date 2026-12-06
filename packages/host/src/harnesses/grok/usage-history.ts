@@ -17,7 +17,7 @@ import {
 /** Grok writes each session's live transcript here; its siblings repeat it or hold no usage. */
 const GROK_UPDATES = "updates.jsonl"
 
-const GrokSummary = z.object({ session_kind: z.string().nullish() }).catch({})
+const GrokSummary = z.lazy(() => z.object({ session_kind: z.string().nullish() }).catch({}))
 
 /**
  * A session file's place: when its last turn ended (epoch ms), and the
@@ -25,10 +25,10 @@ const GrokSummary = z.object({ session_kind: z.string().nullish() }).catch({})
  * with the session's next turn (`GrokWokenSpend`). An older cursor's `null`
  * reads as a file with neither.
  */
-const GrokScanState = z.object({
+const GrokScanState = z.lazy(() => z.object({
   ended: z.number().nullable(),
   woken: z.array(z.object({ child: z.string(), after: z.number().nullable(), until: z.number().nullable() })),
-})
+}))
 type GrokScanState = z.infer<typeof GrokScanState>
 const START: GrokScanState = { ended: null, woken: [] }
 

@@ -12,8 +12,8 @@ import { githubApi, githubPullSource } from "./github.js"
 /** A REST GET's body, run in `cwd`: `githubApi`, or a stub in a test. */
 export type GitHubApi = (cwd: string, path: string) => Promise<string>
 
-const User = z.looseObject({ login: z.string() }).nullable().optional()
-const Label = z.union([z.string(), z.looseObject({ name: z.string().optional() }).transform((label) => label.name)])
+const User = z.lazy(() => z.looseObject({ login: z.string() }).nullable().optional())
+const Label = z.lazy(() => z.union([z.string(), z.looseObject({ name: z.string().optional() }).transform((label) => label.name)]))
 export const RestIssueSchema = z.lazy(() => z.looseObject({
   number: z.number().int().positive(),
   title: z.string(),

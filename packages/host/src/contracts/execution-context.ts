@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-const unavailable = z.object({ kind: z.literal("unavailable"), reason: z.string().min(1) })
+const unavailable = z.lazy(() => z.object({ kind: z.literal("unavailable"), reason: z.string().min(1) }))
 export const NativeIdentityCapabilitySchema = z.lazy(() => z.union([
   z.object({ kind: z.literal("reported"), via: z.string().min(1) }),
   unavailable,

@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.100"
+    "version": "1.0.104"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a23baa-553e-7cb2-ba6f-dc8be9f56942/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a24cfe-8cf8-7842-82b6-cb7983e986c5/updates.jsonl",
       "known": []
     }
   ]

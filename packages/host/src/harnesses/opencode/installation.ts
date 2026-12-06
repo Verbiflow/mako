@@ -68,7 +68,7 @@ export class OpenCodeVersions {
 }
 
 /** How `execFile` marks a process it killed for running past its timeout. */
-const KilledSchema = z.object({ killed: z.literal(true) })
+const KilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }))
 
 function unreported(command: string, cause: unknown): string {
   const reason = KilledSchema.safeParse(cause).success

@@ -9,11 +9,11 @@ import { z } from "zod"
  * build at a time, so `version.ts` runs only the builds after the last change.
  */
 
-const Reply = z.object({ decision: z.enum(["once", "always", "reject"]), message: z.string().optional() }).strict()
-const Command = z.looseObject({ name: z.string() })
-const Fork = z.object({ before: z.string().nullish() }).strict()
-const Page = z.object({ data: z.array(z.object({ id: z.string() })) })
-const Data = z.object({ data: z.record(z.string(), z.unknown()) })
+const Reply = z.lazy(() => z.object({ decision: z.enum(["once", "always", "reject"]), message: z.string().optional() }).strict())
+const Command = z.lazy(() => z.looseObject({ name: z.string() }))
+const Fork = z.lazy(() => z.object({ before: z.string().nullish() }).strict())
+const Page = z.lazy(() => z.object({ data: z.array(z.object({ id: z.string() })) }))
+const Data = z.lazy(() => z.object({ data: z.record(z.string(), z.unknown()) }))
 /** A request body that must be JSON, parsed and then checked against `schema`. */
 const jsonBody = <Schema extends z.ZodType>(schema: Schema) =>
   z

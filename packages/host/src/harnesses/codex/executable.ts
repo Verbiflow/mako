@@ -191,7 +191,7 @@ async function vitePlusOwns(packagesDir: string, root: string): Promise<boolean>
 }
 
 /** An exit with a status: the CLI ran and refused, rather than timing out or failing to start. */
-const RefusedSchema = z.object({ code: z.number().int(), killed: z.literal(true).optional() })
+const RefusedSchema = z.lazy(() => z.object({ code: z.number().int(), killed: z.literal(true).optional() }))
 
 /**
  * Whether the installation at `command` reads the person's configuration (`codex features list`): true, false when
@@ -212,7 +212,7 @@ async function codexReadsConfiguration(command: string, env: NodeJS.ProcessEnv):
   }
 }
 
-const KeptProbesSchema = z.object({ probes: z.record(z.string(), z.boolean()) })
+const KeptProbesSchema = z.lazy(() => z.object({ probes: z.record(z.string(), z.boolean()) }))
 /** Answers remembered at once: a Mac has two or three installations, and each update of one leaves an old identity. */
 const REMEMBERED = 32
 

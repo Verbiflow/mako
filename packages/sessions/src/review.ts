@@ -61,7 +61,7 @@ function report(summary: string | undefined, findings: readonly (ReviewFinding |
   return ReviewReportSchema.parse(summary?.trim() ? { summary, findings: kept } : { findings: kept })
 }
 
-const ClaudeFindings = z.object({
+const ClaudeFindings = z.lazy(() => z.object({
   findings: z.array(z.looseObject({
     file: z.string(),
     line: z.number().int().optional(),
@@ -70,7 +70,7 @@ const ClaudeFindings = z.object({
     failure_scenario: z.string().optional(),
     category: z.string().optional(),
   })),
-})
+}))
 
 /** Claude Code's `ReportFindings` input: the verified findings, most severe first. */
 export function claudeReviewReport(input: string | undefined): ReviewReport | undefined {
@@ -159,11 +159,11 @@ export function codexReviewEcho(output: CodexReviewOutput): string {
   return sections.length ? sections.join("\n\n") : CODEX_REVIEW_FALLBACK
 }
 
-const Priority = z.union([
+const Priority = z.lazy(() => z.union([
   z.number().int().min(0).max(3),
   z.string().regex(/^P?[0-3]$/i).transform((value) => Number(value.replace(/^P/i, ""))),
-])
-const MakoFindings = z.object({
+]))
+const MakoFindings = z.lazy(() => z.object({
   summary: z.string().optional(),
   findings: z.array(z.looseObject({
     title: z.string(),
@@ -173,7 +173,7 @@ const MakoFindings = z.object({
     endLine: z.number().int().positive().optional(),
     priority: Priority.optional().catch(undefined),
   })).default([]),
-})
+}))
 
 /** A `mako-review` block's JSON, as the agent wrote it. */
 export function makoReviewReport(source: string): ReviewReport | undefined {

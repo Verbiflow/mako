@@ -20,12 +20,12 @@ import {
   type RoutingRecord,
 } from "../contracts/routing.js"
 
-const FileSchema = z.object({
+const FileSchema = z.lazy(() => z.object({
   version: z.literal(1),
   records: z.array(z.unknown()).catch([]),
   /** Clusters the person waved off, by `clusterKey`, and until when. */
   muted: z.record(z.string(), z.number()).catch({}),
-})
+}))
 
 /**
  * The routing records this host keeps (`contracts/routing.ts`, design §7.3 and §27): one per routed task, keyed by its

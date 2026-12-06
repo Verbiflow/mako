@@ -79,7 +79,7 @@ interface PersistedState {
   sessions: PersistedSession[]
 }
 
-const persistedSessionSchema = z.object({
+const persistedSessionSchema = z.lazy(() => z.object({
   history: z.string(),
   summary: z.object({
     id: z.string(),
@@ -93,13 +93,13 @@ const persistedSessionSchema = z.object({
     sequence: z.number().int(),
     exitCode: z.number().int().optional(),
   }),
-})
-const persistedStateSchema = z.object({
+}))
+const persistedStateSchema = z.lazy(() => z.object({
   version: z.literal(TERMINAL_PROTOCOL_VERSION),
   savedAt: z.number().finite(),
   sessions: z.array(persistedSessionSchema).max(TERMINAL_MAX_SESSIONS),
-})
-const errnoSchema = z.object({ code: z.string() })
+}))
+const errnoSchema = z.lazy(() => z.object({ code: z.string() }))
 
 const endpoint = argument("--endpoint")
 const stateDir = argument("--state-dir")

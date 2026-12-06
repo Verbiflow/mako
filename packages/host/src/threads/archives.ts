@@ -3,11 +3,11 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import { shownKeyOf, threadShownKey, type ArchiveCommand, type NativeArchive, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
 
-const KeyRow = z.object({ key: z.string() })
-const RevisionRow = z.object({ value: z.number() })
-const AccountRow = z.object({ account: z.string() })
-const DigestRow = z.object({ digest: z.string() })
-const DataVersionRow = z.object({ data_version: z.number() })
+const KeyRow = z.lazy(() => z.object({ key: z.string() }))
+const RevisionRow = z.lazy(() => z.object({ value: z.number() }))
+const AccountRow = z.lazy(() => z.object({ account: z.string() }))
+const DigestRow = z.lazy(() => z.object({ digest: z.string() }))
+const DataVersionRow = z.lazy(() => z.object({ data_version: z.number() }))
 
 /** The archive as last read: its snapshot, the same keys as a set, and the store's `data_version` it was read at. */
 interface HeldArchives { version: number; revision: number; keys: readonly string[]; hidden: ReadonlySet<string> }

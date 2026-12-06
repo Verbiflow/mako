@@ -34,28 +34,28 @@ export interface TranscriptTailStats {
   maxMs: number
 }
 
-const QueueOperation = z.object({
+const QueueOperation = z.lazy(() => z.object({
   type: z.literal("queue-operation"),
   operation: z.string(),
   content: z.string().optional(),
-})
-const Text = z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }).loose())])
-const Attachment = z.object({
+}))
+const Text = z.lazy(() => z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }).loose())]))
+const Attachment = z.lazy(() => z.object({
   type: z.literal("attachment"),
   uuid: z.string(),
   timestamp: z.string(),
   isSidechain: z.boolean().optional(),
   sessionId: z.string().optional(),
   attachment: z.object({ type: z.literal("queued_command"), prompt: Text }).loose(),
-})
-const Prompt = z.object({
+}))
+const Prompt = z.lazy(() => z.object({
   type: z.literal("user"),
   uuid: z.string(),
   timestamp: z.string(),
   isSidechain: z.boolean().optional(),
   sessionId: z.string().optional(),
   message: z.object({ content: Text }),
-})
+}))
 
 const NOTIFICATION = "<task-notification>"
 const QUEUE = Buffer.from('"queue-operation"')

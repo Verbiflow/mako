@@ -6,10 +6,10 @@ import { NativeApprovalIdentitySchema, type NativeApprovalIdentity, type NativeA
 import { approvalAnswerDigest } from "../approval-evidence.js"
 
 const id = z.string().min(1).max(512)
-const Record = z.discriminatedUnion("type", [
+const Record = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("asked"), sessionId: id, requestId: id, toolId: id }),
   z.object({ type: z.literal("replied"), sessionId: id, requestId: id, reply: z.enum(["once", "always", "reject"]), observedAt: z.number().finite() }),
-])
+]))
 type Record = z.infer<typeof Record>
 const key = (sessionId: string, requestId: string) => JSON.stringify([sessionId, requestId])
 

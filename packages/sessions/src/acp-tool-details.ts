@@ -11,7 +11,7 @@ export type AcpContentValue =
   | AcpContentValue[]
   | { [key: string]: AcpContentValue | undefined }
 
-const acpDetail = z.union([
+const acpDetail = z.lazy(() => z.union([
   ToolDetailSchema,
   z
     .object({
@@ -21,7 +21,7 @@ const acpDetail = z.union([
       newText: z.string(),
     })
     .transform((diff) => ({ ...diff, oldText: diff.oldText ?? null })),
-])
+]))
 
 /** ACP's `locations`: the files a tool call works on. */
 export const AcpLocationsSchema = z.lazy(() => z.array(z.object({ path: z.string(), line: z.number().nullish() })))
@@ -81,7 +81,7 @@ function isFields(value: AcpContentValue | undefined): value is { [key: string]:
 
 /* --------------------------------------------------- one tool, one reading */
 
-const ResourceSchema = z.object({ uri: z.string(), mimeType: z.string().nullish(), text: z.string().optional(), blob: z.string().optional() })
+const ResourceSchema = z.lazy(() => z.object({ uri: z.string(), mimeType: z.string().nullish(), text: z.string().optional(), blob: z.string().optional() }))
 
 /** ACP's `ContentBlock`, as a message chunk or a tool's content carries it. */
 export const AcpContentBlockSchema = z.lazy(() => z.discriminatedUnion("type", [
@@ -120,14 +120,14 @@ export type AcpToolUpdate = z.infer<typeof AcpToolUpdateSchema>
  * ACP's terminal extension: how a call's shell exited, in `_meta.terminal_exit`.
  * Most updates carry none, and a failed `safeParse` builds an `Error` each time.
  */
-const TerminalExitSchema = z.object({ exit_code: z.number().nullish() }).optional().catch(undefined)
+const TerminalExitSchema = z.lazy(() => z.object({ exit_code: z.number().nullish() }).optional().catch(undefined))
 
 /**
  * A `rawOutput` that is an MCP tool's whole result, as far as its `_meta`.
  * Read from every call's every update, though few carry one, so it reads as
  * `undefined` where absent rather than failing a `safeParse`.
  */
-const RawMetaSchema = z.object({ _meta: z.json() }).optional().catch(undefined)
+const RawMetaSchema = z.lazy(() => z.object({ _meta: z.json() }).optional().catch(undefined))
 
 /** What a harness's tool updates mean beyond ACP's own fields. */
 export interface AcpToolReading {

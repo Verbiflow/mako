@@ -131,7 +131,7 @@ export const RuntimeEventHeadSchema = z.lazy(() => z.object({
 }))
 /** A packet on `/events`, its event's payload still as its producer encoded it. */
 export type RuntimePacket = z.infer<typeof RuntimeReadySchema> | (z.infer<typeof RuntimeEventHeadSchema> & { payload: string })
-const EventRoutingSchema = z.object({ type: z.string(), batch: z.object({ id: z.string() }).optional() })
+const EventRoutingSchema = z.lazy(() => z.object({ type: z.string(), batch: z.object({ id: z.string() }).optional() }))
 
 /**
  * What an event is routed by: its header's, or, from a build that didn't name

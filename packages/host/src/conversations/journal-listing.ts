@@ -13,11 +13,11 @@ const PER_LISTER = 40
 /** How long a lister has for its share: past it, what it hasn't listed is listed on the host's thread. */
 const LISTER_MS = 15_000
 
-const PostSchema = z.union([
+const PostSchema = z.lazy(() => z.union([
   // A summary holds keys whose value is undefined, which `z.json()` refuses; its shape is the lister's own build's.
   z.object({ id: z.string(), listed: z.union([z.object({ found: z.unknown() }), z.object({ error: z.string() })]) }),
   z.object({ done: z.literal(true) }),
-])
+]))
 
 /**
  * Every saved journal's listing under `root` (`listJournal`), read on a few worker threads while the host's own

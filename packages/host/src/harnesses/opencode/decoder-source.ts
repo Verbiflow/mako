@@ -7,8 +7,8 @@ import type { ProviderDecoderSource } from "../decoder-source.js"
 import { OPENCODE_DECODED, OPENCODE_QUIET_CONTENT, OpenCodeDecoder, type OpenCodeEffect } from "./decoder.js"
 import { OPENCODE_IGNORED } from "./notices.js"
 
-const RecordedEvent = z.looseObject({ type: z.string(), data: z.record(z.string(), z.unknown()) })
-const Session = z.object({ root: z.string(), cwd: z.string(), launchAccess: z.string(), contextSize: z.number().nullable() })
+const RecordedEvent = z.lazy(() => z.looseObject({ type: z.string(), data: z.record(z.string(), z.unknown()) }))
+const Session = z.lazy(() => z.object({ root: z.string(), cwd: z.string(), launchAccess: z.string(), contextSize: z.number().nullable() }))
 
 /** `rpc.*` events are the API's own bookkeeping, counted as one kind. */
 function kind(message: JsonValue): string {

@@ -26,24 +26,24 @@ import { EntrySink } from "../entry-sink.js"
  * whichever process ran it.
  */
 
-const SubagentInfo = z.object({ parentAgentId: z.string(), toolCallId: z.string().optional(), typeName: z.string().optional() })
-const StoreMeta = z.object({ agentId: z.string().optional(), name: z.string().optional(), subagentInfo: SubagentInfo.optional() })
+const SubagentInfo = z.lazy(() => z.object({ parentAgentId: z.string(), toolCallId: z.string().optional(), typeName: z.string().optional() }))
+const StoreMeta = z.lazy(() => z.object({ agentId: z.string().optional(), name: z.string().optional(), subagentInfo: SubagentInfo.optional() }))
 type StoreMeta = z.infer<typeof StoreMeta>
 const AGENT_ID = /Agent ID: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/
 /** A result as the text the agent id is searched in: as written, or its JSON. */
-const ResultText = z.union([z.string(), z.unknown().transform((value) => JSON.stringify(value ?? ""))])
-const ToolResult = z.object({ type: z.literal("tool-result"), toolCallId: z.string(), toolName: z.string().optional(), result: ResultText })
+const ResultText = z.lazy(() => z.union([z.string(), z.unknown().transform((value) => JSON.stringify(value ?? ""))]))
+const ToolResult = z.lazy(() => z.object({ type: z.literal("tool-result"), toolCallId: z.string(), toolName: z.string().optional(), result: ResultText }))
 /** Text the store keeps as TEXT or as a BLOB. */
-const StoredText = z.union([z.string(), z.instanceof(Uint8Array).transform((bytes) => Buffer.from(bytes).toString("utf8"))])
+const StoredText = z.lazy(() => z.union([z.string(), z.instanceof(Uint8Array).transform((bytes) => Buffer.from(bytes).toString("utf8"))]))
 /** The meta row's value, which `cursor-agent` writes hex-encoded. */
-const MetaRow = z.object({
+const MetaRow = z.lazy(() => z.object({
   value: z.union([z.string().transform((value) => (/^[0-9a-f]+$/i.test(value) ? Buffer.from(value, "hex").toString("utf8") : value)), StoredText]),
-})
-const PayloadRow = z.object({ at: z.number(), payload: StoredText })
-const NewestRow = z.object({ at: z.number().nullable() })
-const MessageContent = z.object({ content: z.array(z.unknown()) })
-const ToolCall = z.object({ type: z.literal("tool-call"), toolCallId: z.string(), toolName: z.string().optional(), args: z.unknown().optional() })
-const ResumeArgs = z.object({ agentId: z.string() })
+}))
+const PayloadRow = z.lazy(() => z.object({ at: z.number(), payload: StoredText }))
+const NewestRow = z.lazy(() => z.object({ at: z.number().nullable() }))
+const MessageContent = z.lazy(() => z.object({ content: z.array(z.unknown()) }))
+const ToolCall = z.lazy(() => z.object({ type: z.literal("tool-call"), toolCallId: z.string(), toolName: z.string().optional(), args: z.unknown().optional() }))
+const ResumeArgs = z.lazy(() => z.object({ agentId: z.string() }))
 
 interface StoreRoots {
   chats: string
@@ -55,7 +55,7 @@ interface StoreRoots {
   sdkAgent(path: string): { index: string; agentId: string } | null
 }
 
-const SdkTask = z.object({
+const SdkTask = z.lazy(() => z.object({
   message: z.object({
     type: z.literal("tool_call"),
     call_id: z.string(),
@@ -64,7 +64,7 @@ const SdkTask = z.object({
     args: z.object({ description: z.string().optional(), agentId: z.string().optional() }).optional(),
     result: z.object({ value: z.object({ agentId: z.string().optional(), isBackground: z.boolean().optional() }).optional() }).optional(),
   }),
-})
+}))
 
 export class CursorChildren {
   private readonly stores: NativeStores
@@ -372,7 +372,7 @@ async function stamped(child: ChildTranscript, path: string): Promise<ChildTrans
   return { ...child, startedAt: new Date(info.birthtimeMs || info.mtimeMs).toISOString(), updatedAt: new Date(info.mtimeMs).toISOString() }
 }
 
-const TranscriptLine = z.object({
+const TranscriptLine = z.lazy(() => z.object({
   role: z.string(),
   message: z.object({
     content: z.array(z.union([
@@ -381,9 +381,9 @@ const TranscriptLine = z.object({
       z.object({ type: z.string() }),
     ])),
   }),
-})
+}))
 
-const TurnEnded = z.object({ type: z.literal("turn_ended"), status: z.string(), error: z.string().optional() })
+const TurnEnded = z.lazy(() => z.object({ type: z.literal("turn_ended"), status: z.string(), error: z.string().optional() }))
 
 /**
  * Cursor's plain agent transcript, one message a line. A call keeps its name

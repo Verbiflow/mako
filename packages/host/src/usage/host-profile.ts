@@ -4,14 +4,14 @@ import { z } from "zod"
 /** The profiler's sampling interval: fine enough for a launch of half a second, light enough to leave it be. */
 const SAMPLE_US = 1_000
 
-const Profile = z.object({
+const Profile = z.lazy(() => z.object({
   profile: z.object({
     nodes: z.array(z.object({ id: z.number(), callFrame: z.object({ functionName: z.string(), url: z.string() }), hitCount: z.number().optional(), children: z.array(z.number()).optional() })),
     samples: z.array(z.number()).optional(),
     startTime: z.number(),
     endTime: z.number(),
   }),
-})
+}))
 
 /**
  * The host's own CPU while a window runs, by the file that spent it, from V8's sampling profiler in this process

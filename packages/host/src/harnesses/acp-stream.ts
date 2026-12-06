@@ -44,7 +44,7 @@ export interface LossySessionUpdate {
 
 type Parser = Pick<z.ZodType, "safeParse">
 
-const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const KindSchema = z.string().catch("(none)")
 
 /**

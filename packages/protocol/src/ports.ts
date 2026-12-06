@@ -19,7 +19,7 @@ import { WireError } from "./wire-error.js"
 /** The most a request's body carries: it crosses in one frame, under every hop's message limit. */
 export const PORT_BODY_LIMIT = 512 * 1024
 
-const HeaderSchema = z.tuple([z.string().min(1).max(256), z.string().max(8_192)])
+const HeaderSchema = z.lazy(() => z.tuple([z.string().min(1).max(256), z.string().max(8_192)]))
 
 /** What a port request is for: an app's port on the runtime's loopback, or the runtime's own signed files. */
 export const PortTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [

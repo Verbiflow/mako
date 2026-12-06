@@ -32,7 +32,7 @@ export const driverPath = z.string().transform((path, context) => {
   return z.NEVER
 })
 
-const stateSchema = z.object({
+const stateSchema = z.lazy(() => z.object({
   generation: z.number().int().positive(),
   recording_id: z.string(),
   target: z.object({
@@ -44,12 +44,12 @@ const stateSchema = z.object({
   output_dir: driverPath.nullable(),
   last_video_path: driverPath.nullable(),
   last_error: z.string().nullable(),
-})
-const resultSchema = z.looseObject({
+}))
+const resultSchema = z.lazy(() => z.looseObject({
   content: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })),
   isError: z.boolean().optional(),
   structuredContent: z.record(z.string(), z.json()).optional(),
-})
+}))
 function data(result: ComputerDriverResult) {
   const parsed = resultSchema.parse(result)
   const error = toolResultError(parsed)

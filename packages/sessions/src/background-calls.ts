@@ -36,8 +36,8 @@ const KIND_ACTS: ReadonlyMap<ToolKind, readonly [BackgroundAct, BackgroundWork]>
 ])
 
 /** A handle as a call names it: text, or a number (Codex's session), alone or in a list (Grok's `task_ids`). */
-const Handle = z.union([z.string().trim().min(1), z.number().transform(String)])
-const Handles = z.union([Handle.transform((one) => [one]), z.array(Handle)])
+const Handle = z.lazy(() => z.union([z.string().trim().min(1), z.number().transform(String)]))
+const Handles = z.lazy(() => z.union([Handle.transform((one) => [one]), z.array(Handle)]))
 
 /** The texts under `keys` in `args`, a list's each. */
 function texts(args: ToolArguments | undefined, keys: readonly string[]): string[] {

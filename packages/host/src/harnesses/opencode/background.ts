@@ -2,9 +2,9 @@ import type { OpenCodeEvent, ShellInfo } from "@opencode/client"
 import { z } from "zod"
 import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 
-const ShellOwner = z.object({ sessionID: z.string() })
+const ShellOwner = z.lazy(() => z.object({ sessionID: z.string() }))
 /** Undefined for any call but a shell's, rather than a failed `safeParse`, which builds an `Error`. */
-const ShellCall = z.object({ shellID: z.string() }).optional().catch(undefined)
+const ShellCall = z.lazy(() => z.object({ shellID: z.string() }).optional().catch(undefined))
 
 /**
  * The shells a conversation's sessions left running.

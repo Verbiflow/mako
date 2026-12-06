@@ -66,7 +66,7 @@ export async function probeOpenFiles({
 }
 
 /** lsof's exit code and output; no code when it couldn't run or printed past the limit, which leaves the answer unknown. */
-const LsofAnswerSchema = z.object({ code: z.number().int().optional(), stdout: z.string(), stderr: z.string() })
+const LsofAnswerSchema = z.lazy(() => z.object({ code: z.number().int().optional(), stdout: z.string(), stderr: z.string() }))
 type LsofAnswer = z.infer<typeof LsofAnswerSchema>
 
 async function lsofAnswer(command: string, args: string[], signal: AbortSignal): Promise<LsofAnswer> {

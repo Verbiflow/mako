@@ -6,11 +6,11 @@ const VACUUM_MIN_FREE_BYTES = 256 * 1024 * 1024
 const VACUUM_MIN_FREE_SHARE = 0.25
 const VACUUM_TIMEOUT_MS = 30 * 60_000
 
-const VacuumedSchema = z.union([
+const VacuumedSchema = z.lazy(() => z.union([
   z.object({ ok: z.literal(true), vacuumed: z.literal(false), bytes: z.number(), freeBytes: z.number(), why: z.string() }),
   z.object({ ok: z.literal(true), vacuumed: z.literal(true), bytes: z.number(), freeBytes: z.number(), after: z.number() }),
   z.object({ ok: z.literal(false), error: z.string() }),
-])
+]))
 export type Vacuumed = z.infer<typeof VacuumedSchema> & { ms: number }
 
 /**

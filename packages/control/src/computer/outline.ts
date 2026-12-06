@@ -84,7 +84,7 @@ const OutlineRowSchema = ElementSchema.extend({
 })
 type Row = z.infer<typeof OutlineRowSchema>
 
-const BoundsSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+const BoundsSchema = z.lazy(() => z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }))
 
 /** What an outline reads of `get_window_state`: the tree, and the picture its boxes are measured against. */
 export const WindowStateSchema = z.lazy(() => z.looseObject({

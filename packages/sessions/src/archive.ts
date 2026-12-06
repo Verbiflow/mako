@@ -34,10 +34,10 @@ import type { Thread, ThreadRef } from "./format.js"
 import type { StoreStanding } from "./store-format.js"
 import { EntrySchema, type Entry } from "./entries.js"
 
-const ArchiveIndexRow = z.object({ ref: z.string() })
-const CaptureStateRow = z.object({ deleted: z.union([z.literal(0), z.literal(1)]) })
-const ArchiveContentRow = z.object({ ref: z.string(), entries: z.string() })
-const CountRow = z.object({ count: z.number() })
+const ArchiveIndexRow = z.lazy(() => z.object({ ref: z.string() }))
+const CaptureStateRow = z.lazy(() => z.object({ deleted: z.union([z.literal(0), z.literal(1)]) }))
+const ArchiveContentRow = z.lazy(() => z.object({ ref: z.string(), entries: z.string() }))
+const CountRow = z.lazy(() => z.object({ count: z.number() }))
 const ArchivedThreadRefSchema = ThreadRefSchema.extend({
   settings: SessionSettingsSchema.extend({
     model: z

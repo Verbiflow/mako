@@ -34,7 +34,7 @@ import { heavy } from "../../base/heavy-packages.js"
 import { childInput } from "@mako/sessions/child-input"
 
 /** Grok rotates an entry's `key`, `refresh_token` and `expires_at` in place; a key with no refresh token is the login itself. */
-const GrokPrincipal = z.record(z.string(), z.object({
+const GrokPrincipal = z.lazy(() => z.record(z.string(), z.object({
   key: z.string().optional(),
   refresh_token: z.string().optional(),
   user_id: z.string().optional(),
@@ -43,7 +43,7 @@ const GrokPrincipal = z.record(z.string(), z.object({
   team_id: z.string().optional(),
   auth_mode: z.string().optional(),
   oidc_issuer: z.string().optional(),
-}).transform(({ key, refresh_token, ...principal }) => refresh_token === undefined ? { ...principal, key } : principal))
+}).transform(({ key, refresh_token, ...principal }) => refresh_token === undefined ? { ...principal, key } : principal)))
 
 function authPath(env: NodeJS.ProcessEnv): string {
   return (
@@ -82,7 +82,7 @@ export function parseGrokAccounts(
   return []
 }
 
-const BillingSchema = z.object({
+const BillingSchema = z.lazy(() => z.object({
   subscription_tier: z.string().optional(),
   config: z
     .object({
@@ -94,7 +94,7 @@ const BillingSchema = z.object({
       billingPeriodEnd: z.string().optional(),
     })
     .optional(),
-})
+}))
 
 /**
  * `_x.ai/billing`: one credit percentage over the current usage period,
@@ -187,7 +187,7 @@ function accountAuthPath(root: AccountRoot, name: string): string {
  * Grok deletes its auth file when a refresh is refused, so who the account
  * was is kept beside it, without any token.
  */
-const IdentitySchema = z.object({ email: z.string() })
+const IdentitySchema = z.lazy(() => z.object({ email: z.string() }))
 function identityPath(root: AccountRoot, name: string): string {
   return join(root.dir("grok", name), "identity.json")
 }
@@ -288,7 +288,7 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
 }
 
 /** One issuer's entry in Grok's auth file, every field kept. */
-const GrokEntrySchema = z.object({ key: z.string().min(1) }).catchall(z.json())
+const GrokEntrySchema = z.lazy(() => z.object({ key: z.string().min(1) }).catchall(z.json()))
 
 /**
  * Grok's auth file, each entry without its refresh token: Grok deletes the
@@ -299,12 +299,12 @@ const GrokEntrySchema = z.object({ key: z.string().min(1) }).catchall(z.json())
 const XAI_ISSUER = "https://auth.x.ai"
 
 /** An x.ai entry, as the mirror reads it: who it is and its refresh token, every other field kept. */
-const XaiEntrySchema = z.object({
+const XaiEntrySchema = z.lazy(() => z.object({
   oidc_issuer: z.literal(XAI_ISSUER),
   refresh_token: z.string().min(1).optional(),
   user_id: z.string().min(1).optional(),
   email: z.string().min(1).optional(),
-}).catchall(z.json())
+}).catchall(z.json()))
 type XaiEntry = { id: string; entry: z.infer<typeof XaiEntrySchema> }
 
 /** The auth file's x.ai entries: the one the cloud can share, when there's exactly one. */

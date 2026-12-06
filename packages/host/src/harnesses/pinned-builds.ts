@@ -42,7 +42,7 @@ export interface PinnedBuildSource {
   environment?: Record<string, string>
 }
 
-const NpmVersionSchema = z.object({ dist: z.object({ tarball: z.url(), integrity: z.string().optional() }) })
+const NpmVersionSchema = z.lazy(() => z.object({ dist: z.object({ tarball: z.url(), integrity: z.string().optional() }) }))
 
 /** npm's tarball of `name@version`, as the registry names it: what a per-platform package is fetched from. */
 export async function npmTarball(name: string, version: string, signal: AbortSignal): Promise<{ url: string; integrity?: string }> {
@@ -88,7 +88,7 @@ export function isPinnedBuild(path: string, env: NodeJS.ProcessEnv = process.env
 const BUILD_FILE = "build.json"
 /** Touched at every launch of a build, so a host can tell a copy no Mako here has run for a while. */
 const USED_FILE = "used"
-const BuildFileSchema = z.object({ harness: z.string(), version: z.string(), target: z.string(), sha256: z.string(), executable: z.string(), installedAt: z.number(), ms: z.number().optional() })
+const BuildFileSchema = z.lazy(() => z.object({ harness: z.string(), version: z.string(), target: z.string(), sha256: z.string(), executable: z.string(), installedAt: z.number(), ms: z.number().optional() }))
 
 /** How long a copy of a version no manifest here names is kept after its last launch. */
 const UNUSED_MS = 14 * 24 * 60 * 60_000

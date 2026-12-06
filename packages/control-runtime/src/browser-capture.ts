@@ -18,7 +18,7 @@ export interface BrowserFrame {
   offsetTop: number
   capturedAt: number
 }
-const frameSchema = z.object({
+const frameSchema = z.lazy(() => z.object({
   sessionId: z.number(),
   data: z.string().max(12_000_000),
   metadata: z.object({
@@ -28,7 +28,7 @@ const frameSchema = z.object({
     offsetTop: z.number().finite(),
     timestamp: z.number().finite().optional(),
   }),
-})
+}))
 export interface CaptureSize {
   width: number
   height: number

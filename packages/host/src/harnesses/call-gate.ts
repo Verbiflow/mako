@@ -12,13 +12,13 @@ import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRout
 import { messageRefusal, nativeMessage, nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
 
 /** A shell tool's command as one line: argv (`["bash", "-lc", "…"]`) reads as its script. */
-const CommandLine = z.union([
+const CommandLine = z.lazy(() => z.union([
   z.string(),
   z.array(z.string()).transform((argv) => {
     const script = argv.findIndex(scriptFlag)
     return script >= 0 && argv[script + 1] !== undefined ? argv[script + 1]! : argv.join(" ")
   }),
-])
+]))
 
 /**
  * One tool call as a harness's command hook posts it to the conversation
@@ -150,7 +150,7 @@ export function conversationCallGate(servers: readonly McpServer[]): { url: stri
  * for every event (`/calls/hook`): the event, the agent's conversation (a subagent's own, under its root's), the call
  * for a tool event, and for its Stop why its loop ended and whether background work still runs.
  */
-const NamedHookRun = z.object({
+const NamedHookRun = z.lazy(() => z.object({
   hookEventName: z.string(),
   conversationId: z.string().optional(),
   rootConversationId: z.string().optional(),
@@ -159,7 +159,7 @@ const NamedHookRun = z.object({
   terminationReason: z.string().optional(),
   fullyIdle: z.boolean().optional(),
   continuationActive: z.boolean().optional(),
-}).loose()
+}).loose())
 type NamedHookRun = z.infer<typeof NamedHookRun>
 
 /** The call as the gate reads one (`HookCall`): an MCP tool by Mako's name for it, the shell's line and folder. */
@@ -265,5 +265,5 @@ export async function conversationGateAnswer(event: "pre" | "post" | "before" | 
   return heldAnswer(context.holds, event, call, callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns), context.binding)
 }
 
-const Note = z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) })
-const Refusal = z.object({ reason: z.string() })
+const Note = z.lazy(() => z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) }))
+const Refusal = z.lazy(() => z.object({ reason: z.string() }))

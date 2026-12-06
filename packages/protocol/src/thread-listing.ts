@@ -105,7 +105,7 @@ export const LISTED_AFTER = 20
 export const LISTED_WAITING_ON = 8
 
 /** One thing an idle Fin waits on (`WaitingOn` in the host's contracts), its words cut to a row's length. */
-const ListedWaitingOnSchema = z.discriminatedUnion("kind", [
+const ListedWaitingOnSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("pull-request"),
@@ -117,7 +117,7 @@ const ListedWaitingOnSchema = z.discriminatedUnion("kind", [
     .strict(),
   z.object({ kind: z.literal("person"), what: finRef }).strict(),
   z.object({ kind: z.literal("other"), text: finRef }).strict(),
-])
+]))
 
 /**
  * Where one of a Session's Fins stands, as its owner's roster says it (`ChildState` in the host's contracts): all that

@@ -254,7 +254,7 @@ export type RestoreGate =
   | { kind: "unknown"; missing: "installed"; wrote?: RecordWriter }
 
 /** An install as a restore is given it: a version alone, or a whole reading. */
-const GivenInstallSchema = z.union([z.string().transform((version): InstalledReading => ({ version })), InstalledReadingSchema]).nullable()
+const GivenInstallSchema = z.lazy(() => z.union([z.string().transform((version): InstalledReading => ({ version })), InstalledReadingSchema]).nullable())
 
 /** The version of the install a restore is given, or null when it's given none. */
 export function givenVersion(installed: string | InstalledReading | null | undefined): string | null {

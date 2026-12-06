@@ -3,7 +3,7 @@ import { open } from "node:fs/promises"
 import { z } from "zod"
 import { GOAL_OBJECTIVE_LIMIT, type GoalObservation } from "../../contracts/live-goals.js"
 
-const GoalStatusRecord = z.object({
+const GoalStatusRecord = z.lazy(() => z.object({
   type: z.literal("attachment"),
   attachment: z.object({
     type: z.literal("goal_status"),
@@ -17,7 +17,7 @@ const GoalStatusRecord = z.object({
     durationMs: z.number().nonnegative().optional(),
     tokens: z.number().nonnegative().optional(),
   }),
-})
+}))
 type GoalStatus = z.infer<typeof GoalStatusRecord>["attachment"]
 
 const tailBytes = 4 * 1024 * 1024

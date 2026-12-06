@@ -24,9 +24,9 @@ export type AgentCallParts = { thread: string; carried: CarriedAuth; head: { rea
 
 const AuthJson = z.json()
 /** An Apex's call on its Fin: the caller names the Apex's Thread. */
-const ApexThreadSchema = z.looseObject({ kind: z.literal("apex"), thread: z.string().min(1) })
+const ApexThreadSchema = z.lazy(() => z.looseObject({ kind: z.literal("apex"), thread: z.string().min(1) }))
 /** A placement or its cancel: the parent names it. */
-const ParentThreadSchema = z.looseObject({ parent: z.looseObject({ thread: z.string().min(1) }) })
+const ParentThreadSchema = z.lazy(() => z.looseObject({ parent: z.looseObject({ thread: z.string().min(1) }) }))
 
 /** The call's arguments again, its first carrying `auth`, `hybrid` or both. */
 export function withAuth(parts: AgentCallParts, carried: CarriedAuth): Json[] {

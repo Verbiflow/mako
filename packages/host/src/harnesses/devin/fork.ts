@@ -15,8 +15,8 @@ import { childInput } from "@mako/sessions/child-input"
 /** A cold start and one request; about 200 ms together on 3000.10.23. */
 const FORK_MS = 30_000
 
-const Forked = z.object({ forkedSessionId: z.string().min(1) })
-const SavedHead = z.object({ main_chain_id: z.number().int() })
+const Forked = z.lazy(() => z.object({ forkedSessionId: z.string().min(1) }))
+const SavedHead = z.lazy(() => z.object({ main_chain_id: z.number().int() }))
 const NODE = /^\d+$/
 
 /** A fork asks nothing of the client; anything asked is refused. */

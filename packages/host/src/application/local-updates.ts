@@ -52,19 +52,19 @@ const execute = hostCommand
 export function unregisterBundle(app: string): Promise<void> {
   return unregisterPreparedBundle(app, (command, args) => hostCommand(command, args, { timeout: 30_000 }))
 }
-const localPackage = z.object({
+const localPackage = z.lazy(() => z.object({
   makoDistribution: z.literal("local"),
   makoLocalSigningIdentity: z.string().regex(/^[A-Fa-f0-9]{40}$/),
   makoBuild: BuildIdentitySchema,
-})
-const sourcePackage = z.object({
+}))
+const sourcePackage = z.lazy(() => z.object({
   name: z.literal("mako"),
   scripts: z.object({
     "package:mac:local": z.string(),
     "test:performance": z.string(),
     build: z.string(),
   }),
-})
+}))
 const excluded = new Set([
   "node_modules",
   "ignore",
@@ -163,14 +163,14 @@ export async function buildCopyBytes(source: string): Promise<number> {
   return total
 }
 
-const revisionChanges = z.object({
+const revisionChanges = z.lazy(() => z.object({
   from: z.string().nullable(),
   count: z.number().int().nonnegative(),
   titles: z.array(z.string()).max(CHANGE_TITLES),
-})
+}))
 /** What a build brought, kept beside it so the build it becomes can say so once it runs. */
 const BUILD_CHANGES = "build-changes.json"
-const buildChanges = z.object({ build: z.string(), changes: revisionChanges })
+const buildChanges = z.lazy(() => z.object({ build: z.string(), changes: revisionChanges }))
 
 /** A reading younger than this answers a check without fetching again; Check again and Build always fetch. */
 const FETCH_EVERY_MS = 60_000
@@ -830,10 +830,10 @@ interface BuildSyncManifest {
   entries: Record<string, string>
 }
 
-const syncManifestSchema = z.object({
+const syncManifestSchema = z.lazy(() => z.object({
   deps: z.string().nullable(),
   entries: z.record(z.string(), z.string()),
-})
+}))
 
 const buildSourceFilter = (path: string) => {
   const name = basename(path)

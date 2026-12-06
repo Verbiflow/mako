@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { readTurnFile, type NativeTurnReader } from "../native-turn.js"
 
-const Record = z.object({ type: z.string(), payload: z.object({ id: z.string().optional(), type: z.string().optional(), turn_id: z.string().optional(), error: z.unknown().optional() }).optional() })
+const Record = z.lazy(() => z.object({ type: z.string(), payload: z.object({ id: z.string().optional(), type: z.string().optional(), turn_id: z.string().optional(), error: z.unknown().optional() }).optional() }))
 
 /** Codex turn/start's ID is the rollout's turn_id, not the user-message ID. */
 export const readCodexTurn: NativeTurnReader = async ({ binding, runId }) => {

@@ -1,12 +1,12 @@
 import { z } from "zod"
 import type { NativeAgentOrigin } from "../format.js"
 
-const AgentSource = z.object({ subagent: z.union([
+const AgentSource = z.lazy(() => z.object({ subagent: z.union([
   z.string().transform((role): NativeAgentOrigin => ({ kind: role === "review" ? "agent" : "unknown", role })),
   z.object({ other: z.string() }).transform(({ other }): NativeAgentOrigin => ({ kind: other === "guardian" ? "internal-review" : "unknown", role: other })),
   z.object({ thread_spawn: z.object({ parent_thread_id: z.string(), agent_role: z.string().nullish() }) })
     .transform(({ thread_spawn }): NativeAgentOrigin => ({ kind: "agent", parentNativeId: thread_spawn.parent_thread_id, ...(thread_spawn.agent_role && { role: thread_spawn.agent_role }) })),
-]) }).transform(({ subagent }) => subagent)
+]) }).transform(({ subagent }) => subagent))
 
 /** Parsed at the rollout/header I/O boundaries; malformed unrelated fields cannot erase a known review source. */
 export const CodexAgentMetaSchema = z.lazy(() => z.object({

@@ -16,10 +16,10 @@ export function makoRuntimeReadings(root = makoUserRoot()): string {
 }
 
 /** The parts of the host's `runtime-updates.json` a capture reads: each installation's binary and the version read off it, by provider. */
-const ReadingsSchema = z.object({
+const ReadingsSchema = z.lazy(() => z.object({
   updates: z.record(z.string(), z.object({ provider: z.string().optional(), binary: z.string().optional(), installed: z.string().optional() }).loose()),
   signatures: z.record(z.string(), z.object({ binary: z.string(), mtimeMs: z.number(), size: z.number(), installed: z.string().optional() }).loose()).optional(),
-}).loose()
+}).loose())
 
 /**
  * The version a write heard as it lands was made by, from the host's

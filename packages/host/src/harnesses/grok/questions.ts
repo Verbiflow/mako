@@ -12,7 +12,7 @@ import type { AcpVendorRequest } from "../acp-source.js"
  */
 export const GROK_QUESTION_METHOD = "_x.ai/ask_user_question"
 
-const QuestionRequestSchema = z.object({
+const QuestionRequestSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   toolCallId: z.string(),
   questions: z.array(z.object({
@@ -20,7 +20,7 @@ const QuestionRequestSchema = z.object({
     options: z.array(z.object({ label: z.string(), description: z.string().nullish() })).max(26),
     multiSelect: z.boolean().nullish(),
   })).min(1).max(10),
-})
+}))
 
 export function questionRequest(params: JsonObject): AcpVendorRequest | undefined {
   const parsed = QuestionRequestSchema.safeParse(params)

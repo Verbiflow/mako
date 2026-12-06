@@ -46,7 +46,7 @@ import {
 } from "./contracts/browser-control.js"
 import type { JsonObject, JsonValue } from "./json.js"
 
-const targetInfo = z.object({
+const targetInfo = z.lazy(() => z.object({
   openerId: z.string().optional(),
   makoOwner: z.string().optional(),
   makoTaskLifetime: z.boolean().optional(),
@@ -54,11 +54,11 @@ const targetInfo = z.object({
   type: z.string(),
   title: z.string(),
   url: z.string(),
-})
-const targetsResult = z.object({ targetInfos: z.array(targetInfo) })
+}))
+const targetsResult = z.lazy(() => z.object({ targetInfos: z.array(targetInfo) }))
 /** A `Target.targetCreated` event's params: read for every target the browser makes, so its schema is made once. */
-const targetCreated = z.object({ targetInfo })
-const sessionResult = z.object({ sessionId: z.string() })
+const targetCreated = z.lazy(() => z.object({ targetInfo }))
+const sessionResult = z.lazy(() => z.object({ sessionId: z.string() }))
 /**
  * Chrome's and the extension's words for a debugger session that no longer
  * exists while its tab may live on, as when Chromium detaches an extension
@@ -67,7 +67,7 @@ const sessionResult = z.object({ sessionId: z.string() })
 const SESSION_GONE = ["Session with given id not found", "Detached while handling command", EXTENSION_SESSION_GONE]
 const sessionGone = (message: string) => SESSION_GONE.some((words) => message.includes(words))
 const TARGET_GONE = /No target with given id|Target closed/i
-const pointResult = z.object({
+const pointResult = z.lazy(() => z.object({
   result: z.object({
     value: z.union([
       z.object({ x: z.number(), y: z.number() }),
@@ -75,7 +75,7 @@ const pointResult = z.object({
       z.object({ blocked: z.literal("hidden"), why: z.string() }),
     ]),
   }),
-})
+}))
 /** How long a click waits for its element to be hit-testable: an overlay fading out, a menu opening. */
 const POINT_SETTLE_MS = 1_500
 /**
@@ -99,7 +99,7 @@ points.sort((p,q)=>Math.hypot(p[0]-cx,p[1]-cy)-Math.hypot(q[0]-cx,q[1]-cy));
 let cover=null;
 for(const [x,y] of points){const hit=root.elementFromPoint(x,y);if(hit&&(hit===this||this.contains(hit)||hit.contains(this)))return {x,y};cover=cover||hit}
 return {blocked:'covered',by:describe(cover)}}`
-const boxResult = z.object({
+const boxResult = z.lazy(() => z.object({
   result: z.object({
     value: z.object({
       x: z.number(),
@@ -108,46 +108,46 @@ const boxResult = z.object({
       height: z.number(),
     }),
   }),
-})
-const editableResult = z.object({
+}))
+const editableResult = z.lazy(() => z.object({
   result: z.object({
     value: z.object({ tag: z.string(), length: z.number() }),
   }),
-})
-const scrollResult = z.object({
+}))
+const scrollResult = z.lazy(() => z.object({
   result: z.object({ value: z.object({ x: z.number(), y: z.number() }) }),
-})
-const mainFrame = z.object({
+}))
+const mainFrame = z.lazy(() => z.object({
   frame: z.object({ parentId: z.string().optional() }),
-})
-const dialogOpening = z.object({
+}))
+const dialogOpening = z.lazy(() => z.object({
   type: z.string(),
   message: z.string().default(""),
   defaultPrompt: z.string().optional(),
   url: z.string().optional(),
-})
-const requestEvent = z.object({ requestId: z.string() })
-const extensionDownloadSchema = z.object({
+}))
+const requestEvent = z.lazy(() => z.object({ requestId: z.string() }))
+const extensionDownloadSchema = z.lazy(() => z.object({
   id: z.number(),
   state: z.enum(["completed", "canceled", "inProgress"]),
   url: z.string(),
   path: z.string().nullable(),
   bytes: z.number(),
   error: z.string().nullable(),
-})
+}))
 
-const downloadBegin = z.object({
+const downloadBegin = z.lazy(() => z.object({
   guid: z.string(),
   url: z.string().optional(),
   suggestedFilename: z.string().optional(),
-})
-const downloadProgress = z.object({
+}))
+const downloadProgress = z.lazy(() => z.object({
   guid: z.string(),
   state: z.enum(["inProgress", "completed", "canceled"]),
   receivedBytes: z.number().optional(),
   totalBytes: z.number().optional(),
-})
-const frameNode = z.object({
+}))
+const frameNode = z.lazy(() => z.object({
   frame: z.object({
     id: z.string(),
     parentId: z.string().optional(),
@@ -156,12 +156,12 @@ const frameNode = z.object({
     securityOrigin: z.string().optional(),
   }),
   childFrames: z.array(z.json()).optional(),
-})
-const historyResult = z.object({
+}))
+const historyResult = z.lazy(() => z.object({
   currentIndex: z.number().int(),
   entries: z.array(z.object({ id: z.number().int(), url: z.string() })),
-})
-const cookieList = z.object({
+}))
+const cookieList = z.lazy(() => z.object({
   cookies: z.array(
     z.looseObject({
       name: z.string(),
@@ -174,16 +174,16 @@ const cookieList = z.object({
       sameSite: z.string().optional(),
     })
   ),
-})
-const isolatedWorld = z.object({ executionContextId: z.number() })
-const pdfResult = z.object({ data: z.string() })
+}))
+const isolatedWorld = z.lazy(() => z.object({ executionContextId: z.number() }))
+const pdfResult = z.lazy(() => z.object({ data: z.string() }))
 /** A page check answers met or not, or the selector's syntax error. */
-const waitResult = z.object({
+const waitResult = z.lazy(() => z.object({
   result: z.object({
     value: z.union([z.boolean().transform((met) => ({ met })), z.string().transform((invalid) => ({ met: false, invalid }))]),
   }),
-})
-const dragIntercepted = z.object({ data: z.json() })
+}))
+const dragIntercepted = z.lazy(() => z.object({ data: z.json() }))
 /** Waits poll from here: a hidden tab runs its own timers about once a
  * second, which would make every page-side poll a second late. */
 const WAIT_POLL_MS = 50

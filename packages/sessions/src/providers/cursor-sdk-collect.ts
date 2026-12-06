@@ -158,26 +158,26 @@ const MAX_DEPTH = 8
 const HEX_ID = /[0-9a-f]{64}/g
 const RUNNING = new Set(["RUNNING", "CREATING", "QUEUED"])
 
-const AgentRowSchema = z.looseObject({
+const AgentRowSchema = z.lazy(() => z.looseObject({
   agent_id: z.string(),
   status: z.string(),
   updated_at: z.string(),
-})
+}))
 const SqlTextSchema = z.string()
-const RunRowSchema = z.looseObject({
+const RunRowSchema = z.lazy(() => z.looseObject({
   run_id: z.string().nullish(),
   status: z.string(),
   updated_at: z.string(),
   start_checkpoint_ref_json: z.string().nullish(),
   latest_checkpoint_ref_json: z.string().nullish(),
-})
-const MetaRowSchema = z.object({ key: z.string(), value: z.string() })
-const RowidSchema = z.object({ rowid: z.number().nullable() })
-const IdRowSchema = z.object({ rowid: z.number(), id: z.string() })
-const DataRowSchema = z.object({ data: z.instanceof(Uint8Array) })
-const SizeRowSchema = z.object({ size: z.number() })
-const BlobPlaceSchema = z.object({ rowid: z.number(), size: z.number() })
-const PragmaSchema = z.record(z.string(), z.number())
+}))
+const MetaRowSchema = z.lazy(() => z.object({ key: z.string(), value: z.string() }))
+const RowidSchema = z.lazy(() => z.object({ rowid: z.number().nullable() }))
+const IdRowSchema = z.lazy(() => z.object({ rowid: z.number(), id: z.string() }))
+const DataRowSchema = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
+const SizeRowSchema = z.lazy(() => z.object({ size: z.number() }))
+const BlobPlaceSchema = z.lazy(() => z.object({ rowid: z.number(), size: z.number() }))
+const PragmaSchema = z.lazy(() => z.record(z.string(), z.number()))
 
 /** One agent's rows in the index: what the sweep keeps from, and what must not move while it deletes. */
 interface IndexedAgent {
@@ -647,7 +647,7 @@ export function readCursorAgent(options: { stateRoot: string; stores: NativeStor
   }
 }
 
-const EventsRowSchema = z.object({ events: z.number(), newest: z.number().nullable() })
+const EventsRowSchema = z.lazy(() => z.object({ events: z.number(), newest: z.number().nullable() }))
 
 function agentReading(index: DatabaseSync, stateRoot: string, agentId: string, now: number): CursorAgentReading | null {
   const directory = cursorSdkDirectoryName(agentId)

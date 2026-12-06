@@ -47,21 +47,21 @@ export interface ContainerLook {
   totalBytes?: number
 }
 
-const ListSchema = z.array(z.object({
+const ListSchema = z.lazy(() => z.array(z.object({
   Id: z.string(),
   Names: z.array(z.string()).optional(),
   Image: z.string().optional(),
   Labels: z.record(z.string(), z.string()).nullish(),
   Mounts: z.array(z.object({ Type: z.string().optional(), Source: z.string().optional() }).passthrough()).nullish(),
   Ports: z.array(z.object({ PublicPort: z.number().optional() }).passthrough()).nullish(),
-}).passthrough())
-const StatsSchema = z.object({
+}).passthrough()))
+const StatsSchema = z.lazy(() => z.object({
   memory_stats: z.object({
     usage: z.number().optional(),
     stats: z.record(z.string(), z.number()).optional(),
   }).passthrough().optional(),
-}).passthrough()
-const InfoSchema = z.object({ MemTotal: z.number().optional() }).passthrough()
+}).passthrough())
+const InfoSchema = z.lazy(() => z.object({ MemTotal: z.number().optional() }).passthrough())
 
 /** The container engine on this Mac, wherever it listens now. */
 export class ContainerEngine {

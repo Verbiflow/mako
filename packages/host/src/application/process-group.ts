@@ -33,7 +33,7 @@ export interface GroupRunResult {
   stopped: "aborted" | "timeout" | null
 }
 
-const errnoSchema = z.object({ code: z.string() })
+const errnoSchema = z.lazy(() => z.object({ code: z.string() }))
 const run = promisify(execFile)
 
 /**

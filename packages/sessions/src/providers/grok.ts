@@ -264,7 +264,7 @@ type GrokToolBlock = DecodedBlock & { type: "tool" }
 type GrokTranslator = RecordTranslator
 
 /** What an `updates.jsonl` translator knew before a turn's prompt line (`TurnPoint.state`). */
-const GrokTurnStateSchema = z.object({
+const GrokTurnStateSchema = z.lazy(() => z.object({
   started: z.boolean(),
   /** Counted turns before it, which a rewind's target counts from. */
   counted: z.number().int().nonnegative(),
@@ -280,7 +280,7 @@ const GrokTurnStateSchema = z.object({
   ended: z.number().optional(),
   /** Subagent turns that woke the session, which count in its next turn (`GrokWokenSpend`). */
   woken: z.array(TurnUsageSchema).optional(),
-})
+}))
 type GrokTurnState = z.infer<typeof GrokTurnStateSchema>
 
 function isString(value: JsonValue | undefined): value is string {

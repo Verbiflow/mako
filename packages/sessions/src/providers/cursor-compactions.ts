@@ -185,14 +185,14 @@ export function cursorCompactionReadings(
  */
 export const COMPACTION_READINGS_KEY = "mako.compaction-readings"
 
-const PlaceSchema = z.object({
+const PlaceSchema = z.lazy(() => z.object({
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
   after: z.array(z.string()),
   run: z.string().optional(),
-})
-const ReadingsSchema = z.object({ windows: z.record(z.string(), PlaceSchema) })
-const MetaValueSchema = z.object({ value: z.string() })
+}))
+const ReadingsSchema = z.lazy(() => z.object({ windows: z.record(z.string(), PlaceSchema) }))
+const MetaValueSchema = z.lazy(() => z.object({ value: z.string() }))
 
 /**
  * The readings a collection kept, by window: each one final (its `tokensAfter` measured), so it reads the same as the

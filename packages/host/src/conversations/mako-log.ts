@@ -34,7 +34,7 @@ export function makoFacts(snapshot: Pick<LiveSnapshot, "requests" | "permissions
 
 /** Control's lists, in the order its schema declares them. */
 const CONTROL_LIST_NAMES = z.enum(["questions", "approvalResponses", "approvalObservations", "actions", "asks", "merges", "bindings", "transfers"])
-const ControlListsSchema = z.array(CONTROL_LIST_NAMES).catch([])
+const ControlListsSchema = z.lazy(() => z.array(CONTROL_LIST_NAMES).catch([]))
 type ControlList = z.infer<typeof CONTROL_LIST_NAMES>
 /** The name each list's events take. */
 const CONTROL_LISTS = {
@@ -75,12 +75,12 @@ const CONTROL_FIELDS = [
 ] as const
 const CONTROL_FIELD_EVENTS = new Set<string>(CONTROL_FIELDS.map(([, kind]) => kind))
 
-const ById = z.looseObject({ id: z.string() })
-const ByInput = z.looseObject({ input: z.looseObject({ id: z.string() }) })
-const ByIdentity = z.looseObject({ bindingId: z.string(), identity: z.json() })
-const Status = z.looseObject({ status: z.string() })
-const State = z.looseObject({ state: z.looseObject({ kind: z.string() }) })
-const Decided = z.looseObject({ decision: z.json().optional() })
+const ById = z.lazy(() => z.looseObject({ id: z.string() }))
+const ByInput = z.lazy(() => z.looseObject({ input: z.looseObject({ id: z.string() }) }))
+const ByIdentity = z.lazy(() => z.looseObject({ bindingId: z.string(), identity: z.json() }))
+const Status = z.lazy(() => z.looseObject({ status: z.string() }))
+const State = z.lazy(() => z.looseObject({ state: z.looseObject({ kind: z.string() }) }))
+const Decided = z.lazy(() => z.looseObject({ decision: z.json().optional() }))
 
 /** A list of Mako's facts: each item has a key, and some a state their events are named by. */
 interface List {
@@ -118,9 +118,9 @@ const LISTS: readonly List[] = [
 ]
 const LIST_BY_KIND = new Map(LISTS.map((list) => [list.kind, list]))
 
-const Fields = z.record(z.string(), z.json())
-const ChangeSchema = z.object({ key: z.string().optional(), set: Fields.optional(), unset: z.array(z.string()).optional() })
-const OrderSchema = z.object({ keys: z.array(z.string()) })
+const Fields = z.lazy(() => z.record(z.string(), z.json()))
+const ChangeSchema = z.lazy(() => z.object({ key: z.string().optional(), set: Fields.optional(), unset: z.array(z.string()).optional() }))
+const OrderSchema = z.lazy(() => z.object({ keys: z.array(z.string()) }))
 
 /** The facts as the log's JSON. */
 export interface FoldedFacts {

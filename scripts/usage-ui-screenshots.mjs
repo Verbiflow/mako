@@ -8,7 +8,7 @@ import { capturedPage } from "./lib/test-window.mjs"
 // The usage surfaces from `scripts/usage-check.html` (src/dev/usage-check.tsx),
 // light and dark: the meter's popover for five kinds of harness reading (Cursor's itemized, Devin's credits) and an
 // Apex's with its Fins' spend, the
-// line offering another account at a plan limit, Settings › Usage, and the
+// line offering another account at a plan limit, Settings › Usage (its 90 days too), and the
 // changes agents made (a Diagnostics readout). Checks
 // what each must say and writes the screenshots into <out>.
 //
@@ -128,6 +128,14 @@ async function shoot() {
     assert.match(await text("[data-usage-billed]"), /credits · \$[\d,.]+ at your price/)
     assert.match(await text("[data-fixture='devin-credits']"), /4\.50 credits · \$0\.18 at your price/)
     await capture(`settings-usage-billed-${theme}.png`, "[data-usage-billed]")
+    // Ninety days, by the day.
+    await evaluate("[...document.querySelectorAll('[aria-label=Window] button')].find((button) => button.textContent === '90 days').click()")
+    await until("Boolean(document.querySelector('[data-usage-chart=quarter]'))", "the last 90 days")
+    assert.equal(await evaluate("document.querySelectorAll('[data-usage-chart=quarter] [role=group] > div > div').length"), 90, "a bar for each of the 90 days")
+    assert.match(await text("[data-fixture-settings]"), /at API prices in the last 90 days/)
+    await capture(`settings-usage-quarter-${theme}.png`, "[data-usage-spend]")
+    await evaluate("[...document.querySelectorAll('[aria-label=Window] button')].find((button) => button.textContent === '30 days').click()")
+    await until("Boolean(document.querySelector('[data-usage-chart=month]'))", "back to 30 days")
     assert.equal(await evaluate("document.querySelectorAll('[data-usage-chart=month] [role=group] > div > div').length"), 30, "a bar for each of the month's days")
     // The readout names a day and adds its sources up to the day's total.
     await evaluate("document.querySelector('[data-usage-chart=month] [role=group]').focus()")

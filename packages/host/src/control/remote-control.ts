@@ -50,7 +50,7 @@ const DEVICES_FRESH_MS = 30_000
 const ASK_POLL_MS = 10_000
 /** A wait on an ask stops reading past this: the device keeps an ask answerable ten minutes. */
 const ASK_WATCH_MS = 11 * 60_000
-const ApprovalStateSchema = z.object({ state: z.enum(["waiting", "allowed", "denied", "gone"]) })
+const ApprovalStateSchema = z.lazy(() => z.object({ state: z.enum(["waiting", "allowed", "denied", "gone"]) }))
 /** How a Thread's wait hears the person's answer to its call. */
 function answeredWords(device: string, state: "allowed" | "denied" | "gone"): string {
   if (state === "allowed") return `the person on ${device} allowed it: make the same call again`
@@ -91,7 +91,7 @@ function withoutReason(command: JsonObject): JsonObject {
   return "reason" in command ? Object.fromEntries(Object.entries(command).filter(([key]) => key !== "reason")) : command
 }
 /** An ask's ID, as a Thread's wait reads it (`approval`). */
-const ApprovalLookSchema = z.object({ action: z.literal("approval"), ask: z.string().min(1).max(200) }).strict()
+const ApprovalLookSchema = z.lazy(() => z.object({ action: z.literal("approval"), ask: z.string().min(1).max(200) }).strict())
 
 /** A file carried between devices whole: its name, its size and its bytes as base64. */
 export type InlineFile = {
@@ -107,23 +107,23 @@ function inline(path: string): InlineFile {
   return { name: basename(path), bytes: size, data: readFileSync(path).toString("base64") }
 }
 
-const InlineFileSchema = z.object({ name: z.string(), bytes: z.number(), data: z.string() })
-const FileMovedSchema = z.object({ path: z.string(), bytes: z.number() })
-const JsonObjectSchema = z.record(z.string(), z.json())
+const InlineFileSchema = z.lazy(() => z.object({ name: z.string(), bytes: z.number(), data: z.string() }))
+const FileMovedSchema = z.lazy(() => z.object({ path: z.string(), bytes: z.number() }))
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 /** Every forwarded command names its action, as a program's call does. */
-const ActionSchema = z.looseObject({ action: z.string().min(1).max(64) })
+const ActionSchema = z.lazy(() => z.looseObject({ action: z.string().min(1).max(64) }))
 
 /** A recording's receipt, as far as what comes back with it reads it: the files it wrote on that device. */
-const ReceiptFilesSchema = z.looseObject({ video: z.string().optional(), timeline: z.string().optional() })
+const ReceiptFilesSchema = z.lazy(() => z.looseObject({ video: z.string().optional(), timeline: z.string().optional() }))
 
 /** What a device sent back inline with a receipt, to be written here. */
-const ArtifactsSchema = z.looseObject({ artifacts: z.record(z.string(), z.object({ name: z.string(), data: z.string() })) })
+const ArtifactsSchema = z.lazy(() => z.looseObject({ artifacts: z.record(z.string(), z.object({ name: z.string(), data: z.string() })) }))
 
-const FilesSchema = z.discriminatedUnion("op", [
+const FilesSchema = z.lazy(() => z.discriminatedUnion("op", [
   z.object({ op: z.literal("get"), path: z.string().min(1).max(4096) }),
   z.object({ op: z.literal("put"), path: z.string().min(1).max(4096), name: z.string().max(400), data: z.string() }),
-])
+]))
 
 /** The session work a remote caller's commands run in: one control session per calling device and Thread. */
 export interface RemoteSessions {
@@ -150,13 +150,13 @@ export interface RemoteHostParts {
   }
 }
 
-const XferManifestSchema = z.object({ action: z.literal("xfer-manifest"), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional() }).strict()
-const XferPageSchema = z.object({ action: z.literal("xfer-page"), id: z.string().min(1).max(64), cursor: z.number().int().min(0) }).strict()
-const XferGetSchema = z.object({ action: z.literal("xfer-get"), hashes: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(4096) }).strict()
-const XferPlanSchema = z.object({ action: z.literal("xfer-plan"), dest: z.string().min(1).max(4096), replace: z.boolean().optional() }).strict()
-const XferEntriesSchema = z.object({ action: z.literal("xfer-entries"), id: z.string().min(1).max(64), entries: EntriesSchema }).strict()
-const XferPutSchema = z.object({ action: z.literal("xfer-put"), pieces: z.array(z.tuple([z.string().regex(/^[0-9a-f]{64}$/), z.string()])).max(4096) }).strict()
-const XferCommitSchema = z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict()
+const XferManifestSchema = z.lazy(() => z.object({ action: z.literal("xfer-manifest"), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional() }).strict())
+const XferPageSchema = z.lazy(() => z.object({ action: z.literal("xfer-page"), id: z.string().min(1).max(64), cursor: z.number().int().min(0) }).strict())
+const XferGetSchema = z.lazy(() => z.object({ action: z.literal("xfer-get"), hashes: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(4096) }).strict())
+const XferPlanSchema = z.lazy(() => z.object({ action: z.literal("xfer-plan"), dest: z.string().min(1).max(4096), replace: z.boolean().optional() }).strict())
+const XferEntriesSchema = z.lazy(() => z.object({ action: z.literal("xfer-entries"), id: z.string().min(1).max(64), entries: EntriesSchema }).strict())
+const XferPutSchema = z.lazy(() => z.object({ action: z.literal("xfer-put"), pieces: z.array(z.tuple([z.string().regex(/^[0-9a-f]{64}$/), z.string()])).max(4096) }).strict())
+const XferCommitSchema = z.lazy(() => z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict())
 
 /** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
 const HOST_ACTIONS = new Set(["approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
@@ -168,7 +168,7 @@ const HOST_ACTIONS = new Set(["approval", "files", "exec", "exec-read", "exec-wr
 const UNAUDITED = new Set(["status", "help", "exec-read", "exec-write", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "net-read", "net-write"])
 
 /** What of a command its audit line reads; anything else it holds is passed over. */
-const AskedSchema = z.object({
+const AskedSchema = z.lazy(() => z.object({
   action: z.string(),
   cmd: z.string().optional().catch(undefined),
   op: z.string().optional().catch(undefined),
@@ -180,10 +180,10 @@ const AskedSchema = z.object({
   aws: z.string().optional().catch(undefined),
   gh: z.string().optional().catch(undefined),
   operation: z.looseObject({ kind: z.string(), language: z.string().optional(), source: z.string().optional() }).optional().catch(undefined),
-})
+}))
 
 /** The folder a command runs in, as its card shows it: a command's own `cwd`, or a shell's. */
-const CwdSchema = z.object({ cwd: z.string().max(4096).optional().catch(undefined), operation: z.looseObject({ cwd: z.string().max(4096).optional().catch(undefined) }).optional().catch(undefined) })
+const CwdSchema = z.lazy(() => z.object({ cwd: z.string().max(4096).optional().catch(undefined), operation: z.looseObject({ cwd: z.string().max(4096).optional().catch(undefined) }).optional().catch(undefined) }))
 function cwdOf(command: JsonObject): { cwd?: string } {
   const read = CwdSchema.safeParse(command).data
   const cwd = read?.cwd ?? read?.operation?.cwd
@@ -191,7 +191,7 @@ function cwdOf(command: JsonObject): { cwd?: string } {
 }
 
 /** The transfer a step names: a read's manifest or a write's plan, by its ID. */
-const StepIdSchema = z.object({ id: z.string().min(1).max(64) })
+const StepIdSchema = z.lazy(() => z.object({ id: z.string().min(1).max(64) }))
 
 /** What an audit line says a call asked: a command line with its secrets masked, a path, a place on the network. */
 function asked(command: JsonObject): string | undefined {
@@ -538,24 +538,24 @@ const TRANSFER_KEPT_MS = 30 * 60_000
 /** Where a transfer stands while it runs: its size once its manifest is read, and the bytes that crossed so far. */
 type Progress = { bytes: number; sent: number }
 type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
-const CookiesAskSchema = z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
-const CredentialAskSchema = z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
-  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}.")
-const ForgetSchema = z.object({ action: z.literal("forget"), name: z.string().max(300).optional() }).strict()
+const CookiesAskSchema = z.lazy(() => z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict())
+const CredentialAskSchema = z.lazy(() => z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
+  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}."))
+const ForgetSchema = z.lazy(() => z.object({ action: z.literal("forget"), name: z.string().max(300).optional() }).strict())
 /** A copy's time to live: an hour unless asked, at most eight. */
 const copyMs = (minutes: number | undefined) => {
   const asked = minutes === undefined ? COPY_DEFAULT_MS : minutes * 60_000
   return asked <= COPY_MOST_MS ? asked : COPY_MOST_MS
 }
-const TransferAskSchema = z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) })
+const TransferAskSchema = z.lazy(() => z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) }))
 /** A command runs at most a day on a device (`JOB_MOST_MS`): one heard running longer ago than that has ended there. */
 const JOB_LEFT_MS = 24 * 3_600_000
 /** A command line as a note names it: its first `max` characters. */
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
 /** What a device's answer to `exec` or `exec-read` says of its command: whether it still runs. */
-const JobStandingSchema = z.object({ job: z.string(), running: z.boolean() })
+const JobStandingSchema = z.lazy(() => z.object({ job: z.string(), running: z.boolean() }))
 /** The job an `exec-stop` names. */
-const JobNamedSchema = z.object({ job: z.string() })
+const JobNamedSchema = z.lazy(() => z.object({ job: z.string() }))
 /** A command a Thread started on a device and hasn't seen end: what it ran, where, and when. */
 type StartedJob = { device: string; cmd: string; at: number }
 
@@ -565,18 +565,18 @@ const TRANSFER_CALLS_AT_ONCE = 4
 
 /** Why, for the person's card on the device, when the Thread is below full access. */
 const ReasonOptionSchema = z.string().max(500).optional()
-const PullSchema = z.object({ action: z.literal("pull"), path: z.string().min(1).max(4096), local: z.string().max(4096).optional(), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict()
-const PushSchema = z.object({ action: z.literal("push"), local: z.string().min(1).max(4096), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict()
-const ForwardSchema = z.object({ action: z.literal("forward"), port: z.number().int().min(1).max(65_535), host: z.string().min(1).max(253).optional(), listen: z.number().int().min(1).max(65_535).optional(), reason: ReasonOptionSchema }).strict()
-const UnforwardSchema = z.object({ action: z.literal("unforward"), local: z.number().int().min(1).max(65_535) }).strict()
-const ManifestAnswerSchema = z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() })
-const PageAnswerSchema = z.object({ entries: EntriesSchema, next: z.number().optional() })
-const GotSchema = z.object({ pieces: z.array(z.tuple([z.string(), z.string()])), missing: z.array(z.string()).optional() })
-const PlannedSchema = z.object({ id: z.string() })
-const MissingSchema = z.object({ missing: z.array(z.string()) })
-const CommittedSchema = z.object({ files: z.number(), bytes: z.number(), removed: z.number() })
+const PullSchema = z.lazy(() => z.object({ action: z.literal("pull"), path: z.string().min(1).max(4096), local: z.string().max(4096).optional(), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict())
+const PushSchema = z.lazy(() => z.object({ action: z.literal("push"), local: z.string().min(1).max(4096), path: z.string().min(1).max(4096), exclude: z.array(z.string().max(255)).max(64).optional(), replace: z.boolean().optional(), reason: ReasonOptionSchema }).strict())
+const ForwardSchema = z.lazy(() => z.object({ action: z.literal("forward"), port: z.number().int().min(1).max(65_535), host: z.string().min(1).max(253).optional(), listen: z.number().int().min(1).max(65_535).optional(), reason: ReasonOptionSchema }).strict())
+const UnforwardSchema = z.lazy(() => z.object({ action: z.literal("unforward"), local: z.number().int().min(1).max(65_535) }).strict())
+const ManifestAnswerSchema = z.lazy(() => z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() }))
+const PageAnswerSchema = z.lazy(() => z.object({ entries: EntriesSchema, next: z.number().optional() }))
+const GotSchema = z.lazy(() => z.object({ pieces: z.array(z.tuple([z.string(), z.string()])), missing: z.array(z.string()).optional() }))
+const PlannedSchema = z.lazy(() => z.object({ id: z.string() }))
+const MissingSchema = z.lazy(() => z.object({ missing: z.array(z.string()) }))
+const CommittedSchema = z.lazy(() => z.object({ files: z.number(), bytes: z.number(), removed: z.number() }))
 /** What a call's answer says it carried, for its audit line. */
-const SizedSchema = z.object({ bytes: z.number() })
+const SizedSchema = z.lazy(() => z.object({ bytes: z.number() }))
 
 /** Runs `work` on each item, `limit` at a time, in order of start; the first failure fails it all. */
 async function eachAtOnce<Item>(items: readonly Item[], limit: number, work: (item: Item) => Promise<void>): Promise<void> {

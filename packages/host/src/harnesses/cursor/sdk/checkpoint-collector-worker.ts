@@ -4,7 +4,7 @@ import { collectCursorCheckpoints, compactCursorSdkIndex, readCursorAgent, retir
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 /** What the collector asks of one worker (`CursorCheckpointCollector`): each reads or writes the SDK's stores for seconds. */
-const TaskSchema = z.discriminatedUnion("kind", [
+const TaskSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("sweep"),
     stateRoot: z.string(),
@@ -15,7 +15,7 @@ const TaskSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("read"), stateRoot: z.string(), agentId: z.string() }),
   z.object({ kind: z.literal("retire"), stateRoot: z.string(), agentId: z.string(), stamp: z.string(), quietMs: z.number() }),
   z.object({ kind: z.literal("index"), stateRoot: z.string(), quietMs: z.number() }),
-])
+]))
 
 const task = TaskSchema.parse(workerData)
 // A strict host (the fixture desk) writes no store, so it runs no collector.

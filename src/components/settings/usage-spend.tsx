@@ -1,7 +1,7 @@
 import { RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { useEffect, useState, type ReactNode } from "react"
-import { usageWindow, type UsageAmount, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
+import { heldUsageWindow, type UsageAmount, type UsageSummary, type UsageTotals, type UsageWindow, type UsageWindowId } from "@mako/host/contracts/automations-usage-updates"
 import { BILLING_UNITS, PRICE_TABLES, type BillingUnit } from "@mako/host/contracts/usage-ledger"
 import { Eyebrow, Field, IconAction, Segmented } from "@/components/ui/kit"
 import { billedWithDollars, billedWords } from "@/lib/billed-units"
@@ -17,6 +17,7 @@ import { loadUsage } from "@/state/usage"
 import { UsageChart } from "./usage-chart"
 import { periodLabel, share, shortPath, valueOf, type UsageMetric, type UsageSeries } from "./usage-figures"
 import { localWords } from "@mako/protocol/computer-words"
+import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 
 const METRICS = [
   { value: "cost", label: "Cost" },
@@ -27,9 +28,10 @@ const WINDOWS = [
   { value: "day", label: "24 hours" },
   { value: "week", label: "7 days" },
   { value: "month", label: "30 days" },
+  { value: "quarter", label: "90 days" },
 ] satisfies Array<{ value: UsageWindowId; label: string }>
 
-const SINCE = { day: "in the last 24 hours", week: "in the last 7 days", month: "in the last 30 days" } satisfies Record<UsageWindowId, string>
+const SINCE = ACCOUNT_SINCE satisfies Record<UsageWindowId, string>
 
 /** Sources drawn apart in the chart, largest first, in steps of one ink; the rest share the dither. */
 const INK = ["bg-foreground/80", "bg-foreground/58", "bg-foreground/42", "bg-foreground/30", "bg-foreground/20"]
@@ -66,7 +68,9 @@ export function SpendOverview() {
     }
   }, [generation])
 
-  const window = read.summary ? usageWindow(read.summary, windowId) : undefined
+  const window = read.summary ? heldUsageWindow(read.summary, windowId) : undefined
+  // A host from before the 90 days answers without them; its windows are the choices.
+  const windows = read.summary ? WINDOWS.filter((option) => read.summary?.windows.some((held) => held.id === option.value)) : WINDOWS
   return (
     <section aria-labelledby="usage-local" className="flex flex-col gap-3" data-usage-spend>
       <div className="flex flex-wrap items-center gap-2">
@@ -74,7 +78,7 @@ export function SpendOverview() {
           Spend on this machine
         </Eyebrow>
         <Segmented label="Measure" value={metric} options={METRICS} onChange={(next) => setPref("usageMetric", next)} />
-        <Segmented label="Window" value={windowId} options={WINDOWS} onChange={(next) => setPref("usageWindow", next)} />
+        <Segmented label="Window" value={window?.id ?? windowId} options={windows} onChange={(next) => setPref("usageWindow", next)} />
         <IconAction label="Read usage again" size="xs" disabled={read.reading} aria-busy={read.reading} onClick={() => {
             setRead((previous) => ({ summary: previous.summary, reading: true }))
             setGeneration((value) => value + 1)

@@ -79,9 +79,9 @@ export const CODEX_HOOKS: HookDialect = {
 const codexDir = (context: AuthoringContext) => context.env.CODEX_HOME || join(context.home, ".codex")
 const snake = (event: string) => event.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()
 
-const ObjectSchema = z.record(z.string(), z.json())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
-const TrustLevels = z.object({ projects: z.record(z.string(), z.object({ trust_level: z.enum(["trusted", "untrusted"]).optional() }).passthrough()) }).partial()
+const TrustLevels = z.lazy(() => z.object({ projects: z.record(z.string(), z.object({ trust_level: z.enum(["trusted", "untrusted"]).optional() }).passthrough()) }).partial())
 
 /** Where Codex keeps a project's trust: `[projects."<path>"]` in the user config, by the folder, the project's root or the repository's. */
 function trustLevels(userConfig: string | null): z.infer<typeof TrustLevels>["projects"] {
@@ -175,7 +175,7 @@ export function codexHookKey(path: string, address: HookAddress): string {
   return `${path}:${snake(address.event)}:${address.group}:${address.handler}`
 }
 
-const HookState = z.object({ enabled: z.boolean().optional(), trusted_hash: z.string().optional() }).passthrough()
+const HookState = z.lazy(() => z.object({ enabled: z.boolean().optional(), trusted_hash: z.string().optional() }).passthrough())
 
 function hookStates(sources: readonly ReadSource[]): Map<string, z.infer<typeof HookState>> {
   const config = userConfigSource(sources)

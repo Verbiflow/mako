@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { nodePlatform, onWindows } from "./platform.js"
 
-const RuntimePackage = z.object({
+const RuntimePackage = z.lazy(() => z.object({
   name: z.string().optional(), version: z.string().optional(), type: z.string().optional(),
   main: z.string().optional(), module: z.string().optional(),
   exports: z.unknown().optional(), imports: z.unknown().optional(),
   dependencies: z.record(z.string(), z.string()).optional(),
-})
+}))
 
 /** Hash the shipped reader implementation, not its installation location. */
 export async function catalogCodeIdentity(

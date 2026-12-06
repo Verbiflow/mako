@@ -18,12 +18,12 @@ import { processIdentityMatches } from "../../../base/process-liveness.js"
  * run is still the agent's active one, so a run another executor started,
  * or one a live child is still executing, is never taken.
  */
-const RunRecordSchema = z.object({
+const RunRecordSchema = z.lazy(() => z.object({
   runId: z.string(),
   pid: z.number().int().positive(),
   /** The child's own start, as wall-clock milliseconds. */
   startedAt: z.number(),
-})
+}))
 export type CursorRunRecord = z.infer<typeof RunRecordSchema>
 
 /** `ps` start times are whole seconds, and Node's time origin follows exec by its bootstrap. */

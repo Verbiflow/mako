@@ -8,8 +8,8 @@ import { emptyBroker } from "@mako/protocol/borrow"
 import { inSlices } from "@mako/sessions/slices"
 import { compactGrants, type BorrowingState } from "./borrowing-state.js"
 
-const Envelope = z.object({ state: z.object({ account: z.string() }).loose() }).loose()
-const EndedId = z.object({ account: z.string(), id: z.string() })
+const Envelope = z.lazy(() => z.object({ state: z.object({ account: z.string() }).loose() }).loose())
+const EndedId = z.lazy(() => z.object({ account: z.string(), id: z.string() }))
 async function stamp(file: string) {
   const info = await stat(file, { bigint: true }).catch(error => { if (error.code === "ENOENT") return undefined; throw error })
   return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "missing"

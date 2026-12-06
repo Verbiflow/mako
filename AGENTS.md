@@ -361,6 +361,11 @@ conversations?.live`) rather than a domain importing another's files.
   window holds doesn't expire there (`verifyFilePreview`'s `ageless`): a
   gallery opened on a video its transcript read two hours before had only a
   dead URL. A changed file and another host's URL are still refused.
+- **Schemas are built on first use.** A module-level composite schema, exported
+  or the module's own, is `z.lazy(() => z.object(…))` unless something reads
+  its structure (`.shape`, `.options`, `.extend` …): `scripts/lazy-schemas.mjs`
+  (in `npm run lint`, `--fix` wraps them) holds it. A lazy schema parses as
+  the eager one did; a start builds only those it parses.
 - **No module-level state.** What the host holds lives in what `createHost`
   builds, so a test makes the one domain it needs. `check-host-module-state.mjs`
   (in `npm run lint`) fails on any module-level `let` and any empty
@@ -3041,9 +3046,20 @@ memory, its open files and the processes under it (`--runtime helper` runs it
 under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
 A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
-budgets: the JavaScript read once it settles, its start, and its idle timers,
-which come only from `HostJobs` and the loop's watch while a job runs; a timer
-of its own that fires again and again is a poll outside them.
+budgets: the JavaScript read once it settles, its start, its idle timers,
+which come only from `HostJobs` and the loop's watch while a job runs (a timer
+of its own that fires again and again is a poll outside them), and the file
+events its threads hear while idle (`--fs-sites` also names where each file
+system request was asked). In an empty home only the host writes, so a watch
+that hears anything hears the host's own files: the catalog's worker waited
+for a missing store Mako places (`cursor-sdk`, the record store's `streams`) by
+watching the user root above it, and every write to the files there woke it:
+37 times in its first 75 s, most as the host started, and the catalog's own
+cache saves after. A missing root in Mako's own user root is made, not
+waited for (`makeOwnRoot`); one in a harness's folder is waited for there, and
+a write that isn't the root rests that watch 5 s (`AWAIT_REST_MS`), so a
+harness's logs beside a sessions folder it hasn't made yet wake the catalog
+once every few seconds, not once a write.
 `bench:host-wake` times what a woken cloud machine's first message waits
 for: the same host, spawned, sent a Claude Code message the moment `/health`
 answers, to the call accepted and to the scripted model hearing it.
@@ -3111,6 +3127,17 @@ a subscription is billed by its plan. The usage ledger keeps each event's
 reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real
 records to totals worked out by hand.
+
+Settings › Usage › Spend reads 24 hours, 7, 30 and 90 days (`USAGE_WINDOWS`;
+`heldUsageWindow` falls back for an older host that sends three). The ledger
+keeps the longest window's events (`scan.ts` `DAYS`, 90). A ledger that held
+fewer days re-reads every file once to recover what it pruned, without a
+version bump, because an older build drops a ledger of any other version. The
+`kept` row says how many days it holds, and a trigger zeroes it when an older
+build cuts a recent event (`UsageLedger.keepDays`). The account's digest says
+the last `USAGE_DIGEST_HOURS` by the hour and up to `USAGE_DIGEST_DAYS` (92)
+as one row per source per day at its local midnight, in the same `hours`
+tuples, so an older viewer reads the rows as hours and nothing changes shape.
 
 The model picker says, beside each model, how much of its plan's limit is left
 for it and how dear it is, from readings Mako already holds: the active

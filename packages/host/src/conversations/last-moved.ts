@@ -15,10 +15,10 @@ const SAVE_AFTER_MS = 5_000
 export const SETTLE_MS = 30_000
 
 /** Each conversation: its revision, its stamp (null: none), and, where it hadn't settled, when it was kept. */
-const KeptSchema = z.object({
+const KeptSchema = z.lazy(() => z.object({
   version: z.literal(1),
   moved: z.record(z.string(), z.union([z.tuple([z.number().int(), z.number().nullable(), z.number()]), z.tuple([z.number().int(), z.number().nullable()])])),
-})
+}))
 
 /**
  * `readAt`: when this process first read it at its revision. `keptAt`: when a host before kept it unsettled, past which

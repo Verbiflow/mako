@@ -43,9 +43,9 @@ export interface SocketPeer {
 
 const TABLE_FRESH_MS = 2_000
 /** A connection on a Unix socket: its libuv handle's `fd` is the accepted descriptor. */
-const HandleSchema = z.object({ _handle: z.object({ fd: z.number().int().nonnegative() }).loose() }).loose()
+const HandleSchema = z.lazy(() => z.object({ _handle: z.object({ fd: z.number().int().nonnegative() }).loose() }).loose())
 /** A door's caller naming a Session. */
-const AgentCallerSchema = z.object({ kind: z.literal("agent"), session: z.string() }).loose()
+const AgentCallerSchema = z.lazy(() => z.object({ kind: z.literal("agent"), session: z.string() }).loose())
 
 /** The pids that hold the other end of the host's accepted socket `fd`, from `lsof`'s socket addresses. */
 async function peerPids(fd: number): Promise<number[]> {

@@ -102,7 +102,7 @@ async function readRequest(request: IncomingMessage) {
   return RuntimeCallSchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
 }
 
-const SecretKeyOfferSchema = z.object({ key: z.base64() }).strict()
+const SecretKeyOfferSchema = z.lazy(() => z.object({ key: z.base64() }).strict())
 
 async function readSecretKeyOffer(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = []

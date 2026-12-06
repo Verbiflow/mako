@@ -31,13 +31,13 @@ export const SqlValueSchema = z.lazy(() => z.union([
 const sqlValue = (value: RecordValue | undefined): SqlValue => SqlValueSchema.parse(value ?? null)
 
 /** A value in a unit key: JSON, with integers, non-finite reals and bytes tagged so they read back as the same type. */
-const TaggedSchema = z.union([
+const TaggedSchema = z.lazy(() => z.union([
   z.null(),
   z.string(),
   z.object({ int: z.string() }),
   z.object({ real: z.union([z.number(), z.enum(["Infinity", "-Infinity", "NaN"])]) }),
   z.object({ bytes: z.string() }),
-])
+]))
 type Tagged = z.infer<typeof TaggedSchema>
 
 export function tagged(value: SqlValue): Tagged {
@@ -86,7 +86,7 @@ export interface RowKey {
 }
 
 /** A unit key's columns, read for every row a restore or a sweep names, so its schema is made once. */
-const RowKeyValuesSchema = z.record(z.string(), TaggedSchema)
+const RowKeyValuesSchema = z.lazy(() => z.record(z.string(), TaggedSchema))
 
 export function rowKeyOf(key: string): RowKey {
   const [, , table = "", encoded = "{}"] = key.split("\t")
@@ -96,9 +96,9 @@ export function rowKeyOf(key: string): RowKey {
 
 const TableColumnSchema = z.object({ name: z.string(), pk: z.number() })
 const TableInfoSchema = TableColumnSchema.extend({ type: z.string() })
-const IndexSchema = z.object({ name: z.string() })
-const IndexPartSchema = z.object({ name: z.string().nullable() })
-const TableListSchema = z.object({ wr: z.number() })
+const IndexSchema = z.lazy(() => z.object({ name: z.string() }))
+const IndexPartSchema = z.lazy(() => z.object({ name: z.string().nullable() }))
+const TableListSchema = z.lazy(() => z.object({ wr: z.number() }))
 
 /**
  * The columns that name one row of `table`: its primary key, else its first

@@ -319,7 +319,7 @@ export function devinAppLaunches(logs: string): DevinAppLaunch[] {
 
 // Each store's write times.
 
-const ComposerTimesSchema = z.object({ created: z.number().nullable(), updated: z.number().nullable() })
+const ComposerTimesSchema = z.lazy(() => z.object({ created: z.number().nullable(), updated: z.number().nullable() }))
 
 function cursorEditorWrites(database: string, id: string): Writes | null {
   if (!existsSync(database)) return null
@@ -350,7 +350,7 @@ export function cursorLaunches(logs: string): { since: number; version: string |
   }).sort((a, b) => a.since - b.since)
 }
 
-const DevinRowSchema = z.object({ created_at: z.number(), last_activity_at: z.number() })
+const DevinRowSchema = z.lazy(() => z.object({ created_at: z.number(), last_activity_at: z.number() }))
 
 function devinWrites(database: string, id: string): Writes | null {
   if (!existsSync(database)) return null
@@ -364,7 +364,7 @@ function devinWrites(database: string, id: string): Writes | null {
   }
 }
 
-const GrokSummarySchema = z.object({ created_at: z.string().optional() }).loose()
+const GrokSummarySchema = z.lazy(() => z.object({ created_at: z.string().optional() }).loose())
 
 /**
  * When a Grok session's files were first and last written: the first from
@@ -393,7 +393,7 @@ function grokWrites(folder: string): Writes | null {
   return { first, last: Math.max(...changes) }
 }
 
-const CursorMetaSchema = z.object({ createdAt: z.number().optional() }).loose()
+const CursorMetaSchema = z.lazy(() => z.object({ createdAt: z.number().optional() }).loose())
 
 function cursorWrites(path: string): Writes | null {
   const files = [path, `${path}-wal`, join(dirname(path), "meta.json")].flatMap((file) => statSafe(file) ?? [])
@@ -436,7 +436,7 @@ function statSafe(path: string) {
 
 const DEVIN_VERSION = /\bversion=(\S+) .*\bstartup\b/
 const DEVIN_SESSION = /(?:Created new session: |loading session |saved session |for session )([A-Za-z0-9][\w.-]*)/g
-const DevinLogCacheSchema = z.record(z.string(), z.object({ size: z.number(), mtimeMs: z.number(), version: z.string().nullable(), sessions: z.array(z.string()) }))
+const DevinLogCacheSchema = z.lazy(() => z.record(z.string(), z.object({ size: z.number(), mtimeMs: z.number(), version: z.string().nullable(), sessions: z.array(z.string()) })))
 type DevinLogCache = z.infer<typeof DevinLogCacheSchema>
 
 /** Each Devin CLI session its logs name, with the versions of the processes that did. A gzipped log never changes again, so it's read once and kept in `cache`. */
@@ -535,9 +535,9 @@ interface Layout {
   npm?: string
 }
 
-const ReadingsSchema = z.object({
+const ReadingsSchema = z.lazy(() => z.object({
   signatures: z.record(z.string(), z.object({ binary: z.string(), mtimeMs: z.number(), size: z.number(), installed: z.string().optional() }).loose()).optional(),
-}).loose()
+}).loose())
 
 /** Where a CLI may be run from: `PATH`, the context's folders, and the folders installers put CLIs in. */
 function candidateFolders(context: EvidenceContext): string[] {
@@ -608,7 +608,7 @@ export function installTimeline(bins: readonly string[], declared: readonly (str
   return { ok: true, found: [...locations.values()] }
 }
 
-const PackageSchema = z.object({ name: z.string(), version: z.string() })
+const PackageSchema = z.lazy(() => z.object({ name: z.string(), version: z.string() }))
 
 /** The version of the npm package `name` a binary sits in, from its `package.json`. */
 function npmVersion(real: string, name: string | undefined): string | null {

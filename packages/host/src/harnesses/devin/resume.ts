@@ -8,7 +8,7 @@ import { z } from "zod"
 import type { ProviderBinding } from "../../contracts/conversation-control.js"
 import type { NativeResumeEvidence } from "../native-continuation.js"
 
-const rowSchema = z.object({ main_chain_id: z.number().nullable(), model: z.string().nullable(), working_directory: z.string() })
+const rowSchema = z.lazy(() => z.object({ main_chain_id: z.number().nullable(), model: z.string().nullable(), working_directory: z.string() }))
 
 export function devinResumePolicy(stores: NativeStores, configured?: string) {
   const directory = configured ?? devinCliDirectory()

@@ -15,7 +15,7 @@ export const machineRulesPath = (machine: string, project: ProjectKey) => `/v1/m
 /** Where it keeps the person's trust in its repository for a harness, given on its card (`trust:<harness>:<repository>`). */
 export const machineTrustPath = (machine: string, harness: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules/trust/${encodeURIComponent(harness)}?${new URLSearchParams({ project })}`
 
-const ProjectRulesAnswerSchema = z.object({
+const ProjectRulesAnswerSchema = z.lazy(() => z.object({
   you: z.string().optional(),
   youInProject: z.string().optional(),
   shared: z.string().optional(),
@@ -23,7 +23,7 @@ const ProjectRulesAnswerSchema = z.object({
   trusted: z.array(z.string()).catch([]).optional(),
   /** The person's own instruction files, when they keep them in the account (`@mako/protocol/account-home`). */
   home: MachineHomeSchema.optional().catch(undefined),
-})
+}))
 
 /** How long a project's rules as last read stand before a turn's reading asks again, in the background. */
 const FRESH_MS = 60_000

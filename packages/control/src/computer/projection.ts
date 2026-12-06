@@ -174,12 +174,12 @@ export interface SnapshotIndex {
   window_id: number
 }
 
-const snapshotElementsSchema = z.looseObject({
+const snapshotElementsSchema = z.lazy(() => z.looseObject({
   snapshot_id: z.string().min(1),
   pid: z.number().int().positive(),
   window_id: z.number().int().positive(),
   elements: z.array(z.json()).optional(),
-})
+}))
 
 export function indexSnapshot(value: JsonValue): SnapshotIndex | undefined {
   const parsed = snapshotElementsSchema.safeParse(value)
@@ -219,15 +219,15 @@ export function diffLines(
   }
 }
 
-const windowStateSchema = z.looseObject({
+const windowStateSchema = z.lazy(() => z.looseObject({
   elements: z.array(z.json()),
   returned_element_count: z.number().int().optional(),
-})
+}))
 
-const menuBoundarySchema = z.object({
+const menuBoundarySchema = z.lazy(() => z.object({
   role: z.string(),
   depth: z.number().int().nonnegative().optional(),
-})
+}))
 
 /**
  * Driver rows without the application's menu bar. Rows are a preorder
@@ -316,7 +316,7 @@ export function windowKind(window: WindowRecord): WindowKind {
   return "unknown"
 }
 
-const windowListSchema = z.looseObject({ windows: z.array(z.json()) })
+const windowListSchema = z.lazy(() => z.looseObject({ windows: z.array(z.json()) }))
 
 /** `list_windows` with `kind` on every record. */
 export function withWindowKinds(structuredContent: JsonObject): JsonObject {
@@ -332,7 +332,7 @@ export function withWindowKinds(structuredContent: JsonObject): JsonObject {
   }
 }
 
-const toolResultSchema = z.looseObject({
+const toolResultSchema = z.lazy(() => z.looseObject({
   content: z
     .array(
       z.looseObject({
@@ -345,7 +345,7 @@ const toolResultSchema = z.looseObject({
     .optional(),
   isError: z.boolean().optional(),
   structuredContent: z.record(z.string(), z.json()).optional(),
-})
+}))
 export type ToolResult = z.infer<typeof toolResultSchema>
 
 /** The message a refused driver call should reject with. */

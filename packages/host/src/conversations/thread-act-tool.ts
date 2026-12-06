@@ -24,9 +24,9 @@ export interface ThreadActToolDeps {
   gate: AgentAskGate
 }
 
-const FiledAnswerSchema = z.object({ filed: z.literal(true).optional(), name: z.string().optional(), fin: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose()
+const FiledAnswerSchema = z.lazy(() => z.object({ filed: z.literal(true).optional(), name: z.string().optional(), fin: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose())
 
-const ArchiveAnswerSchema = z.object({ cloud: z.object({ kind: z.string(), reason: z.string().optional().default("The cloud refused it.") }).loose().optional() }).loose()
+const ArchiveAnswerSchema = z.lazy(() => z.object({ cloud: z.object({ kind: z.string(), reason: z.string().optional().default("The cloud refused it.") }).loose().optional() }).loose())
 
 type Done = Extract<ThreadActResult, { outcome: "renamed" | "archived" | "restored" | "filed" | "unfiled" }>
 type Act = Extract<AgentAskWant, { kind: "rename" | "archive" | "restore" | "file" | "unfile" }>

@@ -42,17 +42,17 @@ export const AGENT_VIEWS_ENV = "MAKO_AGENT_VIEWS"
 /** The largest line either side sends: a page's screenshot or eighty window thumbnails. */
 export const DESKTOP_LINE_LIMIT = 64 * 1024 * 1024
 
-const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const PageIdSchema = z.string().min(1).max(100)
 
-const PermissionsSchema = z.object({
+const PermissionsSchema = z.lazy(() => z.object({
   supported: z.boolean(),
   persistentAcrossUpdates: z.boolean(),
   accessibility: z.boolean(),
   screenRecording: z.enum(["not-determined", "denied", "restricted", "granted", "unknown"]),
-})
+}))
 
-const NoParams = z.object({}).strict()
+const NoParams = z.lazy(() => z.object({}).strict())
 
 /** What the native prompt for a device grant says: who asks, from where, what for, and the Apex it may stand for. */
 export const DeviceGrantPromptSchema = z.lazy(() => z.object({

@@ -66,12 +66,6 @@ async function checkWindow() {
     await evaluate(`Promise.all([...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].flatMap(node => node.getAnimations()).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
     await frames()
   }
-  const capture = async (name) => {
-    await evaluate("document.fonts.ready.then(() => true)")
-    await settle()
-    const rail = await evaluate(`(() => { const r = document.querySelector('.thread-jump-scope').getBoundingClientRect(); return {x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height)} })()`)
-    await writeFile(join(root, name), (await capturedPage(page, rail)).toPNG())
-  }
   const until = async (code, label = code) => {
     const deadline = Date.now() + 15_000
     while (!(await evaluate(code))) {

@@ -16,7 +16,7 @@ import { namedUuid } from "./cloud-moves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** The person's choices: `checkpoints` absent until they set it, when the account's default stands. */
-const SettingsFileSchema = z.object({ version: z.literal(1), onSleep: z.boolean(), checkpoints: z.boolean().optional(), checkpointsOff: z.array(z.string()).optional(), noticed: z.literal(true).optional() })
+const SettingsFileSchema = z.lazy(() => z.object({ version: z.literal(1), onSleep: z.boolean(), checkpoints: z.boolean().optional(), checkpointsOff: z.array(z.string()).optional(), noticed: z.literal(true).optional() }))
 type SettingsFile = z.infer<typeof SettingsFileSchema>
 /** How long the account's word on its defaults and switches is taken as said. */
 const ACCOUNT_WORD_MS = 10 * 60_000

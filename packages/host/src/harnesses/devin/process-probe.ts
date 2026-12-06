@@ -13,7 +13,7 @@ import { onWindows } from "../../base/platform.js"
 /** `ps` reports start times to the second. */
 const START_SLACK_MS = 2_000
 const MAX_LOCKS = 100_000
-const PrintedOnExitSchema = z.object({ code: z.literal(1), stdout: z.string() })
+const PrintedOnExitSchema = z.lazy(() => z.object({ code: z.literal(1), stdout: z.string() }))
 
 export interface DevinProcess {
   pid: number

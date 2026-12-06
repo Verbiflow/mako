@@ -9,20 +9,20 @@ import { elicitationQuestion } from "../acp-elicitation.js"
 import type { AcpApprovalObserver } from "../acp-source.js"
 import { approvalAnswerDigest } from "../approval-evidence.js"
 
-const questionsSchema = z.array(z.object({ question: z.string(), header: z.string(), options: z.array(z.string()) })).min(1).max(10)
-const answersSchema = z.array(z.object({ question_index: z.number().int().nonnegative(), selected_options: z.array(z.string()) })).min(1).max(10)
-const storedAnswersSchema = z.object({ answers: z.array(z.object({ question_index: z.number().int().nonnegative(), selected: z.array(z.string()) })).min(1).max(10) })
-const metaSchema = z.object({
+const questionsSchema = z.lazy(() => z.array(z.object({ question: z.string(), header: z.string(), options: z.array(z.string()) })).min(1).max(10))
+const answersSchema = z.lazy(() => z.array(z.object({ question_index: z.number().int().nonnegative(), selected_options: z.array(z.string()) })).min(1).max(10))
+const storedAnswersSchema = z.lazy(() => z.object({ answers: z.array(z.object({ question_index: z.number().int().nonnegative(), selected: z.array(z.string()) })).min(1).max(10) }))
+const metaSchema = z.lazy(() => z.object({
   "cognition.ai/inferenceToolName": z.string().refine((name) => DEVIN_QUESTION_TOOLS.has(name)),
   "cognition.ai/questions": questionsSchema.optional(),
   "cognition.ai/answers": answersSchema.optional(),
-})
-const messageSchema = z.object({
+}))
+const messageSchema = z.lazy(() => z.object({
   role: z.string(), tool_call_id: z.string().optional(),
   tool_calls: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   metadata: z.object({ extensions: z.record(z.string(), z.unknown()).optional() }).optional(),
-})
-const nodeSchema = z.object({ node_id: z.number().int(), parent_node_id: z.number().int().nullable(), chat_message: z.string() })
+}))
+const nodeSchema = z.lazy(() => z.object({ node_id: z.number().int(), parent_node_id: z.number().int().nullable(), chat_message: z.string() }))
 const occurrenceKey = (sessionId: string, requestId: string) => JSON.stringify([sessionId, requestId])
 
 function answerDigest(answers: z.infer<typeof answersSchema>): string | undefined {

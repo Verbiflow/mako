@@ -54,15 +54,15 @@ export interface SplitOptions {
   afterThread?: (done: number) => void
 }
 
-const IdRowSchema = z.object({ id: z.string() })
-const MemberRowSchema = z.object({ session_id: z.string(), position: z.number(), created_at: z.number() })
-const ThreadRowSchema = z.object({ id: z.string(), owner_id: z.string(), title: z.string().nullable(), merged_into: z.string().nullable() })
-const ExecutionRowSchema = z.object({ owner_kind: z.string().nullable(), owner_id: z.string().nullable() })
-const EdgeRowSchema = z.object({ child_thread: z.string(), record: z.string(), run_harness: z.string().nullable(), run_native_id: z.string().nullable() })
-const ParentSessionSchema = z.object({ parentSession: z.string() })
-const SplitRowSchema = z.object({ thread_id: z.string(), from_thread: z.string(), session_id: z.string(), position: z.number() })
-const MergedSchema = z.object({ merged_into: z.string().nullable() })
-const CountSchema = z.object({ count: z.number() })
+const IdRowSchema = z.lazy(() => z.object({ id: z.string() }))
+const MemberRowSchema = z.lazy(() => z.object({ session_id: z.string(), position: z.number(), created_at: z.number() }))
+const ThreadRowSchema = z.lazy(() => z.object({ id: z.string(), owner_id: z.string(), title: z.string().nullable(), merged_into: z.string().nullable() }))
+const ExecutionRowSchema = z.lazy(() => z.object({ owner_kind: z.string().nullable(), owner_id: z.string().nullable() }))
+const EdgeRowSchema = z.lazy(() => z.object({ child_thread: z.string(), record: z.string(), run_harness: z.string().nullable(), run_native_id: z.string().nullable() }))
+const ParentSessionSchema = z.lazy(() => z.object({ parentSession: z.string() }))
+const SplitRowSchema = z.lazy(() => z.object({ thread_id: z.string(), from_thread: z.string(), session_id: z.string(), position: z.number() }))
+const MergedSchema = z.lazy(() => z.object({ merged_into: z.string().nullable() }))
+const CountSchema = z.lazy(() => z.object({ count: z.number() }))
 
 /**
  * The Thread a split makes for `session` of `thread`: derived from the two, so every store that splits the same Thread

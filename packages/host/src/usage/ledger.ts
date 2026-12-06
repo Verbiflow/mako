@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import type { JsonValue } from "../contracts/json.js"
-import type { UsageEvent } from "./scan.js"
+import { DAYS, type UsageEvent } from "./scan.js"
 import { isBillingUnit } from "../contracts/usage-ledger.js"
 
 /** Where a file's last read stopped, and the reader's state there. */
@@ -23,6 +23,9 @@ export const JOURNALS = "Mako journals"
  * history drops what Mako's journals measured of it, never counting a call
  * twice.
  */
+/** A kept call as the summary reads it (`UsageLedger.events`): a `UsageEvent` with its time in epoch ms. */
+export type LedgerEvent = Omit<UsageEvent, "key" | "session" | "timestamp"> & { at: number }
+
 export class UsageLedger {
   /** Bump when a reader or this schema changes what a record counts as: an older ledger is dropped and every file read again. */
   static readonly VERSION = 6
@@ -42,7 +45,7 @@ export class UsageLedger {
     else if (version === 5) this.fromVersion5()
     else if (version !== UsageLedger.VERSION) {
       this.db.exec(`
-        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS billed;
+        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS billed; DROP TABLE IF EXISTS kept;
         PRAGMA user_version = ${UsageLedger.VERSION};
       `)
     }
@@ -58,6 +61,7 @@ export class UsageLedger {
       CREATE INDEX IF NOT EXISTS events_at ON events (at);
       CREATE TABLE IF NOT EXISTS sessions (source TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (source, session)) WITHOUT ROWID;
     `)
+    this.keepDays()
   }
 
   /**
@@ -89,6 +93,33 @@ export class UsageLedger {
    */
   private fromVersion5(): void {
     this.db.exec(`DELETE FROM stores; PRAGMA user_version = ${UsageLedger.VERSION};`)
+  }
+
+  /**
+   * How many days the ledger holds, in a table of its own that a build from before it never reads, so a longer window
+   * needs no new version (which would have an older build drop the ledger, and with it the spend of files since
+   * deleted). A ledger that held fewer days than `DAYS` keeps its events and reads every file and store again from its
+   * start, once: a file read since holds calls from before the shorter window that it dropped, and a store's cursor
+   * stood past them. Read again, each call's key merges into the event it already has, so nothing counts twice, and that
+   * first summary takes as long as one on a new Mac.
+   *
+   * A build from before keeps 30 days and drops what's older when it summarizes; a trigger left in the ledger notes that
+   * (a call of a harness's own store gone from well inside `DAYS`, which only that does), so this build reads every
+   * file again once more and gets those calls back. Mako's journals' calls also go when a harness gains its own history
+   * (`keepRecorded`), so they never note it.
+   */
+  private keepDays(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS kept (id INTEGER PRIMARY KEY CHECK (id = 1), days INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS kept_cut AFTER DELETE ON events
+        WHEN OLD.at > (CAST(strftime('%s', 'now') AS INTEGER) - ${DAYS - 5} * 86400) * 1000 AND OLD.reader IS NOT '${JOURNALS}'
+        BEGIN UPDATE kept SET days = 0; END;
+    `)
+    const days = Number(this.db.prepare("SELECT days FROM kept WHERE id = 1").get()?.days ?? 0)
+    if (days >= DAYS) return
+    this.transaction(() => {
+      this.db.exec(`DELETE FROM files; DELETE FROM stores; INSERT INTO kept VALUES (1, ${DAYS}) ON CONFLICT (id) DO UPDATE SET days = excluded.days;`)
+    })
   }
 
   /**
@@ -196,14 +227,17 @@ export class UsageLedger {
   }
 
   /** Every event at or after `since`, oldest first. */
-  *events(since: number): Generator<UsageEvent> {
-    const query = "SELECT events.*, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) WHERE at >= ? ORDER BY at, key"
+  /**
+   * Every call kept since `since`, oldest first, as the summary sums them: its time as a number, never a string to
+   * parse again, and without the key and session it never reads. Over 90 days a busy ledger holds hundreds of thousands
+   * of calls, and making each a full `UsageEvent` was half of a read.
+   */
+  *events(since: number): Generator<LedgerEvent> {
+    const query = "SELECT source, at, model, cwd, input, output, cache_read, cache_write, cache_write_1h, cost, summed, fast, incomplete, estimate, price_table, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) WHERE at >= ? ORDER BY at"
     for (const row of this.db.prepare(query).iterate(since)) {
-      const event: UsageEvent = {
-        key: String(row.key),
+      const event: LedgerEvent = {
         source: String(row.source),
-        session: String(row.session),
-        timestamp: new Date(Number(row.at)).toISOString(),
+        at: Number(row.at),
         model: String(row.model),
         cwd: String(row.cwd),
         input: Number(row.input),
@@ -211,14 +245,16 @@ export class UsageLedger {
         cacheRead: Number(row.cache_read),
         cacheWrite: Number(row.cache_write),
       }
-      if (Number(row.cache_write_1h)) event.cacheWrite1h = Number(row.cache_write_1h)
-      if (Number(row.summed)) event.summed = true
-      if (Number(row.fast)) event.fast = true
-      if (Number(row.incomplete)) event.incomplete = true
+      if (row.cache_write_1h) event.cacheWrite1h = Number(row.cache_write_1h)
+      if (row.summed) event.summed = true
+      if (row.fast) event.fast = true
+      if (row.incomplete) event.incomplete = true
       if (row.cost !== null) event.reportedCost = Number(row.cost)
       if (row.estimate !== null && row.price_table !== null) event.estimate = { amount: Number(row.estimate), currency: "USD", table: String(row.price_table) }
-      const unit = row.billed_unit === null ? undefined : String(row.billed_unit)
-      if (unit !== undefined && isBillingUnit(unit)) event.billed = { amount: Number(row.billed_amount), unit }
+      if (row.billed_unit !== null) {
+        const unit = String(row.billed_unit)
+        if (isBillingUnit(unit)) event.billed = { amount: Number(row.billed_amount), unit }
+      }
       yield event
     }
   }

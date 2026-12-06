@@ -496,7 +496,7 @@ function key(host: string, simulator: string): string {
   return JSON.stringify([host, simulator])
 }
 
-const Key = z.tuple([z.string(), z.string()])
+const Key = z.lazy(() => z.tuple([z.string(), z.string()]))
 
 function unkey(id: string): [string, string] {
   return Key.parse(JSON.parse(id))

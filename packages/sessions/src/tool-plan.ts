@@ -1,8 +1,8 @@
 import { z } from "zod"
 import type { ToolDetail } from "./content.js"
 
-const TodoPayload = z.object({todos: z.array(z.object({content: z.string(), status: z.string()}))})
-const CodexPlanPayload = z.object({plan: z.array(z.object({step: z.string(), status: z.string()}))})
+const TodoPayload = z.lazy(() => z.object({todos: z.array(z.object({content: z.string(), status: z.string()}))}))
+const CodexPlanPayload = z.lazy(() => z.object({plan: z.array(z.object({step: z.string(), status: z.string()}))}))
 
 export function todoDetails(input: string | undefined): ToolDetail[] | undefined {
   if (!input) return undefined

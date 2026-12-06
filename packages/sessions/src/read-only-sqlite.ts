@@ -42,7 +42,7 @@ export interface OpenedReadOnly {
   version: string
 }
 
-const CantOpenSchema = z.object({ errcode: z.literal(14) })
+const CantOpenSchema = z.lazy(() => z.object({ errcode: z.literal(14) }))
 
 /** "live" while another connection keeps `-wal` and `-shm`; otherwise the main file's identity, size and time. */
 export function readOnlyVersion(path: string): string {

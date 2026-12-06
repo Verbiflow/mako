@@ -207,7 +207,7 @@ export function streamWriterGone(root: string, writer: StreamWriter): boolean {
   return true
 }
 
-const StreamHeaderSchema = z.object({ capture: z.number(), writer: StreamWriterSchema.optional() })
+const StreamHeaderSchema = z.lazy(() => z.object({ capture: z.number(), writer: StreamWriterSchema.optional() }))
 /** A header names the driver's session settings; none comes near this. */
 const HEADER_LIMIT = 256 * 1024
 

@@ -47,7 +47,7 @@ export interface SkillAccountDeps {
  * The names this device last had with the account, and (from 2026-12-03) the skills in `~/.agents/skills` already
  * copied to the harnesses that don't read it: a file without them copies every one once.
  */
-const SeenSchema = z.object({ version: z.literal(1), names: z.array(z.string()), spread: z.array(z.string()).optional() })
+const SeenSchema = z.lazy(() => z.object({ version: z.literal(1), names: z.array(z.string()), spread: z.array(z.string()).optional() }))
 type Seen = { names: Set<string>; spread: Set<string> }
 
 /** A skill whose copy in `~/.agents/skills` the harnesses that read that folder load by themselves. */

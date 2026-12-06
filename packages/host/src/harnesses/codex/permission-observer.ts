@@ -6,7 +6,7 @@ import type { JsonValue } from "../../contracts/json.js"
 import { approvalAnswerDigest } from "../approval-evidence.js"
 import { RetainedApprovalDecisions, readRetainedApprovalDecisions } from "../retained-approval-decisions.js"
 
-const Decision = z.object({
+const Decision = z.lazy(() => z.object({
   "event.name": z.literal("codex.tool_decision"),
   "event.timestamp": z.string().datetime(),
   "conversation.id": z.string().min(1).max(512),
@@ -17,18 +17,18 @@ const Decision = z.object({
     "approved_with_network_policy_allow", "denied_with_network_policy_deny", "denied", "timed_out", "abort",
   ]),
   source: z.literal("User"),
-})
-const Log = z.object({ target: z.string().optional(), level: z.string().optional(), fields: z.looseObject({ message: z.string().optional() }) })
+}))
+const Log = z.lazy(() => z.object({ target: z.string().optional(), level: z.string().optional(), fields: z.looseObject({ message: z.string().optional() }) }))
 const SimpleChoice = z.enum(["accept", "acceptForSession", "decline", "cancel"])
 const decisions = new Map([
   ["accept", "approved"], ["acceptForSession", "approved_for_session"],
   ["decline", "denied"], ["cancel", "abort"],
 ])
-const Amendment = z.union([
+const Amendment = z.lazy(() => z.union([
   z.object({ acceptWithExecpolicyAmendment: z.json() }).transform(() => "approved_with_amendment"),
   z.object({ applyNetworkPolicyAmendment: z.object({ network_policy_amendment: z.object({ action: z.enum(["allow", "deny"]) }) }) })
     .transform(({ applyNetworkPolicyAmendment }) => applyNetworkPolicyAmendment.network_policy_amendment.action === "allow" ? "approved_with_network_policy_allow" : "denied_with_network_policy_deny"),
-])
+]))
 
 /**
  * The telemetry decision a choice produces. A rule Codex writes (an exec

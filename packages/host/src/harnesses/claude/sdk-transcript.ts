@@ -4,18 +4,18 @@ import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
-const ChainEntry = z.object({
+const ChainEntry = z.lazy(() => z.object({
   uuid: z.string().uuid(),
   parentUuid: z.string().uuid().nullable(),
   sessionId: z.string(),
   isSidechain: z.boolean().optional(),
-})
-const ChainLink = z.object({ parentUuid: z.json() })
-const PersistedHead = z.object({
+}))
+const ChainLink = z.lazy(() => z.object({ parentUuid: z.json() }))
+const PersistedHead = z.lazy(() => z.object({
   type: z.literal("last-prompt"),
   sessionId: z.string(),
   leafUuid: z.string().uuid(),
-})
+}))
 const tailBytes = 16 * 1024 * 1024
 const recordBytes = 1024 * 1024
 
@@ -153,14 +153,14 @@ export class ClaudeTranscript {
   }
 }
 
-const PromptRecord = z.object({
+const PromptRecord = z.lazy(() => z.object({
   type: z.literal("user"),
   uuid: z.string(),
   sessionId: z.string(),
   timestamp: z.string(),
   isSidechain: z.boolean().optional(),
   message: z.object({ content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }).loose())]) }),
-})
+}))
 /** Enough of the transcript's end to hold the turn's prompt: a long agent report is tens of kilobytes. */
 const promptTailBytes = 2 * 1024 * 1024
 

@@ -4,11 +4,11 @@ import { z } from "zod"
 /** A JSON Schema as a tools/list sends it: JSON, read as such (`z.json()`). */
 export type JsonSchema = z.core.util.JSONType
 
-const SchemaObject = z.record(z.string(), z.json())
+const SchemaObject = z.lazy(() => z.record(z.string(), z.json()))
 /** One literal of a union as zod writes it: `{type, const}`. */
-const Literal = z.strictObject({ const: z.union([z.string(), z.number(), z.boolean()]), type: z.string().optional() })
-const Literals = z.array(Literal).min(2)
-const EmptyObject = z.strictObject({})
+const Literal = z.lazy(() => z.strictObject({ const: z.union([z.string(), z.number(), z.boolean()]), type: z.string().optional() }))
+const Literals = z.lazy(() => z.array(Literal).min(2))
+const EmptyObject = z.lazy(() => z.strictObject({}))
 /** A field's words, as a schema's `description` holds them. */
 const Text = z.string()
 
@@ -67,7 +67,7 @@ function literalUnion(anyOf: JsonSchema): { type?: string; values: JsonSchema[] 
 }
 
 /** A tools/list result, each tool's input schema read as JSON; the rest of each tool passes through as it is. */
-const ListedTools = z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json() })) })
+const ListedTools = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json() })) }))
 
 /**
  * Lists `server`'s tools with compact input schemas (`compactSchema`). Call before registering any tool: the server

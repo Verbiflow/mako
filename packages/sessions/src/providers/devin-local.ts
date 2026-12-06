@@ -48,10 +48,10 @@ interface JsonRecord {
 }
 
 type SqliteStatementResult = ReturnType<StatementSync["get"]>
-const StoredMessage = z.object({ position: z.number().int().nonnegative(), kind: z.string(), payload: z.string() })
+const StoredMessage = z.lazy(() => z.object({ position: z.number().int().nonnegative(), kind: z.string(), payload: z.string() }))
 /** The largest row a title skim reads; a title sits in an early, small one. */
 const SKIM_ROW_CHARACTERS = 64_000
-const StoredIndex = z.object({ key: z.string(), value: z.string() })
+const StoredIndex = z.lazy(() => z.object({ key: z.string(), value: z.string() }))
 /** How deep a run's `childMessages` may nest: a subagent's own subagent, and a little room. */
 const MAX_NESTED_RUNS = 8
 
@@ -148,7 +148,7 @@ interface DevinTranslator extends RecordTranslator {
 }
 
 /** What a journal's translator knew before a turn's first line (`TurnPoint.state`). */
-const DevinTurnStateSchema = z.object({ started: z.boolean(), title: z.string().optional() })
+const DevinTurnStateSchema = z.lazy(() => z.object({ started: z.boolean(), title: z.string().optional() }))
 
 export class DevinLocalProvider implements SessionProvider {
   /** Devin.app's records state no version: its launch logs name the CLI it ran them with (`record-evidence.ts`). */
@@ -548,19 +548,19 @@ export class DevinLocalProvider implements SessionProvider {
 
 /* -------------------------------------------------------------- events */
 
-const JournalSubagent = z.object({
+const JournalSubagent = z.lazy(() => z.object({
   agentId: z.string(),
   title: z.string().optional(),
   profile: z.string().optional(),
   status: z.string().optional(),
-})
-const JournalSubagentCall = z.object({
+}))
+const JournalSubagentCall = z.lazy(() => z.object({
   content: z.object({
     toolCallId: z.string(),
     rawInput: z.object({ title: z.string().optional(), resume: z.string().optional() }).partial().optional(),
     _meta: z.record(z.string(), z.unknown()).optional(),
   }),
-})
+}))
 
 /** `<journal>.db#subagent/<agent>`: a subagent's messages kept inside the journal. */
 function journalChild(path: string): { journal: string; agentId: string } | null {
@@ -598,8 +598,8 @@ function stateKeysOf(state: string, uuid: string): string[] {
 }
 
 /** A saved line: `{ notification }`, as the NDJSON journal keeps it and `readMessages` passes a row on. */
-const SavedLineSchema = z.object({ notification: SavedAcpUpdateSchema.extend({ content: z.json().optional(), _meta: z.looseObject({}).optional() }) })
-const StampSchema = z.looseObject({ "cognition.ai/timestamp": z.string().optional(), "cognition.ai/clientMessageId": z.string().optional() })
+const SavedLineSchema = z.lazy(() => z.object({ notification: SavedAcpUpdateSchema.extend({ content: z.json().optional(), _meta: z.looseObject({}).optional() }) }))
+const StampSchema = z.lazy(() => z.looseObject({ "cognition.ai/timestamp": z.string().optional(), "cognition.ai/clientMessageId": z.string().optional() }))
 
 /**
  * Devin marks the person's messages itself: each `user_message_chunk` of

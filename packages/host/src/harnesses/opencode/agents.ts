@@ -4,10 +4,10 @@ import { openCodeDatabasePaths } from "@mako/sessions"
 import { z } from "zod"
 import { NativeAgentObservationSchema, type NativeAgentObservation } from "../../contracts/native-agents.js"
 
-const reply = z.discriminatedUnion("kind", [z.object({ kind: z.literal("observed"), agents: z.array(NativeAgentObservationSchema) }), z.object({ kind: z.literal("unavailable") })])
+const reply = z.lazy(() => z.discriminatedUnion("kind", [z.object({ kind: z.literal("observed"), agents: z.array(NativeAgentObservationSchema) }), z.object({ kind: z.literal("unavailable") })]))
 const sessionId = z.string().regex(/^ses_[a-zA-Z0-9]+$/)
-const resume = z.object({ sessionID: sessionId })
-const result = z.object({ metadata: z.object({ sessionID: sessionId, status: z.string() }) })
+const resume = z.lazy(() => z.object({ sessionID: sessionId }))
+const result = z.lazy(() => z.object({ metadata: z.object({ sessionID: sessionId, status: z.string() }) }))
 interface Input {
   /** The session whose subagents are read; without it, none is read until `bind` names it. */
   nativeId?: string

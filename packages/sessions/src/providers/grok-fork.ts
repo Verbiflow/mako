@@ -26,13 +26,13 @@ export const grokFork: RecordFork = {
   table: () => null,
 }
 
-const SummarySchema = z.object({
+const SummarySchema = z.lazy(() => z.object({
   info: z.object({ id: z.string() }).loose().optional(),
   created_at: z.string().optional(),
   updated_at: z.string().optional(),
-}).loose()
+}).loose())
 /** Every field as Grok wrote it, in its order. */
-const Fields = z.record(z.string(), z.unknown())
+const Fields = z.lazy(() => z.record(z.string(), z.unknown()))
 
 /** `summary.json` as Grok writes a fork's: its id, the session it was forked from, and when; the time is the source's last update, so the same restore writes the same file. */
 function forkedSummary(bytes: Buffer, ids: ForkIds): Buffer {

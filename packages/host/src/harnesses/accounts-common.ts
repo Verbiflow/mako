@@ -111,7 +111,7 @@ export function numberValue(value: JsonValue | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-const selectionState = z.record(z.string(), z.string().max(160).nullable())
+const selectionState = z.lazy(() => z.record(z.string(), z.string().max(160).nullable()))
 function parseSelectionState(contents: string): Map<string, string | null> {
   return new Map(Object.entries(selectionState.parse(JSON.parse(contents))))
 }
@@ -279,7 +279,7 @@ export function loginPending(dir: string): boolean {
   return existsSync(join(dir, LOGIN_PENDING))
 }
 
-const AccountHome = z.object({ version: z.literal(1), home: z.string().refine(isAbsolute) })
+const AccountHome = z.lazy(() => z.object({ version: z.literal(1), home: z.string().refine(isAbsolute) }))
 /** Preserve the settings/store origin across shell routing changes; never copy credentials here. */
 export async function recordAccountHome(dir: string, home: string): Promise<void> {
   const canonical = await realpath(home).catch(() => resolve(home))
@@ -501,7 +501,7 @@ export async function keychainWrittenAt(service: string, account?: string): Prom
   }
 }
 
-const SecurityExit = z.object({ code: z.number() })
+const SecurityExit = z.lazy(() => z.object({ code: z.number() }))
 /** `security`'s exit status for an item that isn't there. */
 const KEYCHAIN_ITEM_MISSING = 44
 /** A stamp this close to the read it's held against can't tell a write just before the read from one just after: the Keychain stamps whole seconds. */

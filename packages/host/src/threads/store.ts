@@ -245,7 +245,7 @@ export function threadStorePath(userRoot: string): string {
 
 /** SQLite's codes for a file that is damaged or isn't a database at all. */
 const DAMAGED_CODES = new Set([11, 26])
-const SqliteErrorSchema = z.object({ errcode: z.number() })
+const SqliteErrorSchema = z.lazy(() => z.object({ errcode: z.number() }))
 
 /** The store, or why Threads are off; a store started over after damage has both. */
 export interface OpenedThreadStore {
@@ -420,43 +420,43 @@ export function realNativePath(path: string): string {
   return realPath(file) + suffix
 }
 
-const MetaRowSchema = z.object({ value: z.string() })
-const SessionRowSchema = z.object({ session_id: z.string() })
-const LocatorRowSchema = z.object({ session_id: z.string(), harness: z.string(), native_id: z.string().nullable() })
-const LocatorPathRowSchema = z.object({ path: z.string(), harness: z.string() })
+const MetaRowSchema = z.lazy(() => z.object({ value: z.string() }))
+const SessionRowSchema = z.lazy(() => z.object({ session_id: z.string() }))
+const LocatorRowSchema = z.lazy(() => z.object({ session_id: z.string(), harness: z.string(), native_id: z.string().nullable() }))
+const LocatorPathRowSchema = z.lazy(() => z.object({ path: z.string(), harness: z.string() }))
 /** An answered ask's row, read for every row each time a Fin's open asks are read, so its schema is made once. */
-const AnsweredAskRowSchema = z.object({ ask: z.string() })
-const ReportStampRowSchema = z.object({ seq: z.number(), count: z.number() })
-const AsksStampRowSchema = z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number() })
-const DeliveredAtRowSchema = z.object({ delivered_at: z.number().nullable() })
-const RefusedNoticeRowSchema = z.object({ report: z.string() })
-const PendingActionRowSchema = z.object({ child_thread: z.string(), owner: z.string().nullable() })
-const SessionDetailSchema = z.object({
+const AnsweredAskRowSchema = z.lazy(() => z.object({ ask: z.string() }))
+const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), count: z.number() }))
+const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number() }))
+const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
+const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))
+const PendingActionRowSchema = z.lazy(() => z.object({ child_thread: z.string(), owner: z.string().nullable() }))
+const SessionDetailSchema = z.lazy(() => z.object({
   id: z.string(),
   origin: z.string(),
   parent_session: z.string().nullable(),
   created_at: z.number(),
   merged_into: z.string().nullable(),
-})
-const MembershipRowSchema = z.object({ thread_id: z.string() })
-const ThreadRowSchema = z.object({
+}))
+const MembershipRowSchema = z.lazy(() => z.object({ thread_id: z.string() }))
+const ThreadRowSchema = z.lazy(() => z.object({
   id: z.string(),
   owner_id: z.string(),
   title: z.string().nullable(),
   title_source: z.enum(["user", "frozen", "auto"]).nullable(),
   revision: z.number(),
   merged_into: z.string().nullable(),
-})
+}))
 /** A Thread's row as the handles' index reads it: its place in the table, which only grows, and its ID. */
-const ThreadPlaceRowSchema = z.object({ place: z.number(), id: z.string() })
-const OperationRowSchema = z.object({ kind: z.string(), digest: z.string(), result: z.string() })
-const PlacementSchema = z.object({ thread: ThreadIdSchema, session: SessionIdSchema })
-const CountSchema = z.object({ count: z.number() })
-const ReportPositionSchema = z.object({ position: z.number() })
-const FirstJournalSchema = z.object({ count: z.number(), first: z.number().nullable() })
-const VersionSchema = z.object({ data_version: z.number() })
-const TotalChangesSchema = z.object({ count: z.number() })
-const PlacementChangeRowSchema = z.object({ seq: z.number(), session_id: z.string() })
+const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), id: z.string() }))
+const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
+const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
+const CountSchema = z.lazy(() => z.object({ count: z.number() }))
+const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
+const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
+const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
+const TotalChangesSchema = z.lazy(() => z.object({ count: z.number() }))
+const PlacementChangeRowSchema = z.lazy(() => z.object({ seq: z.number(), session_id: z.string() }))
 const ExecutionRowSchema = z.object({
   owner_kind: z.enum(["device", "cloud"]).nullable(),
   owner_id: z.string().nullable(),
@@ -471,7 +471,7 @@ const SessionExecutionRowSchema = ExecutionRowSchema.extend({
   held: z.string().nullable(),
   generation: z.number().int().positive().nullable(),
 })
-const ForkRowSchema = z.object({ id: z.string(), parent_session: z.string() })
+const ForkRowSchema = z.lazy(() => z.object({ id: z.string(), parent_session: z.string() }))
 /**
  * Where a reader of reports, answers, title changes and journals read them to, by the store's order of taking them
  * (`rowid`, a title change's `seq`).
@@ -492,18 +492,18 @@ export interface KeptSince {
   lost: boolean
   mark: KeptMark
 }
-const SeqRowSchema = z.object({ seq: z.number() })
-const JournalThreadRowSchema = z.object({ seq: z.number(), thread_id: z.string() })
-const SeqRecordRowSchema = z.object({ seq: z.number(), record: z.string() })
-const ThreadConversationRowSchema = z.object({ thread: z.string(), session: z.string(), merged: z.string().nullable(), conversation: z.string().nullable() })
-const ThreadTitleRowSchema = z.object({ id: z.string(), title: z.string().nullable(), title_source: z.enum(["user", "frozen", "auto"]).nullable(), merged_into: z.string().nullable() })
-const GroupMemberRowSchema = z.object({ thread_id: z.string(), merged_into: z.string().nullable(), session_id: z.string(), added_at: z.number(), origin: z.string(), parent_session: z.string().nullable(), started: z.number() })
+const SeqRowSchema = z.lazy(() => z.object({ seq: z.number() }))
+const JournalThreadRowSchema = z.lazy(() => z.object({ seq: z.number(), thread_id: z.string() }))
+const SeqRecordRowSchema = z.lazy(() => z.object({ seq: z.number(), record: z.string() }))
+const ThreadConversationRowSchema = z.lazy(() => z.object({ thread: z.string(), session: z.string(), merged: z.string().nullable(), conversation: z.string().nullable() }))
+const ThreadTitleRowSchema = z.lazy(() => z.object({ id: z.string(), title: z.string().nullable(), title_source: z.enum(["user", "frozen", "auto"]).nullable(), merged_into: z.string().nullable() }))
+const GroupMemberRowSchema = z.lazy(() => z.object({ thread_id: z.string(), merged_into: z.string().nullable(), session_id: z.string(), added_at: z.number(), origin: z.string(), parent_session: z.string().nullable(), started: z.number() }))
 /** One Session of a Thread's group as a window draws it: a fork says the Session it was forked from. */
 function groupMember(id: string, origin: string, started: boolean, parent: string | null) {
   return { id, origin, started, ...(origin === "fork" && parent && { forkOf: parent }) }
 }
 const MovePhaseSchema = z.enum(["leaving", "cancelled", "released", "arrived", "refused", "reclaimed"])
-const MoveRowSchema = z.object({
+const MoveRowSchema = z.lazy(() => z.object({
   id: MoveIdSchema,
   thread_id: z.string(),
   source_kind: z.enum(["device", "cloud"]),
@@ -513,13 +513,13 @@ const MoveRowSchema = z.object({
   phase: MovePhaseSchema,
   handoff: z.string().nullable(),
   outcome: z.string().nullable(),
-})
+}))
 type MoveRow = z.infer<typeof MoveRowSchema>
 export type MovePhase = z.infer<typeof MovePhaseSchema>
 interface ReleasedMove { move: MoveRow; handoff: Handoff }
-const MoveBeganSchema = z.object({ move: MoveIdSchema, thread: ThreadIdSchema, sessions: z.array(SessionIdSchema) })
-const MovedSchema = z.object({ move: MoveIdSchema })
-const JournalRowSchema = z.object({ conversation_id: z.string() })
+const MoveBeganSchema = z.lazy(() => z.object({ move: MoveIdSchema, thread: ThreadIdSchema, sessions: z.array(SessionIdSchema) }))
+const MovedSchema = z.lazy(() => z.object({ move: MoveIdSchema }))
+const JournalRowSchema = z.lazy(() => z.object({ conversation_id: z.string() }))
 const NativeRowSchema = z.object({ harness: z.string(), native_id: z.string() })
 const ChildNativeRowSchema = NativeRowSchema.extend({ thread_id: z.string() })
 
@@ -602,20 +602,20 @@ const RETIRED_WORKTREE_TABLE = `
 CREATE TABLE IF NOT EXISTS retired_worktrees (
   path TEXT PRIMARY KEY, thread_id TEXT NOT NULL, device_id TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
 `
-const RetiredRepositorySchema = z.object({
+const RetiredRepositorySchema = z.lazy(() => z.object({
   path: z.string().min(1), repoRoot: z.string().min(1), recorded: z.string(), branch: z.string().min(1).optional(),
   head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(),
-})
-const RetiredWorktreeSchema = z.object({
+}))
+const RetiredWorktreeSchema = z.lazy(() => z.object({
   path: z.string().min(1), thread: ThreadIdSchema, repoRoot: z.string().min(1), project: z.string().min(1), recorded: z.string(),
   branch: z.string().min(1).optional(), head: z.string().min(1), base: z.string(), at: z.number(),
   pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
-})
-const WorktreeRowSchema = z.object({
+}))
+const WorktreeRowSchema = z.lazy(() => z.object({
   path: z.string(), thread_id: z.string(), repo_root: z.string(), project: z.string(),
   branch: z.string(), base: z.string(), created_at: z.number(),
-})
-const WorktreeRepositoryRowSchema = z.object({ path: z.string(), checkout: z.string(), repo_root: z.string(), base: z.string() })
+}))
+const WorktreeRepositoryRowSchema = z.lazy(() => z.object({ path: z.string(), checkout: z.string(), repo_root: z.string(), base: z.string() }))
 /** One repository's worktree in a Thread's checkout of several. */
 export interface WorktreeRepository {
   path: string
@@ -654,10 +654,10 @@ CREATE TABLE IF NOT EXISTS thread_issues (
   linked_at INTEGER NOT NULL, PRIMARY KEY (thread_id, repository, number));
 CREATE INDEX IF NOT EXISTS thread_issues_issue ON thread_issues(repository, number);
 `
-const IssueRowSchema = z.object({
+const IssueRowSchema = z.lazy(() => z.object({
   thread_id: z.string(), repository: z.string(), number: z.number(), name: z.string(), title: z.string(), url: z.string(),
   how: z.string(), state: z.string().nullable(), closed_at: z.number().nullable(), done_for: z.number().nullable(), linked_at: z.number(),
-})
+}))
 type IssueRow = z.infer<typeof IssueRowSchema>
 /** A link's `how`; one a newer build wrote that this one doesn't know reads as a mention. */
 function linkHow(how: string): IssueLinkHow {
@@ -675,16 +675,16 @@ CREATE TABLE IF NOT EXISTS fin_messages (
   request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS fin_messages_pair ON fin_messages(sender_thread, thread, at);
 `
-const LooseRecordSchema = z.record(z.string(), z.unknown())
-const AtRowSchema = z.object({ at: z.number() })
-const MarkRowSchema = z.object({
+const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
+const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
+const MarkRowSchema = z.lazy(() => z.object({
   thread_id: z.string(),
   status: z.string().nullable(),
   status_at: z.number().nullable(),
   status_by: z.string().nullable(),
   unread_at: z.number().nullable(),
-})
-const PurposeRowSchema = z.object({ thread_id: z.string(), purpose: z.string(), project: z.string(), created_at: z.number() })
+}))
+const PurposeRowSchema = z.lazy(() => z.object({ thread_id: z.string(), purpose: z.string(), project: z.string(), created_at: z.number() }))
 /**
  * Migration 3, from builds that named Threads automatically. `title` with
  * `title_source` is the Thread's own name (a person's, or one Mako chose
@@ -724,11 +724,11 @@ CREATE TRIGGER IF NOT EXISTS thread_title_changed AFTER UPDATE OF title, title_s
   WHEN OLD.title IS NOT NEW.title OR OLD.title_source IS NOT NEW.title_source OR OLD.auto_title IS NOT NEW.auto_title
   BEGIN INSERT INTO title_changes (thread_id) VALUES (NEW.id); END;
 `
-const TitleRowSchema = z.object({
+const TitleRowSchema = z.lazy(() => z.object({
   id: z.string(),
   title: z.string().nullable(),
   title_source: z.enum(["user", "frozen", "auto"]).nullable(),
-})
+}))
 type TitleRow = z.infer<typeof TitleRowSchema>
 /**
  * A Thread's name as every surface reads it: its own, else, for a Fin, the name its Apex started it under
@@ -746,13 +746,13 @@ const UNNAMED = "(title IS NULL OR title_source IS 'auto')"
 const TITLE_SETTLED = "auto_context = 'settled', title_pending = NULL, title_pending_at = NULL, title_pending_by = NULL"
 /** How long a host's request for a Thread's title keeps other hosts from asking; a request ends well inside it. */
 export const TITLE_LEASE_MS = 90_000
-const GeneratedTitleRowSchema = z.object({
+const GeneratedTitleRowSchema = z.lazy(() => z.object({
   title: z.string().nullable(),
   auto_context: z.string().nullable(),
   title_pending_at: z.number().nullable(),
-})
-const TitleChangeRowSchema = z.object({ seq: z.number(), thread_id: z.string() })
-const ColumnRowSchema = z.object({ name: z.string() })
+}))
+const TitleChangeRowSchema = z.lazy(() => z.object({ seq: z.number(), thread_id: z.string() }))
+const ColumnRowSchema = z.lazy(() => z.object({ name: z.string() }))
 const PurposeKindSchema = z.enum(["setup"])
 /**
  * The values that keep one folder's running app from colliding with
@@ -780,7 +780,7 @@ DELETE FROM thread_environments;
  * Migration 5's table, from builds that kept a conversation's background agents beside its Session; migration 6
  * moves its rows into `thread_parents` and drops it (`migrateBackgroundAgents`). Read only there.
  */
-const LegacyBackgroundAgentSchema = z.object({
+const LegacyBackgroundAgentSchema = z.lazy(() => z.object({
   id: z.string(),
   parent: z.string(),
   harness: z.string(),
@@ -794,7 +794,7 @@ const LegacyBackgroundAgentSchema = z.object({
   runDir: z.string().optional(),
   startedAt: z.number(),
   ended: z.object({ at: z.number(), kind: z.enum(["done", "failed", "stopped", "unknown"]), detail: z.string().max(2000).optional(), toolUses: z.number().int().nonnegative().optional() }).optional(),
-})
+}))
 /**
  * Migration 6: who leads whom (`contracts/agents.ts`). One edge per child Thread, kept whole as JSON a newer build may
  * add to, with the columns it's found by; a child's reports, each written once by its id, with the request that
@@ -853,10 +853,10 @@ CREATE TABLE IF NOT EXISTS apex_mail_out (
   tries INTEGER NOT NULL DEFAULT 0, settled_at INTEGER);
 CREATE INDEX IF NOT EXISTS apex_mail_out_due ON apex_mail_out(next_at) WHERE settled_at IS NULL;
 `
-const RecordRowSchema = z.object({ record: z.string() })
-const LimitNoticeRowSchema = z.object({ root_thread: z.string(), record: z.string() })
-const FinMoveRowSchema = z.object({ child_thread: z.string(), record: z.string() })
-const ReportRowSchema = z.object({ record: z.string(), wake_request: z.string().nullable() })
+const RecordRowSchema = z.lazy(() => z.object({ record: z.string() }))
+const LimitNoticeRowSchema = z.lazy(() => z.object({ root_thread: z.string(), record: z.string() }))
+const FinMoveRowSchema = z.lazy(() => z.object({ child_thread: z.string(), record: z.string() }))
+const ReportRowSchema = z.lazy(() => z.object({ record: z.string(), wake_request: z.string().nullable() }))
 
 /**
  * The answer that took a question in a Fin's report, kept as it's claimed and before it's delivered: the ask it
@@ -877,7 +877,7 @@ export const KeptAnswerSchema = z.lazy(() => z.object({
   delivered: z.object({ at: z.number(), delivery: z.enum(["turn", "steer", "queued", "interrupt"]) }).optional(),
 }))
 export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
-const AnswerRowSchema = z.object({ record: z.string(), delivered_at: z.number().nullable() })
+const AnswerRowSchema = z.lazy(() => z.object({ record: z.string(), delivered_at: z.number().nullable() }))
 function keptAnswer(row: Record<string, SQLOutputValue>): KeptAnswer {
   return KeptAnswerSchema.parse(JSON.parse(AnswerRowSchema.parse(row).record))
 }
@@ -950,11 +950,11 @@ export const ApexMessageSchema = z.lazy(() => z.object({
   }).optional(),
 }))
 export type ApexMessage = z.infer<typeof ApexMessageSchema>
-const ApexSentRowSchema = z.object({ at: z.number() })
-const MailSentRowSchema = z.object({ id: z.string(), record: z.string(), at: z.number() })
+const ApexSentRowSchema = z.lazy(() => z.object({ at: z.number() }))
+const MailSentRowSchema = z.lazy(() => z.object({ id: z.string(), record: z.string(), at: z.number() }))
 /** How long mail the account took stays kept: a week, as long as Between Apexes lists it. */
 const MAIL_SENT_KEPT_MS = 7 * 24 * 60 * 60_000
-const MailOutRowSchema = z.object({ id: z.string(), to_session: z.string(), record: z.string(), at: z.number(), next_at: z.number(), tries: z.number() })
+const MailOutRowSchema = z.lazy(() => z.object({ id: z.string(), to_session: z.string(), record: z.string(), at: z.number(), next_at: z.number(), tries: z.number() }))
 function apexMessage(row: Record<string, SQLOutputValue>): ApexMessage {
   return ApexMessageSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
 }
@@ -968,8 +968,8 @@ export interface WaitingReport {
   report: Report
   wake?: string
 }
-const QueuedSpawnRowSchema = z.object({ op: z.string(), tree: z.string(), record: z.string(), at: z.number(), away: z.number() })
-const EnvironmentRowSchema = z.object({ app: z.string(), host: z.string(), port: z.number(), used_at: z.number() })
+const QueuedSpawnRowSchema = z.lazy(() => z.object({ op: z.string(), tree: z.string(), record: z.string(), at: z.number(), away: z.number() }))
+const EnvironmentRowSchema = z.lazy(() => z.object({ app: z.string(), host: z.string(), port: z.number(), used_at: z.number() }))
 class EnvironmentTaken extends Error {}
 function environmentValues(row: z.infer<typeof EnvironmentRowSchema>): ThreadEnvironmentValues {
   return { app: AppKeySchema.parse(row.app), host: row.host, port: row.port, usedAt: row.used_at }

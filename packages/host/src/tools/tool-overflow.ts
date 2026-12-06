@@ -276,7 +276,7 @@ const MoreInput = {
   server: z.string().optional().describe("Only this server's tools."),
 }
 /** A call's arguments as JSON, which the listing gives as any object. */
-const Arguments = z.record(z.string(), z.json())
+const Arguments = z.lazy(() => z.record(z.string(), z.json()))
 const CallInput = {
   server: z.string(),
   tool: z.string(),

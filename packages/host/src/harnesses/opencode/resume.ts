@@ -8,22 +8,22 @@ import type { NativeTurnReader } from "../native-turn.js"
 import type { ProviderProcessProbe } from "../../threads/index.js"
 import { openCodeRecordLocator, type OpenCodeOpening, type OpenCodeResumeRecord } from "./resume-store.js"
 
-const recordSchema = z.discriminatedUnion("kind", [
+const recordSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("available"), checkpoint: z.string(), generation: z.literal("v2") }),
   z.object({ kind: z.literal("unavailable"), reason: z.string() }),
-])
+]))
 
-const openingSchema = z.discriminatedUnion("kind", [
+const openingSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opens") }),
   z.object({ kind: z.literal("unavailable"), reason: z.string() }),
-])
+]))
 
-const holdsSchema = z.object({ kind: z.literal("holds"), holds: z.boolean() })
+const holdsSchema = z.lazy(() => z.object({ kind: z.literal("holds"), holds: z.boolean() }))
 
 const unavailable: Extract<OpenCodeResumeRecord, { kind: "unavailable" }> = { kind: "unavailable", reason: "The OpenCode recovery reader did not complete. Retry after the native store is available." }
 
-const sealedSchema = z.object({ kind: z.literal("sealed"), sealed: z.boolean() })
-const turnSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("completed") }), z.object({ kind: z.literal("unfinished") }), z.object({ kind: z.literal("unknown"), reason: z.string() }), z.object({ kind: z.literal("unavailable"), reason: z.string() })])
+const sealedSchema = z.lazy(() => z.object({ kind: z.literal("sealed"), sealed: z.boolean() }))
+const turnSchema = z.lazy(() => z.discriminatedUnion("kind", [z.object({ kind: z.literal("completed") }), z.object({ kind: z.literal("unfinished") }), z.object({ kind: z.literal("unknown"), reason: z.string() }), z.object({ kind: z.literal("unavailable"), reason: z.string() })]))
 
 type WorkerRead =
   | { read: "record" | "holds" | "opens"; path: string; nativeId: string }

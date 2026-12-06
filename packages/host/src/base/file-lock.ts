@@ -115,11 +115,11 @@ export function withFileLockSync<T>(path: string, work: () => T, options: FileLo
   }
 }
 
-const AnswerSchema = z.union([
+const AnswerSchema = z.lazy(() => z.union([
   z.object({ id: z.number(), taken: z.boolean() }),
   z.object({ id: z.number(), released: z.literal(true) }),
   z.object({ id: z.number(), error: z.string() }),
-])
+]))
 type Answer = z.infer<typeof AnswerSchema>
 
 /**

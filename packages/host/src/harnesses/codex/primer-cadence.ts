@@ -60,14 +60,14 @@ const MAX_LINE = 16 * 1024 * 1024
 type Mark = "forgot" | string[] | undefined
 
 /** The rollout records that say something about the primer; every other line parses to nothing. */
-const PrimerRecordSchema = z.union([
+const PrimerRecordSchema = z.lazy(() => z.union([
   z.object({ type: z.literal("compacted") }),
   z.object({ type: z.literal("event_msg"), payload: z.object({ type: z.literal("thread_rolled_back") }) }),
   z.object({
     type: z.literal("response_item"),
     payload: z.object({ type: z.literal("message"), role: z.literal("developer"), content: z.array(z.object({ text: z.string().optional() })) }),
   }),
-])
+]))
 
 function lineMark(line: string): Mark {
   if (!line.includes('"compacted"') && !line.includes('"thread_rolled_back"') && !line.includes(`<${PRIMER_KEY}`)) return undefined

@@ -23,7 +23,7 @@ const count = z.number().int().nonnegative().nullish()
 const words = z.string().nullish()
 
 /** `goal_updated`, recorded from grok 1.0.46 (`scripts/test-grok-goal-live.ts`). */
-const GoalUpdated = z.object({
+const GoalUpdated = z.lazy(() => z.object({
   objective: z.string(),
   status: GrokGoalStatus,
   tokens_used: count,
@@ -33,7 +33,7 @@ const GoalUpdated = z.object({
   pause_message: words,
   /** While active, the evidence Grok's evaluator gave after the last round: what is left, or why it looks done. */
   last_event_detail: words,
-})
+}))
 
 /** The goal a `goal_updated` describes; undefined when its shape or status is one Mako doesn't know. */
 export function grokGoal(update: JsonObject): GoalObservation | null | undefined {

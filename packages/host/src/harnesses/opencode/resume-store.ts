@@ -7,9 +7,9 @@ import type { NativeResumeRecord } from "../native-continuation.js"
 import type { NativeTurnOutcome } from "../native-turn.js"
 import { z } from "zod"
 
-const TurnInput = z.object({ seq: z.number() })
-const TurnRow = z.object({ type: z.string(), data: z.string() })
-const TurnAnswer = z.object({ finish: z.string().optional(), error: z.unknown().optional(), retry: z.unknown().optional() })
+const TurnInput = z.lazy(() => z.object({ seq: z.number() }))
+const TurnRow = z.lazy(() => z.object({ type: z.string(), data: z.string() }))
+const TurnAnswer = z.lazy(() => z.object({ finish: z.string().optional(), error: z.unknown().optional(), retry: z.unknown().optional() }))
 
 export type OpenCodeResumeRecord =
   | { kind: "available"; checkpoint: string; generation: "v2" }

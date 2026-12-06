@@ -29,7 +29,7 @@ const AbsolutePath = z.string().min(1).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/)
  * rather than its lines: applied in order to the content before the call, the
  * edits give the content after it.
  */
-const Edit = z.object({ old: z.string().max(MAX_EFFECT_TEXT), new: z.string().max(MAX_EFFECT_TEXT), all: z.literal(true).optional() })
+const Edit = z.lazy(() => z.object({ old: z.string().max(MAX_EFFECT_TEXT), new: z.string().max(MAX_EFFECT_TEXT), all: z.literal(true).optional() }))
 /**
  * The harness saw this file change on disk while the call ran (Claude's
  * `bashEditDiff`) rather than the tool stating it made the change: another

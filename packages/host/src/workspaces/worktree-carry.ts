@@ -611,8 +611,8 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, e
 }
 
 /** What says a package is the same one: a vendored tarball can change under one version. */
-const lockedPackage = z.object({ version: z.string().optional(), resolved: z.string().optional(), integrity: z.string().optional(), link: z.boolean().optional() })
-const NpmLockfile = z.object({ packages: z.record(z.string(), lockedPackage) })
+const lockedPackage = z.lazy(() => z.object({ version: z.string().optional(), resolved: z.string().optional(), integrity: z.string().optional(), link: z.boolean().optional() }))
+const NpmLockfile = z.lazy(() => z.object({ packages: z.record(z.string(), lockedPackage) }))
 
 /**
  * What must go from a clone of the main checkout's installed packages before the install runs here: every folder two

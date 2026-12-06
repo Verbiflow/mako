@@ -18,7 +18,7 @@ const LIST_MAX = 400
 const VALUE_BYTES = 15_000
 
 const ThreadIdSchema = z.string().min(1).max(64)
-const ThreadListSchema = z.array(ThreadIdSchema).max(LIST_MAX)
+const ThreadListSchema = z.lazy(() => z.array(ThreadIdSchema).max(LIST_MAX))
 
 export const ApexFolderSchema = z.lazy(() => z.object({
   id: z.string().min(1).max(64),
@@ -45,9 +45,9 @@ export const NO_APEX_PLACES: ApexPlaces = { sort: "updated", folders: [], loose:
  * A value kept before (or by a build that wrote it differently) read field by field: what can't be read is the
  * default, a folder that can't be read is dropped, and an Apex named twice stays where it was named first.
  */
-const LooseObjectSchema = z.record(z.string(), z.unknown()).catch({})
+const LooseObjectSchema = z.lazy(() => z.record(z.string(), z.unknown()).catch({}))
 const LooseSortSchema = z.enum(APEX_SORTS).catch(NO_APEX_PLACES.sort)
-const LooseListSchema = z.array(z.unknown()).catch([])
+const LooseListSchema = z.lazy(() => z.array(z.unknown()).catch([]))
 const LooseThreadsSchema = ThreadListSchema.catch([])
 
 export function readApexPlaces(value: JsonValue | undefined): ApexPlaces {

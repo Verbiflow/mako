@@ -9,8 +9,8 @@ export interface AgyStoredStep { idx: number; step_type: number; payload: Uint8A
 /** The steps whose payload is read: what an error says, and whether a reply finished (`agyReplyFinished`). */
 const READ_PAYLOADS = new Set<number>([AGY_STEP.errorMessage, AGY_STEP.plannerResponse])
 
-const StepRow = z.object({ idx: z.number(), step_type: z.number() })
-const StepPayload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
+const StepRow = z.lazy(() => z.object({ idx: z.number(), step_type: z.number() }))
+const StepPayload = z.lazy(() => z.object({ step_payload: z.instanceof(Uint8Array).nullable() }))
 
 /** The steps of the conversation at `path` after `after`, in order; none where the store can't be read yet. */
 export function agyStepsAfter(path: string | undefined, after: number): AgyStoredStep[] {

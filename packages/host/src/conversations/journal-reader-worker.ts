@@ -12,7 +12,7 @@ import { buildTurnIndex, coldScan, journalRowSteps, readTurnIndex } from "./live
  */
 /** About a megabyte of a long session's entries: a part the host takes in within a few milliseconds. */
 const ENTRIES_PER_PART = 150
-const AskSchema = z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional() })
+const AskSchema = z.lazy(() => z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional() }))
 
 exitWhenStopped()
 parentPort?.on("message", (message) => {

@@ -3,11 +3,11 @@ import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import { WORKFLOW_INSTEAD, type NativeSpawnTools } from "../../contracts/native-routing.js"
 
 /** A `swarm` call as routing reads it, each field apart: its action, and how many workers an `add` starts (`n` copies, or one per task). */
-const SwarmCall = z.object({
+const SwarmCall = z.lazy(() => z.object({
   action: z.string().optional().catch(undefined),
   n: z.coerce.number().int().positive().optional().catch(undefined),
   tasks: z.array(z.unknown()).optional().catch(undefined),
-}).catch({})
+}).catch({}))
 
 /** The swarm's actions that start no agent (1.5.22's enum but `add`): any other, one a later build adds too, counts as a spawn. */
 const SWARM_KEEPS = new Set(["status", "models", "model", "kill", "title"])

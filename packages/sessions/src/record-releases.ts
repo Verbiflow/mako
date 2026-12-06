@@ -21,20 +21,20 @@ import { compareVersions } from "./runtime-version.js"
 
 export const RELEASES_FILE = "releases.json"
 
-const ReleaseSchema = z.object({ version: z.string(), at: z.number() })
-const TimelineSchema = z.object({
+const ReleaseSchema = z.lazy(() => z.object({ version: z.string(), at: z.number() }))
+const TimelineSchema = z.lazy(() => z.object({
   /** Where it was read: `npm:<package>`. */
   source: z.string(),
   /** When the registry was last read: a release published after it isn't in `releases` yet. */
   checkedAt: z.number(),
   releases: z.array(ReleaseSchema),
-})
+}))
 export type ReleaseTimeline = z.infer<typeof TimelineSchema>
 
-const TimelinesSchema = z.record(z.string(), TimelineSchema)
+const TimelinesSchema = z.lazy(() => z.record(z.string(), TimelineSchema))
 export type ReleaseTimelines = z.infer<typeof TimelinesSchema>
 /** The file: its timelines, and whatever else a newer Mako keeps in it, carried through a rewrite. */
-const ReleasesFileSchema = z.object({ version: z.literal(1), timelines: TimelinesSchema.catch({}) }).loose()
+const ReleasesFileSchema = z.lazy(() => z.object({ version: z.literal(1), timelines: TimelinesSchema.catch({}) }).loose())
 
 function readFile(file: string): z.infer<typeof ReleasesFileSchema> {
   try {

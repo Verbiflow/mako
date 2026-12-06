@@ -9,7 +9,7 @@ const CACHE_TTL = 5 * 60_000
 const MAX_STALE = 24 * 60 * 60_000
 const identifier = z.string().min(1).max(200)
 const tokenLimit = z.number().int().nonnegative().nullish()
-const catalogModel = z.object({
+const catalogModel = z.lazy(() => z.object({
   id: identifier,
   name: z.string().max(300),
   release_date: z.string().max(40).optional(),
@@ -18,16 +18,16 @@ const catalogModel = z.object({
     .object({ input: z.array(z.string()), output: z.array(z.string()) })
     .optional(),
   limit: z.object({ context: tokenLimit, input: tokenLimit }).optional(),
-})
-const catalogProvider = z
+}))
+const catalogProvider = z.lazy(() => z
   .object({ models: z.record(z.string(), catalogModel) })
-  .optional()
-const publicCatalog = z.object({
+  .optional())
+const publicCatalog = z.lazy(() => z.object({
   google: catalogProvider,
   openai: catalogProvider,
   anthropic: catalogProvider,
-})
-const googlePage = z.object({
+}))
+const googlePage = z.lazy(() => z.object({
   models: z
     .array(
       z.object({
@@ -40,8 +40,8 @@ const googlePage = z.object({
     .max(5_000)
     .default([]),
   nextPageToken: z.string().max(4_096).optional(),
-})
-const apiPage = z.object({
+}))
+const apiPage = z.lazy(() => z.object({
   data: z
     .array(
       z.object({
@@ -56,7 +56,7 @@ const apiPage = z.object({
     .max(5_000),
   has_more: z.boolean().optional(),
   last_id: z.string().max(300).nullable().optional(),
-})
+}))
 const nonTextModel =
   /(?:^|[-/_.])(?:embedding|embed|image|imagen|veo|tts|transcribe|transcription|whisper|audio|realtime|live|moderation|dall-e|sora)(?:[-/_.]|$)/i
 

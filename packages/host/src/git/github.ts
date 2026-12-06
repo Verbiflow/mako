@@ -35,15 +35,15 @@ const run = hostCommand
 /** Ceilings so a hung `gh` cannot hold a panel open forever. */
 const TIMEOUT = 15_000
 const MAX_BUFFER = 8 * 1024 * 1024
-const RepositoryResponse = z.object({
+const RepositoryResponse = z.lazy(() => z.object({
   full_name: z.string().regex(/^[^/]+\/[^/]+$/),
   html_url: z.string().url(),
   default_branch: z.string().nullable().optional(),
   allow_squash_merge: z.boolean().optional(),
   allow_merge_commit: z.boolean().optional(),
   allow_rebase_merge: z.boolean().optional(),
-})
-const CommandFailure = z.object({ stderr: z.string() })
+}))
+const CommandFailure = z.lazy(() => z.object({ stderr: z.string() }))
 async function githubExecutable(): Promise<string> {
   const executable = await findExecutable(process.env.GH_PATH ?? "gh")
   if (!executable) throw new Error("GitHub CLI was not found")
@@ -204,7 +204,7 @@ async function machineUser(): Promise<GitHubUser | undefined> {
   }
 }
 
-const LookupFailure = z.object({ code: z.unknown().optional(), stderr: z.string().optional(), message: z.string().optional() })
+const LookupFailure = z.lazy(() => z.object({ code: z.unknown().optional(), stderr: z.string().optional(), message: z.string().optional() }))
 
 /** `gh`'s own words for a login it doesn't have: exit 4, `gh auth login`, GitHub refusing the token, or a GitHub App's token, which names no user. */
 const SIGNED_OUT = /gh auth login|HTTP 401|Bad credentials|authentication required|not logged in|Resource not accessible by integration/i
@@ -615,7 +615,7 @@ export async function listPulls(
   return raw ? raw.map(toPull) : []
 }
 
-const BranchPullsResponse = z.array(z.object({ number: z.number(), body: z.string().nullable(), created_at: z.string(), updated_at: z.string() }))
+const BranchPullsResponse = z.lazy(() => z.array(z.object({ number: z.number(), body: z.string().nullable(), created_at: z.string(), updated_at: z.string() })))
 
 /**
  * The open pull requests from `branch` of the folder's repository, read from GitHub now over REST: never a reading
@@ -663,15 +663,15 @@ export const REQUIRED_FRESH_MS = 60 * 60_000
 const REQUIRED_RETRY_MS = 10 * 60_000
 
 /** A ruleset rule as REST lists it for a branch; only `required_status_checks` names checks. */
-const BranchRulesSchema = z.array(z.looseObject({
+const BranchRulesSchema = z.lazy(() => z.array(z.looseObject({
   type: z.string(),
   parameters: z.looseObject({ required_status_checks: z.array(z.looseObject({ context: z.string() })).optional() }).optional(),
-}))
+})))
 /** A branch protection's required status checks: `contexts`, and `checks` with each one's app. */
-const ProtectionChecksSchema = z.looseObject({
+const ProtectionChecksSchema = z.lazy(() => z.looseObject({
   contexts: z.array(z.string()).optional(),
   checks: z.array(z.looseObject({ context: z.string() })).optional(),
-})
+}))
 
 function requiredNames(output: string, field: "rules" | "protection"): string[] | undefined {
   const value: unknown = JSON.parse(output)

@@ -115,7 +115,7 @@ function entries<Entry extends z.ZodType>(entry: Entry) {
   return z.array(entry.nullable().catch(null)).catch([])
 }
 
-const SimctlListing = z.object({
+const SimctlListing = z.lazy(() => z.object({
   runtimes: entries(
     z.object({
       identifier: z.string(),
@@ -129,7 +129,7 @@ const SimctlListing = z.object({
   ).default([]),
   devices: z.record(z.string(), entries(z.object({ udid: z.string(), name: z.string(), deviceTypeIdentifier: z.string().optional(), state: z.string().optional(), isAvailable: z.boolean().optional() }))).catch({}).default({}),
   devicetypes: entries(z.object({ identifier: z.string(), name: z.string(), productFamily: z.string().optional(), minRuntimeVersion: z.number().optional() })).default([]),
-})
+}))
 
 const ShowSdks = entries(z.object({ platform: z.string().optional(), sdkVersion: z.string().optional() }))
 

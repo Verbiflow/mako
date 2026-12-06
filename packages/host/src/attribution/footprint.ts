@@ -271,7 +271,7 @@ export class Exclusions {
   }
 }
 
-const ExcludedGroupSchema = z.object({ rule: z.enum(EXCLUSION_RULES), folder: z.string(), count: z.number(), why: z.string().optional() })
+const ExcludedGroupSchema = z.lazy(() => z.object({ rule: z.enum(EXCLUSION_RULES), folder: z.string(), count: z.number(), why: z.string().optional() }))
 
 /** One turn's footprint as read: the window, what the history returned under its claims, what was kept and what each rule left out. */
 export const FootprintTurnSchema = z.lazy(() => z.object({

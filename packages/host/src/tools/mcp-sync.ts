@@ -18,7 +18,7 @@ interface CachedPreview {
 }
 
 const run = hostCommand
-const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 function previewKey(serverId: string, target: McpSyncTarget): string {
   return `${serverId}\0${target.provider}\0${target.account}\0${target.scope}`

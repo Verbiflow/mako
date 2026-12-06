@@ -5,8 +5,8 @@ import { z } from "zod"
 
 /** Free space worth rewriting a closed journal for, once its rows written ahead are dropped. */
 const VACUUM_MIN_BYTES = 1024 * 1024
-const FreelistRow = z.object({ freelist_count: z.number() })
-const PageSizeRow = z.object({ page_size: z.number() })
+const FreelistRow = z.lazy(() => z.object({ freelist_count: z.number() }))
+const PageSizeRow = z.lazy(() => z.object({ page_size: z.number() }))
 
 const { path, cancellation } = z.object({
   path: z.string(),

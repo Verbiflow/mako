@@ -3,7 +3,7 @@ import type { Socket } from "node:net"
 import { z } from "zod"
 
 /** All a refusal reads of the request it answers. */
-const RefusedRequest = z.object({ requestId: z.string() })
+const RefusedRequest = z.lazy(() => z.object({ requestId: z.string() }))
 
 // Apart from the session's server (`control-session-server.ts`), which holds the whole of Local Control: a launch
 // refuses a connection with this alone (`desktop-session.ts`), and loads none of that until its first use.

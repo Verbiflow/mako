@@ -12,7 +12,7 @@ import type { UsageObservation } from "./session-usage.js"
  */
 
 /** A `usage_update`'s `_meta`, as the harness's own reader takes it. */
-const UsageMetaSchema = z.record(z.string(), z.json())
+const UsageMetaSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 /** Whose reading a `usage_update` is, with ACP's used, size and cost added to an agent's own. */
 export function acpUsageReading(source: ProviderAcpSource | undefined, update: UsageUpdate): AcpUsageReading {
@@ -30,7 +30,7 @@ export function acpNotificationUsage(decoded: AcpNotificationDecoding): UsageObs
   return [...compacted, ...decoded.usage ?? []]
 }
 
-const ModelListSchema = z.object({ models: z.record(z.string(), z.json()).nullish() })
+const ModelListSchema = z.lazy(() => z.object({ models: z.record(z.string(), z.json()).nullish() }))
 
 /**
  * The session's model list and the window its current model has, for an

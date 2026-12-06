@@ -14,12 +14,12 @@ export interface FrameStream {
   socket: string
 }
 
-const WorkerMessageSchema = z.union([
+const WorkerMessageSchema = z.lazy(() => z.union([
   z.object({ listening: z.literal(true) }),
   z.object({ failed: z.string() }),
   z.object({ answered: z.number(), ok: z.boolean() }),
   z.object({ lost: z.string() }),
-])
+]))
 /** How long the frame server has to answer a cast's start or pause before the host goes on without it. */
 const ORDER_MS = 6_000
 

@@ -9,17 +9,17 @@ import { RetainedApprovalDecisions, readRetainedApprovalDecisions } from "../ret
 import type { ClaudeSettingsReader } from "./approval-settings.js"
 import { configuredListenPort } from "../../base/listen-port.js"
 
-const Envelope = z.object({ resourceLogs: z.array(z.object({ scopeLogs: z.array(z.object({
+const Envelope = z.lazy(() => z.object({ resourceLogs: z.array(z.object({ scopeLogs: z.array(z.object({
   logRecords: z.array(z.object({ attributes: z.array(z.object({
     key: z.string(), value: z.object({ stringValue: z.string().optional(), intValue: z.union([z.string(), z.number()]).optional() }),
   })).max(128) })).max(1024),
-})).max(32) })).max(32) })
-const Decision = z.object({
+})).max(32) })).max(32) }))
+const Decision = z.lazy(() => z.object({
   "event.name": z.literal("tool_decision"), "session.id": z.string().min(1).max(512),
   tool_use_id: z.string().min(1).max(512), decision: z.enum(["accept", "reject"]),
   source: z.enum(["user_temporary", "user_permanent", "user_reject"]),
   "event.sequence": z.coerce.number().int().nonnegative(),
-})
+}))
 
 export interface ClaudePermissionObserver {
   /**

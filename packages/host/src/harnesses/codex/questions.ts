@@ -37,8 +37,8 @@ function nativeTitle(title: string): string {
   return result.replace(/[\r\n]/g, " ")
 }
 
-const ReplyQuestions = z.array(z.object({ questionItemId: z.string(), answer: z.string(), question: z.string() }))
-const QuestionItem = z.tuple([z.literal("request_user_input_async"), z.string().min(1), z.number().int().nonnegative()])
+const ReplyQuestions = z.lazy(() => z.array(z.object({ questionItemId: z.string(), answer: z.string(), question: z.string() })))
+const QuestionItem = z.lazy(() => z.tuple([z.literal("request_user_input_async"), z.string().min(1), z.number().int().nonnegative()]))
 
 /** Only an exact native reply envelope retires questions, never similar prose. */
 export function codexAnsweredQuestions(sessionId: string, text: string): NativeQuestionAnswer[] {

@@ -81,7 +81,7 @@ export function agyStoredTokens(usage: ProtoFields): HarnessTokens {
 }
 
 /** The tool a call ran: agy names it on every update of the call (1.5.19), beside ACP's kind and its own title. */
-const NamedCall = z.object({ name: z.string().min(1).max(200) })
+const NamedCall = z.lazy(() => z.object({ name: z.string().min(1).max(200) }))
 /** `update_steps`'s whole list: each call replaces the one before. */
 export const AgySteps = z.lazy(() => z.object({ steps: z.array(z.object({ title: z.string(), status: z.string() })).max(64) }))
 
@@ -135,7 +135,7 @@ const ArgumentsText = z.string().transform((text) => {
     return text
   }
 })
-const ProxiedCall = z.object({ rawInput: z.object({ ServerName: z.string().trim().min(1), ToolName: z.string().trim().min(1), Arguments: z.union([ArgumentsText, z.json()]).optional() }) })
+const ProxiedCall = z.lazy(() => z.object({ rawInput: z.object({ ServerName: z.string().trim().min(1), ToolName: z.string().trim().min(1), Arguments: z.union([ArgumentsText, z.json()]).optional() }) }))
 
 /** The tool and input of a call: the MCP tool a `call_mcp_tool` reached, or `undefined` for any other. */
 export function agyProxiedCall(update: AgyCall): { name: string; input?: AcpContentValue } | undefined {
@@ -146,7 +146,7 @@ export function agyProxiedCall(update: AgyCall): { name: string; input?: AcpCont
 }
 
 /** What `run_command` reports: the text the model reads (its times, its exit, then the output) and the exit apart. */
-const CommandResult = z.object({ output: z.string(), exit_code: z.number().int().optional() })
+const CommandResult = z.lazy(() => z.object({ output: z.string(), exit_code: z.number().int().optional() }))
 const COMMAND_HEAD = /^(?:(?:Created|Completed) At: [^\n]*\n)*(?:Command exited with code -?\d+\.\n\n)?(?:Command output:\n)?/
 
 /**
@@ -190,11 +190,11 @@ export const ANTIGRAVITY_ACP_HOOKS = {
  * its write says: `ArtifactMetadata.UserFacing`, the file's whole text in the call's diff. A plan that asks to be built
  * (`RequestFeedback`) is the proposed plan instead.
  */
-const Artifact = z.object({
+const Artifact = z.lazy(() => z.object({
   Path: z.string().min(1),
   ArtifactMetadata: z.object({ UserFacing: z.literal(true), RequestFeedback: z.boolean().optional() }),
-})
-const WholeText = z.array(z.object({ type: z.literal("diff"), path: z.string(), newText: z.string() }).loose())
+}))
+const WholeText = z.lazy(() => z.array(z.object({ type: z.literal("diff"), path: z.string(), newText: z.string() }).loose()))
 const ARTIFACT_BYTES = 512 * 1024
 
 /** The document a finished write of an artifact made, drawn where it was made, as a file the turn made is. */

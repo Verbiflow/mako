@@ -6,11 +6,11 @@ import { z } from "zod"
 import { readKeychain } from "../accounts-common.js"
 import { onMac } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
-const AuthConfig = z.object({
+const AuthConfig = z.lazy(() => z.object({
   cli_auth_credentials_store: z.enum(["file", "keyring", "auto", "ephemeral"]).default("file"),
   features: z.object({ secret_auth_storage: z.boolean().optional() }).optional(),
-})
-const ModelProviderConfig = z.object({ model_provider: z.string().min(1).default("openai") })
+}))
+const ModelProviderConfig = z.lazy(() => z.object({ model_provider: z.string().min(1).default("openai") }))
 
 async function optionalFile(path: string): Promise<string | null> {
   try { return await readFile(path, "utf8") }

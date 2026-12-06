@@ -159,64 +159,64 @@ export interface StatRow {
 export type CallStatus = "completed" | "failed" | "refused" | "running"
 const CallStatusSchema = z.enum(["completed", "failed", "refused", "running"])
 
-const MetaRow = z.object({ key: z.string(), value: z.string() })
-const RootRow = z.object({
+const MetaRow = z.lazy(() => z.object({ key: z.string(), value: z.string() }))
+const RootRow = z.lazy(() => z.object({
   id: z.string(), path: z.string(), kind: z.enum(["workspace", "attached"]), carry: z.string().nullable(), repository: z.number(),
   head: z.string().nullable(), mark: z.string().nullable(), seen_at: z.number(), tracked_at: z.number(), active: z.number(),
-})
+}))
 const Ref = z.string().nullable()
-const EntryRow = z.object({
+const EntryRow = z.lazy(() => z.object({
   seq: z.number(), at: z.number(), changed_at: z.number(), root: z.string(), path: z.string(), kind: z.enum(["create", "modify", "delete", "rename"]),
   from_path: z.string().nullable(), before: Ref, after: Ref, size: z.number().nullable(), text: z.number(), added: z.number().nullable(), removed: z.number().nullable(),
   stored: z.number(), observed: ObservedBySchema, gap: z.number().nullable(), restores: z.number().nullable(),
   author: z.string(), settled: z.number(), git: z.number().nullable().optional(), map: z.instanceof(Uint8Array).nullable(),
-})
-const FileRow = z.object({ root: z.string(), path: z.string(), base: Ref, base_seq: z.number(), current: Ref, text: z.number(), map: z.instanceof(Uint8Array) })
-const StatRowSchema = z.object({
+}))
+const FileRow = z.lazy(() => z.object({ root: z.string(), path: z.string(), base: Ref, base_seq: z.number(), current: Ref, text: z.number(), map: z.instanceof(Uint8Array) }))
+const StatRowSchema = z.lazy(() => z.object({
   path: z.string(), dev: z.bigint(), ino: z.bigint(), size: z.bigint(), mode: z.bigint(), mtime_ns: z.bigint(), ctime_ns: z.bigint(), ref: Ref, checked_ns: z.bigint(),
-})
-const BlobRow = z.object({ data: z.instanceof(Uint8Array) })
-const GapRow = z.object({ id: z.number(), root: z.string(), from_at: z.number(), to_at: z.number().nullable(), reason: z.enum(["dropped", "muted", "restart", "gone"]) })
-const FootprintRow = z.object({
+}))
+const BlobRow = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
+const GapRow = z.lazy(() => z.object({ id: z.number(), root: z.string(), from_at: z.number(), to_at: z.number().nullable(), reason: z.enum(["dropped", "muted", "restart", "gone"]) }))
+const FootprintRow = z.lazy(() => z.object({
   thread: z.string(), session: z.string(), turn: z.string().nullable(), path: z.string(), access: z.enum(["read", "write"]), evidence: z.enum(["strong", "weak"]),
   at: z.number(), size: z.number().nullable(), ref: Ref, secret: z.number(), basis: FootprintBasisSchema.nullable().optional(),
-})
-const FootprintTurnRow = z.object({ summary: z.string() })
-const ActivityRow = z.object({
+}))
+const FootprintTurnRow = z.lazy(() => z.object({ summary: z.string() }))
+const ActivityRow = z.lazy(() => z.object({
   kind: z.enum(["turn", "call", "background"]), id: z.string(), session: z.string(), thread: z.string(), turn: z.string().nullable(), checkout: z.string().nullable(),
   cwd: z.string().nullable(), label: z.string().nullable(), named: z.string(), record: z.string().nullable(), started_at: z.number(), ended_at: z.number().nullable(), effects: z.string().nullable(),
   // A journal opened read-only from before these columns has neither.
   status: CallStatusSchema.nullable().optional(), run: z.string().nullable().optional(),
-})
-const ActivityTimesRow = z.object({ session: z.string(), kind: z.enum(["turn", "call", "background"]), id: z.string(), started_at: z.number(), ended_at: z.number().nullable() })
-const Count = z.object({ count: z.number() })
-const ThreadChangeRow = z.object({ seq: z.number(), moved: z.number() })
+}))
+const ActivityTimesRow = z.lazy(() => z.object({ session: z.string(), kind: z.enum(["turn", "call", "background"]), id: z.string(), started_at: z.number(), ended_at: z.number().nullable() }))
+const Count = z.lazy(() => z.object({ count: z.number() }))
+const ThreadChangeRow = z.lazy(() => z.object({ seq: z.number(), moved: z.number() }))
 const ChangeSeqRow = z.object({ change_seq: z.number() })
 const RootChangeRow = ChangeSeqRow.extend({ root: z.string() })
-const ThreadWriteRow = z.object({ seq: z.number(), root: z.string(), path: z.string(), at: z.number(), kind: z.string(), certainty: z.string() })
-const TurnChangesRow = z.object({ summary: z.string() })
-const TurnSeqRow = z.object({ turn: z.string(), seq: z.number() })
+const ThreadWriteRow = z.lazy(() => z.object({ seq: z.number(), root: z.string(), path: z.string(), at: z.number(), kind: z.string(), certainty: z.string() }))
+const TurnChangesRow = z.lazy(() => z.object({ summary: z.string() }))
+const TurnSeqRow = z.lazy(() => z.object({ turn: z.string(), seq: z.number() }))
 const SeqRow = z.object({ seq: z.number() })
 const NullableSeqRow = SeqRow.extend({ seq: z.number().nullable() })
-const AuthorRow = z.object({ author: z.string() })
-const ProvenanceRow = z.object({ git: z.number().nullable(), gap: z.number().nullable() })
-const NamedPathsSchema = z.array(z.string())
-const ActivitySessionRow = z.object({ session: z.string() })
-const RootAtRow = z.object({ root: z.string(), at: z.number() })
+const AuthorRow = z.lazy(() => z.object({ author: z.string() }))
+const ProvenanceRow = z.lazy(() => z.object({ git: z.number().nullable(), gap: z.number().nullable() }))
+const NamedPathsSchema = z.lazy(() => z.array(z.string()))
+const ActivitySessionRow = z.lazy(() => z.object({ session: z.string() }))
+const RootAtRow = z.lazy(() => z.object({ root: z.string(), at: z.number() }))
 const WorkedRow = z.object({ checkout: z.string().nullable(), cwd: z.string().nullable(), at: z.number() })
 const WorkedKeyRow = WorkedRow.extend({ session: z.string(), kind: z.string(), id: z.string() })
-const ThreadRow = z.object({ thread: z.string() })
-const NullableThreadRow = z.object({ thread: z.string().nullable() })
-const NullableRootRow = z.object({ root: z.string().nullable() })
-const FolderAtRow = z.object({ folder: z.string(), at: z.number() })
-const OpenWorkRow = z.object({ checkout: z.string().nullable(), cwd: z.string().nullable() })
-const VersionRow = z.object({ seq: z.number(), map: z.instanceof(Uint8Array) })
-const OldEntryRow = z.object({ seq: z.number(), thread: z.string().nullable(), root: z.string(), path: z.string(), from_path: z.string().nullable(), certainty: z.string() })
-const CommitKeyRow = z.object({ root: z.string(), oid: z.string(), path: z.string(), at: z.number(), ref: z.string().nullable() })
-const GapAgeRow = z.object({ id: z.number(), at: z.number() })
-const SqlRow = z.object({ sql: z.string().nullable() })
-const BeforeRow = z.object({ before: z.number() })
-const MapRow = z.object({ map: z.instanceof(Uint8Array) })
+const ThreadRow = z.lazy(() => z.object({ thread: z.string() }))
+const NullableThreadRow = z.lazy(() => z.object({ thread: z.string().nullable() }))
+const NullableRootRow = z.lazy(() => z.object({ root: z.string().nullable() }))
+const FolderAtRow = z.lazy(() => z.object({ folder: z.string(), at: z.number() }))
+const OpenWorkRow = z.lazy(() => z.object({ checkout: z.string().nullable(), cwd: z.string().nullable() }))
+const VersionRow = z.lazy(() => z.object({ seq: z.number(), map: z.instanceof(Uint8Array) }))
+const OldEntryRow = z.lazy(() => z.object({ seq: z.number(), thread: z.string().nullable(), root: z.string(), path: z.string(), from_path: z.string().nullable(), certainty: z.string() }))
+const CommitKeyRow = z.lazy(() => z.object({ root: z.string(), oid: z.string(), path: z.string(), at: z.number(), ref: z.string().nullable() }))
+const GapAgeRow = z.lazy(() => z.object({ id: z.number(), at: z.number() }))
+const SqlRow = z.lazy(() => z.object({ sql: z.string().nullable() }))
+const BeforeRow = z.lazy(() => z.object({ before: z.number() }))
+const MapRow = z.lazy(() => z.object({ map: z.instanceof(Uint8Array) }))
 
 /** Entries `JournalStore.recency` reads a step the one time it fills `RECENCY`'s tables: a window of the journal's numbering. */
 const RECENT_ENTRIES = 4_096
@@ -246,29 +246,29 @@ function workedIn(worked: Map<string, number>, row: z.infer<typeof WorkedRow>): 
   if (row.checkout) later(worked, row.checkout, row.at)
   if (row.cwd) later(worked, row.cwd, row.at)
 }
-const ChoiceRow = z.object({ spelling: z.string(), path: z.string(), at: z.number() })
-const CarriedRow = z.object({ journal: z.string(), device: z.string(), through: z.number(), at: z.number(), received: z.number(), roots: z.string() })
-const CarriedActivityRow = z.object({
+const ChoiceRow = z.lazy(() => z.object({ spelling: z.string(), path: z.string(), at: z.number() }))
+const CarriedRow = z.lazy(() => z.object({ journal: z.string(), device: z.string(), through: z.number(), at: z.number(), received: z.number(), roots: z.string() }))
+const CarriedActivityRow = z.lazy(() => z.object({
   journal: z.string(), session: z.string(), kind: z.enum(["turn", "call", "background"]), id: z.string(), started_at: z.number(), ended_at: z.number().nullable(),
   checkout: z.string().nullable(), cwd: z.string().nullable(), named: z.string(), effects: z.string().nullable(),
-})
-const CarriedPathRow = z.object({ journal: z.string(), kind: z.enum(["write", "name"]), seq: z.number(), at: z.number(), path: z.string(), to_path: z.string().nullable() })
-const Size = z.object({ bytes: z.number().nullable(), count: z.number() })
+}))
+const CarriedPathRow = z.lazy(() => z.object({ journal: z.string(), kind: z.enum(["write", "name"]), seq: z.number(), at: z.number(), path: z.string(), to_path: z.string().nullable() }))
+const Size = z.lazy(() => z.object({ bytes: z.number().nullable(), count: z.number() }))
 // Every schema a row or a column is read with is made once here: one built per row compiles anew for each.
-const CarriedRootsSchema = z.array(z.object({ path: z.string(), repository: z.boolean() }))
-const NamedSchema = z.array(z.string())
-const CarriedEffectsSchema = z.array(CarriedEffectSchema)
-const MoveTotalsRow = z.object({ kind: z.enum(["move", "put-back", "bring"]), count: z.number(), files: z.number(), guessed: z.number(), offered: z.number() })
-const ChangedRootRow = z.object({ root: z.string(), files: z.number(), added: z.number(), removed: z.number(), threads: z.number() })
-const TableInfoRow = z.object({ name: z.string() })
-const ValueRow = z.object({ value: z.string() })
-const CarriedVersionRow = z.object({ count: z.number(), through: z.number().nullable(), at: z.number().nullable() })
-const CarriedStampRow = z.object({ through: z.number(), at: z.number() })
-const DataVersionRow = z.object({ data_version: z.number() })
-const KeyCountRow = z.object({ key: z.string(), count: z.number() })
-const PathRow = z.object({ path: z.string() })
-const EntryPathRow = z.object({ seq: z.number(), root: z.string(), path: z.string(), from_path: z.string().nullable(), kind: z.enum(["create", "modify", "delete", "rename"]) })
-const EvidenceCountRow = z.object({ evidence: z.enum(["strong", "weak"]), count: z.number() })
+const CarriedRootsSchema = z.lazy(() => z.array(z.object({ path: z.string(), repository: z.boolean() })))
+const NamedSchema = z.lazy(() => z.array(z.string()))
+const CarriedEffectsSchema = z.lazy(() => z.array(CarriedEffectSchema))
+const MoveTotalsRow = z.lazy(() => z.object({ kind: z.enum(["move", "put-back", "bring"]), count: z.number(), files: z.number(), guessed: z.number(), offered: z.number() }))
+const ChangedRootRow = z.lazy(() => z.object({ root: z.string(), files: z.number(), added: z.number(), removed: z.number(), threads: z.number() }))
+const TableInfoRow = z.lazy(() => z.object({ name: z.string() }))
+const ValueRow = z.lazy(() => z.object({ value: z.string() }))
+const CarriedVersionRow = z.lazy(() => z.object({ count: z.number(), through: z.number().nullable(), at: z.number().nullable() }))
+const CarriedStampRow = z.lazy(() => z.object({ through: z.number(), at: z.number() }))
+const DataVersionRow = z.lazy(() => z.object({ data_version: z.number() }))
+const KeyCountRow = z.lazy(() => z.object({ key: z.string(), count: z.number() }))
+const PathRow = z.lazy(() => z.object({ path: z.string() }))
+const EntryPathRow = z.lazy(() => z.object({ seq: z.number(), root: z.string(), path: z.string(), from_path: z.string().nullable(), kind: z.enum(["create", "modify", "delete", "rename"]) }))
+const EvidenceCountRow = z.lazy(() => z.object({ evidence: z.enum(["strong", "weak"]), count: z.number() }))
 
 /** A call's, turn's or background work's key in the journal. */
 export interface ActivityKey {
@@ -303,11 +303,11 @@ export type StoredEffect =
   | { kind: "create" | "modify" | "write" | "delete" | "read"; path: string }
   | { kind: "rename"; from: string; to: string }
   | { kind: "command"; command: string; cwd?: string; exitCode?: number; named?: string[] }
-const StoredEffectSchema = z.array(z.union([
+const StoredEffectSchema = z.lazy(() => z.array(z.union([
   z.object({ kind: z.enum(["create", "modify", "write", "delete", "read"]), path: z.string() }),
   z.object({ kind: z.literal("rename"), from: z.string(), to: z.string() }),
   z.object({ kind: z.literal("command"), command: z.string(), cwd: z.string().optional(), exitCode: z.number().optional(), named: z.array(z.string()).optional() }),
-]))
+])))
 
 const MIGRATION = `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -498,7 +498,7 @@ function compareText(a: string, b: string): number {
 const LIVE_FILE_REFS = `SELECT base FROM files WHERE base IS NOT NULL UNION SELECT current FROM files WHERE current IS NOT NULL
     UNION SELECT e.before FROM entries e JOIN files f ON f.root = e.root AND f.path = e.path AND e.seq > f.base_seq WHERE e.before IS NOT NULL
     UNION SELECT e.after FROM entries e JOIN files f ON f.root = e.root AND f.path = e.path AND e.seq > f.base_seq WHERE e.after IS NOT NULL`
-const RefBytes = z.object({ ref: z.string(), bytes: z.number() })
+const RefBytes = z.lazy(() => z.object({ ref: z.string(), bytes: z.number() }))
 
 /**
  * What changed for each Thread, kept by triggers so every writer is counted, a host of another build and a bulk update

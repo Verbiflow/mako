@@ -40,7 +40,7 @@ const SHARED_TABLE_MS = 1_000
 const KEPT_ENTRY_MS = 30_000
 /** Apps an overview reads before it lets the loop go. */
 const OVERVIEW_SLICE = 8
-const PermissionErrorSchema = z.object({ code: z.literal("EPERM") })
+const PermissionErrorSchema = z.lazy(() => z.object({ code: z.literal("EPERM") }))
 /** Between tries of a readiness command: closely while a start is usually done, then less often for one that never comes up. */
 const readyWait = (elapsedMs: number) => (elapsedMs < 30_000 ? 500 : elapsedMs < 300_000 ? 2_000 : 10_000)
 /** One try of a readiness command that hangs is stopped after this. */
@@ -140,7 +140,7 @@ const RUN_KEY_MARK = "MAKO_APP_RUN_KEY"
 
 export type RunKind = "process" | "check" | "prepare"
 
-const RunSchema = z.object({
+const RunSchema = z.lazy(() => z.object({
   kind: z.enum(["process", "check", "prepare"]),
   name: z.string(),
   command: z.string(),
@@ -152,12 +152,12 @@ const RunSchema = z.object({
   /** The start time the process table gives; with the pid it can't match a later process. */
   startedMs: z.number(),
   at: z.number(),
-}).strict()
-const RunsSchema = z.object({ runs: z.record(z.string(), RunSchema) }).strict()
+}).strict())
+const RunsSchema = z.lazy(() => z.object({ runs: z.record(z.string(), RunSchema) }).strict())
 type Run = z.infer<typeof RunSchema>
 
 /** A ready command's failed try: its exit code (null when it was killed or couldn't start) and the end of what it printed. */
-const ReadyFailureSchema = z.object({ code: z.number().nullable(), output: z.string() }).strict()
+const ReadyFailureSchema = z.lazy(() => z.object({ code: z.number().nullable(), output: z.string() }).strict())
 export type ReadyFailure = z.infer<typeof ReadyFailureSchema>
 
 export type RunState =
@@ -266,7 +266,7 @@ export type MemoryEstimate =
   /** `containerBytes`, inside `peakBytes`, is what its containers held at the median run, when they were read. */
   | { kind: "ready"; runs: number; peakBytes: number; containerBytes?: number }
 
-const PeaksSchema = z.object({
+const PeaksSchema = z.lazy(() => z.object({
   project: z.string(),
   runs: z.array(z.object({
     app: AppKeySchema,
@@ -281,7 +281,7 @@ const PeaksSchema = z.object({
     /** What its containers held at their most, inside `bytes`. */
     containerBytes: z.number().optional(),
   })),
-})
+}))
 type Peaks = z.infer<typeof PeaksSchema>
 /** A running app's peak at one look, for its project's estimate. */
 interface Seen {
@@ -299,7 +299,7 @@ function median(values: number[]): number {
 }
 
 /** What a checkout's install steps last did, kept per checkout so it stays with the files it describes. */
-const PreparedSchema = z.object({
+const PreparedSchema = z.lazy(() => z.object({
   /** The checkout it describes, for a person reading the file. */
   checkout: z.string().optional(),
   /** Each step's command, and the digest of its inputs when it last passed. */
@@ -310,7 +310,7 @@ const PreparedSchema = z.object({
   by: AppKeySchema.optional(),
   /** Where the checkout was when that run started: a link to here until it ends, since it may write to paths it resolved there. */
   link: z.string().optional(),
-}).strict()
+}).strict())
 export type Prepared = z.infer<typeof PreparedSchema>
 
 export interface ThreadProcessDependencies {

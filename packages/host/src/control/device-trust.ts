@@ -146,7 +146,7 @@ export type TrustOutcome =
   | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free" | "per-call"; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
   | { run: false; refusal: DeviceTrustRefusal; why: string; grant?: Grant }
 
-const StateSchema = z.object({
+const StateSchema = z.lazy(() => z.object({
   pin: z.object({ seq: z.number(), head: z.string() }).optional(),
   issued: z.array(GrantSchema).default([]),
   unpublished: z.array(z.string()).default([]),
@@ -155,7 +155,7 @@ const StateSchema = z.object({
   denied: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default(""), why: z.enum(["denied", "revoked"]).default("denied") })).default([]),
   /** Threads and Apexes below full access whose calls act here without asking each, until `until`: the person's "this Thread". */
   allowed: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default("") })).default([]),
-})
+}))
 type State = z.infer<typeof StateSchema>
 
 /** A nonce book kept across restarts: a request can't be replayed to a host that restarted inside its window. */

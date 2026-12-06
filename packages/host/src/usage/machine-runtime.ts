@@ -196,7 +196,7 @@ export function goesOnWhilePlacing(channel: string, args: readonly unknown[], re
 }
 
 /** Of a start's options, whether it sends a first message. */
-const LiveStartPeekSchema = z.object({ initialRequest: z.unknown().optional() }).loose()
+const LiveStartPeekSchema = z.lazy(() => z.object({ initialRequest: z.unknown().optional() }).loose())
 
 export class MachineRuntime {
   readonly #options: MachineRuntimeOptions

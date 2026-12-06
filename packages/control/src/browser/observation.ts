@@ -1,12 +1,12 @@
 import { z } from "zod"
 import type { JsonValue } from "../json.js"
 
-const pageNodeValueSchema = z.union([
+const pageNodeValueSchema = z.lazy(() => z.union([
   z.string(),
   z.number(),
   z.boolean(),
   z.null(),
-])
+]))
 
 export const PageObservationNodeSchema = z.lazy(() => z
   .object({

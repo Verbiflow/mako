@@ -572,4 +572,4 @@ export class FolderCopyStore implements CopyStore {
   }
 }
 
-const KeptManifestSchema = z.object({ key: z.string(), manifest: CopyManifestSchema })
+const KeptManifestSchema = z.lazy(() => z.object({ key: z.string(), manifest: CopyManifestSchema }))

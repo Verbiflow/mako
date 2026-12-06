@@ -36,12 +36,12 @@ const apiKeySchema = z.string().trim().min(1).max(16_384).regex(/^[\x20-\x7e]*$/
 const idSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)
 /** OpenCode names a model `provider/model#variant`, so an id holds no `#`. */
 const modelIdSchema = z.string().trim().min(1).max(300).regex(/^[^\s#]+$/)
-const modelSchema = z.object({
+const modelSchema = z.lazy(() => z.object({
   id: modelIdSchema,
   name: z.string().trim().min(1).max(300).optional(),
   contextTokens: z.number().int().positive().max(100_000_000).optional(),
-})
-const storedSchema = z.object({
+}))
+const storedSchema = z.lazy(() => z.object({
   id: idSchema,
   provider: z.string().min(1).max(64),
   kind: z.enum(["subscription", "gateway", "local", "custom"]),
@@ -53,22 +53,22 @@ const storedSchema = z.object({
   enabled: z.boolean(),
   credential: z.object({ kind: z.literal("keychain"), name: z.string().max(300) }).nullable(),
   addedAt: z.string().max(40),
-})
-const fileSchema = z.object({ connections: z.array(z.unknown()).max(MAX_CONNECTIONS) })
+}))
+const fileSchema = z.lazy(() => z.object({ connections: z.array(z.unknown()).max(MAX_CONNECTIONS) }))
 
 /** One model as an OpenAI-compatible `/models` lists it; gateways add a name and a context limit of their own. */
-const listedModel = z.looseObject({
+const listedModel = z.lazy(() => z.looseObject({
   id: z.string().min(1).max(300),
   name: z.string().max(300).optional().catch(undefined),
   display_name: z.string().max(300).optional().catch(undefined),
   context_length: z.number().int().positive().optional().catch(undefined),
   context_window: z.number().int().positive().optional().catch(undefined),
-})
+}))
 /** `{ data: [...] }`, or the bare array some gateways answer with. */
-const listing = z.union([
+const listing = z.lazy(() => z.union([
   z.object({ data: z.array(z.unknown()).max(20_000) }).transform((page) => page.data),
   z.array(z.unknown()).max(20_000),
-])
+]))
 
 export class ConnectionError extends Error {}
 

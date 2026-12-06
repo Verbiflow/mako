@@ -19,11 +19,11 @@ import { GROK_QUESTION_METHOD, questionRequest } from "./questions.js"
  */
 export const GROK_EXIT_PLAN_METHOD = "_x.ai/exit_plan_mode"
 
-const ExitPlanRequestSchema = z.object({
+const ExitPlanRequestSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   toolCallId: z.string(),
   planContent: z.string().nullish(),
-})
+}))
 
 export const grokRequests: AcpVendorRequests = {
   methods: new Set([GROK_EXIT_PLAN_METHOD, GROK_QUESTION_METHOD, GROK_FOLDER_TRUST_METHOD]),

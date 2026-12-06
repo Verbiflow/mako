@@ -537,24 +537,24 @@ function withKeyToken(raw: string | null, keyTokens: KeyTokens): string | null {
   } catch { return raw }
 }
 
-const CodexPrincipal = z.object({
+const CodexPrincipal = z.lazy(() => z.object({
   auth_mode: z.string().optional(),
   OPENAI_API_KEY: z.string().nullable().optional(),
   tokens: z.object({ account_id: z.string().optional() }).nullable().optional(),
-})
+}))
 
 /** What the export reads of Codex's tokens; the payload keeps them all, the refresh token withheld. */
-const CodexTokenFields = z.object({
+const CodexTokenFields = z.lazy(() => z.object({
   access_token: z.string().optional().catch(undefined),
   id_token: z.string().optional().catch(undefined),
-})
+}))
 
 /**
  * Codex's `auth.json`, from whichever store the home's config names: a
  * ChatGPT sign-in without its refresh token, or an API key as it is.
  */
 /** What the mirror reads of Codex's sign-in shape, `{ auth }`: its refresh token and its account. */
-const CodexChainSchema = z.object({ auth: z.object({ tokens: z.object({ refresh_token: z.string().min(1).optional(), account_id: z.string().min(1).optional() }).loose() }).loose() }).loose()
+const CodexChainSchema = z.lazy(() => z.object({ auth: z.object({ tokens: z.object({ refresh_token: z.string().min(1).optional(), account_id: z.string().min(1).optional() }).loose() }).loose() }).loose())
 
 /** The refresh token in Codex's sign-in shape; an API key has none. */
 function codexRefreshToken(payload: Record<string, JsonValue>): string | null {

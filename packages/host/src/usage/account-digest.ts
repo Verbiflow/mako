@@ -1,4 +1,4 @@
-import { USAGE_DIGEST_HOURS, USAGE_DIGEST_ROWS, UsageDigestSchema, type UsageDigest, type UsageLimitReading } from "@mako/protocol/account-usage"
+import { USAGE_DIGEST_DAYS, USAGE_DIGEST_ROWS, UsageDigestSchema, type UsageDigest, type UsageLimitReading } from "@mako/protocol/account-usage"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 
 /** A spend is said at most this often: the account's figures are a glance, not a meter. */
@@ -102,10 +102,14 @@ export class UsageDigestUpload {
   }
 }
 
-/** A summary's hours as the account keeps them: the last `USAGE_DIGEST_HOURS`, newest kept when there are too many. */
+/**
+ * A summary's hours as the account keeps them: the last `USAGE_DIGEST_DAYS`, by the hour for the last
+ * `USAGE_DIGEST_HOURS` and by the day before (the summary sums them so). Past `USAGE_DIGEST_ROWS`, the oldest hours
+ * are summed by the day as well (`fitted`), so a busy place's 90 days still fit.
+ */
 export function digestOf(summary: UsageSummary, limits: UsageLimitReading[], name: string, now: number): UsageDigest {
-  const from = Math.floor(now / 3_600_000) - USAGE_DIGEST_HOURS
-  const hours = (summary.hours ?? []).filter(([hour]) => hour >= from).slice(-USAGE_DIGEST_ROWS)
+  const from = Math.floor(now / HOUR) - USAGE_DIGEST_DAYS * 24
+  const hours = fitted((summary.hours ?? []).filter(([hour]) => hour >= from), USAGE_DIGEST_ROWS)
   const round = (usd: number) => Math.round(usd * 1e6) / 1e6
   return UsageDigestSchema.parse({
     name: name.slice(0, 128) || "This computer",
@@ -114,4 +118,45 @@ export function digestOf(summary: UsageSummary, limits: UsageLimitReading[], nam
     hours: hours.map(([hour, source, tokens, cost, estimated, calls]) => [hour, source, Math.round(tokens), round(cost), round(Math.min(estimated, cost)), calls]),
     limits: limits.slice(0, 32),
   })
+}
+
+const HOUR = 3_600_000
+type HourRow = NonNullable<UsageSummary["hours"]>[number]
+
+/** The hour a row's local day begins at, on this machine's clock: where a day row stands. */
+function dayOf(hour: number): number {
+  const day = new Date(hour * HOUR)
+  day.setHours(0, 0, 0, 0)
+  return Math.floor(day.getTime() / HOUR)
+}
+
+/**
+ * `rows` (oldest first) in at most `cap`: the oldest days' hours summed into one row a source a day, a day at a time,
+ * until the rest fit; every token and dollar stays in. Seven sources busy every hour of a month were 5,208 hour rows,
+ * past the cap, and cutting the oldest dropped the 90 days' first two months. Only with more days than even day rows
+ * fit (64 sources every day) are the oldest dropped.
+ */
+export function fitted(rows: readonly HourRow[], cap: number): HourRow[] {
+  if (rows.length <= cap) return [...rows]
+  const days = new Map<string, HourRow>()
+  let count = rows.length
+  let index = 0
+  while (count > cap && index < rows.length) {
+    const day = dayOf(rows[index]![0])
+    for (; index < rows.length && dayOf(rows[index]![0]) === day; index += 1) {
+      const [, source, tokens, cost, estimated, calls] = rows[index]!
+      const key = `${day}:${source}`
+      const held = days.get(key)
+      if (!held) {
+        days.set(key, [day, source, tokens, cost, estimated, calls])
+        continue
+      }
+      held[2] += tokens
+      held[3] += cost
+      held[4] += estimated
+      held[5] += calls
+      count -= 1
+    }
+  }
+  return [...days.values(), ...rows.slice(index)].slice(-cap)
 }

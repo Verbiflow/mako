@@ -16,9 +16,9 @@ const SWEEP_TIMEOUT_MS = 15 * 60_000
 /** How long an agent must have been still before a sweep the person asked for takes it. */
 const PERSON_QUIET_MS = 5 * 60_000
 
-const StampSchema = z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional(), dormant: z.boolean().optional() })
-const StampsSchema = z.record(z.string(), StampSchema)
-const SweepSchema = z.object({
+const StampSchema = z.lazy(() => z.object({ size: z.number(), mtimeMs: z.number(), rule: z.number().optional(), dormant: z.boolean().optional() }))
+const StampsSchema = z.lazy(() => z.record(z.string(), StampSchema))
+const SweepSchema = z.lazy(() => z.object({
   directory: z.string(),
   agentId: z.string().optional(),
   outcome: z.enum(["collected", "skipped"]),
@@ -33,13 +33,13 @@ const SweepSchema = z.object({
   vacuumed: z.boolean(),
   ms: z.number(),
   stamp: StampSchema.optional(),
-})
-const ReadingSchema = z.object({ agentId: z.string(), stamp: z.string(), running: z.boolean(), stillMs: z.number() }).nullable()
-const RetiredSchema = z.discriminatedUnion("outcome", [
+}))
+const ReadingSchema = z.lazy(() => z.object({ agentId: z.string(), stamp: z.string(), running: z.boolean(), stillMs: z.number() }).nullable())
+const RetiredSchema = z.lazy(() => z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("removed"), bytes: z.number() }),
   z.object({ outcome: z.literal("kept"), reason: z.string() }),
-])
-const CompactedSchema = z.object({ outcome: z.enum(["vacuumed", "skipped"]), reason: z.string().optional(), fileBefore: z.number(), fileAfter: z.number(), ms: z.number() })
+]))
+const CompactedSchema = z.lazy(() => z.object({ outcome: z.enum(["vacuumed", "skipped"]), reason: z.string().optional(), fileBefore: z.number(), fileAfter: z.number(), ms: z.number() }))
 
 type Stamp = z.infer<typeof StampSchema>
 /** A worker that ended without its reply: stopped, timed out, or failed. */

@@ -12,9 +12,9 @@ export const STOP_GRACE_MS = 10_000
 /** Where in its worker data a `StoppableWorker` hands its worker the port it is stopped through. */
 export const STOP_PORT = "makoStopPort"
 /** A stoppable worker's data: an object, which its stop port joins. */
-const WorkerDataSchema = z.record(z.string(), z.unknown())
+const WorkerDataSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 /** The stop port, as a worker finds it in its data. */
-const StopPortSchema = z.object({ [STOP_PORT]: z.instanceof(MessagePort) })
+const StopPortSchema = z.lazy(() => z.object({ [STOP_PORT]: z.instanceof(MessagePort) }))
 
 /**
  * A worker its host stops by asking it to end itself (`exitWhenStopped`), and terminates only if it hasn't by the

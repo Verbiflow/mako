@@ -67,7 +67,7 @@ const WHOLE_TREE = "tree"
 /** `thread` for a search of every Thread of the caller's project on this device. */
 const WHOLE_PROJECT = "project"
 /** A call's arguments, as most harnesses record them: one JSON object. */
-const CallArgumentsSchema = z.record(z.string(), z.json())
+const CallArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 type Action = (typeof ACTIONS)[number]
 
 export interface ThreadHistoryDeps {

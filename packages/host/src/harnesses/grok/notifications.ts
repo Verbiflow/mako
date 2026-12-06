@@ -57,20 +57,20 @@ const PAGER_METHODS = new Set([
   "_x.ai/announcements/update",
 ])
 
-const GrokUpdate = z.looseObject({ sessionUpdate: z.string() })
+const GrokUpdate = z.lazy(() => z.looseObject({ sessionUpdate: z.string() }))
 /** `_meta.eventId` is Grok's own id for the update, the same live and saved. */
-const Envelope = z.object({ sessionId: z.string(), update: GrokUpdate, _meta: z.looseObject({ eventId: z.string().optional() }).optional() })
-const Session = z.object({ sessionId: z.string() })
+const Envelope = z.lazy(() => z.object({ sessionId: z.string(), update: GrokUpdate, _meta: z.looseObject({ eventId: z.string().optional() }).optional() }))
+const Session = z.lazy(() => z.object({ sessionId: z.string() }))
 const count = z.number().int().nonnegative().nullish()
 const text = z.string().nullish()
-const RetryState = z.object({
+const RetryState = z.lazy(() => z.object({
   type: z.string(),
   attempt: count,
   max_retries: count,
   reason: text,
   error_type: text,
-})
-const SummaryGenerated = z.object({ session_summary: text })
+}))
+const SummaryGenerated = z.lazy(() => z.object({ session_summary: text }))
 
 export function grokNotification(method: string, params: JsonObject): AcpNotificationDecoding | undefined {
   if (WORKSPACE_METHODS.has(method) || PAGER_METHODS.has(method)) return { kind: method, notices: [] }

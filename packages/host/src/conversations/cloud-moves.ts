@@ -107,13 +107,13 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
  * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
  */
 /** What a device says of itself (`mako:agents-capabilities`), read for the moves it takes alone. */
-const MovesSpokenSchema = z.object({ moves: z.number().optional() }).loose()
+const MovesSpokenSchema = z.lazy(() => z.object({ moves: z.number().optional() }).loose())
 
 /** How a device that took a move's hand-over says it stands (`mako:move-hand-over`), read for its phase alone. */
-const DeviceHandOverStateSchema = z.object({ phase: z.string() }).loose()
+const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).loose())
 
 /** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
-const ReadyAnswerSchema = z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), account: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose()
+const ReadyAnswerSchema = z.lazy(() => z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), account: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -186,7 +186,7 @@ function stepOperation(move: MoveId, step: "release" | "cancel" | "confirm" | "r
   return namedUuid(`mako move\0${move}\0${step}`)
 }
 
-const PlanSessionSchema = z.object({
+const PlanSessionSchema = z.lazy(() => z.object({
   session: z.string(),
   /** The journal its window shows, which keeps its id in the cloud. */
   conversationId: z.string(),
@@ -210,7 +210,7 @@ const PlanSessionSchema = z.object({
   account: z.string().optional(),
   /** What the last send pushed of its records, each unit at its head: what the machine must hold before it writes them. */
   holdings: RecordHoldingsSchema.optional(),
-})
+}))
 type PlanSession = z.infer<typeof PlanSessionSchema>
 
 /**
@@ -221,7 +221,7 @@ type PlanSession = z.infer<typeof PlanSessionSchema>
 const PhaseSchema = z.enum(["preparing", "released", "handed", "claimed", "started", "kept-here"])
 
 /** A move's plan as it's kept on disk: the way back reads a moved Thread's from it. */
-const QuietSchema = z.object({ mark: HistoryMarkSchema, state: z.string() })
+const QuietSchema = z.lazy(() => z.object({ mark: HistoryMarkSchema, state: z.string() }))
 
 export const MovePlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
@@ -304,10 +304,10 @@ type Paused = NonNullable<Plan["handingOff"]>["paused"][number]
  * Turns a handoff paused as this Mac went off, for a Thread that didn't move (`goesOff`): none goes on here until this
  * Mac hears its account again, so the Thread reads idle for Continue in the cloud from another device meanwhile.
  */
-const ParkedSchema = z.object({
+const ParkedSchema = z.lazy(() => z.object({
   version: z.literal(1),
   turns: z.array(z.object({ move: z.string(), thread: z.string(), conversationId: z.string(), requestId: z.string(), stopped: z.array(z.string()).default([]), at: z.number() })),
-})
+}))
 type Parked = z.infer<typeof ParkedSchema>["turns"][number]
 /** A parked turn nothing took up for this long is forgotten. */
 const PARKED_KEPT_MS = 7 * 24 * 60 * 60_000

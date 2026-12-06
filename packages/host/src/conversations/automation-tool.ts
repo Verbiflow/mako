@@ -163,7 +163,7 @@ export class AutomationTool {
 type JsonInput = string | number | boolean | null | undefined | readonly JsonInput[] | { readonly [key: string]: JsonInput }
 
 const JsonSchema = z.json()
-const JsonObjectSchema = z.record(z.string(), z.json())
+const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 function json(value: JsonInput): JsonValue {
   return JsonSchema.parse(JSON.parse(JSON.stringify(value ?? null)))

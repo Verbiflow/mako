@@ -34,14 +34,14 @@ export const DEPENDENCY_INSTALL_ARGS = ["install", "--no-audit", "--no-fund", "-
 const NAMED = 3
 
 const HIDDEN_LOCKFILE = join("node_modules", ".package-lock.json")
-const lockPackages = z.object({
+const lockPackages = z.lazy(() => z.object({
   packages: z.record(z.string(), z.object({
     version: z.string().optional(),
     optional: z.boolean().optional(),
     devOptional: z.boolean().optional(),
     peer: z.boolean().optional(),
   })).optional(),
-})
+}))
 
 /**
  * Packages the checkout's package-lock.json lists that its node_modules
