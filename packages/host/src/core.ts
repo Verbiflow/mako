@@ -20,7 +20,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import type { CloudRunStart } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -48,7 +48,6 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { errorMessage } from "./base/error-message.js"
 import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
@@ -138,12 +137,6 @@ const CommandKilledSchema = z.object({ killed: z.literal(true) }).loose()
 const ProofAnswer = z.json()
 /** A host call's arguments to another device, read as JSON before they go (`placeLink`). */
 const DEVICE_CALL_ARGS = z.json().array()
-/** A return another device answered (`ThreadReturnOutcome`), read only as far as its kind and why. */
-const RelayedReturnSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("back") }).loose(),
-  z.object({ kind: z.literal("stayed"), reason: z.string() }).loose(),
-  z.object({ kind: z.literal("unsettled"), reason: z.string(), waitsOn: z.enum(["cloud", "here"]) }).loose(),
-])
 
 /** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 /** When a stop still running says where it is: well before the 15 s a machine's agent or a test waits for it. */
@@ -2235,57 +2228,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
     worktrees: cloudWorktrees,
-    // A cloud Thread another device moved there, or one begun there, taken here as an arrival is
-    // (docs/device-network.md): cloned through this device's one checkout finder, in a worktree made for it.
-    ...config.machineAgentFd === undefined && !fixtureDesk && {
-      take: {
-        cloudThreadOf: (conversationId) => cloudConversations.cloudThreadOf({ conversationId }),
-        rows: (cloudThread) => [...cloudConversations.listedRows()].filter((row) => row.runsOn.kind === "cloud" && row.runsOn.threadId === cloudThread),
-        checkout: (remote) => {
-          const checkouts = late.conversations?.checkouts
-          if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-          return checkouts.find(remote)
-        },
-        arrivalFolder: (repoRoot, name) => {
-          const worktrees = workspaces.worktrees
-          if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
-          return worktrees.arrivalFolder(repoRoot, name)
-        },
-        attachWorktree: (input) => {
-          const store = threads.store
-          if (!store) throw new Error("The Thread store closed.")
-          store.attachWorktree(input)
-        },
-        arrived: (conversationIds) => cloudConversations.arrived(conversationIds),
-      },
-    },
   })
   late.cloudReturns = cloudReturns
-  /**
-   * A cloud Thread going to another of the person's devices, which takes it (docs/device-network.md): that device's own
-   * return, relayed through the account. Its answer is the return's, as that device ends it; one this device didn't
-   * hear says so, and asking again joins the return there.
-   */
-  const returnOn = async (device: { device: string; name: string }, conversationId: string, move: string): Promise<ThreadReturnOutcome> => {
-    try {
-      const value = await devicesLink.call({ kind: "device", device: device.device, name: device.name }, "mako:thread-return", DEVICE_CALL_ARGS.parse([conversationId, move]))
-      const outcome = RelayedReturnSchema.safeParse(value)
-      if (!outcome.success) return { kind: "unsettled", reason: `${device.name} answered in a way this device doesn't read. Update Mako on both, then ask again.`, waitsOn: "cloud" }
-      // SAFETY: the schema checked the kind and what each kind must say; the rest (`landed`, `missing`) is the other host's
-      // own `ThreadReturnOutcome`, passed on as it said it for the window to show.
-      return outcome.data as ThreadReturnOutcome
-    } catch (error) {
-      return { kind: "unsettled", reason: `Mako couldn't hear ${device.name}: ${errorMessage({ error })}. Ask again to follow the move there.`, waitsOn: "cloud" }
-    }
-  }
-  /** A device the person named for a return (`ThreadReturnOptions.to`): this one, another, or why none is. */
-  const returnTarget = async (name: string): Promise<{ here: true } | { device: string; name: string } | { why: string }> => {
-    const [devices, self] = await Promise.all([devicesLink.devices(), devicesLink.self()])
-    if (!self) return { why: "This device isn't signed in to Mako, so it can't reach your other devices." }
-    const named = deviceNamed(devices, self, name)
-    if ("why" in named) return named
-    return named.here ? { here: true } : { device: named.device.id, name: named.device.name }
-  }
   // The worktree here of a Thread in the cloud follows it at each turn's end, until the person changes it here.
   late.cloudFollow = cloudConversations && new CloudFollow({
     folder: join(environment.dataRoot, "cloud", "follow"),
@@ -2357,7 +2301,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       refusal: (id) => cloudMoves.refusal(id),
       treeKeeps: (id) => cloudMoves.treeKeeps(id),
       bringBack: (id, move) => cloudReturns.bringBack(id, move),
-      bringTo: (id, move, to) => returnOn(to, id, move),
       continue: (id, op) => cloudContinues.press(id, op),
     } : undefined,
     // A device the move names, among the account's (`deviceNamed`), as a Fin's place is found.
@@ -3902,11 +3845,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (channel === "mako:thread-return" && cloudReturns) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-return`'s schema before routing it.
         const [conversationId, move, options] = args as [string, string, ThreadReturnOptions | undefined]
-        // Toward another of the person's devices: relayed there, and that device takes the Thread.
-        const target = options?.to ? await returnTarget(options.to.name) : undefined
-        if (target && "why" in target) return { handled: true, value: encodeRuntimeValue({ kind: "stayed", reason: target.why } satisfies ThreadReturnOutcome) }
-        if (target && "device" in target) return { handled: true, value: encodeRuntimeValue(await returnOn(target, conversationId, move)) }
-        return { handled: true, value: encodeRuntimeValue(await cloudReturns.bringBack(conversationId, move, options?.project !== undefined ? { project: options.project } : {})) }
+        return { handled: true, value: encodeRuntimeValue(await cloudReturns.bringBack(conversationId, move, options)) }
       }
       if (channel === "mako:thread-harness-check" && cloudMoves && harnessCheck) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-harness-check`'s schema before routing it.

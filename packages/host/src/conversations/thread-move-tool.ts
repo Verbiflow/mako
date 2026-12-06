@@ -27,11 +27,6 @@ export interface HostMoves {
   /** Why the tree of agents the Thread is part of keeps it here (`CloudMoves.treeKeeps`); undefined when none does. */
   treeKeeps(conversationId: string): string | undefined
   bringBack(conversationId: string, move: string): Promise<ThreadReturnOutcome>
-  /**
-   * A cloud Thread taken by another of the person's devices: that device's own return (`mako:thread-return`), relayed;
-   * absent where this host can't reach them.
-   */
-  bringTo?(conversationId: string, move: string, to: { device: string; name: string }): Promise<ThreadReturnOutcome>
   continue(conversationId: string, op: string): Promise<ThreadContinueOutcome>
 }
 
@@ -107,11 +102,7 @@ export class ThreadMoveTool {
         if (place === "device") return refused("not-yours", "This Thread runs on another device: move it from there.")
         return returned(await moves.bringBack(conversationId, key))
       }
-      // A cloud Thread goes straight there: that device takes it, cloned if need be, whichever device it came from.
-      if (place === "cloud") {
-        if (!moves.bringTo) return refused("unavailable", `This host can't reach ${found.name} to take the Thread there.`)
-        return returned(await moves.bringTo(conversationId, key, { device: found.device, name: found.name }))
-      }
+      if (place === "cloud") return refused("kept-here", `A cloud Thread goes to ${found.name} by coming back to the device it came from first: bring it back, then move it on.`)
       if (place === "device") return refused("not-yours", `This Thread runs on another device: move it to ${found.name} from there.`)
       return this.#toPlace(moves, conversationId, key, own, { device: found.device, name: found.name })
     }
@@ -200,10 +191,8 @@ export class ThreadMoveTool {
   /** A cloud machine can't reach its Mac: its agent asks, and the person's allow presses Bring it back where they are. */
   #fromTheMac(input: ThreadsMoveInput, own: string | undefined): ThreadsMoveResult {
     if (input.to === "cloud") return refused("already-there", "This Thread runs in the cloud already.")
-    if (input.to === "device" && !input.device) return refused("no-device", "Name the device: to: device with device set to its name, as the account lists the person's devices.")
+    if (input.to === "device") return refused("from-the-mac", localWords("A cloud Thread goes to a device by coming back to the Mac it came from first: the person brings it back there, then moves it on."))
     if (!own) return refused("from-the-mac", localWords("A cloud Thread comes back from the Mac it came from: the person presses Bring it back to this Mac there, or runs `mako thread move back --conversation <id>` in a shell on it."))
-    // A machine can't reach the person's devices: the person's allow sends it there, from where they answer.
-    if (input.to === "device" && input.device) return { outcome: "asked", ask: this.#deps.gate.ask(own, { kind: "back", to: { name: input.device } }).id, next: AFTER_MOVE.askedTo(input.device) }
     return { outcome: "asked", ask: this.#deps.gate.ask(own, { kind: "back" }).id, next: AFTER_MOVE.askedBack }
   }
 }

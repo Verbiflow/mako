@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { MoveCheckpointSchema, ReturnDepartureSchema, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
-import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
+import type { ArchivedThread } from "@mako/protocol/thread-listing"
 import { describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
@@ -17,7 +17,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, reattachWorktree, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -137,17 +137,8 @@ const ReturnPlanSchema = z.object({
    * archive kept, and one that can't be taken here stays archived rather than going back to a machine.
    */
   from: z.literal("archive").optional(),
-  /**
-   * A take: this device didn't move the Thread to the cloud (another of the account's did, or it began there), so it
-   * comes here as a new arrival does, into a worktree made before the cloud was asked: `here`, in this device's
-   * checkout `repoRoot` of `repository`. `forward` is then the handoff this device claims, built from the account's
-   * list and the moving device's own handoff the cloud kept (`ThreadTaking`); `folder` the machine's, which it packs.
-   */
-  take: z.object({ repository: z.object({ url: z.string(), branch: z.string().optional() }), here: z.string(), repoRoot: z.string() }).optional(),
 })
 type ReturnPlan = z.infer<typeof ReturnPlanSchema>
-/** A conversation's ID as a Session's journals name it in a handoff. */
-const JournalIdSchema = z.uuid()
 type Kept = NonNullable<ReturnPlan["kept"]>
 /** A return still under way, one a later ask for the same Thread goes on with rather than beginning another. */
 const OPEN_PHASES: readonly ReturnPlan["phase"][] = ["preparing", "released", "applied", "claimed"]
@@ -208,20 +199,6 @@ export type CloudReturnsOptions = {
   carryNotes?(thread: string, notes: CarriedNotes): void
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
   worktrees: CloudWorktrees
-  /**
-   * What taking a cloud Thread this device didn't move there needs (docs/device-network.md): the cloud Thread a
-   * conversation runs in and the account's rows of it, this device's checkout of a repository (`PlacedCheckouts.find`),
-   * where its worktree goes (`ThreadWorktreeService.arrivalFolder`), the worktree kept as the Thread's, and its
-   * conversations answered here once it's taken. Absent, only a Thread this device moved there comes here.
-   */
-  take?: {
-    cloudThreadOf(conversationId: string): Promise<string | undefined>
-    rows(cloudThread: string): ListedSession[]
-    checkout(remote: string): Promise<{ folder: string } | { refused: string }>
-    arrivalFolder(repoRoot: string, name: string): string
-    attachWorktree(input: { path: string; thread: ThreadId; repoRoot: string; project: string; branch: string; base: string }): void
-    arrived(conversationIds: readonly string[]): Promise<void>
-  }
 }
 
 export class CloudReturns {
@@ -385,15 +362,12 @@ export class CloudReturns {
   /** The return of the Thread of `conversationId` still under way here, if one is: begun and neither done nor stayed. */
   async #open(conversationId: string): Promise<ReturnPlan | undefined> {
     const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
-    // A take's Thread isn't in this device's store until it's claimed: its plan is found by its cloud Thread.
-    const cloudThread = thread ? undefined : await this.#options.take?.cloudThreadOf(conversationId).catch(() => undefined)
-    if (!thread && !cloudThread) return undefined
+    if (!thread) return undefined
     let open: ReturnPlan | undefined
     for (const name of await readdir(this.#options.folder).catch(() => [])) {
       if (!name.endsWith(".json")) continue
       const plan = ReturnPlanSchema.safeParse(JSON.parse(await readFile(join(this.#options.folder, name), "utf8").catch(() => "null"))).data
-      const same = plan && (thread ? plan.thread === thread : plan.take !== undefined && plan.cloudThread === cloudThread)
-      if (plan && same && OPEN_PHASES.includes(plan.phase) && (!open || plan.began > open.began)) open = plan
+      if (plan?.thread === thread && OPEN_PHASES.includes(plan.phase) && (!open || plan.began > open.began)) open = plan
     }
     return open
   }
@@ -404,7 +378,6 @@ export class CloudReturns {
     if (!account || !(await account.id())) throw new Error(localWords("Bringing a Thread back needs this Mac signed in to Mako Cloud."))
     const threads = this.#options.threads()
     if (!threads) throw new Error("Returns need the Thread store, which didn't open.")
-    if (!archived && !(await this.#cameFromHere(conversationId))) return this.#planTake(conversationId, move)
     const placed = threads.journalPlacement(conversationId)
     if (!placed) throw new Error("This conversation isn't in a Thread.")
     const owners = new Set<string>()
@@ -447,138 +420,6 @@ export class CloudReturns {
     // worktree's, so a follow under way finishes first and none lays anything after.
     await this.#options.worktrees.returnWrite(forward.cloudThread, () => this.#ready(placed.thread, forward, options.project))
     return { move, thread: placed.thread, asked: conversationId, cloudThread: forward.cloudThread, folder: forward.folder, forward: forward.handoff, sessions, left, phase: "preparing", device, began: Date.now(), timings: {} }
-  }
-
-  /**
-   * Whether the Thread of `conversationId` is one this device moved to the cloud, which comes back by its forward move;
-   * one that runs anywhere but the cloud says so on that way too. Otherwise this device takes it (`#planTake`).
-   */
-  async #cameFromHere(conversationId: string): Promise<boolean> {
-    const threads = this.#options.threads()
-    const placed = threads?.journalPlacement(conversationId)
-    if (!threads || !placed) return !this.#options.take
-    const owners = new Set<string>()
-    for (const { session } of threads.threadSessions(placed.thread)) {
-      const execution = threads.execution(session)
-      if (execution?.state !== "elsewhere" || execution.owner.kind !== "cloud") return true
-      owners.add(execution.owner.runtime)
-    }
-    const [runtime] = owners
-    if (owners.size !== 1 || !runtime || !this.#options.take) return true
-    return (await this.#forward(placed.thread, RuntimeIdSchema.parse(runtime)).catch(() => undefined)) !== undefined
-  }
-
-  /**
-   * A take's plan: the cloud Thread and its Sessions as the account lists them, named as the device that moved it there
-   * released them (its handoff, which the cloud kept), and this device's worktree for it, cloned if need be, made before
-   * the cloud is asked anything. Refused, with why, before then.
-   */
-  async #planTake(conversationId: string, move: MoveId): Promise<ReturnPlan> {
-    const take = this.#options.take
-    const threads = this.#options.threads()
-    if (!take || !threads) throw new Error(localWords("This Mac has no record of the move that took this Thread to the cloud."))
-    const cloudThread = await take.cloudThreadOf(conversationId)
-    if (!cloudThread) throw new Error(localWords("This Thread doesn't run in the cloud."))
-    const account = this.#account()
-    // From a cloud that doesn't say, the account's list stands in: its rows name the repository and the folder too.
-    const taking = await account.threadTaking?.(cloudThread)
-    const rows = take.rows(cloudThread)
-    const repository = taking?.repository ?? rows.find((row) => row.repository)?.repository
-    const folder = taking?.folder ?? rows.find((row) => row.folder)?.folder
-    if (!repository || !folder) throw new Error(localWords("Mako can't tell which repository this Thread works in there, so it can't come to this device. Bring it back to the device it came from."))
-    const sent = HandoffSchema.safeParse(taking?.moved?.handoff).data
-    // Each conversation the cloud Thread has: the account's rows of it, and any of this device's own there not listed yet.
-    const members: Array<{ conversationId: string; harness: string; nativeId?: string; session?: string; generation: number; forkOf?: string; order?: number; mode?: string }> = rows.map((row) => ({
-      conversationId: row.conversation, harness: row.harness, generation: row.generation,
-      ...row.nativeId && { nativeId: row.nativeId }, session: row.session, ...row.forkOf && { forkOf: row.forkOf }, ...row.order !== undefined && { order: row.order },
-    }))
-    for (const own of this.#options.cloud.threadConversations(cloudThread)) {
-      const listed = members.find((member) => member.conversationId === own.conversationId)
-      if (listed) {
-        if (own.mode) listed.mode = own.mode
-        continue
-      }
-      members.push({ conversationId: own.conversationId, harness: own.harness, generation: 1, ...own.nativeId && { nativeId: own.nativeId }, ...own.mode && { mode: own.mode } })
-    }
-    if (!members.length) throw new Error(localWords("The account lists nothing of this Thread in the cloud yet. Try again in a moment."))
-    // Each by the Session this device's store already files it in, if it does; else the one the account lists.
-    const left: string[] = []
-    const bySession = new Map<string, { generation: number; journals: string[]; forkOf?: string; order?: number }>()
-    const sessions: z.infer<typeof ReturnSessionSchema>[] = []
-    let thread: ThreadId | undefined
-    for (const member of members) {
-      const local = threads.journalPlacement(member.conversationId)
-      thread ??= local?.thread
-      const session = local?.session ?? SessionIdSchema.safeParse(member.session).data
-      const nativeId = member.nativeId ?? await this.#nativeThere(cloudThread, member.conversationId).catch(() => undefined)
-      if (!session || !nativeId || !JournalIdSchema.safeParse(member.conversationId).success) {
-        left.push(member.conversationId)
-        continue
-      }
-      const known = threads.execution(session)?.generation ?? 0
-      const entry = bySession.get(session) ?? { generation: 0, journals: [], ...member.forkOf && { forkOf: member.forkOf }, ...member.order !== undefined && { order: member.order } }
-      entry.generation = Math.max(entry.generation, member.generation, known)
-      entry.journals.push(member.conversationId)
-      bySession.set(session, entry)
-      sessions.push({ session, conversationId: member.conversationId, harness: member.harness, nativeId, generation: 1, begun: true, ...member.mode && { modeId: member.mode } })
-    }
-    if (!sessions.length) throw new Error(localWords("Nothing of this Thread has started in the cloud yet, so there's nothing to bring to this device."))
-    if (left.length) hostLog("returns", "conversations of a cloud Thread that never started there aren't taken", { move, conversations: left.join(", ") })
-    const ordered = [...bySession.entries()].sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
-    const person = threads.person()
-    const owner = sent?.thread.owner ?? (person.kind === "person" ? person.principal : undefined)
-    const threadId = thread ?? sent?.thread.id ?? ThreadIdSchema.safeParse(rows[0]?.thread).data
-    if (!owner || !threadId) throw new Error("Mako can't tell whose Thread this is, so it can't come to this device.")
-    const handoff = HandoffSchema.parse({
-      move,
-      source: { kind: "cloud", runtime: cloudRuntimeOf(cloudThread) },
-      target: threads.self,
-      releasedAt: Date.now(),
-      thread: {
-        ...sent?.thread,
-        id: threadId,
-        owner,
-        ...!sent?.thread.title && rows[0]?.threadTitle && { title: rows[0].threadTitle },
-      },
-      sessions: ordered.map(([id, entry], position) => {
-        const was = sent?.sessions.find((each) => each.id === id)
-        const parent = was?.parent ?? (entry.forkOf && entry.forkOf !== id ? SessionIdSchema.parse(entry.forkOf) : undefined)
-        // One past every generation known of it: the cloud's, and this store's own.
-        return { id, origin: was?.origin ?? (parent ? "fork" : "new"), ...parent && { parent }, position: was?.position ?? position, generation: entry.generation + 1, journals: entry.journals }
-      }),
-    })
-    for (const session of sessions) session.generation = handoff.sessions.find((each) => each.id === session.session)?.generation ?? 1
-    const device = await account.deviceId()
-    if (!device) throw new Error(localWords("This Mac isn't one of the account's devices, so nothing can be sent to it."))
-    // Last, as it changes this device: its checkout of the repository, cloned if it has none, and a worktree in it.
-    const made = await this.#options.worktrees.returnWrite(cloudThread, () => this.#makeTakeWorktree(repository.url, folder))
-    hostLog("returns", "this device takes a cloud Thread it didn't move there", { move, cloudThread, sessions: sessions.length, moved: taking?.moved?.move ?? null, told: taking !== undefined })
-    return {
-      move, thread: handoff.thread.id, asked: conversationId, cloudThread, folder, forward: handoff, sessions, left, phase: "preparing", device,
-      take: { repository: { url: repository.url, ...repository.branch && { branch: repository.branch } }, ...made },
-      began: Date.now(), timings: {},
-    }
-  }
-
-  /** A worktree here for a Thread this device takes: in its checkout of `url`, cloned if it has none, fetched. */
-  async #makeTakeWorktree(url: string, folder: string): Promise<{ here: string; repoRoot: string }> {
-    const take = this.#options.take
-    if (!take) throw new Error("Taking a cloud Thread isn't wired here.")
-    const found = await take.checkout(url)
-    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${url.replace(/^https:\/\//, "")}: ${found.refused}`))
-    const repoRoot = found.folder
-    // The machine's checkpoint builds on the remote's commits: fetched, so they're here.
-    await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
-    const here = take.arrivalFolder(repoRoot, basename(folder))
-    await reattachWorktree(this.#options.git, repoRoot, here, undefined)
-    return { here, repoRoot }
-  }
-
-  /** A take's worktree, made for it and holding nothing of the person's, removed once the Thread stays in the cloud. */
-  async #dropTakeWorktree(plan: ReturnPlan): Promise<void> {
-    const take = plan.take
-    if (!take || !existsSync(take.here)) return
-    await this.#options.git.output(take.repoRoot, ["worktree", "remove", "--force", take.here]).catch((error: Error) => hostWarn("returns", "a worktree made for a Thread that stayed in the cloud couldn't be removed", { move: plan.move, folder: take.here, error: error.message }))
   }
 
   /** The native session a conversation begun in the cloud runs there, as its machine says; undefined if it never started. */
@@ -629,7 +470,7 @@ export class CloudReturns {
       }
       if (plan.phase === "released") {
         step({ kind: "bringing" })
-        const outcome = await (plan.take ? this.#takeHere(plan) : this.#take(plan))
+        const outcome = await this.#take(plan)
         if (outcome) return outcome
       }
       if (plan.phase === "applied") {
@@ -644,13 +485,11 @@ export class CloudReturns {
         // Every conversation of the cloud Thread is answered here from now, then each begun there gets its journal
         // here from its records, under its own id: the window's tab of it goes on here.
         await this.#options.cloud.releaseThread(plan.cloudThread)
-        if (plan.take) await this.#options.take?.arrived(plan.sessions.map((session) => session.conversationId))
         for (const session of plan.sessions) {
           if (!session.begun) continue
           if (!session.path) throw new Error(`the records of ${session.harness}'s session ${session.nativeId} came back with no path`)
-          await this.#options.capture(session.conversationId, session.path, plan.take?.here ?? plan.folder)
+          await this.#options.capture(session.conversationId, session.path, plan.folder)
         }
-        if (plan.take) await this.#keepTakeWorktree(plan)
         await heard(this.#account().finishReturn(plan.cloudThread, plan.move))
         await dropKept(plan.kept)
         await this.#options.followed?.forget(plan.cloudThread)
@@ -682,11 +521,9 @@ export class CloudReturns {
   async #release(plan: ReturnPlan): Promise<ThreadReturnOutcome | undefined> {
     const account = this.#account()
     // A machine that took a carry gives one back; one from before carries is never asked for what it can't read.
-    // A take asks for one always: what it holds of other repositories and outside files is said, never lost.
-    const carry = plan.take !== undefined || (await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined))?.takesCarry === true
-    // Beside the cloud's steps, not after them: the copy is taken while the machine packs. A take's worktree was made
-    // for it, so there's nothing of the person's to keep.
-    const keeping = plan.take ? Promise.resolve({ kept: undefined }) : this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#keep(plan)).then((kept) => {
+    const carry = (await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined))?.takesCarry === true
+    // Beside the cloud's steps, not after them: the copy is taken while the machine packs.
+    const keeping = this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#keep(plan)).then((kept) => {
       // Kept, it's the plan's: a return that stays removes it, one that comes puts it back on a failure.
       if ("kept" in kept) plan.kept = kept.kept
       return kept
@@ -995,103 +832,6 @@ export class CloudReturns {
   }
 
   /**
-   * A take's step 4: the machine's checkout laid in the worktree made for it, each Session's records taken into its
-   * harness's store here, and what it carried from outside its folder kept apart, since none of it left this device. A
-   * failure gives the Thread back to the cloud, and the worktree, which held nothing of the person's, goes (`#stay`).
-   */
-  async #takeHere(plan: ReturnPlan): Promise<ThreadReturnOutcome | undefined> {
-    const departure = plan.departure
-    const take = plan.take
-    if (!departure || !take) throw new Error("the return was released with nothing packed")
-    const account = this.#account()
-    try {
-      let carried: OpenedCarry | undefined
-      const outsideBytes = new Map<string, Buffer>()
-      const scratch = await mkdtemp(join(this.#options.folder, `${plan.move}-take-`))
-      try {
-        const file = join(scratch, "checkpoint.bundle")
-        await account.readCheckpoint(plan.cloudThread, departure.checkpoint.sha256, file)
-        if (departure.carry) {
-          const carryFile = join(scratch, "carry.bundle")
-          await account.readCheckpoint(plan.cloudThread, departure.carry.sha256, carryFile)
-          carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
-          if (carried.carry.repositories.length > 1) throw new Error(localWords("A project of several repositories doesn't move to another device yet. Bring it back to the device it came from."))
-          for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
-        }
-        await this.#options.worktrees.returnWrite(plan.cloudThread, () => applyMoveCheckpoint(this.#options.git, take.here, file, departure.checkpoint, { replace: true }))
-      } finally {
-        await rm(scratch, { recursive: true, force: true })
-      }
-      const received = await withFreshLink(() => account.threadRecords(plan.cloudThread), (link) => this.#options.receiveRecords(link, departure.sessions))
-      hostLog("returns", "a taken Thread's checkout and records came here", { move: plan.move, sessions: received.map((each) => `${each.harness}: pulled ${describeSync(each.pulled)}; ${each.restored.kind}`).join("; ") })
-      for (const each of received) {
-        const restored = each.restored
-        const mine = plan.sessions.filter((session) => session.harness === each.harness && session.nativeId === each.nativeId)
-        if (restored.kind === "outdated") {
-          for (const session of mine) {
-            session.transcript = true
-            if (each.kept) session.path = each.kept
-          }
-          continue
-        }
-        if (restored.kind === "forked") throw new Error(`${each.harness} here holds a copy of this session that went on without the cloud's turns.`)
-        if (restored.kind === "refused") throw new Error(restored.reason)
-        for (const session of mine) session.path = restored.path
-      }
-      // Before anything is claimed: a conversation begun there after the take was planned would be left on a machine
-      // that ends, so it's given back instead.
-      const carriedHere = new Set([...plan.sessions.map((session) => session.conversationId), ...plan.left])
-      const missed = (this.#options.take?.rows(plan.cloudThread) ?? []).filter((row) => !carriedHere.has(row.conversation))
-      if (missed.length) throw new Error("A conversation began in the cloud as the Thread set off; bring it here again to bring that one too.")
-      const pathless = plan.sessions.find((session) => !session.path)
-      if (pathless) throw new Error(`${pathless.harness}'s session ${pathless.nativeId} didn't come here.`)
-      // Nothing outside the worktree left this device, so nothing from there is put in place: each waits, kept apart.
-      const waiting = join(this.#options.outside ?? join(this.#options.folder, "..", "outside"), plan.thread)
-      const opened = carried
-      const done: OutsideReturned = opened
-        ? await returnOutside({
-          ...opened,
-          bytes: async (path) => {
-            const bytes = outsideBytes.get(path)
-            if (!bytes) throw new Error("its bytes didn't come with the carry")
-            return bytes
-          },
-        }, await planOutsideReturn(opened.carry, new Map()), waiting)
-        : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
-      if (carried?.history) await this.#options.carryHistory?.(carried.history)
-      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files })
-      if (done.unsent.length || done.waiting.length || done.failed.length) {
-        const result: ReturnLanded = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: done.waiting, ...done.unsent.length && { unsent: done.unsent }, ...done.failed.length && { failed: done.failed }, kept: waiting } }
-        plan.landed = result
-        const note = landedNote(result, waiting)
-        if (note) plan.note = note
-      }
-    } catch (error) {
-      const reason = errorMessage({ error })
-      hostWarn("returns", "a Thread couldn't be taken here; it's given back to the cloud", { move: plan.move, reason })
-      const given = await heard(account.giveBackReturn(plan.cloudThread, plan.move, reason))
-      if (given.phase === "given-back") return this.#stay(plan, given.reason)
-      throw new Error(localWords(`the cloud reads the return as ${given.phase} after this device gave it back`), { cause: error })
-    }
-    plan.phase = "applied"
-    plan.timings.applied = Date.now() - plan.began
-    await this.#write(plan)
-    return undefined
-  }
-
-  /** A taken Thread's worktree here kept as its own, as one Mako made for it is. */
-  async #keepTakeWorktree(plan: ReturnPlan): Promise<void> {
-    const take = plan.take
-    if (!take || !this.#options.take) return
-    const git = this.#options.git
-    const [base, branch] = await Promise.all([
-      git.output(take.here, ["rev-parse", "HEAD"]).then((text) => text.trim()),
-      git.output(take.here, ["symbolic-ref", "-q", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
-    ])
-    this.#options.take.attachWorktree({ path: take.here, thread: plan.thread, repoRoot: take.repoRoot, project: take.repoRoot, branch, base })
-  }
-
-  /**
    * The person's changes to `folder` while the Thread was away, merged into the machine's checkout laid there
    * (`mergeReturned`); nothing to merge when the worktree still read as what this Mac sent (`base`).
    */
@@ -1169,12 +909,6 @@ export class CloudReturns {
   #claim(plan: ReturnPlan): void {
     const threads = this.#options.threads()
     if (!threads) throw new Error("The Thread store closed.")
-    if (plan.take) {
-      // A take claims the Thread as the account listed it, which this store may not hold at all yet.
-      const releasedAt = plan.timings.released === undefined ? Date.now() : plan.began + plan.timings.released
-      this.#options.claim({ operationId: namedUuid(`mako return\0${plan.move}\0claim`), handoff: { ...plan.forward, releasedAt }, actor: threads.person() })
-      return
-    }
     const here = threads.threadHandoff(plan.thread)
     const handoff = HandoffSchema.parse({
       move: plan.move,
@@ -1192,7 +926,6 @@ export class CloudReturns {
     plan.reason = reason
     await this.#write(plan)
     await dropKept(plan.kept)
-    await this.#dropTakeWorktree(plan)
     // Its machine runs it again once told; until then it's still the cloud's, and a later start tells it.
     await this.#tellStay(plan).catch((error: Error) => hostWarn("returns", "a machine still to be told its Thread stays couldn't be told yet", { move: plan.move, error: error.message }))
     hostLog("returns", "a Thread stayed in the cloud", { move: plan.move, reason })

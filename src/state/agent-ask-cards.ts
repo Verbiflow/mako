@@ -2,7 +2,6 @@ import { toast } from "sonner"
 import { AgentAskAnswerSchema, AgentAskWantSchema, agentAskLine, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
 import type { AskCard } from "@/lib/ask-card"
-import type { ThreadReturnOptions } from "@mako/host/contracts/cloud-threads"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ProposalWant } from "@/state/agent-asks"
 import { localWords } from "@mako/protocol/computer-words"
@@ -17,10 +16,10 @@ import { localWords } from "@mako/protocol/computer-words"
  * What its agent asked, as every surface draws an ask (`AskCard`, shared with Setup's): who asked, what it wants, why,
  * and its two answers, which say whether they landed so a card can be answered again when one didn't.
  *
- * `pressBack`: how this surface brings a Thread back once the person allows its agent's ask to come back, or sends it to
- * the device the ask names (`to`). A surface without one (the Inbox) can't answer that ask, so its card says where to.
+ * `pressBack`: how this surface brings a Thread back once the person allows its agent's ask to come back. A surface
+ * without one (the Inbox) can't answer that ask, so its card says where to.
  */
-export function agentAskCard(conversationId: string, ask: AgentAsk, harness: string, pressBack?: (conversationId: string, options?: ThreadReturnOptions) => void, review?: (want: ProposalWant) => void): AskCard {
+export function agentAskCard(conversationId: string, ask: AgentAsk, harness: string, pressBack?: (conversationId: string) => void, review?: (want: ProposalWant) => void): AskCard {
   const words = agentAskWords(ask.want, harness)
   const line = agentAskLine(ask.want)
   const said = { who: harness, want: line.charAt(0).toLowerCase() + line.slice(1), description: words.description, detail: words.detail }
@@ -42,7 +41,7 @@ export function agentAskCard(conversationId: string, ask: AgentAsk, harness: str
   }
   const allow = async () => {
     const answered = await answerAgentAsk(conversationId, ask, true)
-    if (answered && ask.want.kind === "back") pressBack?.(conversationId, ask.want.to && { to: ask.want.to })
+    if (answered && ask.want.kind === "back") pressBack?.(conversationId)
     return answered
   }
   return {

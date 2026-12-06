@@ -4792,12 +4792,7 @@ const inputs = {
     z.tuple([
       z.string(),
       z.string(),
-      z
-        .object({
-          project: z.string().optional(),
-          to: z.object({ name: z.string() }).optional(),
-        })
-        .optional(),
+      z.object({ project: z.string().optional() }).optional(),
     ]),
   "mako:thread-run": () => z.tuple([z.string()]),
   "mako:thread-scratch": () => z.tuple([]),

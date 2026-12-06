@@ -33,7 +33,7 @@ import { SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import { cloudRuntimeOf, namedUuid } from "@mako/host/conversations/cloud-moves"
-import { DeviceIdSchema, MoveIdSchema, type RuntimeId } from "@mako/host/contracts/thread-execution"
+import { MoveIdSchema, type RuntimeId } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
@@ -1406,46 +1406,6 @@ test("every Session the account lists is listed here, unopened and waking nothin
   const reading = reads
   say("account-changed")
   await until("the new account's list read", () => reads > reading && shown(cloudConversation) !== undefined && shown(studioConversation) === undefined)
-})
-
-test("a Thread this Mac moved to the cloud that another device took from there: its store records it as that device's, once, and it's listed as that device's", async () => {
-  const machine = await cloudMachine()
-  const myDevice = await machine.account.deviceId()
-  const studio = "8e4b1f20-6a7c-4d9e-b0f1-2c3d4e5f6a7c"
-  const folder = join(scratch, "taken")
-  await mkdir(folder, { recursive: true })
-  let clock = 1_000
-  const store = new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
-  after(() => store.close())
-  // This Mac's Thread, moved to a cloud Thread as `CloudMoves` leaves it, and followed here as this Mac's own there.
-  const moved = randomUUID()
-  const placed = store.registerJournal({ conversationId: moved, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-0", path: "/codex/n-0.jsonl" }] }, store.person())
-  const cloudThread = "t-00000000000000ac"
-  await machine.account.createThread(cloudThread, REPOSITORY)
-  const runtime = cloudRuntimeOf(cloudThread)
-  const move = MoveIdSchema.parse(randomUUID())
-  store.beginMove({ move, thread: placed.thread, target: { kind: "cloud", runtime }, actor: store.person() })
-  const handoff = store.release({ operationId: randomUUID(), move, actor: store.person() })
-  store.confirm({ operationId: randomUUID(), receipt: { move, owner: { kind: "cloud", runtime }, sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })) }, actor: store.person() })
-  const before = store.execution(placed.session)!.generation
-  // The Studio took it from the cloud while this Mac slept: the account lists it there, past what this Mac knew.
-  const row: ListedSession = {
-    session: placed.session, thread: placed.thread, conversation: moved, harness: "codex", title: "Fix the greeting", state: "idle", folder: CLONE,
-    createdAt: "2026-12-06T07:20:00.000Z", activityAt: "2026-12-06T07:20:00.000Z", generation: before + 3, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-12-06T07:20:01.000Z",
-  }
-  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
-  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
-  machine.account.onThreadListings = () => () => {}
-  const router = new CloudConversations({ account: () => machine.account, file: join(folder, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY, threads: () => store })
-  after(() => router.dispose())
-  await router.adopt({ conversationId: moved, threadId: cloudThread, harness: "codex", repository: REPOSITORY })
-  await router.start()
-  const shown = () => router.summaries().find((summary) => summary.session.id === moved)
-  await until("listed as the Studio's", () => shown()?.elsewhere === "Studio")
-  const execution = store.execution(placed.session)
-  assert.deepEqual(execution?.state === "elsewhere" && [execution.owner, execution.generation], [{ kind: "device", device: studio }, before + 3], "its store follows it as the Studio's")
-  assert.equal(await router.cloudThreadOf({ conversationId: moved }), undefined, "no longer this Mac's in the cloud")
-  assert.equal(store.movedOn({ from: { kind: "cloud", runtime }, to: { kind: "device", device: DeviceIdSchema.parse(studio) }, sessions: [{ id: placed.session, generation: before + 3 }], actor: store.person() }), 0, "recorded once")
 })
 
 test("a second Mako on this Mac, which lists this Mac's own sessions as its own, adds no rows here; another device's rows say its name once it's heard of, and their Thread's name", async () => {

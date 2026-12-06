@@ -24,7 +24,6 @@ import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from 
 import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
-import type { ThreadTaking } from "@mako/protocol/thread-taking"
 import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest, MoveHandOverState, ReturnDeparture, ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
@@ -208,11 +207,6 @@ export interface CloudAccount {
   /** A return to the archive, archived: the cloud ends the Thread's machine and keeps its records. */
   archiveReturn(threadId: string, move: string): Promise<ReturnState>
   returnState(threadId: string, move: string): Promise<ReturnState | undefined>
-  /**
-   * What this device needs to take a cloud Thread it didn't move there (`ThreadTakingSchema`); undefined from a cloud
-   * that doesn't say, which the account's list stands in for.
-   */
-  threadTaking?(threadId: string): Promise<ThreadTaking | undefined>
   /** The account's Sessions as every device lists them (`GET /v1/sessions`), and the account stream's number then. */
   sessionListings?(): Promise<SessionListings>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
@@ -744,7 +738,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     finishReturn: (threadId, move) => cloud.finishReturn(threadId, move),
     archiveReturn: (threadId, move) => cloud.archiveReturn(threadId, move),
     returnState: (threadId, move) => cloud.returnState(threadId, move),
-    threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
     waitMessage: (session, id, input) => cloud.waitMessage(session, id, input),
     editWaiting: (session, id, expectedText, text) => cloud.editWaiting(session, id, expectedText, text),

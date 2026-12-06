@@ -62,10 +62,8 @@ const START_BYTES = 1_162_000
  * Mac's install, sign-in and version lines keeping quiet for it draw with the composer; the device's chip, its line,
  * the send's check and the start's loadout load with the cloud start's line (`cloudStartCode`,
  * `start-elsewhere-code.ts`), whose shared pieces the build then groups into fewer, larger chunks before the first paint.
- * Raised 200 bytes the same day: a cloud agent's ask to go to another device draws on the composer's card (its line,
- * words and the device its allow sends the return to, `agent-asks.ts`, `agent-ask-words.ts`).
  */
-const PAINT_BYTES = 2_791_200
+const PAINT_BYTES = 2_791_000
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/

@@ -58,18 +58,8 @@ The slots path stays for what the account places on a person's machine by itself
 "Move to <machine>" through it: that machine is a place in the picker, and a move there is a move to the device.
 
 **Built:** the host's half (PR 1): `mako:thread-move` with `to: {device}` moves a Thread to that device as its own,
-from any device to any other, through the steps of section 2. A cloud Thread goes to any device of the account by that
-device's own `mako:thread-return`: on the device it came from it's the return that exists; on any other it's a take
-(`CloudReturns.#planTake`), built from the account alone, with the device it came from absent. The take reads the cloud
-Thread's rows and the gateway's `GET /v1/threads/<id>/taking` (its repository and folder, and the moving device's
-handoff the cloud kept, `ThreadTakingSchema`; the list alone against an older gateway), clones or finds the repository
-(`PlacedCheckouts`) and makes a worktree in it before the cloud is asked, then runs the return's steps toward itself:
-the machine releases to it, its checkout is laid in that worktree, the records are taken and the Thread is claimed in
-its store past every generation the cloud knew, under the same IDs. A Thread begun in the cloud lands the same way.
-What it carried from outside its folder waits apart, since none of it left that device; a project of several
-repositories is given back, as a move to a device refuses one. The device it came from hears the account list it on
-the other device and records it so (`ThreadStore.movedOn`), so its windows, rail and `thread_move` treat it as that
-device's (`test-cloud-takes.ts`, `test-cloud-conversations.ts`).
+from any device to any other, through the steps of section 2. A cloud Thread's return to a device other than the one
+it left is not built yet.
 
 ## 2. A move to a device
 
@@ -239,10 +229,8 @@ an agent that's told "Codex isn't signed in on build-box" can move it on the har
 
 **Built:** PR 3: `thread_move` takes `to: device` with the device's name (`mako thread move device <name>`), found as a
 Fin's place is (`deviceNamed`); an ask below full access names the device in its card. `back` is unchanged, and this
-device named brings a cloud Thread back, and a cloud Thread named to another device goes straight there: the call relays
-to that device's `mako:thread-return`, which takes it (section 1). A cloud machine's own agent asks the person, as
-`back` does, with the device's name (`AgentAskWant` back's `to`); their allow sends it there from where they answer
-(`ThreadReturnOptions.to`, relayed by their host).
+device named brings a cloud Thread back. A cloud Thread sent to another device is refused until the cloud's return
+takes any destination.
 
 ## Order of work
 
@@ -260,5 +248,3 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 3. `thread_move` to another device by its name (#1896).
 4. One checkout finder per device; a chosen device's harnesses, models and accounts on the chip, with Install there or
    the nearest harness ready there before the send.
-5. A cloud Thread taken by any of the account's devices, its own device absent, and followed there by the device it
-   came from; `thread_move` relays it there (#1911, with the gateway's taking read).

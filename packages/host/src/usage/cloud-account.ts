@@ -30,7 +30,6 @@ import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
-import { ThreadTakingSchema, type ThreadTaking } from "@mako/protocol/thread-taking"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { Agent, fetch as fetchWith, type Response as CloudResponse } from "undici"
@@ -1588,15 +1587,6 @@ export class CloudAccounts {
   async returnState(threadId: string, move: string): Promise<ReturnState | undefined> {
     const response = await this.#call("returns.state", "GET", `/v1/threads/${encodeURIComponent(threadId)}/returns/${move}`, undefined, false, [404])
     return response.status === 404 ? undefined : ReturnStateSchema.parse(await response.json())
-  }
-
-  /**
-   * What this device needs to take a cloud Thread another device moved there, or one that began there
-   * (`ThreadTakingSchema`); undefined from a cloud that doesn't say, which the account's list stands in for.
-   */
-  async threadTaking(threadId: string): Promise<ThreadTaking | undefined> {
-    const response = await this.#call("returns.taking", "GET", `/v1/threads/${encodeURIComponent(threadId)}/taking`, undefined, false, [404])
-    return response.status === 404 ? undefined : ThreadTakingSchema.parse(await response.json())
   }
 
   /** One step of a return; a step the record has gone past is answered with the record, which the caller reads. */

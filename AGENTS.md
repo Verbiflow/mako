@@ -7037,20 +7037,9 @@ An agent moves its Thread there with `thread_move` `to: device` and the device's
 name (`mako thread move device <name>`), found among the account's devices as a
 Fin's place is (`deviceNamed`): on full access at once, below it once the person
 allows the ask, whose card names the device (`AgentAskWant` move's `to`). This
-device named brings a cloud Thread back; a cloud Thread named to another device
-is relayed to that device's `mako:thread-return` (`HostMoves.bringTo`), and a
-cloud machine's agent asks the person with the device's name (`back`'s `to`,
-pressed as `ThreadReturnOptions.to`) (`test-thread-move-tool.ts`,
-`test:agent-ask-ui`'s `ask=move-device`).
-A cloud Thread goes to a device that didn't move it there by that device's
-`mako:thread-return`: `CloudReturns` takes it (`#planTake`, `#takeHere`) from the
-account's rows of it and the gateway's `ThreadTaking` read (`GET
-/v1/threads/<id>/taking`; the list alone against an older gateway), clones the
-repository, makes a worktree before the cloud is asked, and claims it past the
-cloud's generation under the same IDs. The device it came from hears the list
-name the other device past what its store knew and records it so
-(`ThreadStore.movedOn`, `CloudConversations.#tookElsewhere`)
-(`test-cloud-takes.ts` in `test:moves`).
+device named brings a cloud Thread back; a cloud Thread goes to another device by
+coming back first (`test-thread-move-tool.ts`, `test:agent-ask-ui`'s
+`ask=move-device`).
 A device has one checkout finder (`Conversations.checkouts`, `PlacedCheckouts`):
 a Thread started there (`mako:place-checkout`), one moved there and a Fin placed
 there all ask it, and it keys a find by remote before its first look, so two asks

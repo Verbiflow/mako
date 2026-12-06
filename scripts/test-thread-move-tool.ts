@@ -53,7 +53,7 @@ function deviceNamed(name: string): { here: true } | { device: string; name: str
 }
 
 function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]> } = {}) {
-  const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string } | { kind: "take"; id: string; move: string; to: { device: string; name: string } }> = []
+  const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string }> = []
   // What `LiveAsks` keeps in each conversation's control: a new tool over the same map is a host after a restart.
   const kept = options.kept ?? new Map<string, AgentAsk[]>()
   const moves: HostMoves = {
@@ -65,11 +65,6 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
     treeKeeps: (id) => options.tree?.[id],
     bringBack: async (id, move) => {
       calls.push({ kind: "back", id, move })
-      return { kind: "back" }
-    },
-    // That device's own return, relayed: it takes the Thread.
-    bringTo: async (id, move, to) => {
-      calls.push({ kind: "take", id, move, to })
       return { kind: "back" }
     },
     continue: async (id, op) => {
@@ -226,14 +221,6 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   assert.equal(machine.kept.get("h")?.length, 1, "asked once")
   assert.equal(refusalOf(await machine.tool.move(agent("nobody"), { to: "back", clientKey: "k" })), "from-the-mac")
   assert.equal(refusalOf(await machine.tool.move(agent("s-h"), { to: "cloud", clientKey: "k" })), "already-there")
-  // To another device: a machine can't reach the person's devices, so it asks, naming the device, as `back` does.
-  const elsewhere = world({ m: { session: "s-m", place: "here", tier: "full" } }, { machine: true })
-  const toDevice = await elsewhere.tool.move(agent("s-m"), { to: "device", device: "build-box", clientKey: "k" })
-  assert.equal("outcome" in toDevice && toDevice.outcome, "asked")
-  assert.match("next" in toDevice ? toDevice.next : "", /goes to build-box/)
-  assert.deepEqual(elsewhere.kept.get("m")?.map((ask) => ask.want), [{ kind: "back", to: { name: "build-box" } }], "the ask names the device")
-  assert.deepEqual(elsewhere.calls, [])
-  assert.equal(refusalOf(await elsewhere.tool.move(agent("s-m"), { to: "device", clientKey: "k2" })), "no-device")
 }
 
 {
@@ -284,11 +271,9 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   const before = calls.length
   assert.deepEqual(await tool.move({ kind: "person" }, { to: "device", device: "studio", conversation: "away", clientKey: "p2" }), { outcome: "back" }, "a cloud Thread sent to this device comes back")
   assert.equal(calls.at(-1)?.kind, "back")
-  assert.deepEqual(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "away", clientKey: "p3" }), { outcome: "back" }, "a cloud Thread goes straight to another device, which takes it")
-  const taken = calls.at(-1)
-  assert.deepEqual(taken?.kind === "take" && [taken.id, taken.to], ["away", { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" }], "relayed to that device's own return")
+  assert.equal(refusalOf(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "away", clientKey: "p3" })), "kept-here", "a cloud Thread goes to another device by coming back first")
   assert.equal(refusalOf(await tool.move({ kind: "person" }, { to: "device", device: "build-box", conversation: "there", clientKey: "p4" })), "not-yours", "another device's Thread moves from there")
-  assert.equal(calls.length, before + 2)
+  assert.equal(calls.length, before + 1)
 }
 
 // Every door: the in-Thread server, `mako mcp` and `mako thread move`, against one host's socket.

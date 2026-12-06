@@ -32,10 +32,7 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
       }
     }
     case "back":
-    {
-      const to = want.to?.name
-      return { title, description: "with its worktree, branch and sessions", detail: to ? `It goes to ${to}, and the cloud machine ends.` : localWords("Its work comes back to the Mac it came from, and the cloud machine ends."), allow: to ? `Move to ${to}` : "Bring it back", keep: "Keep in the cloud" }
-    }
+      return { title, description: "with its worktree, branch and sessions", detail: localWords("Its work comes back to the Mac it came from, and the cloud machine ends."), allow: "Bring it back", keep: "Keep in the cloud" }
     case "rename":
       return { title, description: "its title in the list", detail: "The title it shows everywhere; the agent's work goes on as it is.", allow: "Rename", keep: "Keep this title" }
     case "archive":
