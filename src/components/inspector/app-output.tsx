@@ -4,6 +4,12 @@ import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import { Shimmer } from "@/components/ui/shimmer"
 import { terminalTheme } from "@/lib/terminal-theme"
+import {
+  TERMINAL_LINE_HEIGHT,
+  TERMINAL_MINIMUM_CONTRAST,
+  drawWithWebgl,
+  measureUnicode11,
+} from "@/lib/terminal-renderer"
 import { cn } from "@/lib/utils"
 import { usePrefs } from "@/state/prefs"
 import {
@@ -74,15 +80,21 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
       cursorInactiveStyle: "none",
       fontFamily: fontFamily || style.getPropertyValue("--font-mono"),
       fontSize,
-      lineHeight: 1.4,
+      lineHeight: TERMINAL_LINE_HEIGHT,
+      minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST,
       scrollback: 5_000,
       convertEol: true,
+      allowProposedApi: true,
       overviewRuler: { width: 8 },
       theme: terminalTheme(style),
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
+    measureUnicode11(terminal)
     terminal.open(element)
+    const stopWebgl = drawWithWebgl(terminal, () => {
+      if (element.isConnected && element.clientWidth > 0) fit.fit()
+    })
     const hideCursor = "\x1b[?25l"
     terminal.write(hideCursor)
     const unsubscribe = driver.subscribeOutput(cwd, outputKey, (text, reset) => {
@@ -97,6 +109,7 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
     return () => {
       unsubscribe()
       resize.disconnect()
+      stopWebgl()
       terminal.dispose()
     }
   }, [cwd, outputKey, fontSize, fontFamily, theme])

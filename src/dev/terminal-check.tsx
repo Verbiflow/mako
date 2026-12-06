@@ -126,6 +126,32 @@ export function terminalFor(id: string) {
     terminal.element?.closest(`[data-terminal-session="${id}"]`)
   )!
 }
+/**
+ * The lines a terminal under `scope` shows, read from its buffer: WebGL draws no text into the page. Undefined while
+ * no terminal is open there.
+ */
+function terminalText(scope = ""): string | undefined {
+  const element = document.querySelector(`${scope} .xterm`.trim())
+  const terminal = terminals.findLast((entry) => entry.element === element)
+  if (!terminal) return undefined
+  const buffer = terminal.buffer.active
+  const lines: string[] = []
+  for (let row = buffer.viewportY; row < buffer.viewportY + terminal.rows; row++)
+    lines.push(buffer.getLine(row)?.translateToString(true) ?? "")
+  return lines.join("\n")
+}
+Object.assign(window, { terminalText })
+/** Whether the terminal under `scope` draws with WebGL: its screen holds the canvas the addon draws in. */
+export function drawsWithWebgl(scope = "") {
+  return document.querySelector(`${scope} .xterm-screen canvas`.trim()) !== null && document.querySelector(`${scope} .xterm-rows`.trim()) === null
+}
+/** Loses the WebGL context of the terminal under `scope`, as a GPU process restart does. */
+export function loseWebglContext(scope = "") {
+  // The screen also holds the link layer's 2D canvas, which answers no WebGL context.
+  const canvases = document.querySelectorAll<HTMLCanvasElement>(`${scope} .xterm-screen canvas`.trim())
+  const context = [...canvases].map((canvas) => canvas.getContext("webgl2")).find((found) => found !== null)
+  context?.getExtension("WEBGL_lose_context")?.loseContext()
+}
 export function rendererCount() {
   return terminals.length
 }
