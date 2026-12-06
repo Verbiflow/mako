@@ -167,9 +167,7 @@ export function pricingKey(model: string | undefined): string | null {
   if (provider && provider !== "anthropic" && provider !== "openai" && provider !== "google") return null
   const value = (separator >= 0 ? normalized.slice(separator + 1) : normalized)
     .replace(/\./g, "-")
-    .replace(/\s*\((minimal|low|medium|high|xhigh|max|auto|none)\)$/, "")
-    // A display name, as Antigravity's store keeps some calls' models: "Gemini 4 Neon (High)".
-    .replace(/\s+/g, "-")
+    .replace(/\((minimal|low|medium|high|xhigh|max|auto|none)\)$/, "")
     .replace(/-(minimal|low|medium|high|xhigh|max|auto|none)$/, "")
     .replace(/-fast$/, "")
 
@@ -204,10 +202,6 @@ export function pricingKey(model: string | undefined): string | null {
     return "claude-haiku-3"
 
   if (value.startsWith("gemini-3-8-flash")) return "gemini-3.8-flash"
-  // Antigravity's orchestrator routes run a Gemini 4 model and are priced at its rate, as T3 Code prices them.
-  if (value === "gemini-pro-orchestrator-neon") return "gemini-4-neon"
-  if (value === "gemini-pro-orchestrator-argon" || value === "gemini-pro-orchestrator-g1-pro") return "gemini-4-argon"
-  if (value === "gemini-pro-orchestrator") return "gemini-4-carbon"
   for (const name of ["neon", "carbon", "argon", "hydrogen"]) if (value === `gemini-4-${name}` || value.startsWith(`gemini-4-${name}-`)) return `gemini-4-${name}`
 
   for (const [prefix, key] of OPENAI_PREFIXES) if (value === prefix || value.startsWith(`${prefix}-`)) return key

@@ -20,7 +20,6 @@ import { recoveryLabel, requestRecovery, type RecoveryAction } from "@/state/req
 import { useTranscriptSource } from "./source-context"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
-import { desktop } from "@/state/desktop"
 import { turnWords } from "@/state/prompt-delivery"
 
 
@@ -151,9 +150,6 @@ export function FailureRow({ conversationId, request, quoted = false, compact = 
         return
       case "sign-in":
         window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
-        return
-      case "open":
-        void desktop.openUrl(action.url)
         return
       case "remind-at":
         remindAtReset(conversationId, action.at)

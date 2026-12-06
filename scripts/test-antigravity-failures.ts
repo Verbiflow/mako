@@ -23,33 +23,6 @@ assert.equal(agyApiError(perMinute)?.window, "Per-minute limit", "a Gemini API k
 assert.equal(agyApiError("Agent execution terminated due to error."), undefined)
 console.log("PASS: Gemini's error reads as its code, status and words, and as a limit when its status or reason says so")
 
-// agy 1.5 may give the HTTP response's JSON body after the words, pretty-printed or compact, past control characters
-// (T3 Code's fixtures for #47723 and #41210, from agy's error steps): its reset and reason read from there too.
-type ErrorBody = { error: { code: number; status: string; message: string; details: object[] } }
-const withBody = (words: string, status: string, body: ErrorBody, compact: boolean) =>
-  `${words}\u001aHTTP ${status}\n\n${compact ? JSON.stringify(body) : JSON.stringify(body, null, 2)}\n`
-const quotaBody = (metadata: Record<string, string>) => ({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exhausted for test model.", details: [
-  { "@type": "type.googleapis.com/google.rpc.ErrorInfo", domain: "cloudcode-pa.googleapis.com", metadata, reason: "QUOTA_EXHAUSTED" },
-  { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
-] } })
-const VERIFY = "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn"
-const verifyBody = (url: string | undefined) => ({ error: { code: 403, status: "PERMISSION_DENIED", message: "Verify your account to continue.", details: [
-  { "@type": "type.googleapis.com/google.rpc.Help", links: [] },
-  { "@type": "type.googleapis.com/google.rpc.ErrorInfo", domain: "cloudcode-pa.googleapis.com", metadata: { validation_url: url }, reason: "VALIDATION_REQUIRED" },
-] } })
-for (const compact of [false, true]) {
-  const json = withBody("RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.", "429 Too Many Requests", quotaBody({ quotaResetDelay: "3600s", quotaResetTimeStamp: "2026-11-09T01:05:00Z" }), compact)
-  assert.deepEqual(agyApiError(json), { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exhausted for test model.", limit: true, resetsAt: Date.parse("2026-11-09T01:05:00Z") }, "the body's reset, and the words end before the status line")
-  const verifying = (url: string | undefined) => agyApiError(withBody("Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue.", "403 Forbidden", verifyBody(url), compact))
-  assert.deepEqual(verifying(VERIFY), { code: 403, status: "PERMISSION_DENIED", message: "Verify your account to continue.", limit: false, verify: { url: VERIFY } })
-  assert.deepEqual(verifying("https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture")?.verify, { url: "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture" }, "the classic page too")
-  assert.deepEqual(verifying(undefined)?.verify, {}, "Google asked without a page: still a verification")
-  assert.deepEqual(verifying("https://accounts.google.com.example.invalid/v3/signin/continue?plt=fixture")?.verify, {}, "a page that isn't Google's is never offered")
-  assert.deepEqual(verifying("https://accounts.google.com/v3/signin/continue?plt=fixture\u0007")?.verify, {}, "nor one carrying a control character")
-}
-assert.equal(agyApiError(overloaded)?.verify, undefined)
-console.log("PASS: a JSON body's quota reset and reason read; Google's ask to verify an account names its page only when the page is Google's")
-
 const decoder = new AcpDecoder(antigravityAcp, () => undefined)
 const chunk = (text: string): SessionNotification => ({ sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } })
 const live = (text: string) => decoder.update(chunk(text)).flatMap((item) => item.kind === "update" ? [item.update] : [])

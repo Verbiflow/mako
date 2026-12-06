@@ -8,7 +8,7 @@ import { antigravityCompaction } from "./compaction.js"
 import { antigravityOwnTurns } from "./own-turns.js"
 import { antigravityResume } from "./resume.js"
 import { AgyLiveFiles } from "./live-files.js"
-import { agyLastStep, agyPromptFailure } from "./store-steps.js"
+import { agyLastStep, agyStepFailure } from "./store-steps.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
 import { AGY_SPAWNS } from "./routing.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
@@ -53,7 +53,7 @@ export const antigravityAcp: ProviderAcpSource = {
     const before = agyLastStep(locate())?.idx ?? -1
     return () => {
       const after = agyLastStep(locate())
-      return after && after.idx > before && after.step_type === AGY_STEP.errorMessage ? agyPromptFailure(after.payload) : undefined
+      return after && after.idx > before && after.step_type === AGY_STEP.errorMessage ? agyStepFailure(after.payload) : undefined
     }
   },
   // agy words the failure that ended its turn as an agent message; its store keeps it as the turn's error step.

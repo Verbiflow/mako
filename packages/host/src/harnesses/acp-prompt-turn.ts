@@ -1,13 +1,12 @@
 import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import type { ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
-import type { FailureLink } from "../contracts/provider-failure.js"
 import { randomUUID } from "node:crypto"
 import type { PromptResponse } from "@agentclientprotocol/sdk"
 import { errorMessage } from "../base/error-message.js"
 
 export type AcpTurnResult =
   | { kind: "completed"; stopReason: PromptResponse["stopReason"] }
-  | { kind: "failed"; error: string; failureEvidence?: ProviderFailureEvidence; failureLink?: FailureLink }
+  | { kind: "failed"; error: string; failureEvidence?: ProviderFailureEvidence }
 
 export class AcpPromptTurn {
   readonly id = randomUUID()
@@ -37,8 +36,8 @@ export class AcpPromptTurn {
     if (this.acceptsSteering) this.canceled = true
   }
 
-  failed(reason: string, failureEvidence?: ProviderFailureEvidence, failureLink?: FailureLink): void {
-    this.result = { kind: "failed", error: reason, ...failureEvidence && { failureEvidence }, ...failureLink && { failureLink } }
+  failed(reason: string, failureEvidence?: ProviderFailureEvidence): void {
+    this.result = { kind: "failed", error: reason, ...failureEvidence && { failureEvidence } }
   }
 
   /**

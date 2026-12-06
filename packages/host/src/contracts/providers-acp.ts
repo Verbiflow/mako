@@ -209,8 +209,6 @@ export interface LiveSessionState {
   error?: string
   /** Secret-free provider-boundary evidence for this error; cleared before the next turn. */
   failureEvidence?: ProviderFailureEvidence
-  /** The page that clears this error, where the harness named one (`FailureLink`); cleared with the error. */
-  failureLink?: import("./provider-failure.js").FailureLink
   /**
    * Background commands the provider's process still runs after its turn
    * ended, as the provider reports them. They die with that process, so

@@ -50,17 +50,6 @@ export type ProviderFailureKind = (typeof PROVIDER_FAILURE_KINDS)[number]
 export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network"] as const
 export type HostFailureKind = (typeof HOST_FAILURE_KINDS)[number]
 
-/**
- * A page the harness named that clears a failure, such as Google's account verification: the failure row's one action
- * opens it. Only a harness's own reading of its store or protocol sets one, and only to a page it checked is its
- * provider's own.
- */
-export interface FailureLink {
-  url: string
-  /** The action's words: "Verify your Google account". */
-  label: string
-}
-
 export interface ProviderFailure {
   kind: ProviderFailureKind
   /** Whether an unchanged attempt may succeed. This is not delivery or replay-safety evidence. */

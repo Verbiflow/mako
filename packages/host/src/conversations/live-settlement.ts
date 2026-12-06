@@ -33,7 +33,6 @@ export function settleRequest(request: LiveRequest, session: LiveSessionState, e
     status,
     error: session.error,
     failureEvidence: session.failureEvidence,
-    failureLink: status === "failed" ? session.failureLink : undefined,
     nativeRun:
       request.nativeRun && session.nativeForkId
         ? { ...request.nativeRun, forkId: session.nativeForkId }

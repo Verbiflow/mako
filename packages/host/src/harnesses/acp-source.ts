@@ -229,21 +229,11 @@ export type AcpSideQuestions =
     }
   | DriverAbsent
 
-/**
- * A failure the harness's own store recorded for a prompt: its words, and where the harness knows them, its kind
- * (`failureEvidence`; without it the words alone don't decide one) and the page that clears it.
- */
-export interface AcpPromptFailure {
-  error: string
-  failureEvidence?: import("../contracts/provider-failure-evidence.js").ProviderFailureEvidence
-  failureLink?: import("../contracts/provider-failure.js").FailureLink
-}
-
 export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<AcpPlanDecoder>, Pick<ProviderLiveDriver, "nativeSource" | "approvalEvidence" | "planning" | "approvalAnswerDigest" | "backgroundStop" | "nativePromptIdentity" | "questions" | "goals" | "review" | "attachments"> {
   /** Reads spend on the prompt reply for agents that report it there. */
   promptUsage?(result: PromptResponse | JsonObject): UsageObservation[]
   /** Checks the native store for a terminal executor failure added by this prompt. */
-  watchPromptFailure?(locate: () => string | undefined): () => AcpPromptFailure | undefined
+  watchPromptFailure?(locate: () => string | undefined): () => string | undefined
   fork: AcpFork
   sideQuestions: AcpSideQuestions
   agents: AcpAgents

@@ -247,7 +247,6 @@ export const LiveRequestSchema = z.object({
     .optional(),
   ...StoredFailureFields,
   failureEvidence: ProviderFailureEvidenceSchema.optional(),
-  failureLink: z.object({ url: z.string(), label: z.string() }).optional(),
   /** The session's usage reading when this request was dispatched; `spend` is measured from it. */
   usageFrom: z.object({
     tokens: TokenCountsSchema.optional(),

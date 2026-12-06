@@ -25,17 +25,6 @@ type AccountUsage = import("../src/lib/types.ts").AccountUsage
 assert.deepEqual(listPrice("claude-opus-5-5"), listPrice("anthropic/claude-opus-5-5-high"))
 assert.equal(estimateUsageCost("claude-opus-5-5", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }), listPrice("claude-opus-5-5")?.input)
 assert.equal(listPrice("some-local-model"), null)
-// Antigravity's store names some calls' models as the picker shows them, and its orchestrator routes by their own ids.
-const at = Date.UTC(2026, 11, 2)
-assert.deepEqual(listPrice("Gemini 4 Neon (High)", at), listPrice("gemini-4-neon", at))
-assert.deepEqual(listPrice("Gemini 3.8 Flash (Medium)", at), listPrice("gemini-3.8-flash", at))
-assert.deepEqual(listPrice("gemini-pro-orchestrator-neon", at), listPrice("gemini-4-neon", at))
-assert.deepEqual(listPrice("gemini-pro-orchestrator-argon", at), listPrice("gemini-4-argon", at))
-assert.deepEqual(listPrice("gemini-pro-orchestrator-g1-pro", at), listPrice("gemini-4-argon", at))
-assert.deepEqual(listPrice("gemini-pro-orchestrator", at), listPrice("gemini-4-carbon", at))
-assert.deepEqual(listPrice("gemini-4-hydrogen-orchestrator", at), listPrice("gemini-4-hydrogen", at))
-assert.deepEqual(listPrice("Claude Opus 4.6 (Thinking)", at), listPrice("claude-opus-4-6", at))
-assert.equal(listPrice("gemini-pro-orchestrator-x", at), null, "an orchestrator route Mako doesn't know isn't guessed")
 
 // The tier scale, cheapest to dearest, the same across harnesses.
 assert.equal(priceTier(listPrice("claude-haiku-5-5")!), 1)
