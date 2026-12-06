@@ -20,9 +20,20 @@ import { usageHarnesses } from "@mako/host/harnesses/usage-harnesses"
 import { UsageLedger } from "@mako/host/usage/ledger"
 import { estimateUsageCost } from "@mako/host/usage/pricing"
 import { usageSummary } from "@mako/host/usage/summary"
-import { formatCount, formatPercent, formatShare, formatTokens, formatUsd, formatUsdRate } from "@mako/sessions/amounts"
+import { formatTokens, formatUsd } from "@mako/sessions/amounts"
+import { formatCount, formatPercent, formatShare, formatUsdRate } from "@mako/sessions/amount-shares"
 import { resetWords } from "@mako/host/contracts/account-usage"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+
+/** One locale's figures, as `@mako/sessions/amounts` and `amount-shares` should say them. */
+interface LocaleFigures {
+  tokens: Array<[count: number, words: string]>
+  usd: Array<[amount: number, words: string]>
+  shares: Array<[part: number, total: number, words: string]>
+  count: string
+  rate: string
+  percent: string
+}
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "usage-truth")
 const harnesses = usageHarnesses(createHarnessHost(detachedHarnessContext(new NativeStores(false))))
@@ -306,7 +317,7 @@ try {
   // ── The same figures in other locales: their separators, their compact units, the dollar where they put it ──
   const nbsp = (text: string) => text.replace(/ /g, "\u00a0")
   const narrow = (text: string) => text.replace(/ /g, "\u202f")
-  const locales: Record<string, { tokens: [number, string][]; usd: [number, string][]; shares: [number, number, string][]; count: string; rate: string; percent: string }> = {
+  const locales = {
     "de-DE": {
       tokens: [[940, "940"], [12_400, "12.400"], [124_000, "124.000"], [1_240_000, nbsp("1,24 Mio.")], [20_736_745_267, nbsp("20,7 Mrd.")]],
       usd: [[0, nbsp("0,00 $")], [0.004, nbsp("<0,01 $")], [3.07, nbsp("3,07 $")], [1_294.32, nbsp("1.294 $")]],
@@ -331,14 +342,17 @@ try {
       rate: "$0.67",
       percent: "42%",
     },
-  }
+  } satisfies Record<string, LocaleFigures>
+  // Which no-break space a locale puts where is its ICU's to say (French percents took U+202F on one, U+00A0 on
+  // another): any of them reads the same, and a plain space, which a line could break at, never passes for one.
+  const reads = (actual: string, expected: string, message: string) => assert.equal(actual.replace(/[\u00a0\u202f]/g, "_"), expected.replace(/[\u00a0\u202f]/g, "_"), message)
   for (const [locale, expect] of Object.entries(locales)) {
-    for (const [count, words] of expect.tokens) assert.equal(formatTokens(count, locale), words, `${count} tokens in ${locale}`)
-    for (const [amount, words] of expect.usd) assert.equal(formatUsd(amount, locale), words, `$${amount} in ${locale}`)
-    for (const [part, whole, words] of expect.shares) assert.equal(formatShare(part, whole, locale), words, `${part} of ${whole} in ${locale}`)
-    assert.equal(formatCount(69_753, locale), expect.count, `a count in ${locale}`)
-    assert.equal(formatUsdRate(0.67, locale), expect.rate, `a rate in ${locale}`)
-    assert.equal(formatPercent(42, locale), expect.percent, `a percent in ${locale}`)
+    for (const [count, words] of expect.tokens) reads(formatTokens(count, locale), words, `${count} tokens in ${locale}`)
+    for (const [amount, words] of expect.usd) reads(formatUsd(amount, locale), words, `$${amount} in ${locale}`)
+    for (const [part, whole, words] of expect.shares) reads(formatShare(part, whole, locale), words, `${part} of ${whole} in ${locale}`)
+    reads(formatCount(69_753, locale), expect.count, `a count in ${locale}`)
+    reads(formatUsdRate(0.67, locale), expect.rate, `a rate in ${locale}`)
+    reads(formatPercent(42, locale), expect.percent, `a percent in ${locale}`)
   }
   assert.equal(formatUsdRate(0.025, "en-US"), "$0.025", "a rate under a dime keeps two figures")
   assert.equal(formatShare(0.0997, 1, "en-US"), "10%", "a share that rounds to ten is whole")

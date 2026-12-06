@@ -1,4 +1,4 @@
-export { formatCount, formatPercent, formatShare, formatTokens, formatUsd, formatUsdRate } from "@mako/sessions/amounts"
+export { formatTokens, formatUsd } from "@mako/sessions/amounts"
 
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",

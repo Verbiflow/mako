@@ -1,5 +1,6 @@
 import type { UsageAmount, UsageWindow } from "@mako/host/contracts/automations-usage-updates"
-import { formatShare, formatTokens, formatUsd } from "@/lib/format"
+import { formatTokens, formatUsd } from "@/lib/format"
+import { formatShare } from "@mako/sessions/amount-shares"
 
 // How Settings › Usage says its figures: the measure, amounts, shares, the chart's scale and its periods' names.
 
