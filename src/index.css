@@ -409,7 +409,19 @@
   --terminal-face: var(--terminal);
   --terminal-face-ink: var(--muted-foreground);
   --terminal-face-alert: var(--negative);
-  /* ANSI hues encode shell output, independently of the neutral app chrome. */
+  /*
+   * ANSI hues encode shell output, independently of the neutral app chrome. Each bright colour is a step lighter than
+   * its normal one, as programs that print both expect; white is the text's own, so white on a red badge reads.
+   */
+  --terminal-black: var(--background);
+  --terminal-red: var(--negative);
+  --terminal-bright-red: oklch(0.78 0.12 25);
+  --terminal-green: var(--positive);
+  --terminal-bright-green: oklch(0.82 0.1 150);
+  --terminal-yellow: var(--caution);
+  --terminal-bright-yellow: oklch(0.87 0.09 85);
+  --terminal-white: var(--foreground);
+  --terminal-bright-white: var(--foreground);
   --terminal-blue: #89a9de;
   --terminal-bright-blue: #afc8f0;
   --terminal-cyan: #80bdb5;
@@ -516,6 +528,16 @@
   --terminal-face: oklch(0.196 0.002 60);
   --terminal-face-ink: oklch(0.722 0.008 58);
   --terminal-face-alert: oklch(0.68 0.14 25);
+  /* Black is ink on the white page, so a prompt written for a light terminal shows; white stays dark enough to read. */
+  --terminal-black: var(--foreground);
+  --terminal-red: var(--negative);
+  --terminal-bright-red: oklch(0.6 0.16 26);
+  --terminal-green: var(--positive);
+  --terminal-bright-green: oklch(0.6 0.11 150);
+  --terminal-yellow: var(--caution);
+  --terminal-bright-yellow: oklch(0.66 0.1 80);
+  --terminal-white: var(--muted-foreground);
+  --terminal-bright-white: var(--foreground);
   --terminal-blue: #365f9e;
   --terminal-bright-blue: #426fac;
   --terminal-cyan: #276d68;
@@ -2905,8 +2927,11 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   -webkit-font-smoothing: auto;
   text-rendering: auto;
 }
-/* xterm paints its viewport #000; the part-row below the last line showed as a black band. */
-.terminal-viewport .xterm .xterm-viewport { overscroll-behavior: contain; background-color: transparent; }
+/*
+ * xterm paints its viewport #000; the part-row below the last line showed as a black band. The viewport also scrolls
+ * natively under xterm's own scrollbar, and beside WebGL's opaque canvas the native thumb showed in that part-row.
+ */
+.terminal-viewport .xterm .xterm-viewport { overscroll-behavior: contain; background-color: transparent; scrollbar-width: none; }
 .terminal-viewport .xterm .xterm-scrollable-element > .scrollbar > .slider {
   background: var(--fill-selected);
   border-radius: 0;

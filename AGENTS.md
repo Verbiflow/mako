@@ -5051,6 +5051,14 @@ counts, words and keys.
   decoration that looks like information. Write `context 141K/400K` and
   `$6.62 spent`.
 - Geist for UI, the platform monospace for code. Do not ship a code webfont.
+- **A terminal draws like a terminal app** (`src/lib/terminal-renderer.ts`, both the Terminal dock and an app's
+  output). It draws with WebGL while it's on screen (`drawWithWebgl`; a hidden one gives its context back, a lost
+  context leaves it in xterm's DOM renderer until it shows again): a screen of per-cell colour cost the DOM renderer
+  17 ms a frame and WebGL 1 ms, and WebGL draws box drawing and block glyphs to the cell's edges. Widths are Unicode
+  11's, so an emoji takes two cells; rows are 1.15 of the font's line (16 px at 12 px); text a program colours too
+  close to its background is moved to 3:1 against it. The ANSI colours are tokens (`--terminal-red` … in
+  `src/index.css`): each bright one a step lighter than its normal one, white the text's own in the dark theme and
+  black the page's ink in the light one. `npm run test:terminal-ui` holds WebGL on screen and the fall back.
 - Two curves: `--ease-out` for everything that arrives, `--ease-swift` for
   everything that leaves — exits faster than entrances. Entrances stay under
   250ms and nothing animates from `scale(0)`. Anything triggered by keyboard
