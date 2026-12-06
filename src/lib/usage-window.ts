@@ -2,7 +2,6 @@ import { limitPeriod } from "@mako/host/contracts/limit-window"
 import type { UsageBalance, UsageResetCredits, UsageWindow } from "@/lib/types"
 
 const HOUR = 60
-const DAY = 24 * HOUR
 
 /** "5-hour", "Daily", "Weekly", "Monthly": the name a plan page uses (`limitPeriod`). */
 export function usageWindowPeriod(minutes: number): string {
@@ -18,40 +17,6 @@ export function usageWindowName(window: UsageWindow): string {
 /** "5-hour", "Weekly", "Opus": the name where a column already says limit. */
 export function usageWindowShortName(window: UsageWindow): string {
   return window.scope ?? usageWindowPeriod(window.windowMinutes)
-}
-
-export type UsageTone = "neutral" | "caution" | "negative"
-
-export function usageTone(usedPercent: number): UsageTone {
-  if (usedPercent >= 90) return "negative"
-  if (usedPercent >= 75) return "caution"
-  return "neutral"
-}
-
-export function usedText(usedPercent: number): string {
-  if (usedPercent >= 100) return "Limit reached"
-  return `${Math.max(0, Math.round(usedPercent))}% used`
-}
-
-/**
- * When a window gives its room back, in the grain that matters at that
- * distance: minutes for a five-hour window, a weekday for a week, a date for
- * a month.
- */
-export function resetText(resetsAt: number | null, now: number): string | null {
-  if (resetsAt === null) return null
-  const minutes = Math.round((resetsAt - now) / 60_000)
-  if (minutes <= 0) return "resets now"
-  if (minutes < HOUR) return `resets in ${minutes}m`
-  if (minutes < DAY) {
-    const hours = Math.floor(minutes / HOUR)
-    const rest = minutes % HOUR
-    return rest === 0 ? `resets in ${hours}h` : `resets in ${hours}h ${rest}m`
-  }
-  const date = new Date(resetsAt)
-  if (minutes < 6 * DAY)
-    return `resets ${date.toLocaleDateString(undefined, { weekday: "short" })} ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
-  return `resets ${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
 }
 
 function amount(balance: UsageBalance, value: number): string {

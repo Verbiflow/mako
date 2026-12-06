@@ -2,6 +2,7 @@ import type { CooldownReading } from "@mako/host/contracts/limit-cooldown"
 import { resetWords } from "@mako/host/contracts/account-usage"
 import { accountIdentity, type AccountNaming } from "@mako/host/contracts/accounts"
 import { accountQuota, type ModelQuota } from "@/lib/model-readings"
+import { LOW_LEFT } from "@/lib/meter-left"
 import type { AccountUsage } from "@/lib/types"
 import type { ProviderAccount } from "@/state/accounts"
 
@@ -19,8 +20,11 @@ export type AccountHealth =
   | { kind: "signed-out" }
   | { kind: "off" }
 
-/** The default warning: 90% used, a tenth left. The person can set their own per account (`limits.warnAt`). */
-export const WARN_AT_PERCENT_LEFT = 10
+/**
+ * The default warning: 90% used, a tenth left, where every meter turns to the warning hue too (`LOW_LEFT`). The person
+ * can set their own per account (`limits.warnAt`).
+ */
+export const WARN_AT_PERCENT_LEFT = LOW_LEFT
 
 export function accountHealth(input: {
   account: Pick<ProviderAccount, "signedOut" | "removing" | "missing">

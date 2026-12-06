@@ -6,17 +6,13 @@ import { accountGroups, accountsStore } from "../src/state/accounts"
 import { threadsStore } from "../src/state/threads"
 import { fixtureHarnesses } from "../src/dev/harness-fixtures"
 import { accountLimitWords } from "../src/lib/account-usage-words"
-import {
-  balanceText,
-  planText,
-  readingAgeText,
-  resetCreditsText,
-  resetText,
-  usageTone,
-  usageWindowName,
-  usedText,
-} from "../src/lib/usage-window"
-import { paceText, usagePace } from "../src/lib/usage-pace"
+import { balanceText, planText, readingAgeText, resetCreditsText, usageWindowName } from "../src/lib/usage-window"
+import { usagePace } from "../src/lib/usage-pace"
+import { meterTone } from "../src/lib/meter-left"
+import { meterReading, resetWhen, resetWords } from "../src/lib/usage-meter"
+import { leftWords, meterText, paceText } from "../src/lib/usage-meter-words"
+import { UsageMeter } from "../src/components/usage/usage-meter"
+import { MeterBar, WindowBar, WindowResets } from "../src/components/usage/meter-bar"
 
 /**
  * Plan limits read the same in the identity menu, Settings → Agents and
@@ -38,17 +34,34 @@ assert.equal(
 assert.equal(usageWindowName({ usedPercent: 0, windowMinutes: 43_200, resetsAt: null }), "Monthly limit")
 assert.equal(usageWindowName({ usedPercent: 0, windowMinutes: 0, resetsAt: null }), "Current period limit")
 
-assert.equal(usedText(41.6), "42% used")
-assert.equal(usedText(100), "Limit reached")
-assert.deepEqual([74, 75, 89, 90].map(usageTone), ["neutral", "caution", "caution", "negative"])
-
-assert.equal(resetText(null, now), null)
-assert.equal(resetText(now - minute, now), "resets now")
-assert.equal(resetText(now + 48 * minute, now), "resets in 48m")
-assert.equal(resetText(now + 2 * hour + 13 * minute, now), "resets in 2h 13m")
-assert.equal(resetText(now + 7 * hour, now), "resets in 7h")
-assert.match(resetText(now + 3 * day, now) ?? "", /^resets \S+ \d{1,2}:\d{2}/)
-assert.match(resetText(now + 25 * day, now) ?? "", /^resets \S+ \d{1,2}$/)
+// One meter: what's left, one tone rule, the pace's gap where an even spend would leave the bar, and when it resets.
+assert.deepEqual([100, 11, 10, 1, 0].map(meterTone), ["neutral", "neutral", "caution", "caution", "caution"], "one threshold everywhere: a tenth left, where the near-limit offer stands")
+assert.equal(resetWhen(now - minute, now), "now")
+assert.equal(resetWhen(now + 20_000, now), "in 1m", "a reset still ahead is never now")
+assert.equal(resetWhen(now + 48 * minute, now), "in 48m")
+assert.equal(resetWhen(now + 2 * hour + 13 * minute, now), "in 2h 13m")
+assert.equal(resetWhen(now + 7 * hour, now), "in 7h")
+assert.match(resetWhen(now + 3 * day, now), /^\S+ \d{1,2}:\d{2}/)
+assert.match(resetWhen(now + 25 * day, now), /^\S+ \d{1,2}$/)
+const ahead = meterReading({ usedPercent: 51, windowMinutes: 300, resetsAt: now + 3 * hour }, now)
+assert.deepEqual([ahead.left, ahead.tone, ahead.pace?.off, ahead.paceAt], [49, "neutral", "ahead", 0.6], "ahead of pace: less left than the window's time")
+assert.equal(leftWords(ahead, now), "49% left")
+assert.equal(resetWords(ahead, now), "resets in 3h")
+assert.equal(meterText(ahead, now), "49% left, 40% of the window passed, ahead of pace, resets in 3h")
+const behind = meterReading({ usedPercent: 20, windowMinutes: 10_080, resetsAt: now + day }, now)
+assert.deepEqual([behind.left, behind.pace?.off], [80, "behind"], "behind pace: a week nearly gone with most of it left")
+const near = meterReading({ usedPercent: 92.4, windowMinutes: 10_080, resetsAt: now + 2 * day }, now)
+assert.deepEqual([near.left, near.tone, near.out], [8, "caution", false], "near the limit: the warning hue")
+const nearly = meterReading({ usedPercent: 99.8, windowMinutes: 300, resetsAt: now + hour }, now)
+assert.deepEqual([nearly.left, nearly.out], [1, false], "never 0% left while the provider still says there's room")
+const out = meterReading({ usedPercent: 100, windowMinutes: 300, resetsAt: now + hour }, now)
+assert.deepEqual([out.left, out.out, out.tone, out.pace, out.paceAt], [0, true, "caution", undefined, undefined], "out: nothing left, no pace")
+assert.match(leftWords(out, now), /^out until \d{1,2}:\d{2}/)
+const unknown = meterReading({ usedPercent: 30, windowMinutes: 0, resetsAt: null }, now)
+assert.deepEqual([unknown.left, unknown.pace, unknown.resetsAt, resetWords(unknown, now)], [70, undefined, null, null], "no length or reset: no gap and no reset said")
+assert.equal(leftWords(meterReading({ usedPercent: 100, windowMinutes: 0, resetsAt: null }, now), now), "out")
+const refilled = meterReading({ usedPercent: 100, windowMinutes: 300, resetsAt: now - minute }, now)
+assert.deepEqual([refilled.left, refilled.out, refilled.refilled, resetWords(refilled, now)], [100, false, true, "just reset"], "past its reset the window is full until a new reading")
 
 assert.equal(
   balanceText({ label: "Promotional credit", remaining: 3_730.31, total: 5_000, unit: "usd" }),
@@ -76,12 +89,12 @@ assert.equal(paceText({ elapsed: 0.4, off: "ahead" }), "40% of the window passed
 assert.equal(paceText({ elapsed: 0.4 }), "40% of the window passed")
 assert.match(
   accountLimitWords({ harness: "claude", account: "me", readAt: now, windows: [{ usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day }] }, now),
-  /^Weekly limit · 81% used · ahead of pace · resets /,
+  /^Weekly limit · 19% left · ahead of pace · resets /,
   "the phone's and Settings › Usage's line says the binding window's pace"
 )
 assert.match(
   accountLimitWords({ harness: "claude", account: "me", readAt: now, windows: [{ usedPercent: 45, windowMinutes: 300, resetsAt: now + 3 * hour }] }, now),
-  /^5-hour limit · 45% used · resets /,
+  /^5-hour limit · 55% left · resets /,
   "on pace, nothing is added"
 )
 
@@ -152,14 +165,16 @@ const menu = renderToStaticMarkup(<AccountLimits density="menu" />)
 const order = ["Claude Code", "Codex", "Cursor"].map((label) => menu.indexOf(`aria-label="${label} accounts"`))
 assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!)), "one section per harness, in order")
 assert.match(menu, /2 accounts/)
-assert.match(menu, /role="meter" aria-label="5-hour limit"[^>]*aria-valuenow="42"/)
-assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuenow="81"/)
-assert.match(menu, /text-caution">81% used</)
-assert.match(menu, /text-negative">92% used</)
-assert.match(menu, /resets in 47m|resets in 48m/)
-assert.equal((menu.match(/data-pace-tick/g) ?? []).length, 4, "every window with a length and a reset has its tick")
+assert.match(menu, /role="meter" aria-label="5-hour limit"[^>]*aria-valuenow="58"/)
+assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuenow="19"/)
+assert.match(menu, /text-foreground\/80">19% left</, "a fifth left is no warning yet")
+assert.match(menu, /text-caution">8% left</, "a tenth or less is")
+assert.doesNotMatch(menu, /% used|text-negative/, "every meter says what's left, and none is drawn as a failure")
+assert.match(menu, />in 47m<|>in 48m</)
+assert.doesNotMatch(menu, /resets Wed 9:12 A…|truncate">resets/, "the menu's reset column holds its time whole")
+assert.equal((menu.match(/data-pace-at/g) ?? []).length, 4, "every window with a length and a reset has the pace's gap")
 assert.doesNotMatch(menu, /data-pace-words/, "a menu's row is too narrow for the words: its tip says them")
-assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuetext="81% used, 57% of the window passed, ahead of pace, resets/)
+assert.match(menu, /aria-label="Weekly Opus limit"[^>]*aria-valuetext="19% left, 57% of the window passed, ahead of pace, resets/)
 assert.match(menu, /Usage returns after this account’s next Claude Code run/)
 assert.match(menu, /Couldn&#x27;t read usage/)
 assert.match(menu, /\$3,730 of \$5,000 promotional credit left/)
@@ -197,7 +212,7 @@ accountsStore.set((state) => ({
   },
 }))
 const passed = renderToStaticMarkup(<AccountLimits density="menu" />)
-assert.match(passed, /aria-label="5-hour limit"[^>]*aria-valuenow="0"[^>]*aria-valuetext="0% used, just reset"/,
+assert.match(passed, /aria-label="5-hour limit"[^>]*aria-valuenow="100"[^>]*aria-valuetext="100% left, just reset"/,
   "a window past its reset reads empty until the new reading arrives")
 const loading = renderToStaticMarkup(<AccountLimits density="page" />)
 assert.match(loading, /aria-label="Loading usage"/)
@@ -218,4 +233,26 @@ assert.doesNotMatch(lapsed, /Usage returns after this account’s next Claude Co
 assert.match(lapsed, />Account no longer available</, "a selected account that disappeared stays visible")
 assert.match(lapsed, /New Codex sessions won’t start until you choose another account|New Codex sessions won&#x27;t start until you choose another account/)
 
-console.log("Account limits render grouped by harness with named windows, resets, balances, and nothing beside the name")
+
+// The meter itself, as the composer's popover stacks it and as any surface draws its bar.
+const stacked = renderToStaticMarkup(<UsageMeter window={{ usedPercent: 51, windowMinutes: 300, resetsAt: now + 3 * hour }} now={now} layout="stack" />)
+assert.match(stacked, /role="meter" aria-label="5-hour limit"[^>]*aria-valuenow="49"/)
+assert.match(stacked, /data-pace="ahead"/)
+assert.match(stacked, />49% left</)
+assert.match(stacked, /data-pace-words="true">ahead of pace</)
+assert.match(stacked, />resets in 3h</)
+const outStack = renderToStaticMarkup(<UsageMeter window={{ usedPercent: 100, windowMinutes: 300, resetsAt: now + hour }} now={now} layout="stack" />)
+assert.match(outStack, /data-out="true"/)
+assert.match(outStack, /text-caution">out until /, "out says until when, in the warning hue")
+assert.doesNotMatch(outStack, /data-pace-at|resets in/, "an out window has no pace, and its reset is already said")
+const bar = renderToStaticMarkup(<MeterBar left={58} tone="neutral" paceAt={0.6} refill={42} size="md" />)
+assert.match(bar, /data-pace-at="0.600"[^>]*class="[^"]*h-2[^"]*"[^>]*style="mask-image:linear-gradient\(to right, #000 calc\(clamp\(1px, 60%/, "the pace is a gap cut through the bar, not a line over it")
+assert.match(bar, /transform:scaleX\(0.58\)/, "the fill is what's left, grown by transform")
+assert.match(bar, /data-meter-refill[^>]*style="left:58%;width:42%"/, "what the next reset gives back is hatched after the fill")
+assert.doesNotMatch(bar, /rounded/, "square, as every corner is")
+assert.doesNotMatch(renderToStaticMarkup(<MeterBar left={100} tone="neutral" refill={30} />), /data-meter-refill/, "nothing to give back on a full bar")
+// The model picker's bar, read as code of its own: the window as its meter reads it.
+assert.match(renderToStaticMarkup(<WindowBar window={{ usedPercent: 92, windowMinutes: 300, resetsAt: now + 2 * hour }} now={now} />), /data-pace-at="0.400"[^]*bg-caution[^]*scaleX\(0.08\)/, "a tenth left or less in the warning hue, with the pace's gap")
+assert.equal(renderToStaticMarkup(<WindowResets window={{ usedPercent: 40, windowMinutes: 300, resetsAt: now + 2 * hour + 13 * minute }} now={now} />), "resets in 2h 13m", "the picker's line says the reset as the meters do")
+
+console.log("Account limits render grouped by harness as one meter: what's left, the pace's gap, resets, balances, and nothing beside the name")

@@ -3086,15 +3086,30 @@ first); with no level that way the key is the menu's, so ArrowLeft still closes
 a harness's list. `scripts/test-model-readings.ts` and `test:model-picker-ui`
 hold both.
 
-Every bar of a plan window (Settings › Usage, the identity menu's account
-rows, the composer meter's popover) carries a tick where its fill would stand
-had it gone at an even pace: how much of the window's time has passed, from
-its length and its reset (`usagePace`, `PaceTick`). A window more than ten
-points off that line says so in words, "ahead of pace" or "behind pace",
-where its row has room (Settings and the popover; the menu's rows say it in
-their tip), and the one line the phone and "Across your account" give a plan
-says it of its fullest window (`accountLimitWords`). A window with no length
-or reset, past its reset, or already out has no tick.
+Every plan window is one meter (`UsageMeter`, `components/usage/usage-meter.tsx`,
+read from `lib/usage-meter.ts`) wherever it's drawn: Settings › Usage and
+› Agents, the identity menu, the composer meter's popover, the model picker and
+the phone. It says what's left ("58% left", "out until 3:10 PM"), never what's
+used, and its bar is what's left, square and 6px (8px where a window is read on
+its own), shrinking as the window is spent. One tone rule holds everywhere: a
+tenth left or less, where the near-limit offer stands (`LOW_LEFT`,
+`WARN_AT_PERCENT_LEFT`), is `--caution`, and nothing about a plan window is
+drawn as a failure. Where an even spend of the window would leave the bar, a
+gap is cut through it (`usagePace`, `paceAt`): how much of the window's time
+has passed, from its length and its reset, so a fill short of the gap is
+running ahead of the window's time. A window more than ten points off that line
+says so in words, "ahead of pace" or "behind pace", where its row has room
+(Settings and the popover; the menu's rows say it in their tip), and the one
+line "Across your account" gives a plan says it of its fullest window
+(`accountLimitWords`). A window with no length or reset, past its reset, or
+already out has no gap. The reset is said in the grain that matters at its
+distance ("in 2h 13m", "Wed 9:12 AM", "Dec 31", `resetWhen`), so a menu's
+column holds it whole. What the composer's first paint reads of a meter is
+only `lib/meter-left.ts` (what's left and its tone), for the model picker's
+words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
+`WindowResets`, `meter-bar.tsx`) are code of their own read on idle
+(`meterBarCode`), and the reading (`usage-meter.ts`), its words
+(`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
 ## The hot path
