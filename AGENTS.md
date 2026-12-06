@@ -3150,7 +3150,16 @@ never spread over the rest). Each model row keeps its own `periods`, so the
 dialog a Breakdown row opens (`usage-model-dialog.tsx`, loaded on hover or
 focus) charts that model alone. The share bars and the chart
 (`usage-share-bar.tsx`, `usage-chart.tsx`) size by their container, so a
-phone draws them as the desk does.
+phone draws them as the desk does. A model no list prices can have the
+person's own price (`usage.prices`, which follows the account: rates per
+million tokens, or a listed model's price, `contracts/own-prices.ts`, apart
+from the model picker's `model-prices.ts` so the first paint doesn't load it). It applies
+wherever a cost is worked out: the summary and the digest as the worker reads
+(`UsageRead.prices`), agents' spend figures (`ConversationsDeps.prices`), and
+the composer's popover (`conversationSpend`'s `price`). It is never kept in a
+record, so a changed price reprices every call. Its figures are marked "your
+price" (`OWN_PRICE_TABLE`, `ownCost`), and a listed model always keeps its
+list price.
 
 The model picker says, beside each model, how much of its plan's limit is left
 for it and how dear it is, from readings Mako already holds: the active

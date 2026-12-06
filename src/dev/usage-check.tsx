@@ -146,7 +146,8 @@ accountsStore.set({
 const bridge = window.mako
 if (bridge) window.mako = {
   ...bridge,
-  usage: async () => fixtureUsageSummary(now),
+  // Read at the person's own prices, as a host reads them: a price set on the page reprices the unpriced model.
+  usage: async () => fixtureUsageSummary(now, (await bridge.preferences())["usage.prices"]),
   changeUsage: async () => changes,
   accounts: async () => ({ providers: accountsStore.get().providers, accounts: accountsStore.get().accounts.map((account) => ({ ...account, dir: "" })) }),
   accountUsage: async (harness, name) => accountsStore.get().usage[`${harness}:${name}`] ?? { status: "unavailable" },

@@ -81,6 +81,8 @@ export const UsageTotalsSchema = z.object({
   cacheSavings: z.number().optional(),
   /** `cost` by type of token (`UsageTypeCostSchema`); absent from a host from before it. */
   typeCost: UsageTypeCostSchema.optional(),
+  /** The part of `estimatedCost` priced at the person's own price for a model no list names (`OwnPrices`). */
+  ownCost: z.number().optional(),
 })
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>
 
@@ -136,7 +138,7 @@ export const UsageWindowSchema = z.lazy(() => z.object({
   otherProjects: UsageTotalsSchema.extend({ count: z.number() }).optional(),
   /** Harnesses whose own records say some of their usage in the window is missing, so the totals may be low. */
   incomplete: z.array(z.string()).optional(),
-  /** The `PriceTable`s the estimated part of the cost was priced from; absent when nothing was estimated. */
+  /** The `PriceTable`s the estimated part of the cost was priced from (never the person's own price); absent when nothing was estimated. */
   priceTables: z.array(z.string()).optional(),
 }))
 export type UsageWindow = z.infer<typeof UsageWindowSchema>

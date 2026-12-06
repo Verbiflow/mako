@@ -1,13 +1,15 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { ChevronRightIcon } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { CompactionControl } from "./compaction-control"
 import { formatUsd, formatTokens } from "@/lib/format"
 import { formatPercent } from "@mako/sessions/amount-shares"
 import { harnessLabel } from "@/lib/harness-label"
 import type { Capability, ContextBreakdown, ContextCategory, HarnessUsage, LiveRequest, LiveSessionUsage, TokenCounts } from "@/lib/types"
 import { settledTurns, useThreadChanges } from "@/state/thread-changes"
-import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type TurnSpend } from "@mako/host/contracts/usage-ledger"
+import { conversationSpend, PRICE_TABLES, type ChangeCounts, type ConversationSpend, type CostEstimate, type TurnSpend } from "@mako/host/contracts/usage-ledger"
+import { OWN_PRICE_TABLE, ownEstimate, type OwnPrices } from "@mako/host/contracts/own-prices"
+import { useOwnPrices } from "@/state/usage-prices"
 import { cn } from "@/lib/utils"
 import { billedWithDollars, billedWords } from "@/lib/billed-units"
 import { usePrefs } from "@/state/prefs"
@@ -93,11 +95,13 @@ export function UsageDetails({
   const declared = useDeclaredUsage(harness)
   const itemizes = declared ? reports(declared.contextBreakdown) : false
   const breakdown = useBreakdown(conversationId, usage.used, itemizes)
+  const own = useOwnPrices()
+  const price = useMemo(() => ownTurnPrice(own), [own])
   if (!declared) return null
   const measures = reports(declared.context)
   const fraction = measures ? fractionOf(usage) : undefined
   const before = measures ? compactedFrom(usage) : undefined
-  const spend = conversationSpend(requests, usage, harness, outside)
+  const spend = conversationSpend(requests, usage, harness, price ? { ...outside, price } : outside)
   return (
     <div className="flex min-h-0 flex-col" data-usage-details>
       <section className="flex shrink-0 flex-col gap-2 px-3 pt-3 pb-2.5">
@@ -327,7 +331,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
       {billed ? <Row label={`Billed by ${harnessLabel(harness)}`} value={billed} title="In the unit the harness bills in; in dollars only at a price per unit you set in Settings › Usage." strong={!cost} data-billed-units /> : null}
       {estimate ? (
         <Row
-          label="Cost at API list prices"
+          label={estimateLabel(estimate.tables)}
           value={`≈ ${formatUsd(estimate.amount)}`}
           title={estimateTitle(estimate.tables)}
           strong={!cost}
@@ -360,7 +364,7 @@ function Spent({ spend, declared, harness, sideQuestions, changes }: { spend: Co
       ) : null}
       {tokens && !reports(declared.cost) ? (
         <span className="mt-0.5 text-label text-faint" data-cost-unreported>
-          {absentReason(declared.cost)}{estimate ? " The estimate is Mako's, from list prices." : ""}
+          {absentReason(declared.cost)}{estimate ? (estimate.tables.every((table) => table === OWN_PRICE_TABLE) ? " The estimate is at the price you set." : " The estimate is Mako's, from list prices.") : ""}
         </span>
       ) : null}
     </section>
@@ -456,10 +460,24 @@ function spendWords(part: Pick<SpendFigure, "usd" | "tokens" | "estimated">, bil
   return [amount, billed].filter(Boolean).join(" · ") || "Nothing yet"
 }
 
-/** Where an estimate came from, in a sentence: the table's date and its sources. */
+/** Prices a turn its record left unpriced at the person's own price (`conversationSpend`'s `price`). */
+function ownTurnPrice(own: OwnPrices): ((model: string | undefined, tokens: TokenCounts & { summed: true }, at: number) => CostEstimate | undefined) | undefined {
+  return Object.keys(own).length ? (model, tokens, at) => ownEstimate(model, tokens, own, at) : undefined
+}
+
+/** An estimate's row: at list prices, at the person's own price for a model no list names, or both. */
+function estimateLabel(tables: readonly string[]): string {
+  const own = tables.includes(OWN_PRICE_TABLE)
+  return !own ? "Cost at API list prices" : tables.length > 1 ? "Cost at list prices and your price" : "Cost at your price"
+}
+
+/** Where an estimate came from, in a sentence: the table's date and its sources, and the person's own price. */
 function estimateTitle(tables: readonly string[]): string {
-  const sources = PRICE_TABLES.filter((table) => tables.includes(table.id)).flatMap((table) => table.sources)
-  return `Estimated by Mako from API list prices read ${tables.join(", ")}${sources.length ? ` (${sources.join(", ")})` : ""}. Subscriptions and discounts aren't included, so this is not what you were billed.`
+  const listed = tables.filter((table) => table !== OWN_PRICE_TABLE)
+  const sources = PRICE_TABLES.filter((table) => listed.includes(table.id)).flatMap((table) => table.sources)
+  const list = listed.length ? `Estimated by Mako from API list prices read ${listed.join(", ")}${sources.length ? ` (${sources.join(", ")})` : ""}. ` : ""
+  const own = tables.includes(OWN_PRICE_TABLE) ? `${listed.length ? "A model with no list price is" : "Estimated"} at the price you set in Settings › Usage. ` : ""
+  return `${list}${own}Subscriptions and discounts aren't included, so this is not what you were billed.`
 }
 
 function Row({

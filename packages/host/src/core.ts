@@ -1815,6 +1815,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
     ...(!fixtureDesk && config.cloudFinProof && { cloudFinProof: () => late.cloud }),
     finDefaults,
+    prices: () => preferences.value("usage.prices"),
     ...(machineRules && { accountRules: (folder: string) => machineRules.of(folder) }),
     ...(globalInstructions && { globalInstructions: () => globalInstructions.carried() }),
     ...(carryHome && { carryHome }),
@@ -3415,6 +3416,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     userRoot: environment.userRoot,
     worker: new URL("./usage-worker.js", import.meta.url),
     strictStores: fixtureDesk,
+    prices: () => preferences.value("usage.prices"),
   })
   // What this place spent, told to the account so every device shows every place: a cloud machine on its credential.
   const usageDigest = new UsageDigestUpload({
@@ -3439,6 +3441,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return (await late.cloud?.putUsageDigest?.(digest)) ?? "unserved"
     },
     log: (message, fields) => hostLog("usage", message, fields),
+  })
+  // A price of the person's own changes what this place's figures say: the account hears them again once it settles.
+  let pricesSaid = JSON.stringify(preferences.value("usage.prices") ?? null)
+  preferenceListeners.add(() => {
+    const said = JSON.stringify(preferences.value("usage.prices") ?? null)
+    if (said === pricesSaid) return
+    pricesSaid = said
+    usageDigest.spent()
   })
   late.usageDigest = usageDigest
   // While another device shows the account's usage, what this host reads reaches the account within seconds.

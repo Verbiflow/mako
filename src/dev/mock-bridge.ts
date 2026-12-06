@@ -4023,7 +4023,7 @@ export function installMockBridge() {
         models: [],
       },
     abortThreadRun: async () => {},
-    usage: async () => fixtureUsageSummary(),
+    usage: async () => fixtureUsageSummary(Date.now(), preferenceValues["usage.prices"]),
     ...automationMock.bridge,
     // Deciding a proposal settles the ask that carried it, wherever it waits, as the host's `decide` does.
     configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
