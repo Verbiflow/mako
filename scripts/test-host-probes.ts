@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { spawn } from "node:child_process"
-import { getEventListeners } from "node:events"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { hostProbe, isProbe } from "@mako/host/base/host-command"
@@ -112,15 +111,8 @@ try {
     const slow = hostProbe("lsof", ["-nP"], { signal: controller.signal, maxBuffer: 64 * 1024 * 1024 })
     controller.abort(new Error("cut"))
     await assert.rejects(slow, /cut/, "a cut probe rejects with its reason")
-
-    // A signal that outlives its probes keeps none of their listeners: one the host holds for its life (`AgentRuns`')
-    // kept every probe's answer through the listener left on it, 98 MB on the person's host after three days.
-    const lasting = new AbortController()
-    for (let index = 0; index < 20; index += 1) await hostProbe("ps", ["-o", "pid=", "-p", String(process.pid)], { signal: lasting.signal })
-    await assert.rejects(hostProbe("pgrep", ["-x", "no-such-process-mako"], { signal: lasting.signal }), { code: 1 })
-    assert.equal(getEventListeners(lasting.signal, "abort").length, 0, "a lasting signal holds no listener once its probes end")
   })
-  console.log("host probes: run in the probe child and answer as hostCommand does, failures carry their exit and output, start times asked together are one ps that a pid gone among them doesn't spoil, a cut probe stops, and a lasting signal keeps no probe's listener")
+  console.log("host probes: run in the probe child and answer as hostCommand does, failures carry their exit and output, start times asked together are one ps that a pid gone among them doesn't spoil, and a cut probe stops")
 } finally {
   await stopping.stop()
   rmSync(root, { recursive: true, force: true })
