@@ -108,7 +108,8 @@ const SUITES = [
   // took away): each passed alone on a Mac, its seconds from there. Over a minute there, and so not here yet:
   // test:project-variables-ui, test:pulls-ui, test:stage-panes-ui, test:turn-fold-ui and test:turn-wait-ui.
   // test:automations-ui and test:git-ui pass on this Mac but not on the runner: there the proposing Thread's ask never
-  // shows, and the Git check's script throws in the page.
+  // shows, and the Git check's script throws in the page. test:cloud-desk-ui passed two runs of three there: the
+  // cloud GitHub access row with both fixes didn't show in the third.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", MAC],
@@ -134,7 +135,6 @@ const SUITES = [
   [16, "test:carried-history-ui", MAC],
   [30, "test:account-kinds-ui", MAC],
   [21, "test:application-ui", MAC],
-  [21, "test:cloud-desk-ui", MAC],
   [43, "test:commit-authorship-ui", MAC],
   [21, "test:diff-comments-ui", MAC],
   [26, "test:folder-hold-ui", MAC],
