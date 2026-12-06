@@ -738,6 +738,11 @@ export interface LiveSnapshot extends LiveSummary {
   /** The wait its agent armed for when its turn ends, as the person's waiting line reads it; absent once it isn't armed. Read from the Thread store, never kept in the journal. */
   turnWait?: import("./turn-waits.js").TurnWaitLine
   /**
+   * The next prompt its empty composer offers, while the turn it follows stands (`contracts/prompt-suggestions.ts`).
+   * Held by this host only, like `activityAt`: the journal does not keep it.
+   */
+  suggestion?: import("./prompt-suggestions.js").PromptSuggestion
+  /**
    * Why the history `baseSource` names could not be read, which neither its
    * harness nor the record store had. Held by this host only: the next load
    * reads it again. Messages still go to the harness meanwhile.
@@ -768,6 +773,8 @@ export interface LiveBatch {
   side?: import("./live-side-questions.js").SideConversation | null
   /** `null` when the wait ended (fired, cancelled); absent when it did not change. */
   turnWait?: import("./turn-waits.js").TurnWaitLine | null
+  /** `null` when the suggestion went (a message sent, the turn it followed no longer the latest); absent when it did not change. */
+  suggestion?: import("./prompt-suggestions.js").PromptSuggestion | null
   /** `null` when the history was read after all; absent when it did not change. */
   historyFailure?: string | null
   /** Every turn Mako didn't send, when one was added; absent when none was. */
@@ -1280,6 +1287,8 @@ export type LiveDriverEvent =
   | { type: "live-rewound"; id: string; run: string }
   /** The goal the harness is working toward; `null` when it has none. */
   | { type: "live-goal"; id: string; goal: import("./live-goals.js").GoalObservation | null }
+  /** The next prompt the harness suggests after its turn (`promptSuggestions` `pushed`); the host offers it only while that turn stands. */
+  | { type: "live-prompt-suggestion"; id: string; text: string }
   | { type: "live-permission"; request: LivePermissionRequest }
 
 /**

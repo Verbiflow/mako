@@ -59,6 +59,13 @@ type Workspace = { cwd: string; conversation?: string }
 let desiredWorkspace: Workspace | undefined
 let creatingWorkspace = false
 const MAX_RECENT_OUTPUT_CHARACTERS = 512 * 1024
+/**
+ * By shell, whether it takes a paste whole (bracketed paste, `ESC[?2004h`), as its output last said: a shell at its
+ * prompt in zsh or bash 5.1 does, and turns it off while a command runs. Read from what this window was sent of it.
+ */
+const pasteModes = new Map<string, boolean>()
+/** By shell, when this window was last sent output of it: a new shell is at its prompt once it has gone quiet. */
+const heardAt = new Map<string, number>()
 
 export function replayTerminalOutput(
   sessionId: string,
@@ -87,6 +94,13 @@ function remember(stream: Stream, output: TerminalOutput) {
     stream.recent.length > 1
   )
     stream.characters -= stream.recent.shift()!.data.length
+}
+function hear(sessionId: string, data: string) {
+  if (!data) return
+  heardAt.set(sessionId, Date.now())
+  const on = data.lastIndexOf("\x1b[?2004h")
+  const off = data.lastIndexOf("\x1b[?2004l")
+  if (on >= 0 || off >= 0) pasteModes.set(sessionId, on > off)
 }
 function visibleIds() {
   const state = terminalStore.get()
@@ -143,6 +157,7 @@ function applySnapshot(snapshot: TerminalSnapshot) {
   stream.recent = []
   stream.characters = 0
   stream.sequence = snapshot.sequence
+  hear(id, snapshot.data)
   upsert(snapshot.session)
   terminalStore.set((state) => ({
     snapshots: { ...state.snapshots, [id]: snapshot },
@@ -206,6 +221,7 @@ function receiveOutput(output: TerminalOutput) {
   }
   stream.sequence = output.sequence
   remember(stream, output)
+  hear(output.sessionId, output.data)
   for (const listener of outputListeners.get(output.sessionId) ?? [])
     listener(output)
   // Output never publishes React state. Only the terminal renderer sees frames.
@@ -260,6 +276,8 @@ function applyEvent(event: TerminalEvent) {
     const state = terminalStore.get()
     const previousGroup = terminalGroupFor(state.groups, event.sessionId)
     streams.delete(event.sessionId)
+    pasteModes.delete(event.sessionId)
+    heardAt.delete(event.sessionId)
     setSessions(
       state.sessions.filter((session) => session.id !== event.sessionId)
     )
@@ -537,4 +555,35 @@ export const terminalActions = {
       setSessionFault(sessionId, worded("This terminal didn't close.", error))
     }
   },
+}
+
+/**
+ * What Run (`terminal-run.ts`, loaded on its click) reads of the shells this module follows, and how it holds the
+ * window's own pick of a shell for the workspace in front (`ensureWorkspace`) while it places its command's.
+ */
+export const terminalRuns = {
+  /** Whether the shell takes a paste whole, as its output last said. */
+  pasteMode: (sessionId: string) => pasteModes.get(sessionId) === true,
+  /** When this window was last sent output of the shell. */
+  heardAt: (sessionId: string) => heardAt.get(sessionId),
+  /** Once the shell's attachment settles: whether this window follows it, so input reaches it. */
+  async attached(sessionId: string) {
+    await streams.get(sessionId)?.attachment
+    return streams.has(sessionId) && !streams.get(sessionId)?.attachment
+  },
+  /** Whether a shell is being picked or opened for the workspace in front, or by another Run. */
+  busy: () => creatingWorkspace || terminalStore.get().creating,
+  /** Holds the window's pick while Run places a shell; the pick waiting for it is dropped, as Run's shell is shown. */
+  hold() {
+    creatingWorkspace = true
+  },
+  release() {
+    creatingWorkspace = false
+    desiredWorkspace = undefined
+  },
+  /** Every shell, as the daemon lists them now: what each runs in its foreground with them. */
+  async listNow() {
+    setSessions((await getMako().terminalList()).sort((a, b) => b.createdAt - a.createdAt))
+  },
+  worded,
 }

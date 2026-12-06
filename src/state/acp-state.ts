@@ -42,6 +42,8 @@ interface AcpConversationBase {
   side?: LiveSnapshot["side"]
   /** The wait its agent armed, as the person's waiting line reads it (`TurnWaitLine`). */
   turnWait?: LiveSnapshot["turnWait"]
+  /** The next prompt its empty composer offers, while the turn it follows stands (`PromptSuggestion`). */
+  suggestion?: LiveSnapshot["suggestion"]
   key: string
   draftKey: string
   harness: string
@@ -235,7 +237,7 @@ type Conversations = AcpState["conversations"]
  */
 const STREAMED: ReadonlySet<string> = new Set<keyof LiveAcpConversation>([
   "session", "blocks", "projection", "behind", "revision", "epoch", "updatedAt", "activityAt", "nativeActivity", "history",
-  "releasedTurns", "base", "baseSource", "baseCoveredBlocks", "harnessTurns", "spentThrough", "turnWait", "goal", "side",
+  "releasedTurns", "base", "baseSource", "baseCoveredBlocks", "harnessTurns", "spentThrough", "turnWait", "suggestion", "goal", "side",
   "historyFailure", "queued", "pendingPrompts", "hiddenUserPrompt", "replyBindingId", "sending", "canceling", "ahead",
 ])
 /** What a session says that no rail row reads: its context reading moves through a turn. */

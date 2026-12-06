@@ -229,6 +229,16 @@ export const HARNESS_CONTRACT = {
     proof: "session flows `compaction`; decode pairs `compaction`",
     read: ({ capabilities }) => capabilities.compaction,
   },
+  promptSuggestions: {
+    area: "turns", label: "Next-prompt suggestion",
+    asks: "Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, the person's utility model suggests it.",
+    declared: "`live.promptSuggestions`",
+    proof: "`scripts/test-prompt-suggestions.ts`",
+    read: ({ definition: { live } }) => {
+      const own = live.promptSuggestions
+      return own.kind === "pushed" || own.kind === "asked" ? implemented(own.via) : driverAbsent(own)
+    },
+  },
 
   // ── Streaming and rendering
   text: {

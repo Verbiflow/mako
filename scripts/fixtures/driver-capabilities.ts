@@ -5,7 +5,7 @@ import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 const FIXTURE = "Injected driver fixture"
 const none = { kind: "unavailable", reason: FIXTURE } as const
 
-type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "review" | "layer" | "accountContinuation" | "attachments" | "startPrefetch">
+type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "promptSuggestions" | "review" | "layer" | "accountContinuation" | "attachments" | "startPrefetch">
 
 /** A fake harness's adapter that takes nothing of the Mako layer natively. */
 export const noLayer: LayerCapabilities = {
@@ -38,6 +38,7 @@ export const noCapabilities: Capabilities = {
   modeSwitching: { kind: "single", reason: FIXTURE },
   goals: { kind: "mako", reason: FIXTURE },
   sideQuestions: none,
+  promptSuggestions: none,
   review: { kind: "mako", reason: FIXTURE },
   layer: quietLayer,
   accountContinuation: { kind: "handoff", reason: FIXTURE },
@@ -46,7 +47,7 @@ export const noCapabilities: Capabilities = {
 }
 
 /** The same for a fake ACP source, whose subagents, steering and resume carry their wire hooks. */
-export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "steering" | "questions" | "agents" | "nativeRouting" | "layer" | "modelRoutes" | "compaction" | "goals" | "sideQuestions" | "review" | "accountContinuation" | "attachments"> = {
+export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "steering" | "questions" | "agents" | "nativeRouting" | "layer" | "modelRoutes" | "compaction" | "goals" | "sideQuestions" | "promptSuggestions" | "review" | "accountContinuation" | "attachments"> = {
   resume: none,
   fork: none,
   steering: none,
@@ -58,6 +59,7 @@ export const noAcpCapabilities: Pick<ProviderAcpSource, "resume" | "fork" | "ste
   compaction: none,
   goals: { kind: "mako", reason: FIXTURE },
   sideQuestions: none,
+  promptSuggestions: none,
   review: { kind: "mako", reason: FIXTURE },
   accountContinuation: { kind: "handoff", reason: FIXTURE },
   attachments: { images: none, files: none },

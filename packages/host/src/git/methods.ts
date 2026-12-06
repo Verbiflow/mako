@@ -8,6 +8,7 @@ import type { RecordHelperRun } from "./helper-tally.js"
 import { UtilityModelStore, utilityLegacyFiles } from "./utility-model-store.js"
 import type { UtilityWork } from "./utility-work.js"
 import { HARNESS_ORDER_LIMIT, THREAD_TITLES, UTILITY_TASKS } from "../contracts/utility-work.js"
+import { PROMPT_SUGGESTIONS } from "../contracts/prompt-suggestions.js"
 import {
   legacyUtilityModelDirectory,
   migrateUtilityModels,
@@ -175,6 +176,7 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
   })
   methods.handle("mako:utility-choice", async (task: string, choice: string) => {
     if (task === THREAD_TITLES) return models.nameThreads(ThreadTitlesChoiceSchema.parse(choice) === "on")
+    if (task === PROMPT_SUGGESTIONS) return models.suggestPrompts(ThreadTitlesChoiceSchema.parse(choice) === "on")
     const [parsedTask, parsedChoice] = UtilityChoiceSchema.parse([task, choice])
     await work.choose(parsedTask, parsedChoice)
   })

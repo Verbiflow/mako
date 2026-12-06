@@ -4694,6 +4694,20 @@ from here (its followed worktree) and say so; with none they offer Bring back to
 end to end on the real daemon, `scripts/test-commit-draft-elsewhere.ts` a draft, and `scripts/test-cloud-desk-ui.mjs`
 (`?mock&app=cloud-thread`) the desk.
 
+A shell block in an answer offers Run beside Copy (`ShellRunButton`): a `bash`, `sh`, `zsh` or `shell` block runs as
+written, and a `console` block, or an unnamed one, its `$ ` commands without their prompts or output, with the lines
+the shell would read as part of each (`shellCommand`). Only once its closing fence was written (`remarkClosedFences`)
+and the answer finished, never on the person's own message, and never on a block whose drawn text could differ from
+what the shell gets (a control or invisible format character) or would leave the shell waiting. Nothing runs until the
+person clicks. Run opens the Terminal dock and types into a shell of the Thread's folder where the Thread's shells run
+(`shellPlace`): this Mac's, or its cloud machine's, named by the conversation; a Thread on another device or read from
+its copy has no Run. It takes an idle shell there, the one on screen first, never one with a program in its foreground
+as the daemon lists it this moment, or opens one and waits for its prompt (`runInTerminal`, loaded on the click); where none starts
+(its folder is gone, its machine can't open one) nothing is typed. Several lines go as one bracketed paste where the
+shell says it takes them (zsh, bash 5.1), so a line that reads the terminal never takes the lines after it, and entered
+line by line otherwise. Only the desktop's window offers it (`ShellRunContext`): the web client has no terminals.
+`npm run test:shell-run` holds the parsing and the routing, `test:shell-run-ui` the desk.
+
 ## Git
 
 Every Git process Mako starts goes through `@mako/git` (`packages/git`, no Electron imports). Its `Git` class is the one spawner, and the package holds no state outside it: each host makes one in `createHost` (`hostGit`) and hands it to everything that runs Git, and a test makes its own. `run` strips repository variables (`REPOSITORY_VARIABLES`) and sets `GIT_TERMINAL_PROMPT=0` and `LC_MESSAGES=C`, and it applies timeouts, byte caps and allowed exit codes. A read (`read: true`) adds `--no-optional-locks` and takes one of the instance's six read slots; an idle one (`idle: true`) leaves two of them to reads someone waits on, and after `IDLE_READ_WAIT_MS` may take one of those two, one at a time and never ahead of a waiting read, so it can't starve. A `status` is always a read. `git diff` of the working tree rewrites the index whatever `--no-optional-locks` says, so one that only counts lines takes `NO_INDEX_REFRESH`. What sits in Git's own files (HEAD, a ref, the repository's `config`) is read from them (`files.ts`: `storedRef`, `parseGitConfig`), not asked of a process, and a folder Git said is in no repository isn't asked about again until a `.git` is above it (`Repositories`). `background: true` runs below agents through the `background` hook `hostGit` gives the instance. Stopping the host closes it (`git.close()`), which closes every repository it opened. A failure is a `GitError` whose `kind` (`not_repository`, `local_changes`, `conflicts`, `rejected`, `auth`, `moved`, …) is what callers branch on, never stderr text. Don't spawn `git` anywhere else; add the operation to the package. Worktree orchestration (`thread-worktrees.ts`, spares, `worktree-carry.ts` with APFS clonefile) is Mako's product logic in `packages/host/src/workspaces/`, on the package's runner. A Thread's checkout is of its project: started in a folder that holds several repositories without being one, it's a folder mirroring that project with a worktree of each repository inside, on one branch (`createProject`). Every new checkout also gets the project's instruction files Git doesn't check out, recipe or not, under the carry's grants (`INSTRUCTION_CARRY`): ignored ones at any depth (`CLAUDE.local.md`, `AGENTS.local.md`, an ignored `.cursor/rules`) and a project folder's own beside its repositories (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules`). A Fin started in a worktree is told in its brief which instruction files the checkout it's made from changed and didn't commit (`instructionEdits`, `instructionEditsLine`), to read there; they're never copied in, where it would commit them. The store keeps one `thread_worktrees` row per Thread and the repositories in `thread_worktree_repositories`; review, update, merge and the Git panels stay per repository, while removal and moving changes take the checkout whole. Which repositories a project folder holds is `projectRepositories` (folders with a `.git`, never one inside another repository, a second checkout of one already listed left out, at most 12); a Thread's start, its spares and the Changes panel all use that walk, so don't find repositories another way. A project's spare is one folder mirroring it with a locked worktree of each repository, claimed only when it holds exactly the repositories the folder has now, and placed by renaming the folder and `git worktree repair` in each repository. Settings › Worktrees lists checkouts (`worktreeCheckouts`), not repositories' worktrees.
@@ -6450,6 +6464,38 @@ reply is logged. Builds from before this read an `auto` title as no name and
 show the row as they did; `auto_title` and `title_exchanges`, which a build
 of October 2026 wrote, are kept and not read. `npm run test:thread-titles`
 covers it with a scripted model.
+
+Once a turn the person sent completes, the Thread's empty composer offers a
+suggested next prompt (`contracts/prompt-suggestions.ts`,
+`conversations/prompt-suggestions.ts`): the placeholder becomes the suggestion
+with a Tab key beside it, Tab or a click takes it into the draft, and typing
+or Escape puts it aside for that turn. The desk, the browser and the phone
+read the same `suggestion` on the conversation's snapshot (host-held like
+`turnWait`, never journaled; a batch's `null` takes it away), so one made on
+the Thread's host shows everywhere. It follows one request (`suggestionTurn`):
+the latest, completed, sent by the person (`actor`), no goal-loop turn, with
+nothing queued, held or on its way; a failed or stopped turn gets none, and
+the host drops it the moment that stops being true (`LiveConversations.write`),
+which is also the re-check every late answer passes (`offerSuggestion`).
+Never for a Fin or a linked run (any Thread with a parent edge). Where it
+comes from is the harness contract's `promptSuggestions`: Claude Code
+(`pushed`) is asked as the session launches (the SDK's `promptSuggestions`,
+only for the person's Thread with the switch on) and sends one after a turn's
+`result`, which the driver passes on as `live-prompt-suggestion`; Codex
+(`asked`) is sampled with `thread/sample` on the turn's own id; the others
+declare none, with why, and the person's utility model suggests for them,
+one short call with the last message (800 characters) and the end of the
+reply (1,200), a helper run (`prompt-suggestion`, "Mako: Next-prompt
+suggestions") whose excerpt and reply are never logged. Nothing is made for
+a Thread nobody looks at: a window asks (`mako:live-suggest`, routed to the
+Thread's host like any conversation call) only once the turn has settled and
+while it's shown (`usePromptSuggestion`), and the host makes at most one a
+turn however many windows and devices ask. Settings › Conversation › Suggest
+the next prompt (`PROMPT_SUGGESTIONS`) is on unless turned off; off, no
+harness is asked and no call is made. `test-prompt-suggestions.ts` (in
+`test:thread-titles`) and `test-claude-sdk.ts` cover it, and
+`test:prompt-suggestions-ui` takes it by Tab on the mock desk and by a tap
+on the phone, light and dark.
 
 Every Session also has an execution owner (this device or a named cloud
 runtime) and a generation that rises on every owner change, including to

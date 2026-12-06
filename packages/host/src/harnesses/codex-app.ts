@@ -180,6 +180,8 @@ function codexReviewTarget(target: ReviewTarget): CodexReviewTarget {
  * lock (`thread-writer-locks/<thread>.lock`), which another account's process needs to resume it (`releaseThread`).
  * Measured on 0.173.0 against the scripted model (`scripts/prove-codex-account-switch.ts`).
  */
+/** What `thread/sample` is asked for a next prompt, as Codex's own clients word it. */
+const CODEX_SUGGESTION_PROMPT = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing."
 const CODEX_APP_SERVER_ARGS = ["app-server", "-c", "thread_unload_delay_secs=0"]
 const CODEX_INITIALIZE = {
   clientInfo: { name: "mako", title: "Mako", version: "0.0.1" },
@@ -703,6 +705,25 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     return live.sides.ask({ threadId: live.threadId, cwd: live.cwd, model: settings.model, serviceTier: settings.serviceTier }, question)
   }
 
+  /**
+   * A next prompt for the turn `turnId` finished (`promptSuggestions`), from `thread/sample`: a tool-free completion
+   * over the thread as it stands, which joins nothing to its history. Undefined when the session is gone or at work.
+   */
+  async function codexAppSample(id: string, turnId: string, signal: AbortSignal): Promise<string | undefined> {
+    const live = sessions.get(id)
+    if (!live?.threadId || live.exited || closingSessions.has(id) || isRunning(live)) return undefined
+    const sampled = rpcRequest(live, "thread/sample", { threadId: live.threadId, expectedTurnId: turnId, prompt: CODEX_SUGGESTION_PROMPT, effort: "low" })
+    // A late answer is let go: the app-server finishes the sample, and nothing waits on it past `signal`.
+    const gaveUp = new Promise<undefined>((done) => {
+      if (signal.aborted) done(undefined)
+      else signal.addEventListener("abort", () => done(undefined), { once: true })
+    })
+    // Its failure is the caller's to hear while it waits; one after `signal` is nobody's.
+    sampled.catch(() => {})
+    const answer = await Promise.race([sampled, gaveUp])
+    return signal.aborted ? undefined : (answer?.text ?? undefined)
+  }
+
   async function codexAppCloseSide(id: string, side: string): Promise<void> {
     const live = sessions.get(id)
     if (!live || live.exited) return
@@ -1008,6 +1029,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     goal: codexAppGoal,
     review: codexAppReview,
     sideQuestion: codexAppSideQuestion,
+    sample: codexAppSample,
     closeSide: codexAppCloseSide,
     close: codexAppClose,
     stop,

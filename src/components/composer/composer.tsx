@@ -101,6 +101,8 @@ import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
+import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
+import { SuggestionKey } from "@/components/composer/suggestion-key"
 import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
@@ -1080,6 +1082,17 @@ export function Composer() {
       }
       return
     }
+    // Tab takes the suggestion into the draft, to send or change; Escape puts it aside for this turn.
+    if (suggested && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault()
+      takeSuggestion()
+      return
+    }
+    if (suggested && event.key === "Escape") {
+      event.preventDefault()
+      dismissSuggestion(suggested.conversation, suggested.after)
+      return
+    }
     if (
       event.key === "Tab" &&
       event.shiftKey &&
@@ -1199,6 +1212,16 @@ export function Composer() {
   // A deliberate Apex that hasn't heard from the person yet: its first message is what it's for.
   const liveThread = useAcp((state) => (activeLiveAcp(state)?.requests?.length ? undefined : activeLiveAcp(state)?.threadId))
   const unbriefed = useApexes((state) => (liveThread ? state.byThread[liveThread]?.name : undefined))
+  // The next prompt the Thread's host suggests, in the empty composer of a Session the person drives from here.
+  const suggested = usePromptSuggestion(!hasContent && liveOwnsComposer && !held && !copyOn && !addressee && !apexAddressee && !planDecision && !planning && !turnRunning)
+  const takeSuggestion = () => {
+    if (!suggested) return
+    dismissSuggestion(suggested.conversation, suggested.after)
+    update(suggested.text)
+    const node = textarea.current
+    node?.focus()
+    requestAnimationFrame(() => node?.setSelectionRange(suggested.text.length, suggested.text.length))
+  }
   const placeholder = apexAddressee
     ? `Message ${apexAddressee.name}`
     : unbriefed && liveOwnsComposer && !held
@@ -1369,6 +1392,8 @@ export function Composer() {
               onChange={(event) => {
                 promptHistory.current = null
                 const node = event.target
+                // Typing anything puts the suggestion aside: it doesn't come back when the words go.
+                if (suggested && node.value) dismissSuggestion(suggested.conversation, suggested.after)
                 const replaced = replacing.current?.text === view.text ? replacing.current : undefined
                 replacing.current = null
                 // A chip an edit reached into went whole; its record goes with
@@ -1430,17 +1455,19 @@ export function Composer() {
               onCut={clipboard.onCut}
               onPaste={clipboard.onPaste}
               readOnly={!draftReady}
-              placeholder={draftReady ? placeholder : "Opening workspace…"}
+              placeholder={draftReady ? (suggested?.text ?? placeholder) : "Opening workspace…"}
               spellCheck={false}
               className={cn(
                 // No max-height and no scrolling of its own — the wrapper owns
                 // both, so the painted layer behind it stays in register.
                 COMPOSER_INPUT,
+                suggested && "pr-20",
                 // Transparent glyphs let the overlay show through; the caret
                 // and selection stay native and visible.
                 "text-transparent caret-sea selection:bg-fill-selected selection:text-transparent"
               )}
             />
+            {suggested ? <SuggestionKey onTake={takeSuggestion} /> : null}
           </div>
 
           <div className={COMPOSER_CONTROLS}>

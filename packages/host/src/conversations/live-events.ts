@@ -314,6 +314,9 @@ export class LiveEvents {
       this.access.nativeRewound(resident, event.run)
     } else if (event.type === "live-goal") {
       this.access.goalObserved(resident, event.goal === null ? null : GoalObservationSchema.parse(event.goal))
+    } else if (event.type === "live-prompt-suggestion") {
+      // Taken only after the turn it follows has settled here, and offered only while that turn stands.
+      if (!replaying) dependencies.promptSuggestions?.()?.harnessSuggested(resident.snapshot.session.id, event.text)
     } else if (event.type === "live-action-result") {
       actions.result(resident, bindingId, event.actionId, event.result)
     } else if (event.type === "live-agent") {

@@ -25,6 +25,7 @@ import {
 } from "@mako/host/harnesses/claude/sdk-driver"
 import { claudeExecutablePath } from "@mako/host/harnesses/claude/sdk-process"
 import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
+import { CLAUDE_SILENT_KINDS } from "@mako/host/harnesses/claude/sdk-message-kinds"
 import { HandoffRefused } from "@mako/host/harnesses/prompt-dispatch"
 import { ClaudeProjection } from "@mako/sessions/claude-projection"
 import { readPromptAttachments } from "@mako/sessions/prompt-attachments"
@@ -1434,6 +1435,61 @@ console.log("PASS: A steer that aborts a running command keeps the turn running 
   assert.equal(await title({ title: "Fix the flaky build, then look at why the…", placeholderTitle: true }), undefined, "the first prompt's cut is not given to Claude as the session's name")
 }
 console.log("PASS: Claude is given a chosen title, and names a session itself when the title is only its first prompt")
+{
+  // Claude Code suggests the person's next prompt only when the session asks as it launches (`promptSuggestions`), and
+  // the host asks only for a Thread the person drives with the switch on: a refused or failed read asks for nothing.
+  const asked = async (promptSuggestions?: () => Promise<boolean>) => {
+    const input = admitted("claude", {
+      conversationId: randomUUID(), emit: () => {}, ...(promptSuggestions && { promptSuggestions }),
+      mcpSnapshot: async () => ({ cwd: authLogRoot, generatedAt: 0, servers: [], providers: [] }),
+    }, { env: {} })
+    return (await claudeSdkOptions(authLogRoot, input, input.trace)).options.promptSuggestions
+  }
+  assert.equal(await asked(async () => true), true, "a Thread the person drives, the switch on, asks Claude Code for suggestions")
+  assert.equal(await asked(async () => false), undefined, "a Fin, or the switch off, asks for none")
+  assert.equal(await asked(), undefined, "a launch the host gave no answer asks for none")
+  assert.equal(await asked(async () => { throw new Error("store closed") }), undefined, "nor does one whose answer failed")
+
+  // Its `prompt_suggestion` comes after the turn's `result`, as SDK 0.3.335 sends it: passed on once the turn has
+  // settled, trimmed, and nothing in the transcript.
+  const messages = new Messages()
+  const events: LiveDriverEvent[] = []
+  let input: AsyncIterator<SDKUserMessage> | undefined
+  const driver = createClaudeSdkDriver({ ...dependencies, async query(options) {
+    input = options.prompt[Symbol.asyncIterator]()
+    return { ...(await dependencies.query(options)), [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](), close: () => messages.close() }
+  } })
+  await driver.start("/disposable", admitted("claude", { conversationId: "suggest-fixture", emit: (event) => events.push(event) }))
+  const session = () => events.findLast((event) => event.type === "live-session")?.session
+  const suggest = (suggestion: string) => messages.send({ type: "prompt_suggestion", suggestion, uuid: randomUUID(), session_id: "suggest-fixture" })
+  await driver.prompt("suggest-fixture", "Retry failed charges with backoff", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+  await input?.next()
+  messages.send({ type: "system", subtype: "init", uuid: randomUUID(), session_id: "suggest-fixture", apiKeySource: "none", claude_code_version: "2.1.334",
+    cwd: "/disposable", tools: [], mcp_servers: [], model: "fixture", permissionMode: "default", slash_commands: [], output_style: "default", skills: [], plugins: [] })
+  messages.send({ ...assistant, uuid: randomUUID(), session_id: "suggest-fixture", message: { ...assistant.message, content: [{ type: "text", text: "Charges retry five times with backoff.", citations: null }] } })
+  messages.send({
+    type: "result", subtype: "success", uuid: randomUUID(), session_id: "suggest-fixture",
+    duration_ms: 1, duration_api_ms: 1, is_error: false, num_turns: 1, result: "", stop_reason: "end_turn", total_cost_usd: 0,
+    modelUsage: {}, permission_denials: [], queued_turn_count: 0,
+    usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0,
+      cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+      fallback_credit: { status: { type: "redeemed" } }, inference_geo: "", iterations: [], output_tokens_details: { thinking_tokens: 0 },
+      server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 }, service_tier: "standard", speed: "standard" },
+  })
+  suggest("  Now add a test for the backoff  ")
+  suggest("   ")
+  const suggested = () => events.flatMap((event) => event.type === "live-prompt-suggestion" ? [event] : [])
+  for (const deadline = Date.now() + 3_000; !suggested().length; await delay(10))
+    if (Date.now() > deadline) throw new Error("Timed out: Claude's suggestion")
+  await delay(10)
+  assert.equal(session()?.status, "ready")
+  assert.deepEqual(suggested(), [{ type: "live-prompt-suggestion", id: "suggest-fixture", text: "Now add a test for the backoff" }], "one suggestion, trimmed; an empty one is none")
+  const drawn = events.flatMap((event) => event.type === "live-update" ? [event.update] : event.type === "live-updates" ? event.updates : [])
+  assert.ok(!drawn.some((update) => JSON.stringify(update).includes("Now add a test")), "the transcript draws nothing of it")
+  assert.ok(CLAUDE_SILENT_KINDS.has("prompt_suggestion"), "a recording replayed through the decoder reads it as bookkeeping, never an unknown kind")
+  messages.close()
+}
+console.log("PASS: Claude Code is asked for suggestions only for the person's Thread, and its prompt_suggestion is passed on after the turn")
 await claudeRecoveryControls(dependencies, authLogRoot)
 await authHostLog.flush()
 await rm(authLogRoot, { recursive: true, force: true })

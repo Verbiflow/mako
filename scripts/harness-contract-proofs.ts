@@ -144,6 +144,7 @@ export const CONTRACT_PROOFS = {
   background: (harness) => pair(harness, "still-running", "monitor-event", "stopped-shell"),
   roster: (harness) => pair(harness, "subagent") ?? script(harness, "subagents"),
   compaction: (harness) => pair(harness, "compaction"),
+  promptSuggestions: (harness) => mentions(["test-prompt-suggestions.ts"], harness),
   text: recorded("text"),
   thinking: recorded("thinking"),
   tools: recorded("tools"),

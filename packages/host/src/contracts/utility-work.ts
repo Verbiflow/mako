@@ -54,6 +54,8 @@ export interface UtilityWorkSettings {
   commit: UtilityTaskState
   /** Whether Threads are titled on the connection `commit` resolves to (`THREAD_TITLES`). */
   titles?: boolean
+  /** Whether a Thread's empty composer offers a next prompt (`PROMPT_SUGGESTIONS`); absent from an older host, on. */
+  suggestions?: boolean
 }
 
 /** What each task is set to: `auto` or a connection's id. */
@@ -61,6 +63,8 @@ export interface UtilityWorkChoices {
   commit: string
   /** `THREAD_TITLES`, when the person turned it on. */
   titles?: boolean
+  /** `PROMPT_SUGGESTIONS`, when the person turned it off. */
+  suggestions?: false
 }
 
 /** The harness order a person saves: harness ids, most preferred first. */

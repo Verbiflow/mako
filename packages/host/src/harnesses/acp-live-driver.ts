@@ -120,6 +120,7 @@ export function createAcpLiveDriver(
       : source.compaction,
     goals: source.goals,
     review: source.review,
+    promptSuggestions: source.promptSuggestions,
     sideQuestions: source.sideQuestions.kind === "native"
       ? {
           kind: "native",
