@@ -336,39 +336,6 @@ async function checkWindow() {
   assert.deepEqual(after, [before[1], before[0], ...before.slice(2)], `dropped first, the rest as they were: ${JSON.stringify(after)}`)
   assert.deepEqual(await storedOrder(), [before[1], ":"], "the order is kept: the project dragged holds the first place, and no other project was placed")
   assert.deepEqual(await accountOrder(), [before[1], ":"], "and follows the account")
-  // The click a drop makes is no fold of the project let go over; a drop no click follows (let go outside the window,
-  // or over a header that moved away) leaves nothing behind to swallow the person's next click.
-  const expanded = (key) => evaluate(`${toggle(key)}.getAttribute('aria-expanded')`)
-  const home = await point(toggle(before[1]))
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...home })
-  for (const dy of [-6, -12, -20, -12, -6, 0]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: home.x, y: home.y + dy })
-  await until(`document.querySelector('[data-drag-ghost]') !== null`, "lifted over itself")
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...home })
-  await until(`document.querySelector('[data-drag-ghost]') === null`, "let go where it was")
-  await frames()
-  assert.equal(await expanded(before[1]), "true", "the drop's own click doesn't fold the project")
-  await evaluate(`(() => {
-    const header = ${toggle(before[1])}
-    const head = header.getBoundingClientRect()
-    const at = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: head.x + 20, clientY: head.y + head.height / 2 }
-    header.dispatchEvent(new PointerEvent('pointerdown', at))
-    window.dispatchEvent(new PointerEvent('pointermove', { ...at, clientY: at.clientY - 12 }))
-    window.dispatchEvent(new PointerEvent('pointermove', at))
-    window.dispatchEvent(new PointerEvent('pointerup', { ...at, buttons: 0 }))
-    return true
-  })()`)
-  await until(`document.querySelector('[data-drag-ghost]') === null`, "a drop with no click after it")
-  await pause(50)
-  await click(toggle(before[0]))
-  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'false'`, "the next click folds the project it's on")
-  await click(toggle(before[0]))
-  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'true'`, "and opens it again")
-  // Where each drop landed depends on how the lifted list laid out under the pointer, which differs by window: the order
-  // the checks below start from is put back as it was, in the window and the account alike, as a drag would.
-  await evaluate(`import('/src/state/project-order.ts').then(({placeProject}) => (placeProject(${JSON.stringify(before[1])}, ${JSON.stringify(before[0])}, ${JSON.stringify(before)}), true))`)
-  await until(`import('/src/state/project-order.ts').then(({projectOrderStore}) => JSON.stringify(projectOrderStore.get().order) === ${JSON.stringify(JSON.stringify([before[1], ":"]))})`, "the order back as it was")
-  await until(`window.mako.preferences().then((values) => JSON.stringify(values['rail.projectOrder']) === ${JSON.stringify(JSON.stringify([before[1], ":"]))})`, "and in the account")
-  await until(`JSON.stringify([...document.querySelectorAll('.thread-jump-scope [data-project-movable]')].map((section) => section.dataset.projectSection)) === ${JSON.stringify(JSON.stringify([before[1], before[0], ...before.slice(2)]))}`, "and on screen")
   // The projects nobody dragged go on ordering as they are worked in: the last one, worked in now, passes the one above
   // it, and the project dragged keeps its place. The pointer leaves the rail first, which holds every place while inside.
   await move(900, 500)
@@ -406,6 +373,35 @@ async function checkWindow() {
   assert.deepEqual(await movable(), [quiet, before[1], before[0], ...before.slice(3)], "and it stays listed where the person put it, with no row to show")
   assert.equal(await moreFolders(), null)
   console.log("PASS: a project with no row waits behind N more folders, and stays where it's dragged to")
+
+  // The click a drop makes is no fold of the project let go over; a drop no click follows (let go outside the window,
+  // or over a header that moved away) leaves nothing behind to swallow the person's next click.
+  const expanded = (key) => evaluate(`${toggle(key)}.getAttribute('aria-expanded')`)
+  const home = await point(toggle(before[1]))
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...home })
+  for (const dy of [-6, -12, -20, -12, -6, 0]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: home.x, y: home.y + dy })
+  await until(`document.querySelector('[data-drag-ghost]') !== null`, "lifted over itself")
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...home })
+  await until(`document.querySelector('[data-drag-ghost]') === null`, "let go where it was")
+  await frames()
+  assert.equal(await expanded(before[1]), "true", "the drop's own click doesn't fold the project")
+  await evaluate(`(() => {
+    const header = ${toggle(before[1])}
+    const head = header.getBoundingClientRect()
+    const at = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: head.x + 20, clientY: head.y + head.height / 2 }
+    header.dispatchEvent(new PointerEvent('pointerdown', at))
+    window.dispatchEvent(new PointerEvent('pointermove', { ...at, clientY: at.clientY - 12 }))
+    window.dispatchEvent(new PointerEvent('pointermove', at))
+    window.dispatchEvent(new PointerEvent('pointerup', { ...at, buttons: 0 }))
+    return true
+  })()`)
+  await until(`document.querySelector('[data-drag-ghost]') === null`, "a drop with no click after it")
+  await pause(50)
+  await click(toggle(before[0]))
+  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'false'`, "the next click folds the project it's on")
+  await click(toggle(before[0]))
+  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'true'`, "and opens it again")
+  console.log("PASS: a drop's click folds nothing, and a drop with no click leaves the next one alone")
 
   // 9. Customize sidebar from the Projects header's ⋯: Setup shown on request; a right-click on the top rows opens the same.
   await hover("[data-rail-threads-heading]")
