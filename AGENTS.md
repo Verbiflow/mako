@@ -5835,10 +5835,7 @@ changed (where, what went, what came, and the selection before), never the
 whole draft: typing and deleting run on until a new word, a second's pause or a
 caret move; a paste, a chip put in or taken out, a pick from `@`, `/` or `$`, a
 suggestion taken and a restored draft are one step each; an IME composition is
-one step, its commit. While an IME composes, the desk's composer leaves the
-field alone: the draft waits for the commit, and a chip's space lands with it,
-since setting the field's text or caret mid-composition breaks Japanese,
-Chinese and Korean typed straight after a chip. ⌘Z,
+one step from its start to its commit, with no step while it composes. ⌘Z,
 ⇧⌘Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y off Apple), the system's `historyUndo`
 and the desk's Edit menu (a cancelable `mako:edit` the main process runs in
 the window; one the composer leaves gets Chromium's own undo) travel through them,
