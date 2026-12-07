@@ -145,8 +145,9 @@ Apex again. The phone's the same: a count in the bar and the Shiver card, no chi
 
 `transform` and `opacity` only, on HTML boxes, on the shared clock, resting off screen and under reduced motion
 (`observeVisibleAnimation`, `observePhaseLockedAnimation`). Two curves: `--ease-out` to arrive, `--ease-swift` to
-leave; entrances under 250ms, presses `scale(0.97)`, nothing from `scale(0)`. An endless loop runs only on the gate;
-Tailwind's `animate-*` loops are refused.
+leave; entrances under 250ms, presses `scale(0.97)`, nothing from `scale(0)`. An endless loop runs only on the gate,
+which steps it 30 times a second on one grid (a 20 px fin doesn't need the display's 120 Hz, and the GPU draws
+nothing between steps); Tailwind's `animate-*` loops are refused.
 
 One set of durations, in `index.css` and read by script through `src/lib/motion.ts`: `--duration-press` (120),
 `--duration-tooltip` (120, out 80), `--duration-menu` (160, out 120) for menus, popovers and rows or cards arriving,

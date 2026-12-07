@@ -5504,7 +5504,14 @@ a millisecond, and under one a minute at rest reached GitHub.
   element's own transform runs on the main thread), every moving layer runs
   on the shared clock and rests off screen (`observePhaseLockedAnimation`,
   whose play-state rule must stay as specific as the state rules' shorthand
-  or they reset it), and no React state moves it. `npm run bench:live-marks`
+  or they reset it), and no React state moves it. Every gated animation (the
+  marks, spinners, the Shiver bar) moves in steps, 30 a second, on one grid
+  (`motion-steps.ts`, loaded with the first to move): the compositor draws
+  nothing for a frame where nothing changed, and a shimmer's sweep
+  moves on every other step, so a working Apex on
+  screen costs the GPU process 6–7% of a core where it cost 15% at the
+  display's 120 Hz (`npm run audit:desk -- --phases motion`). Keep each loop
+  a whole number of thirtieths of a second long. `npm run bench:live-marks`
   holds 500 moving marks, and the desk at 500 more Apexes watched in one load
   with its marks stopped and then moving, to no React commit, no layout and
   no style pass per frame; `scripts/live-marks.html` draws every state.
