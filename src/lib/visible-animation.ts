@@ -60,7 +60,8 @@ function apply(entry: Observed, running: boolean) {
  * size still reads `visible` to Chromium on macOS, so a desk left behind a maximized editor with a Fin working drew
  * every frame all day: 12–14% of a core in the GPU process and as much again in its renderer (`npm run audit:desk --
  * --phases gpu`). The desktop app on a Mac says when its window is covered (`window-cover-electron.ts`,
- * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, one in view keeps moving.
+ * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and one in view keeps
+ * moving however long it goes without focus, since frozen marks beside the person's editor would read as stopped work.
  */
 let unattendedMs = 120_000
 let attended = true
