@@ -6909,7 +6909,15 @@ sends the account carries the name worked out over its whole list as it goes
 (`withThreadNames`, never kept in the list, so a few rows worked out again are
 named by the same Sessions), and the web, the phone and another Mac read that
 word; a row from a host before it is named by the same rule where it's read
-(`threadTitleOf`). A captured or terminal session is named as any other: the
+(`threadTitleOf`). A title a new Thread is started under (a start's `title`,
+not `placeholderTitle`: not the desk's, the web's or a goal's first prompt cut
+short, nor a resume's, a `+` tab's or a Fin's) is the Thread's own name, kept
+in the store as Mako's (`frozen`, `startNamesThread`, `LiveThreads.markTitle`)
+for every harness alike: a Session's title is its harness's, which Codex's
+session never keeps and a move or a harness switch leaves behind, so a Thread
+named only there was listed as "Codex session" on the phone while its Mac said
+its name. The store's name goes with the Thread when it moves.
+`test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
 generated title is for a Thread whose harness gave none, and with no API key
 or Title Threads off, the harness's title or the first message's stands.
 The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a
