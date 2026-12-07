@@ -15,7 +15,7 @@ import { compareVersions, parseVersion } from "../contracts/runtime-version.js"
 import { runtimeVersions, type HarnessVersions } from "../contracts/harness-versions.js"
 import { errorMessage } from "../base/error-message.js"
 import type { RuntimeUpdateOffer } from "../contracts/restore-plan.js"
-import type { InstalledReading } from "@mako/sessions/record-writers"
+import { joinSpans, type InstalledReading, type InterchangeableSpan } from "@mako/sessions/record-writers"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
 import { environmentForExecutable, resolveExecutable } from "../base/executable.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -206,6 +206,11 @@ export class RuntimeUpdates {
   private carried: Carried = { file: {}, updates: {} }
   /** What each harness remembers of its installations (`ProviderUpdateSource.remembered`), by provider, as it was last told. */
   private remembered: Record<string, JsonObject> = {}
+  /**
+   * Spans another Mako measured, by harness (`learnSpan`): joined to this build's declaration wherever a restore weighs
+   * one. Held for this host's life; the sender says it again with each move.
+   */
+  private learned = new Map<string, InterchangeableSpan>()
   private readonly checking = new Map<string, Promise<HarnessUpdateInfo>>()
   /** Mako's own copies, on a host that runs them (`useBuilds`). */
   private builds: PinnedBuilds | undefined
@@ -423,6 +428,21 @@ export class RuntimeUpdates {
    * the person installed beside it, and only Mako's own update moves it.
    * The restore gate (`restoreGate`) weighs this against the records.
    */
+  /**
+   * Takes the span of `harness`'s versions another Mako proved interchangeable (`HarnessVersions.interchangeable`), as a
+   * device moving a Thread here sends its own: a build Mako moved on to after this host's was measured against this
+   * one before it shipped, which only that newer Mako knows. Joined to what this build declares (`joinSpans`), so every
+   * restore and resume here weighs records that build wrote as the sender's Mako proved them read. Whether it widened
+   * what's weighed.
+   */
+  learnSpan(harness: string, span: InterchangeableSpan): boolean {
+    const before = this.learned.get(harness)
+    const joined = joinSpans(before, span)
+    if (!joined || (before && joined.from === before.from && joined.through === before.through)) return false
+    this.learned.set(harness, joined)
+    return true
+  }
+
   restoreRuntime(harness: string): RestoreRuntime {
     const sources = this.sources().filter((source) => source.provider === harness)
     const runtime = this.sessionSource(harness)
@@ -431,7 +451,7 @@ export class RuntimeUpdates {
     const copy = this.builds?.version(harness)
     const running = this.updates[runtime.key]?.binary
     if (copy !== undefined && !runtime.versions?.bundled && (running === undefined || isPinnedBuild(running, this.options.env?.() ?? process.env)))
-      return { harness, version: copy, sole: true, offer: { kind: "owner", owner: "Mako" }, ...span(runtime.versions) }
+      return { harness, version: copy, sole: true, offer: { kind: "owner", owner: "Mako" }, ...this.span(harness, runtime.versions) }
     const installed = sources.filter((source) => this.updates[source.key]?.installed && this.updates[source.key]?.binary)
     // When the binary a version was read off was put there (its mtime, as the reading's signature holds it while unchanged), and whether it's the only install.
     const reading = (key: string): InstalledReading | null => {
@@ -454,15 +474,22 @@ export class RuntimeUpdates {
         const day = new Date(bundled.released).toISOString().slice(0, 10).replaceAll("-", ".")
         lines[bundled.imports] = { version: day, reader: `Mako's ${bundled.package} ${bundled.version}, published ${day}` }
       }
-      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...span(runtime.versions) }
+      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...this.span(harness, runtime.versions) }
     }
     const info = this.updates[runtime.key]
     const own = reading(runtime.key)
-    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole }, ...span(runtime.versions) } : { version: null }
+    const known = own ? { version: own.version, ...own.since !== undefined && { since: own.since }, ...own.sole !== undefined && { sole: own.sole }, ...this.span(harness, runtime.versions) } : { version: null }
     if (info?.update) return { harness, ...known, offer: { kind: "update", runtimeId: runtime.key, label: info.update.label } }
     if (info?.managedBy) return { harness, ...known, offer: { kind: "owner", owner: info.managedBy.replace(/\.app$/, "") } }
     const install = runtime.install[0]
     return { harness, ...known, offer: install ? { kind: "manual", command: commandText(install) } : { kind: "manual" } }
+  }
+
+  /** A declaration's interchangeable span joined to any another Mako taught this host (`learnSpan`), as an install's reading carries it to the restore gate. */
+  private span(harness: string, versions: HarnessVersions | undefined): Pick<RestoreRuntime, "interchangeable"> {
+    const declared = versions?.interchangeable
+    const joined = joinSpans(declared && { from: declared.from, through: declared.through }, this.learned.get(harness))
+    return joined ? { interchangeable: joined } : {}
   }
 
   /** The installation a new session of `harness` runs: the primary one, else the harness's own row. */
@@ -1254,11 +1281,6 @@ export class RuntimeUpdates {
 /** The command of an install that downloads Mako's own copy (`PinnedBuilds.install`), run in the host rather than spawned. */
 export const PINNED_INSTALL = "mako-harness-build"
 
-/** A declaration's interchangeable span, as an install's reading carries it to the restore gate. */
-function span(versions: HarnessVersions | undefined): Pick<RestoreRuntime, "interchangeable"> {
-  const declared = versions?.interchangeable
-  return declared ? { interchangeable: { from: declared.from, through: declared.through } } : {}
-}
 
 /** The installed version a native restore resumes under, and how it's updated (`RuntimeUpdates.restoreRuntime`). */
 export interface RestoreRuntime {

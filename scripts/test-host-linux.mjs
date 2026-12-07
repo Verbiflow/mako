@@ -60,8 +60,10 @@ if (values.driver && !kept) {
 }
 // The image's user writes the evidence.
 await chmod(evidence, 0o777)
-// Without a syscall filter, as on a machine's VM: Docker's default profile refuses the browser's sandbox its namespaces.
-const code = await step("docker", ["run", "--rm", "--init", ...platform, "--security-opt", "seccomp=unconfined", "-v", `${evidence}:/evidence`, image])
+// With the device container's profiles (docs/linux-device.md): Docker's defaults refuse Chromium's sandbox and Codex's
+// their namespaces. Docker ignores the AppArmor one where it has no AppArmor; elsewhere it's loaded first, as CI does.
+const security = ["--security-opt", "seccomp=runtime/host/device-seccomp.json", "--security-opt", "apparmor=mako-device"]
+const code = await step("docker", ["run", "--rm", "--init", ...platform, ...security, "-v", `${evidence}:/evidence`, image])
 const result = await readFile(join(evidence, "result.json"), "utf8").then(JSON.parse, () => undefined)
 console.log(`\n${result ? `Linux proof ${result.status} on ${result.machine.arch}, Node ${result.machine.node}` : "The proof wrote no result"}; evidence in ${evidence}`)
 const proved = code || (result?.status === "passed" ? 0 : 1)

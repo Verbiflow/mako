@@ -95,7 +95,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
@@ -2034,6 +2034,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     reread: (harness) => harnesses.updates.reread(harness),
     updates: () => harnesses.updates.snapshot(),
     label: (harness) => opened.harnessLabel(harness),
+    // Pinned builds are the same on the Mac and in the cloud: a difference is an image built from another Mako, said
+    // here by name rather than left to surface as a session that goes on from the transcript there.
+    skewed: (skew, cloud) => hostWarn("moves", "this Mako's harness builds aren't the ones the cloud's machines run, which pinned builds keep the same on both: a session moving between them is weighed across the difference", {
+      image: cloud.image, revision: cloud.revision.slice(0, 12), skew: skewText(skew),
+    }),
   })
   // A person's Mac moves its Threads to the cloud (`mako:thread-move`); a machine takes them (`mako:move-arrive`).
   // A Thread the account continued while this Mac was away: its changes leave the main checkout only if every file is as
@@ -2158,6 +2163,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ready: { take: (thread, folder, repository) => readinessOnce?.take(thread, folder, repository) ?? Promise.resolve(undefined) },
     carried: async (folder, why) => void (await carriedFiles?.sync(folder, why)),
     harnesses: harnessCheck,
+    interchangeable: (harness) => harnesses.updates.restoreRuntime(harness).interchangeable,
   })
   late.cloudMoves = cloudMoves || undefined
   /** What this Mac last kept in the account of each Thread (`CloudCheckpoints`). */
@@ -3535,6 +3541,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     receive: (link, sessions, installed) => catalog.receiveRecords(link, sessions, installed, { keepOutdated: true }),
     stage: (link, sessions) => catalog.stageRecords(link, sessions),
     installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
+    learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
     open: async (session) => {
       // Settled as every start's are: the harness's catalog fills what the device's settings leave out.
       const tuning = await harnesses.profiles.resolveLaunch(session.harness, session.folder, session.tuning)
@@ -3597,6 +3604,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         receive: (records, sessions, installed) => catalog.receiveRecords(records, sessions, installed, { keepOutdated: true }),
         stage: (records, sessions) => catalog.stageRecords(records, sessions),
         installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
+        learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
         open: async (session) => {
           const tuning = await harnesses.profiles.resolveLaunch(session.harness, session.folder, session.tuning)
           await live.start(session.harness, session.folder, {

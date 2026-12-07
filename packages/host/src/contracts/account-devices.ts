@@ -205,16 +205,28 @@ export const HOST_COMMAND = "mako-host"
 /** The image's name as the guide builds it, and the container's. */
 export const MACHINE_IMAGE = "mako-device"
 
+/** Where the device image keeps the container's seccomp and AppArmor profiles (`runtime/host/`), which its lines read. */
+export const DEVICE_SECURITY_FOLDER = "/usr/local/share/mako"
+
 /**
  * The same in a container of the host's image, its data on a volume so a new container is the same device: it joins on
  * its first start, then runs. Where the window doesn't know the cloud, the line passes the shell's own
  * `MAKO_CLOUD_URL` on, for the person to set: every line here runs as it's written, so none holds a placeholder a
- * shell would read as something else. It lets the container make the user namespaces that Codex's sandbox (bubblewrap)
- * and Chromium's need, which Docker's default seccomp and AppArmor profiles refuse (docs/linux-device.md).
+ * shell would read as something else. It lets the container make the user namespaces and mounts that Codex's sandbox
+ * (bubblewrap) and Chromium's need and nothing more of what Docker's default profiles refuse: its seccomp profile,
+ * which the image carries and Docker reads from the pipe, and its AppArmor profile by name, which
+ * `CONTAINER_APPARMOR_COMMAND` loads where Docker has AppArmor and Docker ignores where it hasn't (docs/linux-device.md).
  */
 export function containerCommand(cloud: string | undefined): string {
-  return `docker run -d --init --name ${MACHINE_IMAGE} -v ${MACHINE_IMAGE}:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=${cloud ? cloudAddress(cloud) : '"$MAKO_CLOUD_URL"'} ${MACHINE_IMAGE}`
+  return `docker run --rm --entrypoint cat ${MACHINE_IMAGE} ${DEVICE_SECURITY_FOLDER}/device-seccomp.json | \\\n  docker run -d --init --name ${MACHINE_IMAGE} -v ${MACHINE_IMAGE}:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=${MACHINE_IMAGE} \\\n  -e MAKO_CLOUD_URL=${cloud ? cloudAddress(cloud) : '"$MAKO_CLOUD_URL"'} ${MACHINE_IMAGE}`
 }
+
+/**
+ * The line that loads the container's AppArmor profile, once, on a machine whose Docker has AppArmor (Ubuntu, Debian):
+ * into /etc/apparmor.d, so it loads again at boot, and into the kernel. Docker there refuses to start a container
+ * whose profile isn't loaded.
+ */
+export const CONTAINER_APPARMOR_COMMAND = `docker run --rm --entrypoint cat ${MACHINE_IMAGE} ${DEVICE_SECURITY_FOLDER}/device.apparmor | \\\n  sudo sh -c 'tee /etc/apparmor.d/${MACHINE_IMAGE} | apparmor_parser -r'`
 
 /**
  * The line that starts a stopped container again. A join code that runs out unconfirmed ends the join, and with it

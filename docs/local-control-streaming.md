@@ -526,8 +526,9 @@ sandbox stays on. That needs user namespaces, which a VM gives and Docker's
 default seccomp profile refuses; Chromium's setuid helper fails there the
 same way. So a refused sandbox is an error that says so, not a quiet
 `--no-sandbox`.
-The Linux proof runs its container without the seccomp filter, as a machine
-runs. Only a host running as root turns the sandbox off, since Chromium's
+The Linux proof runs its container with the device's profiles, as a machine's
+container runs ([docs/linux-device.md](linux-device.md#the-containers-profiles)):
+Docker's own with the user namespaces the sandbox makes allowed. Only a host running as root turns the sandbox off, since Chromium's
 sandbox refuses root.
 
 **FFmpeg.** The Mac and the machine image build FFmpeg from one recipe

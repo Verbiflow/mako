@@ -4,9 +4,11 @@ import { createWriteStream } from "node:fs"
 import { copyFile, cp, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import type { JsonValue } from "@mako/host/contracts/json"
+import { MACHINE_IMAGE } from "@mako/host/contracts/account-devices"
 import { z } from "zod"
 import { PinnedBuilds } from "@mako/host/harnesses/pinned-builds"
 import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
@@ -209,11 +211,13 @@ try {
 `
 
 /**
- * What the device image's container runs with (docs/linux-device.md): Docker's default seccomp and AppArmor profiles
- * refuse the unprivileged user namespaces that Codex's sandbox (bubblewrap) and Chromium's make, and without them every
- * command Codex runs sandboxed fails.
+ * What the device image's container runs with, as Add a machine's line starts it (docs/linux-device.md): its seccomp
+ * profile, Docker's default with the user namespaces and mounts that Codex's sandbox (bubblewrap) and Chromium's make,
+ * which Docker's own refuses, so every command Codex runs sandboxed would fail; and its AppArmor profile by name, which
+ * Docker ignores where it has no AppArmor, as OrbStack and Docker Desktop haven't, and elsewhere needs loaded first
+ * (`CONTAINER_APPARMOR_COMMAND`).
  */
-export const DEVICE_SECURITY = ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"] as const
+export const DEVICE_SECURITY = ["--security-opt", `seccomp=${fileURLToPath(new URL("../../runtime/host/device-seccomp.json", import.meta.url))}`, "--security-opt", `apparmor=${MACHINE_IMAGE}`]
 
 /**
  * A device as a Linux machine: a container of `image`, joined as its entrypoint does, its OpenCode and Codex

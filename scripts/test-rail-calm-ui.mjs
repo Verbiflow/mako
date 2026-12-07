@@ -374,6 +374,35 @@ async function checkWindow() {
   assert.equal(await moreFolders(), null)
   console.log("PASS: a project with no row waits behind N more folders, and stays where it's dragged to")
 
+  // The click a drop makes is no fold of the project let go over; a drop no click follows (let go outside the window,
+  // or over a header that moved away) leaves nothing behind to swallow the person's next click.
+  const expanded = (key) => evaluate(`${toggle(key)}.getAttribute('aria-expanded')`)
+  const home = await point(toggle(before[1]))
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...home })
+  for (const dy of [-6, -12, -20, -12, -6, 0]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: home.x, y: home.y + dy })
+  await until(`document.querySelector('[data-drag-ghost]') !== null`, "lifted over itself")
+  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...home })
+  await until(`document.querySelector('[data-drag-ghost]') === null`, "let go where it was")
+  await frames()
+  assert.equal(await expanded(before[1]), "true", "the drop's own click doesn't fold the project")
+  await evaluate(`(() => {
+    const header = ${toggle(before[1])}
+    const head = header.getBoundingClientRect()
+    const at = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: head.x + 20, clientY: head.y + head.height / 2 }
+    header.dispatchEvent(new PointerEvent('pointerdown', at))
+    window.dispatchEvent(new PointerEvent('pointermove', { ...at, clientY: at.clientY - 12 }))
+    window.dispatchEvent(new PointerEvent('pointermove', at))
+    window.dispatchEvent(new PointerEvent('pointerup', { ...at, buttons: 0 }))
+    return true
+  })()`)
+  await until(`document.querySelector('[data-drag-ghost]') === null`, "a drop with no click after it")
+  await pause(50)
+  await click(toggle(before[0]))
+  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'false'`, "the next click folds the project it's on")
+  await click(toggle(before[0]))
+  await until(`${toggle(before[0])}.getAttribute('aria-expanded') === 'true'`, "and opens it again")
+  console.log("PASS: a drop's click folds nothing, and a drop with no click leaves the next one alone")
+
   // 9. Customize sidebar from the Projects header's ⋯: Setup shown on request; a right-click on the top rows opens the same.
   await hover("[data-rail-threads-heading]")
   await click("[data-rail-options]")

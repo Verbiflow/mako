@@ -9,10 +9,12 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import {
   cloudAddress,
   codePage,
+  CONTAINER_APPARMOR_COMMAND,
   CONTAINER_LOGS_COMMAND,
   CONTAINER_START_COMMAND,
   containerCommand,
   DEVICE_MAKO_NEEDED,
+  DEVICE_SECURITY_FOLDER,
   deviceFacts,
   deviceFamily,
   deviceHealth,
@@ -21,6 +23,7 @@ import {
   healthWords,
   HOST_COMMAND,
   joinCommand,
+  MACHINE_IMAGE,
   needsMakoUpdate,
   runPlace,
 } from "@mako/host/contracts/account-devices"
@@ -281,9 +284,63 @@ test("the lines that add a machine name the account's cloud", () => {
   assert.equal(cloudAddress("https://cloud.example.com/"), "https://cloud.example.com")
   assert.equal(joinCommand("cloud.example.com"), "mako-host join --cloud https://cloud.example.com")
   assert.equal(joinCommand(undefined), "mako-host join", "a window that can't say the cloud leaves it to the host's build")
-  assert.equal(containerCommand("cloud.example.com"), "docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device")
-  assert.equal(containerCommand(undefined), 'docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "a window that can't say the cloud passes the shell's own on")
+  const seccomp = "docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \\\n  docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \\\n"
+  assert.equal(containerCommand("cloud.example.com"), `${seccomp}  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device`)
+  assert.equal(containerCommand(undefined), `${seccomp}  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device`, "a window that can't say the cloud passes the shell's own on")
+  assert.equal(CONTAINER_APPARMOR_COMMAND, "docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device.apparmor | \\\n  sudo sh -c 'tee /etc/apparmor.d/mako-device | apparmor_parser -r'")
   assert.equal(codePage("cloud.example.com"), "https://cloud.example.com/device")
+})
+
+/** A Docker seccomp profile's rules, as `runtime/host/device-seccomp.json` writes them. */
+const Conditions = z.object({ caps: z.array(z.string()).optional(), arches: z.array(z.string()).optional() }).optional()
+const SeccompProfileSchema = z.object({
+  defaultAction: z.string(),
+  syscalls: z.array(z.object({
+    names: z.array(z.string()),
+    action: z.string(),
+    errnoRet: z.number().optional(),
+    args: z.array(z.object({ index: z.number(), value: z.number(), valueTwo: z.number().optional(), op: z.string() })).optional(),
+    comment: z.string().optional(),
+    includes: Conditions,
+    excludes: Conditions,
+  })),
+})
+type SeccompRule = z.infer<typeof SeccompProfileSchema>["syscalls"][number]
+
+test("the device container's profiles add to Docker's defaults only the namespaces and mounts the sandboxes make", () => {
+  const profile = SeccompProfileSchema.parse(JSON.parse(readFileSync("runtime/host/device-seccomp.json", "utf8")))
+  assert.equal(profile.defaultAction, "SCMP_ACT_ERRNO", "what no rule names is refused")
+  // The rules a container with Docker's default capabilities gets, on x64 or arm64: none holds CAP_SYS_ADMIN.
+  const DEFAULT_CAPS = ["CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FSETID", "CAP_FOWNER", "CAP_MKNOD", "CAP_NET_RAW", "CAP_SETGID", "CAP_SETUID", "CAP_SETFCAP", "CAP_SETPCAP", "CAP_NET_BIND_SERVICE", "CAP_SYS_CHROOT", "CAP_KILL", "CAP_AUDIT_WRITE"]
+  const applies = (rule: SeccompRule) =>
+    (rule.includes?.caps ?? []).every((cap) => DEFAULT_CAPS.includes(cap)) && !(rule.excludes?.caps ?? []).some((cap) => DEFAULT_CAPS.includes(cap))
+    && (!rule.includes?.arches || rule.includes.arches.includes("amd64")) && !rule.excludes?.arches?.includes("amd64")
+  const allowing = (name: string) => profile.syscalls.filter((rule) => applies(rule) && rule.action === "SCMP_ACT_ALLOW" && rule.names.includes(name))
+  // Mako's rules are the four its comments name; everything else is Docker's.
+  const mako = profile.syscalls.filter((rule) => rule.comment?.startsWith("Mako:"))
+  assert.deepEqual(mako.map((rule) => rule.names.join(",")), ["clone", "clone", "unshare", "mount,umount2,pivot_root"])
+  const NEWUTS = 0x04000000, NEWCGROUP = 0x02000000, NEWUSER = 0x10000000
+  // clone: any namespace but UTS and cgroup (on s390 its flags are its second argument).
+  for (const rule of mako.slice(0, 2)) assert.deepEqual(rule.args?.map(({ value, valueTwo, op }) => ({ value, valueTwo, op })), [{ value: NEWUTS | NEWCGROUP, valueTwo: 0, op: "SCMP_CMP_MASKED_EQ" }])
+  assert.deepEqual(mako[2].args, [{ index: 0, value: NEWUSER, op: "SCMP_CMP_EQ" }], "unshare makes a user namespace alone")
+  // Each of the four applies only without CAP_SYS_ADMIN, where Docker's own rule doesn't.
+  for (const rule of mako) assert.deepEqual(rule.excludes?.caps, ["CAP_SYS_ADMIN"])
+  for (const name of ["mount", "umount2", "pivot_root", "unshare"]) assert.deepEqual(allowing(name).map((rule) => rule.comment?.startsWith("Mako:")), [true], `${name} is allowed only by Mako's rule`)
+  // clone3 answers ENOSYS still, as Docker's does: callers fall back to clone, whose flags the profile reads.
+  assert.deepEqual(profile.syscalls.filter((rule) => applies(rule) && rule.names.includes("clone3")).map((rule) => [rule.action, rule.errnoRet]), [["SCMP_ACT_ERRNO", 38]])
+  // What Docker's default refuses and a sandbox never calls stays refused.
+  for (const name of ["setns", "keyctl", "add_key", "request_key", "bpf", "io_uring_setup", "perf_event_open", "open_by_handle_at", "fsopen", "move_mount", "open_tree", "mount_setattr"])
+    assert.deepEqual(allowing(name), [], `${name} stays refused`)
+
+  // AppArmor: docker-default with its `deny mount` given up for bubblewrap's mounts and pivot_root, by the name the
+  // line starts the container with, and the image's copy where the lines read it.
+  const apparmor = readFileSync("runtime/host/device.apparmor", "utf8")
+  assert.match(apparmor, new RegExp(`^profile ${MACHINE_IMAGE} flags=\\(attach_disconnected,mediate_deleted\\) \\{$`, "m"))
+  assert.match(apparmor, /^abi <abi\/3\.0>,$/m, "AppArmor's 3.0 policy, whose network rule covers Unix sockets")
+  assert.doesNotMatch(apparmor, /^\s*deny mount,/m)
+  assert.deepEqual(apparmor.match(/^\s*(mount|pivot_root)\b.*$/gm)?.map((rule) => rule.trim().split(/[\s,]+/)[0]), ["mount", "mount", "mount", "mount", "mount", "mount", "mount", "pivot_root"])
+  for (const kept of ["deny @{PROC}/sysrq-trigger rwklx,", "deny /sys/firmware/** rwklx,", "deny /sys/kernel/security/** rwklx,", "deny network vsock,"]) assert.ok(apparmor.includes(kept), kept)
+  assert.match(readFileSync("runtime/host/Dockerfile", "utf8"), new RegExp(`^COPY device/ ${DEVICE_SECURITY_FOLDER}/$`, "m"))
 })
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -593,20 +650,24 @@ test("the lines a browser shows name the cloud its gateway says of itself, and e
   const folder = mkdtempSync(join(tmpdir(), "mako-machine-lines-"))
   try {
     // A stand-in for each program a line names, saying how the shell called it.
-    for (const program of ["docker", "mako-host"]) {
+    for (const program of ["docker", "mako-host", "sudo"]) {
       writeFileSync(join(folder, program), `#!/bin/sh\nprintf '%s\\n' "${program}" "$@"\n`)
       chmodSync(join(folder, program), 0o755)
     }
     const run = (line: string, environment: Record<string, string> = {}) => spawnSync("/bin/sh", ["-c", line], { cwd: folder, env: { PATH: `${folder}:/usr/bin:/bin`, ...environment }, encoding: "utf8" })
     for (const cloud of [said, unsaid]) {
-      for (const line of [joinCommand(cloud), HOST_COMMAND, containerCommand(cloud), CONTAINER_LOGS_COMMAND]) {
+      for (const line of [joinCommand(cloud), HOST_COMMAND, CONTAINER_APPARMOR_COMMAND, containerCommand(cloud), CONTAINER_LOGS_COMMAND]) {
         const ran = run(line, { MAKO_CLOUD_URL: "https://set-by-hand.example.com" })
         assert.equal(ran.status, 0, `${line}: ${ran.stderr}`)
         assert.equal(ran.stderr, "", line)
         assert.doesNotMatch(line, /[<>]/, "nothing a shell reads as a redirection")
       }
     }
-    assert.deepEqual(run(containerCommand(said)).stdout.trim().split("\n"), ["docker", "run", "-d", "--init", "--name", "mako-device", "-v", "mako-device:/data", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "-e", "MAKO_CLOUD_URL=https://api.example.com", "mako-device"])
+    // The run line's own `docker run`, its seccomp profile read from the pipe the image's copy is written into.
+    assert.deepEqual(run(containerCommand(said)).stdout.trim().split("\n"), ["docker", "run", "-d", "--init", "--name", "mako-device", "-v", "mako-device:/data", "--security-opt", "seccomp=/dev/stdin", "--security-opt", "apparmor=mako-device", "-e", "MAKO_CLOUD_URL=https://api.example.com", "mako-device"])
+    assert.deepEqual(run(containerCommand(said).split(" | ")[0]).stdout.trim().split("\n"), ["docker", "run", "--rm", "--entrypoint", "cat", "mako-device", "/usr/local/share/mako/device-seccomp.json"])
+    // The AppArmor line: root writes the image's profile where it loads at boot, and loads it now.
+    assert.deepEqual(run(CONTAINER_APPARMOR_COMMAND).stdout.trim().split("\n"), ["sudo", "sh", "-c", "tee /etc/apparmor.d/mako-device | apparmor_parser -r"])
     // Without the gateway's word, the container takes the address the person set in their shell.
     assert.deepEqual(run(containerCommand(unsaid), { MAKO_CLOUD_URL: "https://set-by-hand.example.com" }).stdout.trim().split("\n").slice(-3), ["-e", "MAKO_CLOUD_URL=https://set-by-hand.example.com", "mako-device"])
     assert.deepEqual(run(joinCommand(unsaid)).stdout.trim().split("\n"), ["mako-host", "join"])

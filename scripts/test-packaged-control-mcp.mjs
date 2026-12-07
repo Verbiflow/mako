@@ -181,7 +181,7 @@ if (!worker) {
     await js(`let tab=control.tab(${JSON.stringify(target)}); await tab.observe()`)
     // Drop this test's browser connection. Reconnect explicitly and reconcile
     // the exact original tab; old generations must never remain usable.
-    browsers.disconnect(chosen[0].id)
+    await browsers.disconnect(chosen[0].id)
     const stale = await js("await tab.observe()", true)
     assert.match(JSON.stringify(stale), /stale|lease|connection|target|connect/i)
     const connection = last(await js(`JSON.stringify(await control.connectBrowser(${JSON.stringify(chosen[0].id)}))`))

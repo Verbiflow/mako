@@ -42,6 +42,12 @@ The Linux host image installs from the same manifest. `scripts/linux-host/instal
 
 A cloud machine runs exactly what a Mac on the same release runs. A move installs nothing. `RuntimePins`, `prebaked.json`, `prebake-runtimes.mjs` and `seed-harnesses.mjs` are gone, and the image's build context carries no harness archives.
 
+"The same release" is a promise kept by hand. The image is built from the Mako revision the hosted service pins, and a harness bump lands here first, so until the image is pinned again a Mac and a machine run different builds. On 2026-12-06 that was OpenCode 2.4.5 on Macs and 2.4.4 on machines. Both sides now say it in their logs, and neither refuses anything:
+
+- **The Mac.** `HarnessCheck` reads the cloud's image record before each move. It logs any harness a Thread moves on whose build here isn't the image's (`harnessSkew`, the `moves` log, once per image and harness): "opencode 2.4.5 here, 2.4.4 in the cloud".
+- **The machine.** Its arrival logs each harness whose sender's span (`interchangeable.through`) isn't its own installed build.
+- **The hosted service.** Its CI fails while staging's image runs other builds than Mako's main.
+
 ## Sessions another build wrote
 
 The rule every native resume, restore and move already takes (`restoreGate`) now weighs Mako's copy (`RuntimeUpdates.restoreRuntime`: the pinned version, the only install, owned by Mako), with the harness's measured span (`versions.interchangeable`).
@@ -49,6 +55,7 @@ The rule every native resume, restore and move already takes (`restoreGate`) now
 - Written by the same build, an older one, or one within the span: it resumes natively, as it is. That covers every Mako-run session when both ends run the same release.
 - Written by a newer build outside the span (the person's own newer CLI in a terminal, or a cloud machine on a newer release): Mako doesn't refuse it. The conversation goes on in a new native session of the pinned build, given Mako's transcript of everything before (the `handoff` transport, `ContextManifest`). The Thread says once, plainly, that the history moved without some of the harness's own detail. Nothing offers an update: the build is Mako's, and the next Mako release moves it.
 - The same holds for moves both ways: neither the move check, the arrival nor a return refuses a Session for its version. The destination resumes natively where the span allows and continues from the transcript where it doesn't.
+- The span a move weighs is the newer Mako's. A harness bump measures the new build against the old ones before it ships, so only the Mako that moved on knows the old build reads the new one's sessions; a cloud machine's image runs the Mako it was pinned to. Each session a move sends carries its sender's span (`MoveArrivalInput`'s `interchangeable`), and the arriving place joins it to its own for every restore and resume after (`RuntimeUpdates.learnSpan`). Before this (2026-12-06), Macs on OpenCode 2.4.5 moved Threads to machines on 2.4.4, which hadn't measured 2.4.5: each arrived unopened, its hand-over's start failed, and with no native session there no device could take it ("Nothing of this Thread has started in the cloud yet").
 - What it couldn't read stays in Mako's record store, unwritten into the harness's store (`receiveRecords`' `keepOutdated`). A Session that moved stays bound to its session: on a Mac, the harness still holds the copy from before the move, stale, and the kept records name the newer writer, so the next message goes on from the transcript instead of resuming that copy. A Session begun in the cloud has no copy here: the catalog reads its records back and keeps a row of them where it would be (`keepPulled`), and its conversation is made from that row and goes on from it the same way.
 
 ## Auth and updates

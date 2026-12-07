@@ -3331,16 +3331,27 @@ what follows only the rail's facts of the live store (which folders run,
 what's on screen for notifications, the first-run agent) hears the rail's
 store, not every batch.
 
-A window wholly covered by other windows still reads `visible` to Chromium
-in Electron, so it is never hidden in that sense, and a desk left behind an
-editor with a Fin working drew its marks, spinners and shimmer every frame:
-12–15% of a core in the GPU process and about as much in its renderer
-(`npm run audit:desk -- --phases gpu`). The animation gate
-(`lib/visible-animation.ts`) therefore also rests motion in an unattended
-window: two minutes with neither focus nor a pointer, key or wheel in it,
-the marks stand on a still frame, and the first focus or pointer over it
-moves them again. Clocks that age labels keep running there; only motion
-rests.
+Chromium hides a page when macOS says its window is occluded, but macOS
+doesn't say so of a window wholly under another of its own size: a
+maximized desk under a maximized editor still reads `visible`, and with a
+Fin working it drew its marks, spinners and shimmer every frame, 12–15% of
+a core in the GPU process and about as much in its renderer (`npm run
+audit:desk -- --phases gpu`). On a Mac the desktop app reads it itself
+(`electron/window-cover-electron.ts`): while a desk window shows without
+focus, `mako-sleep-watch --covered` reads where the app windows above it
+are once a second, by bounds and level only (no permission), and the page
+hears `window-covered`; covered, the animation gate
+(`lib/visible-animation.ts`) rests every mark at once. A desk in view without
+focus (read beside an editor while Fins work) keeps its marks moving for as
+long as it shows: frozen marks there read as stopped work. So on a Mac motion
+rests only covered, minimized or hidden, never for want of attention. Where
+nothing says whether the window is covered (Windows, Linux, the browser, the
+phone, or a Mac whose helper is gone: `covered: null`), the gate falls
+back to a stand-in: two minutes with neither focus nor a pointer, key or
+wheel in the window, the marks stand on a still frame, and the first focus
+or pointer over it moves them again. Clocks that age labels keep running in
+a covered window; only motion rests. `npm run test:window-cover` covers a
+window with another app's of its exact bounds and holds what the page hears.
 
 Four rules hold this together, and each has a specific failure it prevents:
 
@@ -3840,6 +3851,15 @@ other state — the diff, the tree, the token count — is recoverable by asking
 again. So the composer clears optimistically, because typing the next thing
 should be instant, and `drafts` in `composer.tsx` keeps the text per session so
 switching tabs mid-sentence costs nothing.
+The desk keeps each draft in `localStorage` under a key of its own
+(`src/state/drafts.ts`), beside an index of them that also holds the refused
+sends and the queued edits. The writer (`drafts-writer.ts`) loads as the desk
+starts, out of its first paint. A key writes only the draft it changed, a quarter
+second after the last key and within two seconds of steady typing, and at once
+when the window hides or closes and before Quit or an update
+(`assertDraftsSaved`). Until December 2026 every draft was one value,
+stringified and stored whole on every key; it moves over once, on first read.
+`tsx scripts/test-draft-persistence.ts` holds the writes, the flushes and the move.
 
 Restoring a refused send is where this gets subtle, and the trap is timing.
 `session.prompt()` does not resolve when the prompt is _accepted_; it awaits
@@ -4068,7 +4088,8 @@ followed again; on a Mac, while its own link to the account is up
 lists). Otherwise the counts stay and each record speaks for itself),
 whether its Mako is behind (`needsMakoUpdate` against `DEVICE_MAKO_NEEDED`; a
 checkout's 0.0.1 is never judged), and the lines Add a machine shows
-(`joinCommand`, `containerCommand`), which are `docs/linux-device.md`'s and
+(`joinCommand`, `containerCommand` after `CONTAINER_APPARMOR_COMMAND`, which read the container's profiles from its
+image), which are `docs/linux-device.md`'s and
 change with it. Every line runs as it's written: where a window can't name
 the cloud the container's line passes the shell's own `MAKO_CLOUD_URL` on,
 never a placeholder a shell would read as a redirection. A Mac names the
@@ -4876,7 +4897,7 @@ commits and rendered components from a commit hook; and reads idle cost shown
 and hidden, the heap over five rounds of switching, and (`--phases bundle`)
 where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
 Mac CI suite) holds counts, never times, to the budgets at the top of the
-script: components per streamed batch, per key and per switch, a hidden
+script: components per streamed batch, per key and per switch, commits per key, a hidden
 window's wakes, and the restyles of a working Apex. Raise a budget only with
 the measured reason in its comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
@@ -5837,7 +5858,10 @@ changed (where, what went, what came, and the selection before), never the
 whole draft: typing and deleting run on until a new word, a second's pause or a
 caret move; a paste, a chip put in or taken out, a pick from `@`, `/` or `$`, a
 suggestion taken and a restored draft are one step each; an IME composition is
-one step from its start to its commit, with no step while it composes. ⌘Z,
+one step, its commit. While an IME composes, the desk's composer leaves the
+field alone: the draft waits for the commit, and a chip's space lands with it,
+since setting the field's text or caret mid-composition breaks Japanese,
+Chinese and Korean typed straight after a chip. ⌘Z,
 ⇧⌘Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y off Apple), the system's `historyUndo`
 and the desk's Edit menu (a cancelable `mako:edit` the main process runs in
 the window; one the composer leaves gets Chromium's own undo) travel through them,

@@ -22,7 +22,14 @@ export const SavedAttachmentSchema = z.object({
 let warned = false
 const unsaved = new Map<string, string>()
 
+/** Writers that hold changes back for a moment (`drafts-writer.ts`): quitting and updating write what they hold first. */
+const flushers = new Set<() => void>()
+export function onDraftsFlush(flush: () => void): void {
+  flushers.add(flush)
+}
+
 export function assertDraftsSaved(): void {
+  for (const flush of flushers) flush()
   for (const [key, value] of unsaved) {
     try {
       if (!globalThis.localStorage) throw new Error("Draft storage is unavailable")
@@ -31,7 +38,8 @@ export function assertDraftsSaved(): void {
     } catch { throw new Error("A draft could not be saved. Mako stayed open. Copy your draft somewhere safe or free local storage before closing.") }
   }
 }
-function storageKey(key: string): string {
+/** Where `key` is kept: a side-by-side preview keeps its own. */
+export function storageKey(key: string): string {
   const preview = new URLSearchParams(globalThis.location?.search).get("preview")
   return preview ? `mako.preview.${preview}.${key}` : key
 }

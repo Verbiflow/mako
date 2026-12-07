@@ -89,6 +89,42 @@ async function check() {
     await writeFile(join(shots, `${name}.png`), (await capturedPage(page)).toPNG())
   }
   const comments = () => evaluate("import('/src/state/review.ts').then(({ reviewStore }) => reviewStore.get().comments.map(({ id, by, resolved, body, owner }) => ({ id, by, resolved: Boolean(resolved), body, owner })))")
+  /**
+   * Where a person presses the gutter's note control: on the line they point at, once that line holds still, and where
+   * the control stands as it's pressed, the topmost thing there. The diff library shows the control on the line under
+   * the pointer and puts it back only when the pointer moves: a render of that file's diff (its highlighting arriving,
+   * a live change, a wrap) puts new line elements in, and the control stays hidden on the old one until then. A check
+   * that found the control and read its place in a second look found it gone (suites on #1968, 2026-12-06); a person
+   * never sees that, as reaching the control moves the pointer. So the line is pointed at again, a pixel over each
+   * time, until the control has held still on it for a frame. The control is in the light DOM or the diff's shadow
+   * root, whichever slot the renderer gave it.
+   */
+  const gutterControl = async () => {
+    const deadline = Date.now() + 10_000
+    for (let last = null, nudge = 0; ; ) {
+      const seen = await evaluate(`new Promise((done) => requestAnimationFrame(() => {
+        const diffs = [...document.querySelectorAll('diffs-container')].map((node) => node.shadowRoot).filter(Boolean)
+        const line = diffs.flatMap((root) => [...root.querySelectorAll('[data-line-type="change-addition"][data-column-number="1"]')]).at(-2)
+        if (!line) return done(null)
+        const r = line.getBoundingClientRect()
+        if (r.top < 0 || r.bottom > innerHeight) { line.scrollIntoView({ block: 'center' }); return done({ moved: true }) }
+        const middle = (box) => ({ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) })
+        const control = [document, ...diffs].flatMap((root) => [...root.querySelectorAll('button[aria-label="Comment on this line"]')]).find((button) => {
+          const b = button.getBoundingClientRect(), at = middle(b)
+          return b.height > 0 && at.y >= r.top && at.y <= r.bottom && button.contains(button.getRootNode().elementFromPoint(at.x, at.y))
+        })
+        done({ line: middle(r), control: control ? middle(control.getBoundingClientRect()) : null })
+      }))`)
+      if (Date.now() > deadline) throw new Error(`The gutter's control never held still on the pointed line: ${JSON.stringify(seen)}`)
+      const still = seen?.line && last?.line && seen.line.x === last.line.x && seen.line.y === last.line.y
+      if (still && seen.control && last.control && seen.control.x === last.control.x && seen.control.y === last.control.y) {
+        await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: seen.control.x, y: seen.control.y })
+        return seen.control
+      }
+      if (still && !seen.control) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: seen.line.x + (nudge++ % 2), y: seen.line.y })
+      last = seen
+    }
+  }
 
   // The Apex scene's Thread is a live conversation working in the mock checkout, as a Thread on the desk is.
   await navigate(window, `${new URL("?mock&app=apex&comments=review", process.env.MAKO_UI_URL)}`)
@@ -118,25 +154,8 @@ async function check() {
   console.log("PASS: an agent's comment with its mark, and a resolved one quieter with its reply")
 
   // The person writes a note from the gutter, by trusted input: it goes to the conversation's list on the host.
-  // Hover the new side of status-bar.tsx's first line, then press the gutter's control on that line.
-  const row = await evaluate(`(() => {
-    const roots = [...document.querySelectorAll('diffs-container')].map((node) => node.shadowRoot).filter(Boolean)
-    const rows = roots.flatMap((root) => [...root.querySelectorAll('[data-line-type="change-addition"][data-column-number="1"]')])
-    const node = rows.at(-2)
-    node.scrollIntoView({ block: 'center' })
-    const r = node.getBoundingClientRect()
-    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }
-  })()`)
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: row.x, y: row.y })
-  // The control is in the light DOM or the diff's shadow root, whichever slot the renderer gave it: the one on that line.
-  const onLine = `(() => {
-    const roots = [document, ...[...document.querySelectorAll('diffs-container')].map((node) => node.shadowRoot).filter(Boolean)]
-    const near = roots.flatMap((root) => [...root.querySelectorAll('button[aria-label="Comment on this line"]')]).map((b) => b.getBoundingClientRect()).find((r) => r.height > 0 && Math.abs(r.y + r.height / 2 - ${row.y}) < 8)
-    return near ? { x: Math.round(near.x + near.width / 2), y: Math.round(near.y + near.height / 2) } : null
-  })()`
-  await until(`Boolean(${onLine})`, "the gutter's control on the hovered line")
-  const gutter = await evaluate(onLine)
-  await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: gutter.x, y: gutter.y })
+  // Point at the new side of status-bar.tsx's first line, then press the gutter's control on that line.
+  const gutter = await gutterControl()
   for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: gutter.x, y: gutter.y, button: "left", clickCount: 1 })
   await until("Boolean(document.querySelector('textarea[placeholder=\"What is wrong with this line?\"]'))", "the note's field")
   await evaluate("document.querySelector('textarea[placeholder=\"What is wrong with this line?\"]').focus(); true")

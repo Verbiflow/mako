@@ -737,7 +737,7 @@ Where printing lives:
 - **Stable `e<n>` refs.** `refIds` and `binding.refs` in `browser-service.ts`.
 - **Native `n<k>` aliases.** `withNativeTokens` in `control-session.ts`, applied before `beginControlMutation`.
 - **Failures.** `programErrorText` and the effect list in `program/runtime.ts`; the method hints in `program/hints.ts`; `lastControlChange` in `control-session.ts` names the call behind a stale page ref, and `issuedPageRefs` tells a stale ref from one never printed.
-- **Page waits.** The `wait` command in `browser-service.ts` polls from the session (`WAIT_POLL_MS`), not with page timers, which Chrome slows to about once a second in hidden tabs.
+- **Page waits.** The `wait` command in `browser-service.ts` polls from the session (`WAIT_POLL_MS`), not with page timers, which Chrome slows to about once a second in hidden tabs. On a page whose check is slow it backs off to twice the time the page itself spent on the check, not the round trip, which a busy machine stretches. `test-control-page-verbs.ts` proves it on a tab whose timers are paused.
 - **Scopes.** `ControlScopeSchema`, `inScope` and `scopeLabel` in `scope.ts`; `browser-service.ts` sends unnamed scopes down the snapshot path, since `queryAXTree` needs a name.
 - **Inspection.** `inspectionText` in `client.ts`.
 

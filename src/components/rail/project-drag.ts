@@ -85,8 +85,12 @@ export function startProjectDrag(event: ReactPointerEvent, project: { key: strin
     stop()
     const drag = projectDragStore.get().drag
     if (!lifted || !drag) return
-    // The click that ends a drag isn't a fold of the project.
-    window.addEventListener("click", (click) => click.stopPropagation(), { capture: true, once: true })
+    // The click that ends a drag isn't a fold of the project. It comes in the pointerup's own task, when it comes at
+    // all: let go outside the window, or over a header that moved away, no click follows, and a blocker left waiting
+    // swallowed the person's next click wherever it landed.
+    const swallow = (click: MouseEvent) => click.stopPropagation()
+    window.addEventListener("click", swallow, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0)
     const sections = movableSections()
     const shown = sections.map((section) => section.dataset.projectSection ?? "")
     const before = sections.slice(drag.over).map((section) => section.dataset.projectSection ?? "").find((key) => key !== drag.key) ?? null

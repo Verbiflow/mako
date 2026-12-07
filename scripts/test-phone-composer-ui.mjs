@@ -97,11 +97,15 @@ async function checkPhone() {
   const box = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { width: r.width, height: r.height } })()`)
   /** A touch event; `at` (ms since 1970) is when the finger made it, the event's `timeStamp` as a phone stamps it. */
   const touch = (type, point, at) => page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: point ? [{ x: point.x, y: point.y, id: 1 }] : [], ...(at !== undefined && { timestamp: at / 1000 }) })
-  /** A finger on `point` for `ms`, then lifted. */
+  /**
+   * A finger on `point` for `ms`, then lifted, each touch stamped with the finger's own time as the flick's are: a
+   * runner busy as the press lands handles the lift late, which isn't how long the finger stayed.
+   */
   const press = async (point, ms) => {
-    await touch("touchStart", point)
+    const down = Date.now()
+    await touch("touchStart", point, down)
     await wait(ms)
-    await touch("touchEnd")
+    await touch("touchEnd", undefined, down + ms)
     await frames(2)
   }
   /** Empties the composer's field, as deleting its words would. */

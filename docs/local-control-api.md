@@ -38,7 +38,9 @@ new task tab there; passing `browser` explicitly overrides the preference.
 No preference, an unavailable profile or a disconnected browser causes a refusal.
 Use `await control.connectBrowser(id)` to connect an exact discovered target;
 input never reconnects automatically or switches profiles. Existing handles keep
-their exact browser.
+their exact browser. Any call may be a host's first: one naming a browser the
+host hasn't listed yet lists the browsers itself, so an ID known from before
+connects without `control.browsers()` running first.
 
 For Mako development, match the `desk` browser’s `origin` and `sourceRoot` to the
 requested checkout, connect its ID, then open a task tab there. This creates a

@@ -11,6 +11,7 @@ import { delimiter, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { GROK_VERSIONS } from "@mako/host/harnesses/grok/versions"
 import { PREVIEW_MEDIA_TYPE } from "@mako/control-runtime/preview-contracts"
+import { MACHINE_BROWSER_ID } from "@mako/control-runtime/desktop"
 import { setTimeout as delay } from "node:timers/promises"
 import { encodeRuntimeCall } from "@mako/host/contracts/runtime"
 
@@ -21,6 +22,10 @@ import { encodeRuntimeCall } from "@mako/host/contracts/runtime"
  * turn run, loads none either; nor does a window asking what a conversation shows. The first call to one of
  * control's methods loads it, declares its methods and is answered. A Mac reads its simulators as it says what it can
  * serve, which is a use: there only the answers are checked.
+ *
+ * Off a Mac that first call is an agent's connect to the machine's browser, before anything listed the browsers: it
+ * reaches that browser's launch (a stand-in `chromium` that says why it stopped), where it once heard that no browser
+ * was connected until status had run.
  */
 const scratch = await mkdtemp(join(tmpdir(), "mako-control-on-demand-"))
 const socket = join(scratch, "h.sock")
@@ -36,6 +41,8 @@ case " $* " in
 esac
 exit 2
 `, { mode: 0o755 })
+// The machine's browser off a Mac (`control/index.ts` finds `chromium` on PATH), which stops as it starts.
+await writeFile(join(standIn, "chromium"), "#!/bin/sh\necho 'stand-in Chromium stops here' >&2\nexit 1\n", { mode: 0o755 })
 const project = join(scratch, "project")
 await mkdir(project)
 await promisify(execFile)("git", ["init", "-q", project])
@@ -99,15 +106,25 @@ try {
     const launchedWith = (await domains()).control
     assert.equal(launchedWith.state, "unloaded", `an agent's launch, its turn and a preview asked for load none of control, but it loaded for ${launchedWith.reason}`)
   }
+  if (!mac) {
+    const connected = JSON.parse((await call("/rpc", encodeRuntimeCall("mako:browser-control-connect", [MACHINE_BROWSER_ID], 1))).body)
+    assert.equal(connected.ok, false)
+    assert.match(connected.error, /Chromium exited \(1\) before it started: stand-in Chromium stops here/, "control's first call, a connect, reaches the machine's browser")
+  }
   const reply = JSON.parse((await call("/rpc", encodeRuntimeCall("mako:browser-control-status", [], 1))).body)
   assert.equal(reply.ok, true, `control's first call is answered: ${reply.error}`)
+  if (!mac) {
+    const listed = reply.value.find((browser) => browser.id === MACHINE_BROWSER_ID)?.connection
+    assert.equal(listed?.status, "unavailable")
+    assert.match(listed.reason, /stand-in Chromium stops here/, "status lists the machine's browser with why it didn't start")
+  }
   const after = (await domains()).control
   assert.equal(after.state, "ready")
   if (!mac) {
-    assert.match(after.reason, /mako:browser-control-status/, "the call that loaded it is its reason")
+    assert.match(after.reason, /mako:browser-control-connect/, "the call that loaded it is its reason")
     assert.ok(after.modules > 50, `control's own modules load with it, not before (${after.modules})`)
   }
-  console.log(`control on demand: ${mac ? "answered on a Mac, which loads it to read its simulators" : `unloaded on an idle host and through an agent's launch and turn, loaded in ${after.loadMs} ms (${after.modules} modules) for its first call`}`)
+  console.log(`control on demand: ${mac ? "answered on a Mac, which loads it to read its simulators" : `unloaded on an idle host and through an agent's launch and turn, loaded in ${after.loadMs} ms (${after.modules} modules) for its first call, a connect that reached the machine's browser`}`)
 } finally {
   host.kill("SIGTERM")
   await Promise.race([once(host, "exit"), delay(10_000)])

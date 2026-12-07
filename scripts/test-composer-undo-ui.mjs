@@ -14,7 +14,8 @@ import { capturedPage, navigate } from "./lib/test-window.mjs"
  * - a suggested prompt taken with Tab, then typing in word steps;
  * - a conversation picked from `@` (a chip), and the chip taken out by Backspace;
  * - a pasted picture, its chip and tile going and coming back with its record;
- * - an IME composition, one step from its start to its commit, with no step while it composes;
+ * - an IME composition straight after a chip: the field untouched while it composes, the commit one step with the
+ *   chip's space;
  * - the Edit menu's Undo and Redo (`mako:edit`), run in the window as the desktop's menu does;
  * - the phone's composer, a suggestion taken and typing undone the same way.
  * The child runs under a scratch HOME. Run by hand: `node scripts/test-composer-undo-ui.mjs`.
@@ -195,27 +196,31 @@ async function checkWindow() {
     assert.equal(await tiles(), 1)
     await shot("paste-back")
 
-    // An IME composition is one step from its start to its commit, and no step while it composes.
-    // After a space: words against a chip get one put between (`editDraftView`), which would rewrite the field mid-composition.
+    // An IME composition straight after a chip, no space typed first: nothing touches the field while it composes, the
+    // commit is one step, and the space the chip needs lands with it (`editDraftView`). Setting the field
+    // mid-composition broke Japanese, Chinese and Korean typed against a chip.
     await evaluate("(() => {const input=document.querySelector('.composer-input'); input.setSelectionRange(input.value.length, input.value.length)})(), true")
-    await typeKeys(" ")
     const beforeIme = await state()
+    assert.ok(beforeIme.value.endsWith("@shot.png"), "the field ends with the chip")
+    const draftBeforeIme = await draft()
     const steps = `import('/src/lib/draft-history.ts').then(({draftHistory}) => import('/src/state/drafts.ts').then(({draftsStore}) => draftHistory(draftsStore.get().drafts.toSorted((a, b) => b.updatedAt - a.updatedAt)[0].key).steps))`
     const stepsBefore = await evaluate(steps)
     for (const reading of ["に", "にほ", "にほん"]) {
       await page.debugger.sendCommand("Input.imeSetComposition", { text: reading, selectionStart: reading.length, selectionEnd: reading.length })
       await frames()
+      await holds(beforeIme.value + reading, beforeIme.value.length + reading.length, beforeIme.value.length + reading.length, "the field is the IME's while it composes")
     }
-    await until(`document.querySelector('.composer-input').value === ${JSON.stringify(beforeIme.value + "にほん")}`, "the composition shows")
-    assert.equal(await evaluate(steps), stepsBefore + 1, "a composition is one step while it composes")
+    assert.equal(await draft(), draftBeforeIme, "the draft waits for the commit")
+    assert.equal(await evaluate(steps), stepsBefore, "no step while it composes")
     await page.debugger.sendCommand("Input.insertText", { text: "日本" })
-    await until(`document.querySelector('.composer-input').value === ${JSON.stringify(beforeIme.value + "日本")}`, "the composition committed")
+    await until(`document.querySelector('.composer-input').value === ${JSON.stringify(beforeIme.value + " 日本")}`, "the commit, a space after the chip")
+    await holds(`${beforeIme.value} 日本`, beforeIme.value.length + 3)
     await new Promise((resolveWait) => setTimeout(resolveWait, 50))
-    assert.equal(await evaluate(steps), stepsBefore + 1, "the commit is the same step")
+    assert.equal(await evaluate(steps), stepsBefore + 1, "the composition is one step")
     await undo()
     await holds(beforeIme.value, beforeIme.start, beforeIme.end, "one undo takes the whole composition")
     await redo()
-    await holds(`${beforeIme.value}日本`, beforeIme.value.length + 2)
+    await holds(`${beforeIme.value} 日本`, beforeIme.value.length + 3)
 
     // The Edit menu's Undo and Redo, as the desktop's main process runs them: the composer answers and says so, so
     // Chromium's own undo isn't run after it.
@@ -223,7 +228,7 @@ async function checkWindow() {
     assert.equal(await menu("undo"), false, "the composer takes the menu's Undo")
     await holds(beforeIme.value, beforeIme.start, beforeIme.end, "the menu's Undo")
     assert.equal(await menu("redo"), false)
-    await holds(`${beforeIme.value}日本`, beforeIme.value.length + 2, beforeIme.value.length + 2, "the menu's Redo")
+    await holds(`${beforeIme.value} 日本`, beforeIme.value.length + 3, beforeIme.value.length + 3, "the menu's Redo")
     // Undo goes all the way back through every step to the suggestion, then stops.
     for (let i = 0; i < 20; i++) await undo()
     await holds("", 0, 0, "everything undone")

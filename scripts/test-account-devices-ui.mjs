@@ -262,7 +262,7 @@ async function checkWindow() {
   await both("add-machine", ["[data-machine-sheet]"])
   await evaluate(`([...document.querySelectorAll('[data-add-machine-sheet] button')].find((each) => each.innerText.trim() === 'Docker').click(), true)`)
   await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines")
-  assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=http://127.0.0.1:8787 mako-device", "docker logs -f mako-device"])
+  assert.deepEqual(await commands(), ["docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device.apparmor | \\\n  sudo sh -c 'tee /etc/apparmor.d/mako-device | apparmor_parser -r'", "docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \\\n  docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \\\n  -e MAKO_CLOUD_URL=http://127.0.0.1:8787 mako-device", "docker logs -f mako-device"])
   // The container's long line wraps inside its box: nothing of it lies under Copy or past the edge.
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].every((line) => line.scrollWidth <= line.clientWidth)`), true, "no line is cut")
   await both("add-machine-docker", ["[data-machine-sheet]"])
@@ -294,10 +294,10 @@ async function checkWindow() {
   await evaluate(`([...document.querySelectorAll('[data-add-machine-sheet] button')].find((each) => each.innerText.trim() === 'Docker').click(), true)`)
   // In a container the code's end stopped it, and its name is taken: the words name the line that starts it again,
   // never the run line above, which can't run twice. The host's words stay.
-  await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines, the wait given up")
+  await until(`document.querySelector('[data-machine-command] pre').textContent.includes('mako-device')`, "the container's lines, the wait given up")
   assert.equal(await evaluate(`document.querySelector('[data-machine-waiting]').textContent`), "No machine yet. A code lasts 10 minutes, so run docker start mako-device for a new one.")
   assert.equal(await evaluate(`document.querySelector('[data-machine-waiting] code').textContent`), "docker start mako-device", "set as a line to run")
-  assert.match((await commands())[0], /--name mako-device /, "the container it starts is the one the run line named")
+  assert.match((await commands())[1], /--name mako-device /, "the container it starts is the one the run line named")
   await both("add-machine-no-machine-docker", ["[data-machine-sheet]"])
 
   // A machine that joins late still turns the sheet into what joined. Removing it fails: said in the sheet, where

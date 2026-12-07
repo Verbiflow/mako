@@ -3824,6 +3824,9 @@ const inputs = {
                 account: z.string().optional(),
               })
               .optional(),
+            interchangeable: z
+              .object({ from: z.string(), through: z.string() })
+              .optional(),
           })
         ),
         checkpoint: z

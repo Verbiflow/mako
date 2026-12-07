@@ -177,10 +177,10 @@ const cookieList = z.lazy(() => z.object({
 }))
 const isolatedWorld = z.lazy(() => z.object({ executionContextId: z.number() }))
 const pdfResult = z.lazy(() => z.object({ data: z.string() }))
-/** A page check answers met or not, or the selector's syntax error. */
+/** A page check answers met or not and the milliseconds the page spent on it, or the selector's syntax error. */
 const waitResult = z.lazy(() => z.object({
   result: z.object({
-    value: z.union([z.boolean().transform((met) => ({ met })), z.string().transform((invalid) => ({ met: false, invalid }))]),
+    value: z.union([z.object({ met: z.boolean(), ms: z.number().catch(0) }), z.string().transform((invalid) => ({ met: false, ms: 0, invalid }))]),
   }),
 }))
 const dragIntercepted = z.lazy(() => z.object({ data: z.json() }))
@@ -715,6 +715,18 @@ export class BrowserService {
       `${desk} is a Mako desk: it opens only Mako's own interface, and ${url} is another site. Nothing was opened. ${next}.`
     )
   }
+  /**
+   * The catalog is read when asked for, not when the service starts, so a fresh process's first call may name a
+   * browser nothing has listed yet. A call naming one reads the catalog first: connect as a process's first call
+   * connects, rather than answering that no browser is connected until status has run once.
+   */
+  private async listed(id: string): Promise<void> {
+    if (!this.browsers.has(id)) await this.refresh()
+  }
+  private async known(id: string): Promise<BrowserEntry> {
+    await this.listed(id)
+    return this.entry(id)
+  }
   private entry(id: string): BrowserEntry {
     const entry = this.browsers.get(id)
     if (entry) return entry
@@ -750,16 +762,16 @@ export class BrowserService {
     return this.status()
   }
 
-  connect(id: string): Promise<BrowserConnection> {
+  async connect(id: string): Promise<BrowserConnection> {
     if (this.closing)
       fault("disconnected", "Mako browser control is shutting down.")
-    const entry = this.entry(id)
+    const entry = await this.known(id)
     if (entry.definition.setupRequired)
       fault(
         "unavailable",
         `Open ${entry.definition.name} and add the Mako Browser extension to use it.`
       )
-    if (entry.connection) return Promise.resolve(entry.connection)
+    if (entry.connection) return entry.connection
     if (!entry.connecting) {
       const abort = new AbortController()
       entry.connectAbort = abort
@@ -1519,8 +1531,11 @@ export class BrowserService {
       : "browser" in command ? command.browser
         : "id" in command ? command.id : undefined
     if (browserId) this.authorizeBrowser(owner, browserId)
+    // Any verb may be a process's first: one naming a browser the catalog hasn't listed yet reads it, so it hears
+    // what that browser needs next (connectBrowser, the extension) rather than that no browser is connected. Attach
+    // and detach name an application of the task's own, which discovery doesn't find.
+    if (browserId && command.action !== "attach" && command.action !== "detach") await this.listed(browserId)
     if (command.action === "connect") {
-      if (!this.browsers.has(command.browser)) await this.refresh()
       await this.connect(command.browser)
       return { ...this.entry(command.browser).status.connection }
     }
@@ -2857,22 +2872,23 @@ export class BrowserService {
         const conditions = command.for
         const domCondition =
           conditions.selector !== undefined || conditions.text !== undefined
-        const check = `(()=>{const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return s&&t})()`
+        const check = `(()=>{const began=performance.now();const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
         let pause = WAIT_POLL_MS
         const settled = async () => {
           if (domCondition) {
-            const checked = Date.now()
             const dom = await send("Runtime.evaluate", { expression: check, returnByValue: true }).then(
               (result) => waitResult.parse(result).result.value,
               (cause: unknown) => {
                 // A navigation replaces the document mid-check; the next poll reads the new one.
-                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false }
+                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false, ms: 0 }
                 throw cause
               }
             )
             if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
-            // Large pages make innerText slow; poll no more than a third of the time.
-            pause = Math.max(WAIT_POLL_MS, 2 * (Date.now() - checked))
+            // Large pages make innerText slow; poll no more than a third of the page's time. The page times its own
+            // check: the round trip also holds the socket and a busy Mac's scheduling, and backing off by those made a
+            // small page's wait three times as late as the machine was slow.
+            pause = Math.max(WAIT_POLL_MS, 2 * dom.ms)
             if (!dom.met) return false
           }
           let url = true
@@ -3513,7 +3529,7 @@ export class BrowserService {
     }
     for (const [id, attachedOwner] of this.attachmentOwners) {
       if (attachedOwner !== owner) continue
-      this.disconnect(id)
+      this.end(id, this.entry(id))
       this.attached.delete(id)
       this.attachmentOwners.delete(id)
       this.uncertainProfiles.delete(id)
@@ -3523,8 +3539,11 @@ export class BrowserService {
     return { released, closed }
   }
 
-  disconnect(id: string): void {
-    const entry = this.entry(id)
+  /** Ends this process's connection to a browser, which a fresh process may name before anything listed it. */
+  async disconnect(id: string): Promise<void> {
+    this.end(id, await this.known(id))
+  }
+  private end(id: string, entry: BrowserEntry): void {
     const connection = entry.connection
     entry.connectAbort?.abort()
     entry.connectAbort = undefined
@@ -3548,7 +3567,7 @@ export class BrowserService {
   }
   close(): void {
     this.closing = true
-    for (const id of this.browsers.keys()) this.disconnect(id)
+    for (const [id, entry] of this.browsers) this.end(id, entry)
     for (const binding of this.bindings.values()) this.endBinding(binding, "Browser service closed")
     this.bindings.clear()
     this.attachmentOwners.clear()

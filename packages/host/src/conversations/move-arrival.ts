@@ -14,6 +14,7 @@ import { QUIET_OTHERS_MAX, QuietRepositorySchema, type QuietRepository } from "@
 import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRef, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
+import { compareVersions } from "../contracts/runtime-version.js"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -55,6 +56,14 @@ export const MoveArrivalInputSchema = z.lazy(() => z.object({
      * `mako:move-ready` said it takes one (`account`).
      */
     open: z.object({ conversationId: z.uuid(), cwd: z.string().min(1).optional(), modeId: z.string().min(1).optional(), tuning: SessionSettingsSchema.optional(), account: z.string().min(1).max(160).optional() }).strict().optional(),
+    /**
+     * The span of the harness's versions the device's Mako proved read each other's sessions
+     * (`HarnessVersions.interchangeable`), which this machine joins to its own before weighing the records
+     * (`RuntimeUpdates.learnSpan`). A device whose Mako moved the harness on writes with a build this machine's older
+     * Mako never measured; without the sender's word, a session it wrote would be left to its transcript here, unopened.
+     * Absent from a device before it.
+     */
+    interchangeable: z.object({ from: z.string().min(1).max(64), through: z.string().min(1).max(64) }).strict().optional(),
   })).min(1),
   /**
    * What the device released, which this machine's store takes before any session opens (`takeArrival`): the Thread
@@ -124,6 +133,11 @@ export type MoveArrivalDeps = {
   /** Pulls records into this machine's record store ahead of the move, writing nothing into the harnesses' stores. */
   stage(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   installed(harness: string): InstalledReading | null
+  /**
+   * Takes a span of `harness`'s versions the sending device's Mako proved interchangeable (`RuntimeUpdates.learnSpan`),
+   * so `installed`, and every resume after, weighs records with it. Absent: only this build's own span is weighed.
+   */
+  learnSpan?(harness: string, span: { from: string; through: string }): boolean
   /**
    * Opens the conversation, resuming its native session, and resolves once its harness is ready; rejects with why
    * it couldn't start. Asked again, it answers how the conversation stands.
@@ -427,8 +441,21 @@ export async function openArrivedSessions(
   // The carried files placed once the checkout reads as the device's (its apply cleans what Git doesn't track), beside
   // the records, and before any session opens.
   const carrying = timed("carried", async () => deps.refreshCarried?.().catch((error: Error) => hostWarn("moves", "the carried files weren't placed again as a move arrived", { error: error.message })))
+  // What the device's Mako measured first: a build it moved on to may write what this machine's older Mako never weighed.
+  for (const session of input.sessions) {
+    if (session.interchangeable && deps.learnSpan?.(session.harness, session.interchangeable))
+      hostLog("moves", "an arriving session's device proved more of its harness's versions read each other", { harness: session.harness, from: session.interchangeable.from, through: session.interchangeable.through })
+  }
   const installed: Record<string, InstalledReading | null> = {}
   for (const session of input.sessions) installed[session.harness] = deps.installed(session.harness)
+  // The newest build the device's Mako measured is the one it pins: pinned builds are meant to be this machine's too, so
+  // a difference is this image built from another Mako, said by name before any session is weighed across it.
+  for (const harness of new Set(input.sessions.map((session) => session.harness))) {
+    const sent = input.sessions.find((session) => session.harness === harness && session.interchangeable)?.interchangeable
+    const here = installed[harness]?.version
+    if (sent && here && compareVersions(sent.through, here) !== 0)
+      hostWarn("moves", "the device's Mako pins another build of a harness than this machine's image, which pinned builds keep the same on both", { harness, device: sent.through, here })
+  }
   // Under the machine's newest credential if the last one lapsed on the way, once each harness's first launch made its store.
   await pulledAhead(deps, input.folder)
   await launchedAhead(deps, input.folder)

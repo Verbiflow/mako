@@ -223,7 +223,7 @@ async function soak() {
     evaluate(`({
     value: document.querySelector('.composer-input')?.value,
     focused: document.activeElement?.className,
-    stored: localStorage.getItem('mako.session-drafts.v1')
+    stored: Object.keys(localStorage).filter((key) => key.startsWith('mako.session-draft.v2:')).map((key) => localStorage.getItem(key)).join('\\n')
   })`)
   report.phases.push({
     phase: "draft-before-reload",
