@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react"
-import { StopApexCard } from "@/components/composer/stop-apex-card"
+import { CodePiece } from "@/components/ui/code-piece"
+import { chunk, readOnIdle } from "@/lib/code-chunk"
 import { acp, acpStore, useAcp } from "@/state/acp"
 import { stopCounts, stoppableChildren, threadChildren } from "@/state/apex-fins"
 
@@ -10,6 +11,10 @@ import { stopCounts, stoppableChildren, threadChildren } from "@/state/apex-fins
  * stops at once, as anywhere else. The composer reads its Fins only when
  * Stop is pressed; the open card follows them live.
  */
+/** The card (`stop-apex-card.tsx`), code of its own: it opens on a press, never in the first paint. Read on idle. */
+const stopApexCardCode = chunk(() => import("@/components/composer/stop-apex-card"))
+readOnIdle(stopApexCardCode)
+
 interface ApexStop {
   /** What the composer's Stop does: asks, puts the card away, or stops. */
   press: () => void
@@ -42,6 +47,10 @@ export function useApexStop({ conversationKey, onStopApex, phone }: { conversati
   return {
     press,
     open,
-    popover: open ? <StopApexCard thread={thread} phone={phone} onApex={stopApex} onAll={stopAll} onClose={close} /> : null,
+    popover: open ? (
+      <CodePiece code={stopApexCardCode} what="Stop">
+        {({ StopApexCard }) => <StopApexCard thread={thread} phone={phone} onApex={stopApex} onAll={stopAll} onClose={close} />}
+      </CodePiece>
+    ) : null,
   }
 }

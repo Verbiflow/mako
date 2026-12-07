@@ -1,11 +1,6 @@
 import { ProposedPlanSchema, type ProposedPlan } from "@mako/sessions/content"
 import { z } from "zod"
-import {
-  SavedAttachmentSchema,
-  savedAttachment,
-  readDraftStorage,
-  writeDraftStorage,
-} from "@/lib/draft-persistence"
+import { SavedAttachmentSchema, onDraftsFlush, readDraftStorage, savedAttachment, storageKey, writeDraftStorage } from "@/lib/draft-persistence"
 import type { Attachment } from "@/lib/attachments"
 import { createHook, createStore } from "@/state/store"
 
@@ -48,51 +43,70 @@ interface DraftState {
   queueEdits: QueuedEditRecord[]
 }
 
-const KEY = "mako.session-drafts.v1"
-function restoredDrafts(): DraftState {
-  const raw = readDraftStorage(KEY)
-  if (!raw) return { drafts: [], rejected: [], queueEdits: [] }
-  try {
-    const saved = z
-      .object({
-        drafts: z.array(
-          z.object({
-            key: z.string(),
-            text: z.string(),
-            plans: z.array(ProposedPlanSchema).optional(),
-            updatedAt: z.number(),
-          })
-        ),
-        rejected: z.array(
-          z.object({
-            id: z.string(),
-            key: z.string(),
-            text: z.string(),
-            attachments: z.array(SavedAttachmentSchema),
-            plans: z.array(ProposedPlanSchema).optional(),
-          })
-        ),
-        queueEdits: z
-          .array(
-            z.object({
-              key: z.string(),
-              target: z.discriminatedUnion("kind", [
-                z.object({ kind: z.literal("live"), id: z.string() }),
-                z.object({ kind: z.literal("native"), path: z.string() }),
-              ]),
-              requestId: z.string(),
-              expectedText: z.string(),
-              caret: z.number().int().nonnegative().optional(),
-              loaded: z.literal(true).optional(),
-            })
-          )
-          .optional(),
+/**
+ * Where the drafts are kept: each draft under a key of its own (`DRAFT_PREFIX` and its key), and an index of them with
+ * the refused sends and queued edits under `INDEX_KEY`. A key writes the one draft it changed (`drafts-writer.ts`),
+ * never every draft: with them all in one value, each key stringified and stored every draft the person had. Until
+ * December 2026 the drafts were that one value (`LEGACY_KEY`); it's read once, moved over and removed.
+ */
+const LEGACY_KEY = "mako.session-drafts.v1"
+const INDEX_KEY = "mako.session-drafts.v2"
+const DRAFT_PREFIX = "mako.session-draft.v2:"
+
+const DraftSchema = z.object({
+  key: z.string(),
+  text: z.string(),
+  plans: z.array(ProposedPlanSchema).optional(),
+  updatedAt: z.number(),
+})
+/** The index (`keys`), or the drafts kept the old way, in one value (`drafts`). */
+const StoredSchema = z.object({
+  keys: z.array(z.string()).optional(),
+  drafts: z.array(DraftSchema).optional(),
+  rejected: z.array(
+    z.object({
+      id: z.string(),
+      key: z.string(),
+      text: z.string(),
+      attachments: z.array(SavedAttachmentSchema),
+      plans: z.array(ProposedPlanSchema).optional(),
+    })
+  ),
+  queueEdits: z
+    .array(
+      z.object({
+        key: z.string(),
+        target: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("live"), id: z.string() }),
+          z.object({ kind: z.literal("native"), path: z.string() }),
+        ]),
+        requestId: z.string(),
+        expectedText: z.string(),
+        caret: z.number().int().nonnegative().optional(),
+        loaded: z.literal(true).optional(),
       })
-      .parse(JSON.parse(raw))
-    return { ...saved, queueEdits: saved.queueEdits ?? [] }
+    )
+    .optional(),
+})
+
+function stored<T>(key: string, schema: z.ZodType<T>): T | undefined {
+  try {
+    return schema.parse(JSON.parse(readDraftStorage(key) ?? ""))
   } catch {
-    return { drafts: [], rejected: [], queueEdits: [] }
+    return undefined
   }
+}
+
+/** What storage held at start, read from the index: what the writer compares changes against. */
+let restoredFromIndex: DraftState | undefined
+
+function restoredDrafts(): DraftState {
+  const saved = stored(INDEX_KEY, StoredSchema) ?? stored(LEGACY_KEY, StoredSchema)
+  // A draft that can't be read is left out, never the rest with it.
+  const drafts = saved?.keys ? saved.keys.flatMap((key) => stored(DRAFT_PREFIX + key, DraftSchema) ?? []) : (saved?.drafts ?? [])
+  const state = { drafts, rejected: saved?.rejected ?? [], queueEdits: saved?.queueEdits ?? [] }
+  if (saved?.keys) restoredFromIndex = state
+  return state
 }
 
 export const draftsStore = createStore<DraftState>(restoredDrafts())
@@ -114,15 +128,11 @@ export function rememberDraft(key: string, text: string) {
 }
 
 function putDraft(key: string, text: string, plans?: ProposedPlan[]) {
-  const remaining = draftsStore
-    .get()
-    .drafts.filter((draft) => draft.key !== key)
-  draftsStore.set({
-    drafts:
-      text || plans?.length
-        ? [...remaining, { key, text, plans, updatedAt: Date.now() }]
-        : remaining,
-  })
+  const drafts = draftsStore.get().drafts
+  const draft = text || plans?.length ? { key, text, plans, updatedAt: Date.now() } : undefined
+  const at = drafts.findIndex((each) => each.key === key)
+  // Changed where it stands, so the index of drafts is written again only when one comes or goes.
+  draftsStore.set({ drafts: at < 0 ? (draft ? [...drafts, draft] : drafts) : draft ? drafts.with(at, draft) : drafts.toSpliced(at, 1) })
 }
 
 export function replaceDraftPlans(key: string, plans: ProposedPlan[]): void {
@@ -222,17 +232,10 @@ export function takeRejectedDraft(id: string): RejectedDraft | undefined {
   return found
 }
 
-draftsStore.subscribe(() => {
-  const state = draftsStore.get()
-  writeDraftStorage(
-    KEY,
-    JSON.stringify({
-      drafts: state.drafts,
-      queueEdits: state.queueEdits,
-      rejected: state.rejected.map((draft) => ({
-        ...draft,
-        attachments: draft.attachments.map(savedAttachment),
-      })),
-    })
-  )
-})
+/**
+ * The writer, loaded as the desk starts rather than in its first paint: changes made before it's in are written as it
+ * starts, and drafts kept the old way move over then.
+ */
+export const draftsWriter = import("@/state/drafts-writer").then((writer) =>
+  writer.startWritingDrafts(draftsStore, restoredFromIndex, [LEGACY_KEY, INDEX_KEY, DRAFT_PREFIX], writeDraftStorage, storageKey, savedAttachment, onDraftsFlush)
+)

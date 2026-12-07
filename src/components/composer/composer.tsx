@@ -1693,7 +1693,11 @@ export function Composer() {
                   end: toDraftOffset(current, end),
                 }
               }}
-              onKeyUp={syncMention}
+              // Only a key that moves the caret without an edit: an edit's change set the mention already, and setting it
+              // again on the key's release committed a second time for every key.
+              onKeyUp={(event) => {
+                if (/^(Arrow|Home|End|Page)/.test(event.key)) syncMention()
+              }}
               onClick={syncMention}
               onBlur={() => {
                 // Let a click inside the menu land before it unmounts. Only
