@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, pressPoint } from "./lib/test-window.mjs"
 
 /**
  * A cloud Thread's machine as its person meets it, against the production components and the mock desk signed in with
@@ -98,15 +98,16 @@ async function checkWindow() {
     await capture(`${name}-light`, around)
     await theme("dark")
   }
+  /** What a failed wait leaves to read: where the Thread runs, what stands above its composer, and the open popover. */
+  const WHERE_IT_STANDS = `JSON.stringify({ place: [...document.querySelectorAll('[data-run-place]')].map(node => node.dataset.runPlace), above: [...document.querySelectorAll('[data-thread-move], [data-thread-return]')].map(node => node.innerText.slice(0, 200)), popover: document.querySelector('[data-slot="popover-content"]')?.innerText.slice(0, 300) ?? null })`
   const until = async (code, label = code) => {
     const deadline = Date.now() + 30_000
     while (!(await evaluate(code))) {
-      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}`)
+      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}; the page then: ${await evaluate(WHERE_IT_STANDS)}`)
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  const point = (selector) =>
-    evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  const point = (selector) => pressPoint(page, selector)
   const click = async (selector) => {
     const at = await point(selector)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
