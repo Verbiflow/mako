@@ -5818,7 +5818,26 @@ taken at `beforeinput`, because comparing texts can't tell typed
 characters from a label's own. Words typed or pasted straight after a chip, and a
 chip pasted straight before words, get a space between them in the draft
 (`editDraftView`): a token runs to the next whitespace, so a letter against
-an anchor would make it an unknown record's and lose the chip. Copying writes the message as the agent
+an anchor would make it an unknown record's and lose the chip. Over a selection, what the replacement
+leaves as it was stays, but never a letter a pasted anchor ends with: the kept
+text can't start inside a word of the replacement. Undo and redo are the draft's own
+(`src/lib/draft-history.ts`): the textarea's text is set from the draft whenever
+a label comes or goes, and setting it wipes Chromium's undo, so after a pasted
+chip ⌘Z did nothing. Each composer records its draft's edits as steps of what
+changed (where, what went, what came, and the selection before), never the
+whole draft: typing and deleting run on until a new word, a second's pause or a
+caret move; a paste, a chip put in or taken out, a pick from `@`, `/` or `$`, a
+suggestion taken and a restored draft are one step each; an IME composition is
+one step from its start to its commit, with no step while it composes. ⌘Z,
+⇧⌘Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y off Apple), the system's `historyUndo`
+and the desk's Edit menu (a cancelable `mako:edit` the main process runs in
+the window; one the composer leaves gets Chromium's own undo) travel through them,
+the selection put back each time, a chip's record with its chip. A draft
+emptied elsewhere was sent, and its history goes with it. A draft keeps 200
+steps and 200,000 characters of them at most, and 24 drafts keep any. The
+phone's field has the same history (`web-client/field-history.ts`).
+`npm run test:draft-history` holds the steps and `test:composer-undo-ui` presses
+them on the desk and the phone. Copying writes the message as the agent
 reads it as plain text, so another tool still gets every path, and the
 records as rich text, so a paste here brings the chips back. A paste of
 more than 12,000 characters or 250 lines becomes a text file chip, with a
@@ -6447,7 +6466,7 @@ from every registered provider; a timeout or missing value fails the check.
 lifecycle failures, defaults, and probe cleanup.
 `npx tsx scripts/test-prompt-clipboard.ts` checks attachment clipboard metadata,
 selection boundaries, and filename collisions. `node scripts/test-clipboard-ui.mjs
-<dev-url>` tests native clipboard copy/cut/paste, transcript copy, undo/redo,
+<dev-url>` (`npm run test:clipboard-ui`) tests native clipboard copy/cut/paste, transcript copy, undo/redo,
 preview recovery, and real-host screenshot pixels without sending a provider prompt.
 Omit the URL to run only the isolated fixture checks; screenshots stay in the
 printed temporary directory.

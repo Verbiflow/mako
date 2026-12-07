@@ -88,6 +88,11 @@ assert.equal(removeAttachmentReference(draft, [image, text], "image"), `Compare 
   assert.equal(stop.draft, `${ending}.`, "a full stop stays against the chip, outside its token")
   const glued = editDraftView(ending, shown, `${shown.text}.x`, shown.text.length + 2)
   assert.equal(glued.draft, `${ending} .x`, "punctuation that would join the token goes after a space")
+  // A paste over "Compare" whose chip's anchor ends in the "e" the selection ended with keeps its anchor whole.
+  const anchor = attachmentReference(image)
+  assert.ok(anchor.endsWith("e"))
+  const over = editDraftView("Compare rest", draftView("Compare rest", labels([])), `Mixed text ${anchor} rest`, 11 + anchor.length, { start: 0, end: 7 })
+  assert.equal(over.draft, `Mixed text ${anchor} rest`, "a pasted anchor over a selection is never cut short")
 }
 
 /* Same names, different files ----------------------------------------------- */

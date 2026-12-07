@@ -65,6 +65,8 @@ export const STEPS = [
   [15, "node scripts/check-desk-start-set.mjs"],
   // Drawing on a picture before it's sent: which marks are kept, undo and redo, and the picture flattened at its own size.
   [1, "npm run -s test:image-marks"],
+  // The composer's own undo and redo: typing in word steps, a paste or a chip one step, a composition one step, bounded.
+  [1, "npm run -s test:draft-history"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
   // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.

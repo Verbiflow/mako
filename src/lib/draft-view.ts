@@ -1,5 +1,7 @@
 import { tokenize, type Segment } from "./mentions"
 
+export { chipLabel, threadLabel } from "./chip-label"
+
 /**
  * What the composer's textarea shows for a draft.
  *
@@ -39,23 +41,6 @@ export function draftPieces(text: string): DraftPiece[] {
     at += segment.kind === "text" ? segment.text.length : segment.raw.length
   }
   return pieces
-}
-
-const LABEL_LIMIT = 48
-
-/**
- * The characters a chip shows as in the composer: `@`, which its mark covers,
- * then its words, cut to one short line.
- */
-export function chipLabel(words: string): string {
-  const flat = words.replace(/\s+/g, " ").trim() || "Untitled"
-  return `@${flat.length > LABEL_LIMIT ? `${flat.slice(0, LABEL_LIMIT - 1).trimEnd()}…` : flat}`
-}
-
-/** The characters a referenced conversation shows as in the composer. */
-export function threadLabel(title: string | undefined): string {
-  const flat = (title ?? "").replace(/\s+/g, " ").trim() || "Untitled conversation"
-  return `@${flat.length > LABEL_LIMIT ? `${flat.slice(0, LABEL_LIMIT - 1).trimEnd()}…` : flat}`
 }
 
 /** `labels` maps a chip's raw text (a conversation token, a record's anchor) to its label; one without stays as typed. */
@@ -155,6 +140,10 @@ export function editDraftView(
     let keptEnd = replaced.end
     const room = next.length - before.length
     while (keptEnd > prefix && keptEnd + room > prefix && before[keptEnd - 1] === next[keptEnd - 1 + room]) keptEnd--
+    // What's kept at the selection's end can't start inside a word of the replacement: a pasted anchor ending in the
+    // letter the selection ended with would otherwise lose that letter to the kept text, and its chip.
+    const at = keptEnd + room
+    if (keptEnd < replaced.end && at > prefix && /\S/.test(next[at - 1] ?? "") && /\S/.test(next[at] ?? "")) keptEnd = replaced.end
     const out = spanInside(view, keptEnd)
     suffix = before.length - (out && out.viewEnd <= replaced.end ? out.viewEnd : keptEnd)
   } else {

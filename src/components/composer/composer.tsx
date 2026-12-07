@@ -66,7 +66,7 @@ import { usePrefs } from "@/state/prefs"
 import { takeComposerFocus } from "@/state/session-panes"
 import { ComposerAdditions } from "@/components/composer/composer-additions"
 import { harnessTitle } from "@/components/composer/harness-title"
-import { MentionMenu } from "@/components/composer/mention-menu"
+import { MentionMenuSlot } from "@/components/composer/mention-menu-slot"
 import { ReferenceOverlay } from "@/components/composer/reference-overlay"
 import { Chip, IconAction } from "@/components/ui/kit"
 import { Slot } from "@/extend/slot"
@@ -99,6 +99,7 @@ import {
   toViewOffset,
   type DraftView,
 } from "@/lib/draft-view"
+import { draftHistory, draftStepKind, historyKey, type DraftSelection, type DraftStepKind } from "@/lib/draft-history"
 import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
@@ -316,6 +317,8 @@ export function Composer() {
   const viewRef = useRef(view)
   /** A caret for the textarea once its new text is in, when that text isn't what was typed. */
   const pendingCaret = useRef<number | null>(null)
+  /** A selection, in the draft, for the textarea once an undo or redo's text is in. */
+  const pendingSelection = useRef<DraftSelection | null>(null)
   /** The last selection, in the draft, kept across a label arriving under it. */
   const keptSelection = useRef<{ draft: string; start: number; end: number } | null>(null)
   const lastCaret = useRef<number | null>(null)
@@ -400,36 +403,101 @@ export function Composer() {
     setMention(null)
   }
 
+  const draftRef = useRef(draft)
+  /**
+   * The draft as the last edit left it, until it renders: two edits in one tick each start from the one before.
+   * Apart from `draftRef`, which stays in step with `viewRef` for the offsets that cross between them.
+   */
+  const edited = useRef<string | null>(null)
+  /**
+   * Every edit of the draft goes through here and is a step of the composer's own undo (`draft-history.ts`): the
+   * textarea's native history is gone whenever its text is set from the draft. `selection` is the one the edit
+   * replaced, in the draft.
+   */
   const update = useCallback(
-    (value: string) => {
+    (value: string, step: DraftStepKind = "whole", selection?: DraftSelection) => {
+      draftHistory(draftKey).record(edited.current ?? draftRef.current, value, step, selection)
+      edited.current = value
       rememberDraft(draftKey, value)
       noteComposing(value)
     },
     [draftKey]
   )
-  const draftRef = useRef(draft)
   const updateRef = useRef(update)
   useEffect(() => {
     draftRef.current = draft
+    edited.current = null
     updateRef.current = update
   }, [draft, update])
-  /** The selection the next edit replaces, read before it lands, with the text it was read in. */
-  const replacing = useRef<{ start: number; end: number; text: string } | null>(null)
-  const noteReplacing = useCallback((node: HTMLTextAreaElement) => {
-    replacing.current = { start: node.selectionStart, end: node.selectionEnd, text: node.value }
+  /** The selection the next edit replaces, read before it lands, with the text it was read in and the edit's kind. */
+  const replacing = useRef<{ start: number; end: number; text: string; inputType?: string } | null>(null)
+  const noteReplacing = useCallback((node: HTMLTextAreaElement, inputType?: string) => {
+    replacing.current = { start: node.selectionStart, end: node.selectionEnd, text: node.value, inputType }
   }, [])
-  useEffect(() => {
-    const node = textarea.current
-    if (!node) return
-    const before = () => noteReplacing(node)
-    node.addEventListener("beforeinput", before)
-    return () => node.removeEventListener("beforeinput", before)
-  }, [noteReplacing])
   const clipboard = useComposerClipboard(
     attachments,
     () => ({ draft: draftRef.current, view: viewRef.current }),
     noteReplacing
   )
+  /**
+   * Undo and redo from the draft's own history: ⌘Z and ⇧⌘Z, the Edit menu (`mako:history`) and the system's undo
+   * (`historyUndo`). A chip an undo brings back gets its record back, and one it takes out goes, as an edit's do.
+   */
+  const travel = (way: "undo" | "redo") => {
+    const history = draftHistory(draftKey)
+    if (history.composing) return false
+    const current = edited.current ?? draftRef.current
+    const moved = way === "undo" ? history.undo(current) : history.redo(current)
+    if (!moved) return true
+    promptHistory.current = null
+    edited.current = moved.text
+    rememberDraft(draftKey, moved.text)
+    noteComposing(moved.text)
+    attachments.restoreRemoved(moved.text)
+    for (const id of clipboard.edit(moved.text)) attachments.remove(id)
+    pendingSelection.current = moved.selection
+    keptSelection.current = { draft: moved.text, ...moved.selection }
+    setMention(null)
+    return true
+  }
+  const travelRef = useRef(travel)
+  useEffect(() => {
+    travelRef.current = travel
+  })
+  useEffect(() => {
+    const node = textarea.current
+    if (!node) return
+    const history = () => draftHistory(activeAttachmentDraft.current)
+    const before = (event: InputEvent) => {
+      if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+        if (travelRef.current(event.inputType === "historyUndo" ? "undo" : "redo")) event.preventDefault()
+        return
+      }
+      noteReplacing(node, event.inputType)
+    }
+    // The Edit menu's Undo and Redo, sent to whatever has focus (`mako:edit` in `draft-history.ts`).
+    const menu = (event: Event) => {
+      if (event instanceof CustomEvent && (event.detail === "undo" || event.detail === "redo") && travelRef.current(event.detail))
+        event.preventDefault()
+    }
+    const composing = () => history().startComposition()
+    const composed = () => history().endComposition()
+    const seal = () => history().seal()
+    node.addEventListener("beforeinput", before)
+    node.addEventListener("mako:history", menu)
+    node.addEventListener("compositionstart", composing)
+    node.addEventListener("compositionend", composed)
+    node.addEventListener("pointerdown", seal)
+    node.addEventListener("blur", seal)
+    return () => {
+      node.removeEventListener("beforeinput", before)
+      node.removeEventListener("mako:history", menu)
+      node.removeEventListener("compositionstart", composing)
+      node.removeEventListener("compositionend", composed)
+      node.removeEventListener("pointerdown", seal)
+      node.removeEventListener("blur", seal)
+    }
+  }, [noteReplacing])
   // The attachment tiles are memoised; one callback for their lifetime keeps a
   // keystroke from rendering every tile again.
   const removeAttachmentRef = useRef(removeAttachment)
@@ -463,6 +531,12 @@ export function Composer() {
     viewRef.current = view
     const node = textarea.current
     if (!node) return
+    const selection = pendingSelection.current
+    pendingSelection.current = null
+    if (selection) {
+      node.setSelectionRange(toViewOffset(view, selection.start, true), toViewOffset(view, selection.end))
+      return
+    }
     const pending = pendingCaret.current
     pendingCaret.current = null
     if (pending !== null) {
@@ -1129,6 +1203,13 @@ export function Composer() {
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
+    const way = historyKey(event)
+    if (way) {
+      if (travel(way)) event.preventDefault()
+      return
+    }
+    // A caret moved by a key ends the typing step, as native undo does.
+    if (/^(Arrow|Home|End|Page)/.test(event.key)) draftHistory(draftKey).seal()
     // The mention menu owns navigation keys while it is showing rows.
     if (
       mention &&
@@ -1475,7 +1556,7 @@ export function Composer() {
             </div>
           ) : null}
           {mention ? (
-            <MentionMenu
+            <MentionMenuSlot
               kind={mention.sigil}
               leading={!draft.slice(0, mention.start).trim()}
               query={mention.query}
@@ -1491,8 +1572,10 @@ export function Composer() {
           {/*
            * The chips are painted behind a transparent textarea, glyph for
            * glyph. Keeping the real <textarea> as the input is what preserves
-           * native caret, IME, undo, and spellcheck — a contenteditable would
-           * trade all four for the same visual result.
+           * native caret, IME and spellcheck — a contenteditable would trade
+           * all three for the same visual result. Undo is the draft's own
+           * (`draft-history.ts`): the textarea's text is set from the draft,
+           * and the browser's history goes each time it is.
            */}
           {queuedEdit && editStand ? (
             <QueuedEditBar standing={editStand} canSteer={liveOwnsComposer && canSteer} onCancel={() => void cancelEdit()} onAct={() => void submit()} />
@@ -1533,9 +1616,17 @@ export function Composer() {
                 const replaced = replacing.current?.text === view.text ? replacing.current : undefined
                 replacing.current = null
                 // A chip an edit reached into went whole; its record goes with
-                // it, and one whose anchor came back (an undo) returns.
+                // it, and one whose anchor came back returns.
                 const typed = editDraftView(draft, view, node.value, node.selectionEnd, replaced)
-                update(typed.draft)
+                // Typed and deleted characters run on as one undo step; a paste, a cut or a chip taken out is one.
+                const step = clipboard.inserting.current
+                  ? "whole"
+                  : draftStepKind(replaced?.inputType, !replaced || replaced.start === replaced.end)
+                update(
+                  typed.draft,
+                  step,
+                  replaced && { start: toDraftOffset(view, replaced.start, true), end: toDraftOffset(view, replaced.end) }
+                )
                 attachments.restoreRemoved(typed.draft)
                 for (const id of clipboard.edit(typed.draft)) attachments.remove(id)
                 const next = draftView(typed.draft, labels)

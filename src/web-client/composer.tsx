@@ -20,6 +20,7 @@ import { outboxHolds } from "./outbox"
 import { sendPresentation } from "./send-action"
 import type { EditStanding } from "@/state/queued-edit"
 import { SendButton } from "./send-button"
+import { useFieldHistory } from "./field-history"
 
 /** Held this long, the mic is push-to-talk: it listens while held and stops on release. A tap toggles it. */
 const HOLD_MS = 300
@@ -173,6 +174,7 @@ export function Composer({
   useEffect(() => () => previews.releaseAll(), [previews])
   // While a queued message is edited, its words are kept under the edit's own key and the field's draft stays as it was.
   useDraft(editing ? editing.draftKey : draftKey, text)
+  const history = useFieldHistory(input, (editing ? editing.draftKey : draftKey) ?? "web-composer", text, setText)
 
   // A queued message to edit: its words take the field, and what was being written (words, files, the caret's place)
   // waits aside until it's done, then comes back as it was.
@@ -261,6 +263,7 @@ export function Composer({
       noteSending(draftKey, id, kept.text)
       writeDraft(draftKey, "")
     }
+    history.sent()
     setText("")
     setPicked([])
     const went = await (steer ? steering.steer(message, attachments, id) : onSend(message, attachments, id)).finally(() => {
@@ -506,6 +509,7 @@ export function Composer({
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onKeyDown={(event) => {
+              if (history.onKeyDown(event)) return
               // A hardware keyboard sends with ⌘↩, as on a Mac; ↩ alone is a new line, as phones expect. On the desk, ↩ sends
               // and ⇧↩ is the new line, as the desktop's composer does.
               const sends = desk ? !event.shiftKey && !event.nativeEvent.isComposing : event.metaKey || event.ctrlKey

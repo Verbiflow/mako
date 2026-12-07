@@ -260,6 +260,23 @@ function requestCommand(command: AppCommand): void {
   }
 }
 
+/**
+ * Undo or Redo from the Edit menu, for the window in front: it has the focused field. The page answers from the
+ * composer's own history (`mako:edit`, in `draft-history.ts`) and cancels the event; a field it leaves, or a window
+ * without the composer, gets Chromium's own.
+ */
+function editCommand(way: "undo" | "redo"): void {
+  const contents = BrowserWindow.getFocusedWindow()?.webContents
+  if (!contents || contents.isLoadingMainFrame()) return
+  void contents
+    .executeJavaScript(`dispatchEvent(new CustomEvent("mako:edit", { detail: "${way}", cancelable: true }))`, true)
+    // `dispatchEvent` answers false when a listener canceled it.
+    .then((open: boolean) => {
+      if (open) contents[way]()
+    })
+    .catch(() => undefined)
+}
+
 /** Closes this client once every window has saved its draft; the shared host and its agents keep running. */
 function closeClient(relaunch = false, beforeRelaunch?: () => Promise<void>): Promise<void> {
   closingLocally = true
@@ -595,7 +612,15 @@ async function start() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     { label: "File", submenu: [{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: () => requestCommand("workspace.open") }] },
-    { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+    { label: "Edit", submenu: [
+      // The composer keeps its own undo history, since its field's text is set from the draft and the field's own
+      // history goes with it: Undo and Redo ask the window, which answers from the composer's or the focused field's.
+      { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => editCommand("undo") },
+      { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => editCommand("redo") },
+      { type: "separator" },
+      { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "pasteAndMatchStyle" }, { role: "delete" }, { role: "selectAll" },
+    ] },
+    { role: "viewMenu" }, { role: "windowMenu" },
   ]))
   await serveWindows()
   const first = randomUUID()
