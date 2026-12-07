@@ -92,6 +92,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/cua-driver
           key: cua-driver-linux-x64-${{ hashFiles('vendor/cua-driver/release.json', 'vendor/cua-driver/release.patch', 'runtime/host/Dockerfile', 'scripts/driver-third-party-notices.mjs', 'vendor/spdx-licenses/**') }}
+      # The device container's AppArmor profile, which its container runs under, as a machine with AppArmor loads it.
+      - run: sudo apparmor_parser -r runtime/host/device.apparmor
       - name: The host with no Electron, its first look and every harness
         run: npm run test:host-linux -- --evidence "$PWD/evidence" --measure --driver "$RUNNER_TEMP/cua-driver"
       # hashFiles() sees only the workspace, so the shell says whether the build kept a driver.

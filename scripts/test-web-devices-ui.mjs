@@ -198,7 +198,7 @@ async function check() {
     await both(`${prefix}-add-machine`)
     await pressNamed("[data-add-machine-sheet]", "Docker")
     await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines")
-    assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device", "docker logs -f mako-device"])
+    assert.deepEqual(await commands(), ["docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device.apparmor | \\\n  sudo sh -c 'tee /etc/apparmor.d/mako-device | apparmor_parser -r'", "docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \\\n  docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device", "docker logs -f mako-device"])
     // The container's long line wraps inside its box: nothing of it lies under Copy or past the edge.
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].every((line) => line.scrollWidth <= line.clientWidth)`), true, "no line is cut")
     await both(`${prefix}-add-machine-docker`)
@@ -226,10 +226,10 @@ async function check() {
     // In a container the code's end stopped it, and its name is taken: the words name the line that starts it again,
     // never the run line above, which can't run twice.
     await pressNamed("[data-add-machine-sheet]", "Docker")
-    await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines, the wait given up")
+    await until(`document.querySelector('[data-machine-command] pre').textContent.includes('mako-device')`, "the container's lines, the wait given up")
     assert.equal(await evaluate(`document.querySelector('[data-machine-waiting]').textContent`), "No machine yet. A code lasts 10 minutes, so run docker start mako-device for a new one.")
     assert.equal(await evaluate(`document.querySelector('[data-machine-waiting] code').textContent`), "docker start mako-device", "set as a line to run")
-    assert.match((await commands())[0], /--name mako-device /, "the container it starts is the one the run line named")
+    assert.match((await commands())[1], /--name mako-device /, "the container it starts is the one the run line named")
     // The words are the sheet's last line: brought into view on a phone, where the container's lines are taller than the screen.
     await evaluate(`(document.querySelector('.web-sheet [data-sheet-scroll]')?.scrollTo(0, 100000), true)`)
     await both(`${prefix}-add-machine-no-machine-docker`)
@@ -272,7 +272,7 @@ async function check() {
     assert.deepEqual(await commands(), ["mako-host join", "mako-host"])
     await pressNamed("[data-add-machine-sheet]", "Docker")
     await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines, the cloud unsaid")
-    assert.deepEqual(await commands(), ['docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "docker logs -f mako-device"])
+    assert.deepEqual(await commands(), ["docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device.apparmor | \\\n  sudo sh -c 'tee /etc/apparmor.d/mako-device | apparmor_parser -r'", 'docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \\\n  docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "docker logs -f mako-device"])
     assert.match(await evaluate(`document.querySelector('[data-add-machine-sheet]').innerText`), /Set MAKO_CLOUD_URL to your Mako cloud's address first\./)
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].some((line) => /[<>]/.test(line.textContent))`), false, "nothing a shell reads as a redirection")
     await both(`${prefix}-add-machine-cloud-unsaid`)

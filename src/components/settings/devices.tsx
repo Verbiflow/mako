@@ -10,6 +10,7 @@ import { ArrowUpRightIcon, CheckIcon, CopyIcon, GlobeIcon, LaptopIcon, MonitorSm
 import { toast } from "sonner"
 import {
   codePage,
+  CONTAINER_APPARMOR_COMMAND,
   CONTAINER_LOGS_COMMAND,
   CONTAINER_START_COMMAND,
   containerCommand,
@@ -532,6 +533,8 @@ function AddMachine({
   const ways = ssh ? [{ value: "ssh" as const, label: "Over SSH" }, ...WAYS] : WAYS
   const [way, setWay] = useState<Way>(ssh ? "ssh" : "host")
   const touch = form === "touch"
+  // A container's steps begin with its AppArmor profile.
+  const first = way === "container" ? 2 : 1
   const link = (label: string, url: string) => (
     <button type="button" onClick={() => openUrl(url)} className="pressable inline-flex items-center gap-0.5 text-foreground underline decoration-hairline underline-offset-2">
       {label}
@@ -560,7 +563,15 @@ function AddMachine({
         <SshSetup {...ssh} openUrl={openUrl} copy={(line) => void navigator.clipboard.writeText(line).then(() => toast("The line is copied"), () => toast.error("The line wasn't copied"))} onDone={onClose} />
       ) : (
       <ol className={cn("flex flex-col text-ui", touch ? "gap-5" : "gap-4")}>
-        <Step form={form} number={1} title={way === "host" ? "On the machine, join your account" : "On the machine, start the container"}>
+        {way === "container" ? (
+          <Step form={form} number={1} title="On Ubuntu or Debian, load its AppArmor profile">
+            <Command form={form} text={CONTAINER_APPARMOR_COMMAND} label="The AppArmor line" onCopied={onCopied} />
+            <p className="text-label leading-relaxed text-pretty text-faint">
+              Once per machine, where Docker has AppArmor; elsewhere, skip it. It's Docker's own profile plus the mounts Codex's sandbox makes.
+            </p>
+          </Step>
+        ) : null}
+        <Step form={form} number={first} title={way === "host" ? "On the machine, join your account" : "On the machine, start the container"}>
           <Command form={form} text={way === "host" ? joinCommand(cloud) : containerCommand(cloud)} label={way === "host" ? "The join line" : "The container's line"} onCopied={onCopied} />
           <p className="text-label leading-relaxed text-pretty text-faint">
             {way === "host"
@@ -570,14 +581,14 @@ function AddMachine({
             {link("How to build it", MACHINE_GUIDE_URL)}
           </p>
         </Step>
-        <Step form={form} number={2} title="Confirm the code it prints">
+        <Step form={form} number={first + 1} title="Confirm the code it prints">
           {way === "container" ? <Command form={form} text={CONTAINER_LOGS_COMMAND} label="The line that shows the code" onCopied={onCopied} /> : null}
           <p className="text-label leading-relaxed text-pretty text-faint">
             It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it only once the code matches the machine in front of you: the name and place it gives are its own word, not verified. Never approve a code someone sent you.
             {cloud ? <> {link("Open the code page", codePage(cloud))}</> : null}
           </p>
         </Step>
-        <Step form={form} number={3} title={way === "host" ? "Run the host" : "It runs as a device"}>
+        <Step form={form} number={first + 2} title={way === "host" ? "Run the host" : "It runs as a device"}>
           {way === "host" ? <Command form={form} text={HOST_COMMAND} label="The host's line" onCopied={onCopied} /> : null}
           <p className="text-label leading-relaxed text-pretty text-faint">
             {way === "host" ? "It runs as the device it joined as, named by its hostname." : "A new container on the same volume is the same device."} Signing in each agent there is its own step, as on a Mac.
