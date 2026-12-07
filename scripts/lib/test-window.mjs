@@ -1,8 +1,3 @@
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs"
-import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
-
 /**
  * A UI test's Electron app and window as the test meant them, whichever Mac runs it.
  *
@@ -26,94 +21,6 @@ export function atSize(window, width, height) {
 }
 
 /**
- * Crashpad's dumps, on this machine only, for every UI check's Electron: a renderer or GPU process that crashes leaves a
- * minidump, and its death is said with the dump's path. A renderer's SIGSEGV on 2026-11-18 (shiver-card-ui, see
- * `navigate`) left nothing to read but its exit code. Started as this file loads in Electron's main process, before the
- * check's own code and `app.whenReady()`, since Crashpad watches only the processes started after it.
- *
- * Each Electron writes to a folder of its own under the temporary folder, outside the check's scratch (which a run
- * removes, keeping only pictures), and a dump is copied to `MAKO_TEST_EVIDENCE/crash-dumps`, which CI uploads from a
- * failed job. A folder whose Electron has gone is removed by the next check to start, unless it holds a dump.
- */
-const CRASH_DUMPS = join(tmpdir(), "mako-test-crash-dumps")
-const crashDumps = process.versions.electron && process.type === "browser" ? startCrashDumps() : undefined
-
-function startCrashDumps() {
-  // Required, not imported: an `await` here would let Electron reach ready, and start its GPU process, first.
-  const { app, crashReporter } = createRequire(import.meta.url)("electron")
-  for (const name of tryOr(() => readdirSync(CRASH_DUMPS), [])) {
-    const pid = Number(name)
-    if (!Number.isInteger(pid) || pid <= 0 || alive(pid) || dumpsIn(join(CRASH_DUMPS, name)).length) continue
-    tryOr(() => rmSync(join(CRASH_DUMPS, name), { recursive: true, force: true }))
-  }
-  const folder = join(CRASH_DUMPS, String(process.pid))
-  mkdirSync(folder, { recursive: true })
-  app.setPath("crashDumps", folder)
-  crashReporter.start({ uploadToServer: false })
-  // Every renderer's death and any other process's that wasn't a clean exit, said with its dump, whether or not the
-  // check watches for it: a GPU process's crash or a renderer the check never looked at again ends no step.
-  const said = (what, details) => {
-    const found = newDumps(app.getName())
-    void found.then((dumps) => console.error(`${what} died: ${details.reason}, exit code ${details.exitCode}. ${dumpsSaid(dumps)}`))
-    return found
-  }
-  // Electron tells the app before the page's own listeners, so `rendererDeath` finds this death's dumps here.
-  app.on("render-process-gone", (_event, contents, details) => deathDumps.set(contents, said("A page's renderer", details)))
-  app.on("child-process-gone", (_event, details) => {
-    if (details.reason !== "clean-exit") said(`Electron's ${details.name ?? details.type} process`, details)
-  })
-  return { folder, seen: new Set() }
-}
-
-/**
- * The dumps written since last asked, copied to `MAKO_TEST_EVIDENCE` when it's set. Crashpad writes a dump as the
- * process dies, which can land a moment after Chromium says it went: it waits up to 3 s for one.
- */
-async function newDumps(name) {
-  const fresh = () => dumpsIn(crashDumps.folder).filter((path) => !crashDumps.seen.has(path))
-  for (const end = Date.now() + 3_000; !fresh().length && Date.now() < end; ) await new Promise((done) => setTimeout(done, 100))
-  const found = fresh()
-  for (const path of found) crashDumps.seen.add(path)
-  const evidence = process.env.MAKO_TEST_EVIDENCE
-  if (!evidence) return found
-  const into = join(evidence, "crash-dumps")
-  return found.map((path) => tryOr(() => {
-    mkdirSync(into, { recursive: true })
-    const copy = join(into, `${name}-${process.pid}-${basename(path)}`)
-    copyFileSync(path, copy)
-    return copy
-  }, path))
-}
-
-/** Each page's last renderer death's dumps, once they're found. */
-const deathDumps = new WeakMap()
-
-/** The dumps named in a line, or that there were none. */
-const dumpsSaid = (dumps) => dumps.length ? `Crash dump${dumps.length > 1 ? "s" : ""}: ${dumps.join(", ")}` : "It left no crash dump."
-
-/** Crashpad's dumps under `folder`, in whichever of its folders (`pending`, `completed`, `new`) they sit. */
-function dumpsIn(folder) {
-  return tryOr(() => readdirSync(folder, { recursive: true }), []).filter((name) => name.endsWith(".dmp")).map((name) => join(folder, name))
-}
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error?.code === "EPERM"
-  }
-}
-
-function tryOr(work, otherwise) {
-  try {
-    return work()
-  } catch {
-    return otherwise
-  }
-}
-
-/**
  * Loads `url` in a UI test's window (a BrowserWindow, or a page's WebContents) as a page of its own: through
  * about:blank, the page it left collected there (`releaseLeftPage`). Every page a UI check loads goes through here
  * (`check-test-page-loads.mjs`), and only a blank page, which loads nothing, goes straight. A failure is the load's own,
@@ -131,7 +38,7 @@ function tryOr(work, otherwise) {
  * all the same. A death is a crash of Chromium's or the app's, not the test's load, so it's reported and not hidden.
  *
  * `MAKO_TEST_KILL_LOADS` (the numbers of this window's loads, from 1, comma-separated) kills the renderer 20 ms into
- * each such load, to show the failure it makes, crash dump and all.
+ * each such load, to show the failure it makes.
  */
 export async function navigate(target, url) {
   const contents = target.webContents ?? target
@@ -160,10 +67,10 @@ export async function navigate(target, url) {
 
 /**
  * Why a page's renderer died (`gone`, Chromium's `render-process-gone` details, when they came), and `when` if said, in one
- * message: Chromium's reason and exit code, the crash dump it left (`startCrashDumps`), the page's last console lines
- * (`watchConsole`), and the machine's memory as it stands. A renderer Chromium ended for memory (`oom`), or one killed
- * from outside (`killed`: Linux's OOM killer and macOS's memory pressure both send SIGKILL), is named as the test's own
- * load on a small runner, which a check must not grow past. A crash (`crashed`) is Chromium's or the app's. `navigate` and `guardElectronCheck` say it.
+ * message: Chromium's reason and exit code, the page's last console lines (`watchConsole`), and the machine's memory
+ * as it stands. A renderer Chromium ended for memory (`oom`), or one killed from outside (`killed`: Linux's OOM killer
+ * and macOS's memory pressure both send SIGKILL), is named as the test's own load on a small runner, which a check
+ * must not grow past. A crash (`crashed`) is Chromium's or the app's. `navigate` and `guardElectronCheck` say it.
  */
 export async function rendererDeath(contents, gone, when) {
   const lines = [`the page's renderer died${when ? ` ${when}` : ""}: ${gone ? `${gone.reason}, exit code ${gone.exitCode}` : "crashed"}`]
@@ -176,8 +83,6 @@ export async function rendererDeath(contents, gone, when) {
     const { app } = await import("electron")
     lines.push(`Electron's processes now: ${app.getAppMetrics().map((each) => `${each.type} ${mb(each.memory.workingSetSize)} MB`).join(", ")}`)
   } catch {}
-  const dumps = crashDumps && deathDumps.get(contents)
-  if (dumps) lines.push(dumpsSaid(await dumps))
   const said = consoles.get(contents) ?? []
   lines.push(said.length ? `the page's last console lines:\n${said.map((line) => `  ${line}`).join("\n")}` : "the page said nothing to its console")
   return lines.join("\n")

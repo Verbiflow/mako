@@ -349,8 +349,7 @@ jobs:
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
-      # What a failed suite kept to say why (a host's logs when it didn't quit, the transcript's frames, the crash dumps
-      # of a renderer or GPU process that crashed: `scripts/lib/test-window.mjs`).
+      # What a failed suite kept to say why (a host's logs when it didn't quit, the transcript's frames).
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
