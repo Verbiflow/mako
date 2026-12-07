@@ -7,8 +7,9 @@ import { createRequire } from "node:module"
 import { platform, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { parseArgs, promisify } from "node:util"
+import { Worker } from "node:worker_threads"
 import { hostProcesses } from "./lib/host-processes.mjs"
 
 /**
@@ -25,6 +26,7 @@ import { hostProcesses } from "./lib/host-processes.mjs"
  *   node scripts/bench-host-headless.mjs [--runtime node|helper] [--program mako-host.js] [--runs 5]
  *                                        [--settle 20] [--idle 60] [--cpu-prof <dir>] [--heap-snapshot <dir>]
  *                                        [--fs-sites] [--json <file>]
+ *   node scripts/bench-host-headless.mjs --workers     every worker entry's modules and their bytes (`workerGraphs`)
  *
  * `--runtime helper` runs the checkout's dist-electron entry under Electron's Helper in Node mode, as a Mac does;
  * the default is this Node running packages/host/dist/mako-host.js, as Linux and cloud machines do. `--fs-sites`
@@ -211,7 +213,70 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
   }
 }
 
-function helperOf(electron) {
+/**
+ * The host's worker threads, by entry (in packages/host/dist): each loads its own modules, and a worker that loads the
+ * host's whole graph to read a journal costs that much again each time one starts.
+ */
+export const WORKER_ENTRIES = [
+  "conversations/journal-list-worker.js",
+  "conversations/journal-retirement-worker.js",
+  "conversations/journal-reader-worker.js",
+  "conversations/journal-writer-worker.js",
+  "conversations/journal-reclaim-worker.js",
+  "threads/catalog-worker.js",
+  "attribution/writer-main.js",
+  "attribution/journal-reader-worker.js",
+  "attribution/journal-collect-worker.js",
+  "attribution/journal-vacuum-worker.js",
+  "workspaces/snapshot-catalog-worker.js",
+  "base/file-lock-worker.js",
+  "control/preview-frames-worker.js",
+  "harnesses/codex/question-worker.js",
+  "harnesses/claude/approval-settings-worker.js",
+  "harnesses/cursor/sdk/checkpoint-collector-worker.js",
+  "harnesses/opencode/agent-worker.js",
+  "harnesses/opencode/resume-worker.js",
+  "usage-worker.js",
+]
+
+/**
+ * Every module each worker entry loads (`WORKER_ENTRIES`), and their bytes: the entry started on a worker with nothing
+ * to do (empty worker data), its modules written as they load (`worker-graph-preload.mjs`), and ended once its loading
+ * stops, or when it ends itself. A module's static imports all load before any of it runs, so what a worker that
+ * fails on its data loaded is still its whole graph.
+ */
+export async function workerGraphs(entries = WORKER_ENTRIES, { program = join(repo, "packages/host/dist") } = {}) {
+  const folder = await mkdtemp(join(tmpdir(), "mako-worker-graph-"))
+  const preload = join(repo, "scripts/lib/worker-graph-preload.mjs")
+  const graphs = {}
+  try {
+    for (const entry of entries) {
+      const file = join(program, entry)
+      if (!existsSync(file)) throw new Error(`${file} isn't built: npm run build:electron`)
+      const worker = new Worker(pathToFileURL(file), { workerData: {}, execArgv: ["--import", preload], env: { ...process.env, MAKO_WORKER_GRAPH: folder }, stdout: true, stderr: true })
+      // A worker that fails on its empty data has loaded its graph by then; `once` would reject on its error.
+      worker.on("error", () => undefined)
+      const exited = new Promise((resolve) => worker.once("exit", resolve))
+      const record = join(folder, `${worker.threadId}.jsonl`)
+      let size = -1
+      for (let quiet = 0; quiet < 4;) {
+        if (await Promise.race([exited.then(() => true), delay(150).then(() => false)])) break
+        const now = await readFile(record, "utf8").then((text) => text.length, () => 0)
+        quiet = now === size && now > 0 ? quiet + 1 : 0
+        size = now
+      }
+      await worker.terminate()
+      const modules = (await readFile(record, "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((module) => !module.url.startsWith("node:"))
+      graphs[entry] = { modules: modules.length, bytes: modules.reduce((total, module) => total + module.bytes, 0), owners: moduleSummary(modules, repo).owners }
+    }
+    return graphs
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
+/** Electron's Helper beside `electron` (a Mac's), which runs the app's host in Node mode; elsewhere Electron itself. */
+export function helperOf(electron) {
   if (platform() !== "darwin") return electron
   const macos = resolve(electron, "..")
   const name = electron.split("/").pop()
@@ -406,10 +471,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       json: { type: "string" },
       quiet: { type: "boolean", default: false },
       "fs-sites": { type: "boolean", default: false },
+      workers: { type: "boolean", default: false },
     },
     strict: true,
   })
   quiet = options.quiet
+  if (options.workers) {
+    for (const [entry, graph] of Object.entries(await workerGraphs()))
+      console.log(`${entry}: ${graph.modules} modules, ${Math.round(graph.bytes / 1024).toLocaleString("en-US")} KB (${Object.entries(graph.owners).slice(0, 4).map(([owner, each]) => `${owner} ${Math.round(each.bytes / 1024)} KB`).join(", ")})`)
+    process.exit(0)
+  }
   const result = await benchHeadlessHost({
     runtime: options.runtime,
     program: options.program,

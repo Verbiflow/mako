@@ -1070,6 +1070,18 @@ export class LiveConversations {
   }
 
   /**
+   * A conversation over a session whose records are here but that no process opens yet: taken hibernated, its binding
+   * naming the native session at `threadPath`, its history read from there. Its next message wakes it, and the wake
+   * weighs the session as every resume does (`restoringResume`): it resumes natively where the harness here may read
+   * it, else it goes on in a new session of the same harness handed Mako's transcript, the line above the reply
+   * saying why. A move's arrival takes a session another build wrote this way (`ArrivingSession.transcript`), so the
+   * Thread goes on rather than failing its first start.
+   */
+  startHibernated(provider: string, cwd: string, options: LiveStartOptions & { resume: string; threadPath: string }): Promise<LiveSessionState> {
+    return this.launches.start(provider, cwd, options, undefined, undefined, true)
+  }
+
+  /**
    * Once the conversation's start has settled: resolves when its harness is ready, rejects with why it couldn't
    * start. A conversation that started earlier answers how it stands.
    */

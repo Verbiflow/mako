@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import { withControlProcesses } from "@mako/control-runtime/processes"
+import { hostScope as hosts, hostStopping } from "./host-scope.js"
 import { withSessionProcesses } from "@mako/sessions/processes"
 import { hostSpawn, hostFork, hostCommand } from "./host-command.js"
 import type { ExecutableTrust } from "./executable-trust.js"
@@ -18,7 +18,6 @@ export class HostStoppingError extends Error {
   }
 }
 
-const hosts = new AsyncLocalStorage<HostStopping>()
 
 /** What a probe that only reads the machine (`ps`, `lsof`, `sysctl`) is run with. */
 export interface ProbeOptions {
@@ -116,8 +115,7 @@ export class HostStopping {
   }
 }
 
-/** The host that owns this work, including work a call started and later joined. */
-export function hostStopping(): HostStopping | undefined { return hosts.getStore() }
+export { hostStopping }
 
 /** A borrowed client's request can end without taking ownership of the client itself. */
 export async function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

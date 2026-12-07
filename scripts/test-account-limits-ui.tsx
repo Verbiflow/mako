@@ -358,9 +358,12 @@ assert.match(phone, />24 hours<[^]*>7 days</)
 assert.match(phone, /data-phone-usage-total="true">≈ \$[\d,]+</, "the span's spend, marked as partly estimated")
 assert.match(phone, /data-usage-chart="month"/, "the desk's own chart, from the digests")
 assert.match(phone, />Studio Mac<[^]*>Cloud machines</)
-// The address has the room: the reset's column gives way first, and the name truncates only after it.
-assert.match(phone, /class="max-w-\[calc\(100%-4\.5rem\)\] shrink-0 truncate[^"]*" data-pool-account-name="true">personal@example.com</)
-assert.match(phone, /class="flex min-w-0 flex-\[0_1_7rem\][^"]*" data-pool-account-when="true"/)
+// A window's rows are one grid, so the figures are a column with one right edge: the names as wide as the longest,
+// the figures as wide as the widest and right-aligned, the reset whatever is left, so it gives way before a name.
+assert.match(phone, /data-pool-rows="true"/)
+assert.match(phone, /class="grid grid-cols-\[minmax\(0,max-content\)_auto_minmax\(0,1fr\)\] gap-x-3" data-pool-rows="true"/)
+assert.match(phone, /col-span-full grid min-h-11 grid-cols-subgrid/, "each row a subgrid of its window's")
+assert.match(phone, /class="justify-self-end whitespace-nowrap tabular[^"]*" data-pool-account-left="true">58% left</)
 // Under a finger it's a screen of its own, titled Usage, Back to Settings.
 const screen = renderToStaticMarkup(<UsageFrame onBack={() => undefined}><UsageScreen read={{ kind: "none", at: pooledAt }} /></UsageFrame>)
 assert.match(screen, /aria-label="Back to Settings"[^]*<h1[^>]*>Usage<\/h1>/)

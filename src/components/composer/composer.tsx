@@ -182,17 +182,26 @@ declare global {
  * leaving, so it closed before its item could be clicked. Focus that moved
  * to nothing (the body, because the focused element unmounted) still counts
  * as ours to take.
+ *
+ * The caret is a place in the draft the field held when it was asked for
+ * (`draftKey`), so it's dropped once the field holds another. A queued edit's
+ * words put the caret at their end a frame later; an edit canceled or saved
+ * before that frame drew brought the person's own draft back with its caret,
+ * and the frame then moved it to where the edit's words ended, or to the end
+ * of a shorter draft (CI, 2026-12-07).
  */
 function focusComposerSoon(
   node: RefObject<HTMLTextAreaElement | null>,
   caret: number,
-  view: RefObject<DraftView>
+  view: RefObject<DraftView>,
+  draftKey: RefObject<string>
 ): void {
   const before = document.activeElement
+  const key = draftKey.current
   requestAnimationFrame(() => {
     const textarea = node.current
     const now = document.activeElement
-    if (!textarea || (now && now !== before && now !== document.body)) return
+    if (!textarea || draftKey.current !== key || (now && now !== before && now !== document.body)) return
     textarea.focus()
     const at = toViewOffset(view.current, caret)
     textarea.setSelectionRange(at, at)
@@ -615,7 +624,7 @@ export function Composer() {
       // click handlers, so a menu opened for the old text stayed open over
       // the new one until the next keystroke.
       setMention(mentionAt(body, body.length))
-      focusComposerSoon(textarea, body.length, viewRef)
+      focusComposerSoon(textarea, body.length, viewRef, activeAttachmentDraft)
       // Taken: whoever wrote it learns a composer has the words.
       event.preventDefault()
     }
@@ -628,7 +637,7 @@ export function Composer() {
       const next = `${current.slice(0, at)}${detail}${current.slice(at)}`
       updateRef.current(next)
       setMention(mentionAt(next, caret))
-      focusComposerSoon(textarea, caret, viewRef)
+      focusComposerSoon(textarea, caret, viewRef, activeAttachmentDraft)
     }
     const restoreSaved = (event: RestoreSavedMessageEvent) => {
       const live = activeLiveAcp(acpStore.get())
@@ -651,7 +660,7 @@ export function Composer() {
       const oldest = restoredMessages.current.values().next().value
       if (restoredMessages.current.size > 128 && oldest !== undefined)
         restoredMessages.current.delete(oldest)
-      focusComposerSoon(textarea, text.length, viewRef)
+      focusComposerSoon(textarea, text.length, viewRef, activeAttachmentDraft)
     }
     // A kept copy of a send goes after whatever is being typed, never over it.
     const restoreUnsent = (event: RestoreUnsentEvent) => {
@@ -699,7 +708,7 @@ export function Composer() {
       draftRef.current = next
       keptSelection.current = { draft: next, start: at + inserted.length, end: at + inserted.length }
       setMention(null)
-      focusComposerSoon(textarea, at + inserted.length, viewRef)
+      focusComposerSoon(textarea, at + inserted.length, viewRef, activeAttachmentDraft)
       // Sent once the draft holding the chip has rendered; staging is waited
       // out by the send itself.
       if (event.detail.send)
@@ -722,7 +731,7 @@ export function Composer() {
     rememberDraft(draftKey, text)
     replaceDraftPlans(draftKey, saved.plans)
     markQueuedEditLoaded(queuedEdit.key)
-    focusComposerSoon(textarea, text.length, viewRef)
+    focusComposerSoon(textarea, text.length, viewRef, activeAttachmentDraft)
   }, [queuedEdit, draftKey, pasteAttachments, clearAttachments])
   // The composer's own draft back after an edit, the caret where it stood when the pencil was pressed.
   const caretAfterEdit = useRef<number | null>(null)
@@ -751,7 +760,7 @@ export function Composer() {
       const next = current ? `${current}\n\n${body}` : body
       updateRef.current(next)
       setMention(null)
-      focusComposerSoon(textarea, next.length, viewRef)
+      focusComposerSoon(textarea, next.length, viewRef, activeAttachmentDraft)
     }
     window.addEventListener("mako:attach", attach)
     return () => window.removeEventListener("mako:attach", attach)
@@ -1155,7 +1164,7 @@ export function Composer() {
         update(next.text.trim() ? next.text : "")
         setMention(null)
         addressApex(draftKey, { thread: apex.thread, name: apex.name, conversation: apex.conversation })
-        focusComposerSoon(textarea, next.text.trim() ? next.caret : 0, viewRef)
+        focusComposerSoon(textarea, next.text.trim() ? next.caret : 0, viewRef, activeAttachmentDraft)
         return
       }
       // A Fin from `@` is who the message goes to, not words in it.
@@ -1169,7 +1178,7 @@ export function Composer() {
         update(next.text.trim() ? next.text : "")
         setMention(null)
         if (conversation && addressee) address(conversation.key, addressee)
-        focusComposerSoon(textarea, next.text.trim() ? next.caret : 0, viewRef)
+        focusComposerSoon(textarea, next.text.trim() ? next.caret : 0, viewRef, activeAttachmentDraft)
         return
       }
       // A row that names a record (a pull request from `#`) becomes its chip.
@@ -1178,7 +1187,7 @@ export function Composer() {
         const next = replaceMention(draft, mention, anchor)
         update(next.text)
         setMention(null)
-        focusComposerSoon(textarea, next.caret, viewRef)
+        focusComposerSoon(textarea, next.caret, viewRef, activeAttachmentDraft)
         return
       }
       if (value === REVIEW_COMMAND) {
@@ -1212,7 +1221,7 @@ export function Composer() {
         prefetchThreadReferences(value, threadsStore.get().threads)
       }
       setMention(null)
-      focusComposerSoon(textarea, next.caret, viewRef)
+      focusComposerSoon(textarea, next.caret, viewRef, activeAttachmentDraft)
     },
     [attachments, draft, draftKey, mention, update]
   )

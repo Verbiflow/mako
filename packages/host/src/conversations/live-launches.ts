@@ -41,12 +41,18 @@ export class LiveLaunches {
     return this.starts.has(id)
   }
 
+  /**
+   * A conversation's first start, or how it stands when it started before. `hibernated`: a located native session
+   * (`resume`, `threadPath`) taken without opening a process, as a hibernated conversation is; its next message wakes
+   * it (`LiveConversations.startHibernated`).
+   */
   start(
     provider: string,
     cwd: string,
     options: LiveStartOptions,
     actor?: Actor,
-    purpose?: StartPurpose
+    purpose?: StartPurpose,
+    hibernated = false
   ): Promise<LiveSessionState> {
     this.access.admission.assert()
     z.string().uuid().parse(options.conversationId)
@@ -65,7 +71,7 @@ export class LiveLaunches {
         )
       return Promise.resolve(existing.snapshot.session)
     }
-    const start = this.open(provider, cwd, options, actor, purpose)
+    const start = this.open(provider, cwd, options, actor, purpose, hibernated)
     this.starts.set(options.conversationId, start)
     void start
       .finally(() => this.starts.delete(options.conversationId))
@@ -94,12 +100,15 @@ export class LiveLaunches {
     asked: string,
     options: LiveStartOptions,
     actor?: Actor,
-    purpose?: StartPurpose
+    purpose?: StartPurpose,
+    hibernated = false
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
     const driver = startableDriver(dependencies, provider)
     if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
+    if (hibernated && (!options.resume || !options.threadPath || options.initialRequest))
+      throw new Error("Only a located native session with no message of its own starts hibernated.")
     // A Thread's worktree that's gone is made again where it was before anything decides where this starts: a new tab
     // goes on in it, on its branch, rather than in the project's checkout (`folder`).
     await dependencies.restoreWorktree?.(options.conversationId, asked)
@@ -155,8 +164,8 @@ export class LiveLaunches {
         harness: provider,
         cwd,
         title: options.title,
-        status: "starting",
-        connection: "starting",
+        status: hibernated ? "ready" : "starting",
+        connection: hibernated ? "hibernated" : "starting",
         modes: [],
         currentMode: null,
         configOptions: [],
@@ -194,7 +203,7 @@ export class LiveLaunches {
     // Checked with no wait before the journal exists, so a move released
     // during the history read above is seen here.
     this.access.moves.assertOpens(snapshotFacts(snapshot))
-    const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), {
+    const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), hibernated ? {} : {
       driver,
       opening: true,
       displayPrompt: options.displayPrompt,
@@ -203,7 +212,8 @@ export class LiveLaunches {
     try {
       // The ledger hold is taken after every fallible history read but before
       // anything can spawn. A failed journal commit releases it immediately.
-      if (options.resume) {
+      // A hibernated start spawns nothing: its wake takes the hold.
+      if (options.resume && !hibernated) {
         dependencies.memory?.hold(
           provider,
           options.resume,
@@ -228,6 +238,10 @@ export class LiveLaunches {
     const named = startNamesThread(options)
     if (named) this.access.markTitle(id, named)
     dependencies.opened?.(id)
+    if (hibernated) {
+      hostLog("residency", "a conversation starts hibernated: its next message wakes it, resuming its session or going on from Mako's transcript", { conversation: id, harness: provider, nativeId: options.resume ?? "" })
+      return snapshot.session
+    }
     this.launch(resident, driver, provider, cwd, options, modeId, tuning)
     return snapshot.session
   }

@@ -33,7 +33,11 @@ import { join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
-import { DecodedEntrySchema, entriesFromMessages, ThreadRefSchema, type DecodedEntry, type ThreadPage } from "@mako/sessions"
+// Each from its own module, not `@mako/sessions`' index: the journal's workers (the listers, the retirement reader, the
+// cold reader) load this module, and the index loads the whole package (its catalog, record store and daemon).
+import { DecodedEntrySchema, ThreadRefSchema } from "@mako/sessions/thread-schema"
+import { entriesFromMessages } from "@mako/sessions/entry-sink"
+import type { DecodedEntry, ThreadPage } from "@mako/sessions"
 import { ToolGrowthSchema, changedEntryStart, continues, growTool, type ToolGrowth } from "@mako/sessions/live-content"
 import { RunSnapshotsSchema } from "../contracts/workspace-snapshots.js"
 import { RequestChangesSchema } from "../contracts/turn-changes.js"

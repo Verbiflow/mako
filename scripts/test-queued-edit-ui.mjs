@@ -195,8 +195,8 @@ async function check() {
   const host = (code) => evaluate(`window.__host.${code}`)
   /**
    * The field as each frame drew it from now on, in this page: its text, its caret, and whether it's still the same
-   * node. On the runner the draft once came back with its caret at the end of its text, which only a later rewrite of
-   * the field puts there, and no run here or on four runners alone did it again; a failure prints these frames.
+   * node. A failure prints these frames: on the runner they showed the draft back with its caret, then the caret moved
+   * with no text written, by a frame the edit had asked for (`withoutFrames`).
    */
   const watchField = () =>
     evaluate(`(() => {
@@ -217,6 +217,39 @@ async function check() {
       requestAnimationFrame(look)
       return true
     })()`)
+  /**
+   * `steps` with no animation frame between them: the page's frames are held, then run in order, as a window that
+   * draws rarely runs them. The runner's hidden window drew no frame between the pencil and Cancel, and the frame the
+   * edit had asked for, to put the caret at the end of its words, ran after the draft came back (CI, 2026-12-07). Here
+   * every window does that. `back` is the text the field holds once the edit is over.
+   */
+  const withoutFrames = async (back, steps) => {
+    await evaluate(`(() => {
+      const held = (window.__heldFrames = [])
+      const ask = (window.__askFrame = window.requestAnimationFrame)
+      const cancel = (window.__cancelFrame = window.cancelAnimationFrame)
+      let id = 0
+      window.requestAnimationFrame = (callback) => (held.push({ id: --id, callback }), id)
+      window.cancelAnimationFrame = (handle) => {
+        const at = held.findIndex((each) => each.id === handle)
+        if (at >= 0) held.splice(at, 1)
+        else cancel.call(window, handle)
+      }
+      return true
+    })()`)
+    try {
+      await steps()
+      await until(`document.querySelector('.composer-input').value === ${JSON.stringify(back)}`, "the draft's words back, no frame drawn")
+    } finally {
+      await evaluate(`(() => {
+        window.requestAnimationFrame = window.__askFrame
+        window.cancelAnimationFrame = window.__cancelFrame
+        for (const { callback } of window.__heldFrames) requestAnimationFrame(callback)
+        return true
+      })()`)
+    }
+    await frames()
+  }
   /** The draft back exactly as `before`; when it isn't, the field's last frames first. */
   const draftBack = async (before, what) => {
     const now = await draft()
@@ -318,31 +351,38 @@ async function check() {
     console.log("Save: in its place, the queue goes on in order, the draft back exactly")
 
     // 6. Escape cancels: it goes as it was, the draft back exactly.
+    const words = await field()
     await scene()
-    await click('[data-queued-action="edit"]', "Fix the retry boundary")
-    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing again")
-    await click(".composer-input")
-    await type(" with words that won't stay")
-    await escape()
+    await withoutFrames(words, async () => {
+      await click('[data-queued-action="edit"]', "Fix the retry boundary")
+      await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing again")
+      await click(".composer-input")
+      await type(" with words that won't stay")
+      await escape()
+    })
     await until("!document.querySelector('[data-queued-edit]')", "the edit canceled")
     await draftBack(before, "Escape: the draft back exactly")
     assert.equal(await host("edits.at(-1).change.kind"), "resume")
     assert.deepEqual(await host("order()"), [FIRST, EDITED, LAST], "canceled, all in line as they were")
     assert.equal(await host("requests.find((each) => each.id === '" + EDITED + "').text"), "Fix the retry boundary")
     // The Cancel button the same.
-    await click('[data-queued-action="edit"]', "Then check the docs build")
-    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing the first")
-    await click("[data-queued-edit-cancel]")
+    await withoutFrames(words, async () => {
+      await click('[data-queued-action="edit"]', "Then check the docs build")
+      await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing the first")
+      await click("[data-queued-edit-cancel]")
+    })
     await until("!document.querySelector('[data-queued-edit]')", "Cancel")
     await draftBack(before, "Cancel: the draft back exactly")
     console.log("Escape and Cancel: the message as it was, the draft back exactly")
 
     // 7. ⌘↩ saves it into the running turn, as the row's ↑ does.
-    await click('[data-queued-action="edit"]', "Fix the retry boundary")
-    await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing to steer")
-    await click(".composer-input")
-    await type(" now")
-    await enter(4)
+    await withoutFrames(words, async () => {
+      await click('[data-queued-action="edit"]', "Fix the retry boundary")
+      await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing to steer")
+      await click(".composer-input")
+      await type(" now")
+      await enter(4)
+    })
     await until("window.__host.actions.length === 1", "the steer")
     const steer = await host("actions[0]")
     assert.equal(steer.kind, "steer-queued")
