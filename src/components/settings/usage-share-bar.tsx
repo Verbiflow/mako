@@ -26,7 +26,8 @@ export function ShareBar({ label, segments, className }: { label: string; segmen
   return (
     <figure className={cn("flex min-w-0 flex-col gap-2", className)} data-share-bar={label}>
       <figcaption className="text-label text-faint">{label}</figcaption>
-      <div aria-hidden className="flex h-1.5 gap-px">
+      {/* As tall as the legend's swatch, so each segment is its swatch drawn wide. */}
+      <div aria-hidden className="flex h-2 gap-px">
         {total > 0 ? (
           shown.map((segment) => (
             <span key={segment.key} className={cn("h-full min-w-0.5", segment.ink)} style={{ flex: `${segment.value} 1 0` }} data-share-segment={segment.key} />
@@ -49,12 +50,15 @@ export function ShareBar({ label, segments, className }: { label: string; segmen
   )
 }
 
-/** Each type of token's swatch, the same in every bar: the cache's reads, most of an agent's tokens, the quietest. */
+/**
+ * Each type of token's swatch, the same in every bar: a step of the share ramp (`--share-*`, faint to full) in the
+ * bar's order, so each part is a clear step from the one beside it and a cost that isn't split, dithered, follows.
+ */
 const TYPE_INK = {
-  input: "bg-foreground/55",
-  cacheRead: "bg-foreground/20",
-  cacheWrite: "bg-foreground/36",
-  output: "bg-foreground/82",
+  input: "bg-share-1",
+  cacheRead: "bg-share-2",
+  cacheWrite: "bg-share-3",
+  output: "bg-share-4",
 } as const
 
 const TYPE_LABEL = { input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output" } as const
