@@ -95,6 +95,8 @@ const SUITES = [
   // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
   [25, "test:image-markup-ui", MAC],
   [15, "test:animations-ui", MAC],
+  // A desk window under another app's of its own size hears it's covered, through the Mac helper.
+  [15, "test:window-cover", MAC],
   [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
   [20, "test:preview-recovery-ui", MAC],

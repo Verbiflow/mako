@@ -55,26 +55,43 @@ function apply(entry: Observed, running: boolean) {
 }
 
 /**
- * How long work keeps moving in a window that has neither focus nor the person's pointer or keys: then it rests on a
- * still frame, until either comes back. macOS's window covered by others still reads `visible` to Chromium in
- * Electron, so a desk left behind an editor with a Fin working drew every frame all day: 12–14% of a core in the GPU
- * process and as much again in its renderer (`npm run audit:desk -- --phases gpu`).
+ * How long work keeps moving in a window that has neither focus nor the person's pointer or keys, where nothing says
+ * whether it's covered: then it rests on a still frame, until either comes back. A window under another of its own
+ * size still reads `visible` to Chromium on macOS, so a desk left behind a maximized editor with a Fin working drew
+ * every frame all day: 12–14% of a core in the GPU process and as much again in its renderer (`npm run audit:desk --
+ * --phases gpu`). The desktop app on a Mac says when its window is covered (`window-cover-electron.ts`,
+ * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and one in view keeps
+ * moving however long it goes without focus, since frozen marks beside the person's editor would read as stopped work.
  */
 let unattendedMs = 120_000
 let attended = true
 let unattendedTimer: ReturnType<typeof setTimeout> | undefined
+/** Whether other windows wholly cover this one, where the desktop app says; `null` where nothing does. */
+let covered: boolean | null = null
 
 /** The person may be looking: move again, and in a window without focus, wait again for them to stop. */
 function attention() {
   clearTimeout(unattendedTimer)
-  unattendedTimer = document.hasFocus()
-    ? undefined
-    : setTimeout(() => {
-        attended = document.hasFocus()
-        updateAll()
-      }, unattendedMs)
+  unattendedTimer =
+    document.hasFocus() || covered !== null
+      ? undefined
+      : setTimeout(() => {
+          attended = document.hasFocus()
+          updateAll()
+        }, unattendedMs)
   if (attended) return
   attended = true
+  updateAll()
+}
+
+/**
+ * Whether other windows wholly cover this one, as the desktop app reads it: covered, its motion rests at once, and
+ * the unattended stand-in is off while anything is said; `null` hands back to the stand-in.
+ */
+export function setWindowCovered(next: boolean | null): void {
+  covered = next
+  attended = true
+  attention()
   updateAll()
 }
 
@@ -88,7 +105,7 @@ export function setUnattendedAfter(ms: number): void {
 const ATTENTION_EVENTS = ["focus", "blur", "pointermove", "keydown", "wheel"] as const
 
 function update(entry: Observed) {
-  apply(entry, entry.intersecting && attended && document.visibilityState === "visible" && !reducedMotion?.matches)
+  apply(entry, entry.intersecting && attended && covered !== true && document.visibilityState === "visible" && !reducedMotion?.matches)
 }
 
 function updateAll() {
