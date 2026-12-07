@@ -10,6 +10,7 @@ import { accessModeId } from "@mako/host/contracts/access"
 import { PlaceHarnessesSchema } from "@mako/host/contracts/place-harnesses"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { containerDevice, localDevice, pause, until, type DeviceSetup, type ProofDevice } from "./lib/proof-devices.ts"
+import { shellCall } from "./scripted-harness-env.ts"
 import type { ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -39,7 +40,8 @@ import type { ScriptedReply } from "./scripted-model.ts"
  *    the device runs Codex's own sign-in and its page comes back to the Mac. The person finishing that page at OpenAI
  *    is the one thing stood in for: the proof cancels it and writes the key sign-in Codex's `login --with-api-key`
  *    would, on the device, which reads Codex again. Then the check says ready, the move goes and a turn runs there;
- *    with the web app, the phone then switches that Thread to OpenCode from its composer's chip, and its next turn runs
+ *    on Auto, a turn's command there runs in Codex's own sandbox (its workspace written, its home not), and Codex
+ *    warns of nothing (bubblewrap missing, or no user namespaces for it); with the web app, the phone then switches that Thread to OpenCode from its composer's chip, and its next turn runs
  *    on OpenCode there (`SWITCHWEB`);
  * 7. an Apex with a Fin at work on the second device moves there with its tree carried, and the Fin's report wakes it
  *    where it runs now;
@@ -106,13 +108,22 @@ const WORDS = {
   first: W("ALPHA"), linux: W("BRAVO"), home: W("CHARLIE"), startedThere: W("DELTA"), web: W("ECHO"), codex: W("FOXTROT"),
   apex: W("GOLF"), fin: W("HOTEL"), agent: W("INDIA"), afterAgent: W("JULIET"), codexThere: W("KILO"),
   duo: W("MIKE"), duoThere: W("NOVEMBER"), duoHome: W("OSCAR"), moveWeb: W("PAPA"), moveWebThere: W("QUEBEC"),
-  switchWeb: W("ROMEO"), cloud: W("SIERRA"), cloudThere: W("TANGO"),
+  switchWeb: W("ROMEO"), cloud: W("SIERRA"), cloudThere: W("TANGO"), sandbox: W("UNIFORM"),
 }
 const ONE_WORD = /Reply with the single word ([A-Za-z0-9]+)\./g
 /** A turn that edits the checkout: `EDITS <word>` asks for the three kinds of change a move must carry. */
 const EDITS = /Make the device proof's edits for ([A-Za-z0-9]+)\./g
 /** A turn in a project folder of two repositories: `DUO <word>` asks for a change in each, one of them committed. */
 const DUO = /Make the project proof's edits for ([A-Za-z0-9]+)\./g
+/** A Codex turn that checks its own sandbox: one command that writes in its workspace and tries its home (`sandboxCheck`). */
+const SANDBOX = /Run the device proof's sandbox check for ([A-Za-z0-9]+)\./g
+/**
+ * The sandbox check's command: what it managed, each said as words the command itself doesn't hold (`6*7` worked out
+ * by the shell), so only its output says them. In Codex's workspace-write sandbox the workspace is written and the
+ * home isn't.
+ */
+const sandboxCheck = (word: string) =>
+  `touch sandbox-${word} && echo "wrote-workspace-$((6*7))${word}"; touch "$HOME/outside-${word}" 2>/dev/null && echo "wrote-home-$((6*7))${word}"; echo "ran-$((6*7))${word}"`
 /** A turn whose agent moves its own Thread: `thread_move` to the named device, then a short command, then its word. */
 const MOVE = /Move this Thread to the device ([A-Za-z0-9-]+) with thread_move \(proof ([A-Za-z0-9]+)\)\./g
 
@@ -146,6 +157,8 @@ async function reply(text: string): Promise<ScriptedReply> {
     if (!text.includes(key)) return { call: { id: `call_move_${token}`, name: "execute", arguments: { code: `return await tools.mako.thread_move(${JSON.stringify({ to: "device", device, clientKey: key })})` } } }
     if (!text.includes(`slept-${token}`)) return { call: { id: `call_sleep_${token}`, name: "shell", arguments: { command: `sleep 8; echo slept-${token}` } } }
   }
+  const checking = [...text.matchAll(SANDBOX)].at(-1)?.[1]
+  if (checking && !text.includes(`ran-42${checking}`)) return { call: shellCall("codex", sandboxCheck(checking)) }
   const duo = [...text.matchAll(DUO)].at(-1)?.[1]
   if (duo) {
     const next = duoEdits(duo, REPOS.first, REPOS.second).find((edit) => !text.includes(edit.token))
@@ -473,6 +486,22 @@ try {
     await mac.call("mako:live-prompt", [codex.conversation, randomUUID(), `Reply with the single word ${WORDS.codexThere}.`, []])
     await turnEnded(other, codex.conversation, WORDS.codexThere)
     return { moveMs: moved.ms }
+  })
+  await step(`on ${other.name}, a Codex turn on Auto runs its command in Codex's sandbox, and Codex warns of nothing`, async () => {
+    await other.call("mako:live-mode", [codex.conversation, accessModeId("auto")])
+    await mac.call("mako:live-prompt", [codex.conversation, randomUUID(), `Run the device proof's sandbox check for ${WORDS.sandbox}. Then reply with the single word ${WORDS.sandbox}.`, []])
+    await turnEnded(other, codex.conversation, WORDS.sandbox)
+    const said = JSON.stringify(await other.call("mako:live-snapshot", [codex.conversation]))
+    const ran = (what: string) => said.includes(`${what}-42${WORDS.sandbox}`)
+    if (!ran("ran")) throw new Error(`its command didn't run: ${said.slice(-1_500)}`)
+    if (!ran("wrote-workspace")) throw new Error(`its command couldn't write its workspace: ${said.slice(-1_500)}`)
+    if (ran("wrote-home")) throw new Error("its command wrote outside its workspace: it ran unsandboxed")
+    // Codex's own warning of its sandbox, at the session's start or a turn's: bubblewrap missing, or no user namespaces.
+    const warned = /bubblewrap|user namespaces/i.exec(said)
+    if (warned) throw new Error(`Codex warned of its sandbox: …${said.slice(Math.max(0, warned.index - 200), warned.index + 300)}…`)
+    const home = (await other.shell(`ls "$HOME/outside-${WORDS.sandbox}" 2>/dev/null || echo absent`)).trim()
+    if (home !== "absent") throw new Error(`a file outside its workspace is there: ${home}`)
+    return { mode: "auto", workspace: "written", home: "untouched", warning: null }
   })
   if (!values["skip-web"]) {
     await step(`the phone switches it to OpenCode from its composer's chip, and its next turn runs on OpenCode on ${other.name}`, async () => {

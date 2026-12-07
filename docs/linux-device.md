@@ -17,18 +17,23 @@ ada@203.0.113.7 as a machine"): on full access its `machine` tool runs the
 same setup; on other access it tells you to press Set up yourself. From a
 terminal, `mako-host machine add user@host` does too.
 
-It needs only that the Mac can `ssh` there with a key: no password is typed
-and nothing runs as root. Mako then:
+It needs only that the Mac can `ssh` there with a key: no password is typed,
+and nothing runs as root but the one package below. Mako then:
 
 1. reads what the machine is (Linux x64 or arm64, glibc 2.28 or later);
 2. sends it Node and the Mac's own build of Mako's host, which it installs
    under `~/.mako-host` for that machine's system;
-3. joins it to your account with a code: your browser opens the account's
+3. installs bubblewrap, which Codex's sandbox runs commands under, with the
+   machine's package manager, where you're root there or `sudo` asks no
+   password (on Ubuntu 24.04 it also loads AppArmor's profile for it, as
+   [Codex asks](#codexs-sandbox)). Otherwise it leaves it for you, and Codex
+   says so on its Threads there;
+4. joins it to your account with a code: your browser opens the account's
    page, and the machine joins once you approve the code there, signed in.
    Neither Mako nor an agent can approve it for you;
-4. runs the host as a systemd user service that starts again when the machine
+5. runs the host as a systemd user service that starts again when the machine
    restarts (with no user systemd, a process that cron starts at boot);
-5. installs the agents your Mac has, as Settings › Harnesses does.
+6. installs the agents your Mac has, as Settings › Harnesses does.
 
 A setup that stops says the one thing that fixes it: for a key the machine
 refuses, the `ssh-copy-id` line to run on the Mac, else Try again, which goes
@@ -112,6 +117,7 @@ new container of the image is the same device:
 
 ```sh
 docker run -d --init --name mako-device -v mako-device:/data \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   -e MAKO_CLOUD_URL=https://api.runmako.co mako-device --name build-box
 docker logs -f mako-device      # shows the page and code to confirm
 docker exec mako-device mako-host status
@@ -128,6 +134,41 @@ pointer-compressed one needs glibc 2.38 and the image is Debian 12. A machine
 set up over SSH runs the same, and on arm64 with glibc 2.38 or later (Ubuntu
 24.04, Debian 13) the pointer-compressed build, which held an idle host in
 about a fifth less memory (182 MB against 230, 2026-12-06).
+
+The two `--security-opt` lines let the container make unprivileged user
+namespaces, which Docker's default seccomp and AppArmor profiles refuse. The
+image has bubblewrap, and Codex's sandbox runs each command of its sandboxed
+access levels (Ask, Edits, Auto) in a namespace of its own under it, as
+Chromium's sandbox does its pages. Without them Codex can't sandbox anything
+there: each command it runs sandboxed fails ("No permissions to create a new
+namespace"), so it can only ask to run it outside the sandbox, and it warns on
+each of its Threads that its sandbox needs user namespaces. Full access runs
+unsandboxed either way.
+
+## Codex's sandbox
+
+On your own Linux box, Codex sandboxes its commands with bubblewrap, as
+[Codex's own page](https://learn.chatgpt.com/docs/sandboxing) says: it runs
+the first `bwrap` on `PATH`, and with none it warns on every Thread and falls
+back to a copy of its own. Setting a machine up from a Mac installs it where it
+can (above). Otherwise install it yourself:
+
+```sh
+sudo apt install bubblewrap   # Debian, Ubuntu
+sudo dnf install bubblewrap   # Fedora
+```
+
+Ubuntu 24.04 keeps unprivileged user namespaces from it until AppArmor's
+profile for it is loaded:
+
+```sh
+sudo apt install apparmor-profiles
+sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+`bwrap --unshare-user --unshare-net --ro-bind / / /bin/true` exits 0 once
+Codex's sandbox can run there.
 
 ## As a service
 

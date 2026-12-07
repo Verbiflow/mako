@@ -7,8 +7,9 @@
  * pruned by `scripts/linux-host/prune-install.mjs`, and runs it as `mako-host.service` does, a systemd user service
  * where the machine has one.
  *
- * Every line the Mac reads starts `MAKO-`: `MAKO-PROBE <json>`, `MAKO-HAVE <json>`, `MAKO-FAIL <problem> <words>`,
- * `MAKO-STARTED <json>`, `MAKO-AGENT <json>`, `MAKO-LEFT <json>`; `join` passes `mako-host join --json` through.
+ * Every line the Mac reads starts `MAKO-`: `MAKO-PROBE <json>`, `MAKO-HAVE <json>`, `MAKO-SANDBOX <json>`,
+ * `MAKO-FAIL <problem> <words>`, `MAKO-STARTED <json>`, `MAKO-AGENT <json>`, `MAKO-LEFT <json>`; `join` passes
+ * `mako-host join --json` through.
  *
  * Layout, under `~/.mako-host`: `node/v<version>` (Node, as the Mac sent it), `builds/<build>` (the host's install,
  * the two newest kept), `current` (the build that runs), `bin/mako-host` (what `~/.local/bin/mako-host` and the service
@@ -73,6 +74,42 @@ WRAPPER
   chmod 755 "$M/bin/mako-host"
   ln -sfn "$M/bin/mako-host" "$HOME/.local/bin/mako-host"
   printf 'MAKO-HAVE {"build":"%s","node":"%s"}\n' "$build" "$version"
+  exit 0
+fi
+
+# Bubblewrap, which Codex's sandbox runs each command of its sandboxed access levels under: with no bwrap on PATH
+# Codex warns on every Thread and falls back to a copy of its own. Only root installs it, so it's installed by the
+# machine's package manager where this user is root or sudo asks no password, as is Ubuntu's AppArmor profile for it
+# where the kernel keeps unprivileged user namespaces from it (Ubuntu 24.04). Then whether it makes the namespaces
+# Codex's sandbox needs. Nothing here fails the setup: bubblewrap is had, installed or missing.
+if [ "$step" = sandbox ]; then
+  as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
+  root=false
+  if [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; }; then root=true; fi
+  packages() {
+    if command -v apt-get >/dev/null 2>&1; then
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@" \
+        || { as_root apt-get update -q && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
+    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y -q "$@"
+    elif command -v yum >/dev/null 2>&1; then as_root yum install -y -q "$@"
+    elif command -v zypper >/dev/null 2>&1; then as_root zypper --non-interactive install "$@"
+    elif command -v pacman >/dev/null 2>&1; then as_root pacman -S --noconfirm --needed "$@"
+    else return 1; fi
+  }
+  bubblewrap=had
+  if ! command -v bwrap >/dev/null 2>&1; then
+    bubblewrap=missing
+    if [ "$root" = true ] && packages bubblewrap >>"$M/install.log" 2>&1 && command -v bwrap >/dev/null 2>&1; then bubblewrap=installed; fi
+  fi
+  profile=/etc/apparmor.d/bwrap-userns-restrict
+  if [ "$root" = true ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] && [ ! -f "$profile" ]; then
+    extra=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+    [ -f "$extra" ] || packages apparmor-profiles >>"$M/install.log" 2>&1 || true
+    if [ -f "$extra" ]; then as_root install -m 0644 "$extra" "$profile" && as_root apparmor_parser -r "$profile" >>"$M/install.log" 2>&1 || true; fi
+  fi
+  works=false
+  if command -v bwrap >/dev/null 2>&1 && bwrap --unshare-user --unshare-net --ro-bind / / /bin/true >/dev/null 2>&1; then works=true; fi
+  printf 'MAKO-SANDBOX {"bubblewrap":"%s","root":%s,"works":%s}\n' "$bubblewrap" "$root" "$works"
   exit 0
 fi
 
