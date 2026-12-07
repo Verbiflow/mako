@@ -19,6 +19,8 @@ import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
+import type { LiveStartOptions } from "../contracts/live-conversations.js"
+import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
 import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
@@ -97,8 +99,8 @@ export type MoveArrival = {
   /** What the carry brought, when there was one: its other repositories, the outside files placed and those that couldn't be. */
   carried?: { repositories: number; outside: number; failed: string[]; history: boolean }
   /**
-   * `transcript`: the build here may not read what wrote it, so its records stay kept and it goes on from Mako's
-   * transcript at its next message, unopened until then (`restoringResume`).
+   * `transcript`: the build here may not read what wrote it, so its records stay kept, and its conversation is taken
+   * hibernated over them (`ArrivingSession.transcript`): its next message goes on from Mako's transcript.
    */
   sessions: Array<{ harness: string; nativeId: string; restored: "restored" | "present" | "transcript"; path: string; opened?: { ms: number } }>
   ms: number
@@ -112,7 +114,46 @@ export type MoveArrival = {
  * session's records, and what a harness replays as it loads one (ACP's `session/load`) is drawn over them, not in
  * their place.
  */
-export type ArrivingSession = { harness: string; nativeId: string; path: string; folder: string; conversationId: string; modeId?: string; tuning?: SessionSettings; account?: string }
+export type ArrivingSession = {
+  harness: string; nativeId: string; path: string; folder: string; conversationId: string; modeId?: string; tuning?: SessionSettings; account?: string
+  /**
+   * The build here may not read what wrote it: `path` is the catalog's row of its kept records, and its conversation is
+   * taken hibernated over them, no process opened (`LiveConversations.startHibernated`). Its next message wakes it, and
+   * the wake's verdict (`restoringResume`) has it go on in a new session of its harness handed Mako's transcript. Opened
+   * natively instead, its harness would look for a session its store doesn't hold, and the Thread's first start, then
+   * every message, would fail there.
+   */
+  transcript?: true
+}
+
+/** What an arrival opens its sessions in: the host's live conversations (`LiveConversations`). */
+export type ArrivalConversations = {
+  start(provider: string, cwd: string, options: LiveStartOptions): Promise<LiveSessionState>
+  startHibernated(provider: string, cwd: string, options: LiveStartOptions & { resume: string; threadPath: string }): Promise<LiveSessionState>
+  opened(id: string): Promise<LiveSessionState>
+}
+
+/**
+ * How a host opens an arriving session (`MoveArrivalDeps.open`): its launch settings resolved as every start's are
+ * (the harness's catalog fills what the device's settings leave out), then the conversation started on the session as
+ * it ran on the device, or taken hibernated when the build here may not read it (`ArrivingSession.transcript`).
+ */
+export async function openArriving(
+  live: ArrivalConversations,
+  resolveLaunch: (harness: string, folder: string, tuning: SessionSettings | undefined) => Promise<SessionSettings | undefined>,
+  session: ArrivingSession
+): Promise<void> {
+  const tuning = await resolveLaunch(session.harness, session.folder, session.tuning)
+  const options = {
+    conversationId: session.conversationId, resume: session.nativeId, threadPath: session.path,
+    ...session.modeId !== undefined && { modeId: session.modeId },
+    ...session.account !== undefined && { account: session.account },
+    ...tuning !== undefined && { tuning },
+  }
+  if (session.transcript) await live.startHibernated(session.harness, session.folder, options)
+  else await live.start(session.harness, session.folder, options)
+  await live.opened(session.conversationId)
+}
 
 export type MoveArrivalDeps = {
   git: Git
@@ -480,11 +521,12 @@ export async function openArrivedSessions(
     if (!session.open) continue
     const at = sessions.find((each) => each.harness === session.harness && each.nativeId === session.nativeId)
     if (!at) throw new Error(`${session.harness}'s session ${session.nativeId} wasn't written here.`)
-    if (at.restored === "transcript") continue
+    // Refused while the device still has the Thread: with nothing here to read its history from, it couldn't go on.
+    if (at.restored === "transcript" && !at.path) throw new Error(`${deps.label(session.harness)}'s session ${session.nativeId} couldn't be read back here from Mako's records.`)
     const opening = performance.now()
     try {
       const { cwd, ...open } = session.open
-      await deps.open({ harness: session.harness, nativeId: session.nativeId, path: at.path, folder: cwd ?? input.folder, ...open })
+      await deps.open({ harness: session.harness, nativeId: session.nativeId, path: at.path, folder: cwd ?? input.folder, ...open, ...at.restored === "transcript" && { transcript: true } })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       const name = deps.label(session.harness)

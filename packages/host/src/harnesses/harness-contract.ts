@@ -157,9 +157,9 @@ export const HARNESS_CONTRACT = {
   },
   crossDevice: {
     area: "sessions", label: "Resume on another device",
-    asks: "A Thread moving between a device and a cloud machine, its session's records carried and resumed there.",
+    asks: "A Thread moving between a device and a cloud machine, its session's records carried and resumed there; where the build there may not read them, its conversation goes on from Mako's transcript in a new session of the harness.",
     declared: "`live.resume` with `accounts.cloudSignIn`; the builds each side runs are `records`' entries",
-    proof: "`npm run test:shared-continuation`; the cloud moves proof (`moves-e2e`)",
+    proof: "`npm run test:shared-continuation`; `scripts/test-arrival-transcript.ts`; the cloud moves proof (`moves-e2e`)",
     read: ({ definition: { live, accounts } }) => {
       if (live.resume.kind !== "native") return driverAbsent(live.resume)
       if (absentFamily(accounts) || !accounts.cloudSignIn) return makoLacks("Its sign-in doesn't reach a cloud machine, so a session there can't run as the person.")
