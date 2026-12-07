@@ -168,10 +168,19 @@ const { values } = parseArgs({
      * nothing of the run's, and Mako forks the Thread onto its branch instead, which has no native session to move yet).
      */
     "every-kind-worktree": { type: "boolean", default: false },
+    /**
+     * A Thread of this harness whose session the machine's build may not read: once a turn here wrote it, its records
+     * are made to name a build newer than any either side's Mako measured (`9.0.0`), as a person's own newer CLI would
+     * write them. Moved, its conversation must go on on the machine from Mako's transcript, in a new session of the
+     * harness, the line above the reply naming the build that wrote it; then it comes back and a turn runs here. Only
+     * OpenCode's records are rewritten (its session row's `version`), so the harness is `opencode`, its turns scripted
+     * (`--scripted-opencode`).
+     */
+    unreadable: { type: "string" },
   },
 })
 // With `--handoff` or `--fork-burst` alone, only that runs.
-const HARNESSES = values.harness?.length ? values.harness : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
+const HARNESSES = values.harness?.length ? values.harness : values.handoff || values["fork-burst"] || values.entropy || values.carried || values["project-gone"] || values.archive || values["every-kind"]?.length || values.several || values.private || values.unreadable ? [] : ["claude", "codex", "cursor", "opencode", "grok", "devin"]
 const dataRoot = proofDataRoot(values["data-root"], "the moves proof")
 if (!values["spawn-host"] && !values["scratch-host"]) throw new Error("the moves proof needs --spawn-host or --scratch-host: a host of its own")
 const { socket } = runtimeLocation(dataRoot)
@@ -1428,6 +1437,87 @@ async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedR
   return { model: anthropic, close: () => model.close() }
 }
 
+/** A turn as the unreadable proof's agent takes it: the command the prompt names, then a reply saying what it read. */
+function unreadableScript(heard: string): ScriptedReply | undefined {
+  const body = ScriptedRequestSchema.safeParse(JSON.parse(heard)).data
+  if (!body) return undefined
+  const at = body.messages.findLastIndex((message) => message.role === "user" && message.content.some((block) => block.type === "text" && block.text))
+  const prompt = at < 0 ? "" : body.messages[at]!.content.map((block) => block.text ?? "").join("\n")
+  const command = /Run exactly this shell command: `([^`]+)`/.exec(prompt)?.[1]
+  if (!command) return { text: "There's nothing to do." }
+  const done = body.messages.slice(at + 1).flatMap((message) => message.content).some((block) => block.type === "tool_result")
+  // Handed Mako's transcript, the turn says so: the note is in the request, as a model reads it.
+  return done ? { text: heard.includes("This conversation's history (") ? "DONE FROM-TRANSCRIPT" : "DONE" } : { call: { id: `call_${randomUUID().slice(0, 8)}`, name: "shell", arguments: { command } } }
+}
+
+/**
+ * A Thread whose session the machine's build may not read, moved, going on there from Mako's transcript, and back
+ * (`--unreadable`). Before the arrival took such a session's conversation hibernated, the hand-over's start resumed the
+ * native session its harness's store there didn't hold, and the Thread's every turn in the cloud failed.
+ */
+async function unreadableProof(harness: string): Promise<Proved> {
+  if (harness !== "opencode" || !values["scripted-opencode"]) throw new Error("--unreadable rewrites OpenCode's records: use --unreadable opencode --scripted-opencode")
+  const { steps, timed } = stepper("unread")
+  const id = randomUUID()
+  const answered: string[] = []
+  const own = join(scratch, "unreadable-project")
+  await run("git", ["clone", "-q", values.repository, own])
+  const scripted = await scriptedOpenCode(own, unreadableScript)
+  const token = randomUUID().slice(0, 8)
+  const mode = widestMode(harness)
+  let folder = ""
+  let native = ""
+  const moved = await timed("its records name 9.0.0", async () => {
+    const first = randomUUID()
+    await call("mako:live-start", [harness, own, { conversationId: id, worktree: true, ...mode && { modeId: mode }, tuning: { model: scripted.model }, initialRequest: { id: first, text: `Run exactly this shell command: \`printf 'HERE-${token}\\n' > unreadable-proof.txt\``, attachments: [] } }])
+    const shot = await until(id, (current) => settled(current, first), 300_000, answered)
+    if (shot.requests.find((request) => request.id === first)?.status !== "completed") throw new Error(`the turn here ended ${ended(shot, first)}`)
+    folder = shot.session.cwd ?? ""
+    if ((await readFile(join(folder, "unreadable-proof.txt"), "utf8").catch(() => "")).trim() !== `HERE-${token}`) throw new Error(`no unreadable-proof.txt in ${folder}`)
+    const read = await history(id)
+    native = read.session.nativeId ?? ""
+    const database = read.session.nativePath?.split("#")[0]
+    if (!native || !database) throw new Error(`no native session to rewrite: ${read.session.nativePath ?? "no path"}`)
+    // As a newer OpenCode writes its session's row, which moves the row's update time past its messages': the catalog's
+    // stamp of the session (the newest of them) moves with it, so the move captures the row again with what wrote it.
+    await run("sqlite3", ["-cmd", ".timeout 10000", database, `update session_v2 set version = '9.0.0', time_updated = cast((julianday('now') - 2440587.5) * 86400000 as integer) where id = '${native.replaceAll("'", "''")}'`])
+    const version = (await run("sqlite3", [database, `select version from session_v2 where id = '${native.replaceAll("'", "''")}'`])).stdout.trim()
+    if (version !== "9.0.0") throw new Error(`the session's row says ${version || "nothing"}`)
+    return `${native} in ${database.replace(dataRoot, "…")}`
+  }) && await timed("moved, unreadable there", async () => {
+    const outcome = OutcomeSchema.parse(await call("mako:thread-move", [id, randomUUID()]))
+    if (outcome.kind !== "moved") throw new Error(`${outcome.kind}: ${outcome.reason}`)
+    return outcome.cloudThread
+  })
+  if (!moved) {
+    await scripted.close()
+    return { steps, conversation: id }
+  }
+  const TransferSchema = z.object({ control: z.object({ transfers: z.array(z.object({ state: z.object({ kind: z.string(), manifest: z.object({ outdated: z.object({ wrote: z.object({ version: z.string() }).loose().optional(), installed: z.string().nullable() }).loose().optional() }).loose().optional() }).loose() }).loose()).default([]) }).loose().optional() }).loose()
+  const cloudTurn = await timed("goes on from Mako's transcript", async () => {
+    const said = await turn(id, "Run exactly this shell command: `cat unreadable-proof.txt; uname -s`", answered)
+    if (!said.includes(`HERE-${token}`) || !said.includes("Linux")) throw new Error(`it didn't run on its machine with its checkout: ${said.replace(/\s+/g, " ").slice(0, 300)}`)
+    if (!said.includes("FROM-TRANSCRIPT")) throw new Error("the agent wasn't handed Mako's transcript")
+    const shot = await snapshot(id)
+    if (!shot.session.nativeId || shot.session.nativeId === native) throw new Error(`it ran in ${shot.session.nativeId ?? "no session"}, not a new one`)
+    const transfers = TransferSchema.parse(await call("mako:live-snapshot", [id])).control?.transfers ?? []
+    const outdated = transfers.map((transfer) => transfer.state.manifest?.outdated).find((each) => each !== undefined)
+    if (outdated?.wrote?.version !== "9.0.0") throw new Error(`its line doesn't name the build that wrote it: ${JSON.stringify(outdated ?? null)}`)
+    return `a new session ${shot.session.nativeId}; "Continued from" names ${outdated.wrote.version}, Mako runs ${outdated.installed ?? "none"}`
+  })
+  if (cloudTurn && await timed("back to this Mac", async () => {
+    const outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
+    if (outcome.kind !== "back") throw new Error(`${outcome.kind}: ${outcome.reason}`)
+    return "back"
+  })) await timed("a turn here after", async () => {
+    const said = await turn(id, "Run exactly this shell command: `cat unreadable-proof.txt; uname -s`", answered)
+    if (!said.includes("Darwin")) throw new Error(`it didn't run here: ${said.replace(/\s+/g, " ").slice(0, 300)}`)
+    return `in ${(await snapshot(id)).session.nativeId ?? "no session"}`
+  })
+  await scripted.close()
+  return { steps, conversation: id }
+}
+
 /** A project folder of two repositories, one worktree each on one branch, moved and brought back (`--several`). */
 async function severalProof(harness: string): Promise<Proved> {
   const { steps, timed } = stepper("several")
@@ -1614,6 +1704,7 @@ if (values.archive) report["archive"] = await archiveProof(values.archive)
 for (const harness of values["every-kind"] ?? []) report[`every kind: ${harness}`] = await everyKindProof(harness)
 if (values.several) report["several repositories"] = await severalProof(values.several)
 if (values.private) report["private repository"] = await privateProof(values.private, values["private-harness"])
+if (values.unreadable) report["unreadable there"] = await unreadableProof(values.unreadable)
 // A host this run started signs out as it ends: its device leaves the account, and its credential leaves the keychain.
 if (values["spawn-host"]) await call("mako:cloud-sign-out", [])
 if (values.report) await writeFile(values.report, `${JSON.stringify(report, null, 2)}\n`)

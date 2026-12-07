@@ -23,7 +23,7 @@ import { observedInstall } from "./record-observed.js"
 import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
   parseCache,
   CATALOG_CACHE_VERSION,
@@ -282,6 +282,12 @@ function ownRoots(provider: SessionProvider, names: readonly string[], streams: 
     return path ? [{ name, path }] : []
   })
   return { roots }
+}
+
+/** Whether `path` is under `home`: a path another host named, under its own home, isn't. */
+function underHome(home: string, path: string): boolean {
+  const within = relative(home, path)
+  return Boolean(within) && !within.startsWith("..") && !isAbsolute(within)
 }
 
 /** A root's kind: an extra root's name (`claude@1a2b3c4d`) without its suffix. */
@@ -1075,7 +1081,9 @@ export class SessionCatalog {
     const cold = store.sessionAt(path) ? undefined : store.coldMarks().find((mark) => mark.paths.includes(path) || mark.children.includes(path))
     if (cold && !(await this.pullCold(cold))) return refused("This session's records are in your account: Mako brings them back once it can reach it.")
     const session = store.sessionAt(path)
-    if (!session || !store.captured(session.harness, session.nativeId)) return refused("Mako holds no finished copy of this session's records.")
+    // A session pulled from another host's store (a move's arrival) is a finished copy too: what it kept of one the
+    // build here may not read is weighed by the restore below, which says what wrote it.
+    if (!session || !(store.captured(session.harness, session.nativeId) || store.pulled(session.harness, session.nativeId))) return refused("Mako holds no finished copy of this session's records.")
     const started = performance.now()
     const destination = await provider.records(path).catch(() => null)
     const report = await store.restore({
@@ -1120,7 +1128,10 @@ export class SessionCatalog {
    * Undefined when a harness here lists it (its own copy, however stale, is that path's row) or nothing reads it back.
    */
   private async keepPulled(harness: string, nativeId: string): Promise<string | undefined> {
-    const listed = [...this.keptRecordRows().values()].find((ref) => ref.harness === harness && ref.nativeId === nativeId)
+    // A row this host keeps, at a path under its home. One another host kept came with the session's records and names
+    // where that host's harness had it: opened there, nothing reads it ("The saved history could not be loaded"), so the
+    // session is read back and kept here instead.
+    const listed = [...this.keptRecordRows().values()].find((ref) => ref.harness === harness && ref.nativeId === nativeId && underHome(this.recordsHome, ref.path))
     if (listed) return listed.path
     const store = this.recordStore
     const reads = this.recordReads
@@ -1134,6 +1145,11 @@ export class SessionCatalog {
     if (!(await store.keepListing(harness, nativeId, path, JSON.stringify(railRow({ ...found.ref, path }))))) return undefined
     this.recordRows = null
     this.orderedRefs = null
+    // Said, as a row the catalog lists: a host's own list of the catalog is what a resume of the session finds its kept
+    // row in (`restoringResume`), and an arrival's first message comes right after. Unsaid, the row was only found at the
+    // next full listing, so that message resumed the native session its harness here doesn't hold, and failed.
+    const row = this.keptRecordRows().get(path)
+    if (row) this.emit({ type: "added", ref: this.workspaces.ref(row) ?? row })
     return path
   }
 
