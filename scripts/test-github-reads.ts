@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { GitHubReads, GitHubRepositoryLookupError } from "@mako/host/git/github-reads"
+import { GitHubReads, GitHubRepositoryLookupError, VALIDATOR_CHARS } from "@mako/host/git/github-reads"
 
 let now = 0
 const calls: string[][] = []
@@ -109,6 +109,28 @@ now += 60_001
 assert.equal(await rest.run("/one", ["api", "user"]), '{"id":7}')
 assert.equal(request, 2)
 
+// Kept answers are held to VALIDATOR_CHARS: a commit's check runs (a quarter of a megabyte each on the person's host)
+// let the least recently answered go, which is then read whole; the newest still sends its ETag.
+const big = "x".repeat(VALIDATOR_CHARS / 8)
+const conditional: string[] = []
+const heavy = new GitHubReads({ now: () => now, common: async cwd => cwd, branch: async () => "fix", run: async (_cwd, args) => {
+  const tag = args.find(arg => arg.startsWith("If-None-Match: "))
+  conditional.push(tag ?? "")
+  const sha = /commits\/(\w+)\//.exec(args[1]!)![1]!
+  if (tag) throw Object.assign(new Error("Command failed: gh api"), { code: 1, stdout: `HTTP/2.0 304 Not Modified\nETag: ${sha}\n\n`, stderr: "gh: HTTP 304" })
+  return `HTTP/2.0 200 OK\nETag: ${sha}\n\n${big}`
+} })
+const runs = (sha: number) => ["api", `repos/fixture/project/commits/${sha}/check-runs?per_page=100`]
+for (let sha = 0; sha < 20; sha += 1) assert.equal((await heavy.run("/repo", runs(sha))).length, big.length)
+now += 60_001
+assert.equal((await heavy.run("/repo", runs(19))).length, big.length, "the newest answer is kept")
+assert.equal(conditional.at(-1), "If-None-Match: 19", "and asked for again by its ETag")
+assert.equal((await heavy.run("/repo", runs(0))).length, big.length)
+assert.equal(conditional.at(-1), "", "the oldest past the budget is read whole")
+now += 60_001
+await heavy.run("/repo", runs(0))
+assert.equal(conditional.at(-1), "If-None-Match: 0", "and kept again as the newest")
+
 // Filtering a full snapshot must not hide older open PRs, and explicit large lists keep their contract.
 const fullCalls: string[][] = []
 const full = new GitHubReads({ now: () => now, common: async () => "/repo", branch: async () => "fix", run: async (_cwd, args) => {
@@ -120,7 +142,7 @@ await full.run("/repo", ["pr", "list", "--limit", "20", "--json", "number"])
 assert.ok(fullCalls.some(args => args.includes("20")), "a short filtered snapshot falls back to the full requested query")
 await full.run("/repo", ["pr", "list", "--state", "all", "--limit", "100", "--json", "number"])
 assert.ok(fullCalls.some(args => args.includes("100")))
-console.log("GitHub reader: shared snapshots, serial admission, invalidation, credential isolation, backoff and ETags passed")
+console.log("GitHub reader: shared snapshots, serial admission, invalidation, credential isolation, backoff, ETags and their byte budget passed")
 
 // A failed refresh never falls back to an old passing check, and a denied write is not retried.
 now += 60_001

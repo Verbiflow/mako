@@ -70,9 +70,15 @@ function checksHeld(output: string): number | undefined {
   return checks.length > 0 && checks.every(ended) ? ENDED_CHECKS_FRESH_MS : undefined
 }
 const MAX_READS = 512
+/**
+ * What the conditional reads' kept answers (`validators`) hold together, in characters: past it the least recently
+ * answered go, and their next read is sent whole. Held by count alone, the person's host kept 110 commits' check runs
+ * at about 250 KB each, 27 MB of answers to heads nobody would ask about again (2026-12-06).
+ */
+export const VALIDATOR_CHARS = 8 * 1024 * 1024
 
 type Runner = (cwd: string, args: string[], env: Readonly<Record<string, string>> | undefined, now: () => number) => Promise<string>
-interface Entry { until: number; value: Promise<string>; etag?: string; body?: string; repository?: true; repositoryFailed?: true }
+interface Entry { until: number; value: Promise<string>; repository?: true; repositoryFailed?: true }
 interface Deps {
   run: Runner
   common(cwd: string): Promise<string>
@@ -147,6 +153,7 @@ export class GitHubReads {
    * still sends `If-None-Match`, and an unchanged answer (304) costs nothing of the login's limit.
    */
   private readonly validators = new Map<string, { etag: string; body: string }>()
+  private validatorChars = 0
   private tail: Promise<unknown> = Promise.resolve()
   private blockedUntil = 0
   private failures = 0
@@ -264,7 +271,10 @@ export class GitHubReads {
       this.deps.trace?.("cached", args[0]!)
       return prior.value
     }
-    if (this.entries.size >= MAX_READS && !prior) {
+    // An answer past its time is asked for again, by its kept ETag (`validators`) where it has one: left here, it held
+    // its whole body until the next write forgot it.
+    for (const [old, value] of this.entries) if (value.until <= this.deps.now() && !this.keepRepositoryRead(value)) this.entries.delete(old)
+    if (this.entries.size >= MAX_READS && !this.entries.has(key)) {
       for (const [old, value] of this.entries) if (value.until !== Infinity && !this.keepRepositoryRead(value)) this.entries.delete(old)
       if (this.entries.size >= MAX_READS) throw new Error("GitHub has too many readings waiting. Try again later.")
     }
@@ -272,7 +282,7 @@ export class GitHubReads {
     // Only plain REST GETs: jq output cannot be reused as an HTTP body, and GraphQL has no ETag contract.
     const conditional = args[0] === "api" && args.length === 2 && args[1] !== "graphql"
     const include = args[0] === "api" && !args.includes("--include")
-    const validator = conditional ? (prior?.etag !== undefined && prior.body !== undefined ? { etag: prior.etag, body: prior.body } : this.validators.get(key)) : undefined
+    const validator = conditional ? this.validators.get(key) : undefined
     entry.value = this.send(cwd, include ? [...args, "--include", ...(validator ? ["-H", `If-None-Match: ${validator.etag}`] : [])] : args, env).catch((cause: unknown) => {
       // `gh api` exits 1 on a 304, its response on standard output: that's the unchanged answer, not a failure.
       const failed = CommandOutput.safeParse(cause)
@@ -285,17 +295,10 @@ export class GitHubReads {
           if (validator === undefined) throw new Error("GitHub returned an unowned conditional response")
           // An unchanged answer costs nothing of the login's limit; said apart so a budget can be read from the log.
           this.deps.trace?.("unchanged", args[0]!)
-          entry.body = validator.body
-          entry.etag = validator.etag
-        } else {
-          entry.body = response.body
-          entry.etag = response.headers.get("etag")
-        }
-        if (conditional && entry.etag !== undefined) {
-          if (this.validators.size >= MAX_READS && !this.validators.has(key)) this.validators.delete(this.validators.keys().next().value!)
-          this.validators.set(key, { etag: entry.etag, body: entry.body! })
-        }
-        output = entry.body!
+          output = validator.body
+        } else output = response.body
+        const etag = response.status === 304 ? validator!.etag : response.headers.get("etag")
+        if (conditional && etag !== undefined) this.keepValidator(key, etag, output)
       }
       entry.until = this.deps.now() + (held?.(output) ?? freshMs)
       return output
@@ -309,6 +312,23 @@ export class GitHubReads {
     })
     this.entries.set(key, entry)
     return entry.value
+  }
+
+  /** Keeps `key`'s last answer as its newest, letting the least recently answered go past `MAX_READS` or `VALIDATOR_CHARS`. */
+  private keepValidator(key: string, etag: string, body: string): void {
+    const prior = this.validators.get(key)
+    if (prior) {
+      this.validators.delete(key)
+      this.validatorChars -= prior.body.length
+    }
+    if (body.length > VALIDATOR_CHARS) return
+    this.validators.set(key, { etag, body })
+    this.validatorChars += body.length
+    for (const [old, kept] of this.validators) {
+      if (this.validators.size <= MAX_READS && this.validatorChars <= VALIDATOR_CHARS) break
+      this.validators.delete(old)
+      this.validatorChars -= kept.body.length
+    }
   }
 
   private send(cwd: string, args: string[], env?: Readonly<Record<string, string>>): Promise<string> {
