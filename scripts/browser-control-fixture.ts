@@ -213,7 +213,7 @@ export async function browserFixture() {
           else if (expression.includes("window.scrollX"))
             reply({ result: { value: { x: page.scroll.x, y: page.scroll.y } } })
           else if (expression.includes("wantSelector"))
-            reply({ result: { value: page.selectorPresent } })
+            reply({ result: { value: { met: page.selectorPresent, ms: 0 } } })
           else if (command.params.contextId !== undefined)
             reply({
               result: { value: `frame-context-${command.params.contextId}` },
