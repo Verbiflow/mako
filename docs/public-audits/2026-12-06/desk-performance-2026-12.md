@@ -139,7 +139,7 @@ and Chromium restyled and repainted it every frame although it was drawn in
 `steps(30)`. Three labels sweeping cost 55 ms/s.
 
 How far across the crest is, 0 to 1, is now `--shimmer-at`, which CSS turns
-into its place. One clock (`shimmer-sweep.ts`, loaded with the first label
+into its place. One clock (`motion-steps.ts`, loaded with the first label
 that sweeps) sets it on every sweeping label, waking only at a step that
 moves it (21 a cycle, none while the crest rests), on the same visibility
 gate as before. It looks the same; `test-animations-ui.mjs` reads the crest's

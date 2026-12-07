@@ -5506,9 +5506,9 @@ a millisecond, and under one a minute at rest reached GitHub.
   whose play-state rule must stay as specific as the state rules' shorthand
   or they reset it), and no React state moves it. Every gated animation (the
   marks, spinners, the Shiver bar) moves in steps, 30 a second, on one grid
-  (`MOTION_FRAME_RATE` in `visible-animation.ts`): the compositor draws
+  (`motion-steps.ts`, loaded with the first to move): the compositor draws
   nothing for a frame where nothing changed, and a shimmer's sweep
-  (`shimmer-sweep.ts`) moves on every other step, so a working Apex on
+  moves on every other step, so a working Apex on
   screen costs the GPU process 6–7% of a core where it cost 15% at the
   display's 120 Hz (`npm run audit:desk -- --phases motion`). Keep each loop
   a whole number of thirtieths of a second long. `npm run bench:live-marks`

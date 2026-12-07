@@ -1939,7 +1939,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
  * parts it has. Its parts take the sweep's paint, not their own colour. How
  * far across the crest is, 0 to 1, is `--shimmer-at`, which the sweep's clock moves in 30 steps
  * a cycle, and only while `observeVisibleAnimation` says the label is on screen
- * (`src/lib/shimmer-sweep.ts`): as a CSS animation the same steps cost a
+ * (`src/lib/motion-steps.ts`): as a CSS animation the same steps cost a
  * restyle and a repaint every frame. Reduced motion draws the words still,
  * each part in its own colour.
  */
