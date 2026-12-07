@@ -258,5 +258,9 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
   `stage-layout-watch.ts` reads `innerText` every 2 s while shown; two
   MutationObservers in `conversation-timeline.tsx` fire per streamed token;
   the phone's `web-client/probe.ts` intervals never stop.
-- **A behaviour bug seen on the way.** `project-drag.ts` leaves a
-  capture-phase click blocker when a drag ends without a click.
+- **A behaviour bug seen on the way, fixed.** `project-drag.ts` left a
+  capture-phase click blocker when a drag ended without a click (let go
+  outside the window, or over a header that moved away), and it swallowed the
+  person's next click anywhere. The blocker now lasts only the pointerup's
+  task, which is where a drop's own click comes; `test:rail-ui` drops a
+  project with no click after it and clicks a header next.

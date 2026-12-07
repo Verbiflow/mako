@@ -110,7 +110,7 @@ const WORDS = {
   duo: W("MIKE"), duoThere: W("NOVEMBER"), duoHome: W("OSCAR"), moveWeb: W("PAPA"), moveWebThere: W("QUEBEC"),
   switchWeb: W("ROMEO"), cloud: W("SIERRA"), cloudThere: W("TANGO"), sandbox: W("UNIFORM"),
 }
-const ONE_WORD = /Reply with the single word ([A-Za-z0-9]+)\./g
+const ONE_WORD = /[Rr]eply with the single word ([A-Za-z0-9]+)\./g
 /** A turn that edits the checkout: `EDITS <word>` asks for the three kinds of change a move must carry. */
 const EDITS = /Make the device proof's edits for ([A-Za-z0-9]+)\./g
 /** A turn in a project folder of two repositories: `DUO <word>` asks for a change in each, one of them committed. */
@@ -634,15 +634,25 @@ try {
       return { ...started, conversation: moved.outcome.conversation ?? started.conversation, moveMs: moved.ms }
     })
     await step(`${other.name} takes the cloud Thread straight from the cloud, and its next turn runs there`, async () => {
-      const began = performance.now()
-      const outcome = ReturnSchema.parse(await other.call("mako:thread-return", [cloudThread.conversation, randomUUID()]))
-      const takeMs = Math.round(performance.now() - began)
-      if (outcome.kind !== "back") throw new Error(`the take came to ${JSON.stringify(outcome)}`)
+      // The move answers once the cloud has the Thread; its machine starts it after, and until its Session has begun
+      // there a take stays and releases nothing, as a person pressing it too soon is told. A machine a new image's pool
+      // hasn't warmed yet boots first, so the take is asked again until the cloud has begun it, for two minutes at most.
+      const waited = performance.now()
+      let outcome = ReturnSchema.parse(await other.call("mako:thread-return", [cloudThread.conversation, randomUUID()]))
+      let began = performance.now(), tries = 1
+      while (outcome.kind === "stayed" && performance.now() - waited < 120_000) {
+        await pause(2_000)
+        began = performance.now()
+        outcome = ReturnSchema.parse(await other.call("mako:thread-return", [cloudThread.conversation, randomUUID()]))
+        tries += 1
+      }
+      const takeMs = Math.round(performance.now() - began), startedMs = Math.round(began - waited)
+      if (outcome.kind !== "back") throw new Error(`the take came to ${JSON.stringify(outcome)} after ${tries} tries`)
       const shot = await arrived(other, cloudThread.conversation)
       await mac.call("mako:live-prompt", [cloudThread.conversation, randomUUID(), `Reply with the single word ${WORDS.cloudThere}.`, []])
       await turnEnded(other, cloudThread.conversation, WORDS.cloudThere)
       if (heardOn(mac, WORDS.cloudThere)) throw new Error("its next turn ran on the Mac")
-      return { takeMs, folder: shot.session.cwd, upMs: cloudThread.moveMs }
+      return { takeMs, startedMs, tries, folder: shot.session.cwd, upMs: cloudThread.moveMs }
     })
   }
   ok = true
