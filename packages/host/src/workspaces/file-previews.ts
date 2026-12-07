@@ -29,6 +29,10 @@ const PAGE_ASSETS = new Set([
   ".woff", ".woff2", ".ttf", ".otf",
   ".mp4", ".webm", ".mov", ".m4v", ".mp3", ".wav", ".ogg", ".m4a",
   ".html", ".htm",
+  // What a 3-D or data page fetches: models, their buffers and textures, shaders, tables.
+  ".glb", ".gltf", ".bin", ".obj", ".mtl", ".stl", ".ply", ".fbx", ".usdz", ".drc", ".splat", ".ksplat",
+  ".hdr", ".exr", ".ktx2", ".basis", ".wgsl", ".glsl", ".vert", ".frag",
+  ".csv", ".tsv", ".geojson", ".ndjson",
 ])
 /** How deep below its page an asset may sit. */
 const PAGE_ASSET_DEPTH = 8
@@ -36,6 +40,11 @@ const PAGE_ASSET_DEPTH = 8
 export interface FilePreviewOptions {
   /** A page: the URL also serves the files beside it that it links, of the types it can use. */
   folder?: boolean
+  /**
+   * The Thread's folder the page sits in, for a page's `folder`: a link beside the page (`lib -> ../shared/lib`) may
+   * lead anywhere inside it. Without one, what a page loads must sit in its own folder once links are followed.
+   */
+  root?: string
   /** When it was signed; tests move the clock. */
   now?: number
 }
@@ -72,7 +81,7 @@ export const fileIdentity = (info: Pick<Stats, "dev" | "ino" | "size" | "mtimeMs
  */
 export function filePreviewUrl(path: string, identity: FileIdentity, options: FilePreviewOptions = {}): string {
   const expires = (options.now ?? Date.now()) + FILE_PREVIEW_TTL_MS
-  const fields = [path, expires, identity.dev, identity.ino, identity.size, Math.round(identity.mtimeMs), options.folder ? 1 : 0]
+  const fields = [path, expires, identity.dev, identity.ino, identity.size, Math.round(identity.mtimeMs), options.folder ? options.root ?? 1 : 0]
   const payload = Buffer.from(JSON.stringify(fields)).toString("base64url")
   const signature = createHmac("sha256", secret).update(payload).digest("hex")
   return `mako-file://asset/${payload}/${signature}/${encodeURIComponent(basename(path))}`
@@ -97,14 +106,17 @@ export function ownedFilePreviewUrl(owner: FileOwner, url: string, options: { no
   return `mako-file://asset/${payload}/${signature}/${rest.join("/")}${parsed.search}`
 }
 
-/** A signed payload: path, expiry, device, inode, size, modification time, and whether it grants the folder. */
-const SignedFields = z.lazy(() => z.tuple([z.string().min(1), z.number(), z.number(), z.number(), z.number(), z.number(), z.union([z.literal(0), z.literal(1)])]))
+/**
+ * A signed payload: path, expiry, device, inode, size, modification time, and whether it grants the folder: 0 for no,
+ * 1 for the page's folder alone, or the Thread's folder its links may lead into.
+ */
+const SignedFields = z.lazy(() => z.tuple([z.string().min(1), z.number(), z.number(), z.number(), z.number(), z.number(), z.union([z.literal(0), z.literal(1), z.string().min(1)])]))
 const OWNED = "owned"
 /** An owned file's payload: its owner, the owner's own payload and signature, the file's name, and the expiry. */
 const OwnedFields = z.lazy(() => z.tuple([z.literal(OWNED), z.enum(["thread", "device", "socket"]), z.string().min(1), z.string().min(1), z.string().min(1), z.number()]))
 
 type Signed =
-  | { kind: "file"; path: string; expires: number; identity: FileIdentity; folder: boolean; rest: string[] }
+  | { kind: "file"; path: string; expires: number; identity: FileIdentity; folder: boolean; root?: string; rest: string[] }
   | { kind: "owned"; owner: FileOwner; remote: string; name: string; expires: number; rest: string[] }
 
 function readSigned(url: string): Signed | null {
@@ -131,7 +143,7 @@ function readSigned(url: string): Signed | null {
     const fields = SignedFields.safeParse(decoded)
     if (!fields.success) return null
     const [path, expires, dev, ino, size, mtimeMs, folder] = fields.data
-    return { kind: "file", path, expires, identity: { dev, ino, size, mtimeMs }, folder: folder === 1, rest: parts }
+    return { kind: "file", path, expires, identity: { dev, ino, size, mtimeMs }, folder: folder !== 0, ...(folder !== 0 && folder !== 1 && { root: folder }), rest: parts }
   } catch {
     return null
   }
@@ -140,8 +152,10 @@ function readSigned(url: string): Signed | null {
 /**
  * Which file a signed URL serves now, if any. The signed file must still be
  * the one signed (same device, inode, size and modification time); an asset
- * of a page must sit below the page's folder after symlinks are followed,
- * carry an asset type, and not be hidden.
+ * of a page must be named below the page's folder, carry an asset type, not
+ * be hidden, and, once links are followed, sit in that folder or in the
+ * Thread's folder the page was read in (`root`): a page beside a link to a
+ * library elsewhere in its project loads it, and nothing outside the project.
  *
  * `ageless`: the reader may open any path on this Mac anyway (`readWindowFile`), so an hour-old URL for one of this
  * host's own files is still served. A window keeps the URLs it read for as long as it shows them: a gallery opened
@@ -179,9 +193,12 @@ export async function verifyFilePreview(url: string, now = Date.now(), options: 
     return { kind: "refused", reason: "outside" }
   if (!PAGE_ASSETS.has(extname(parts.at(-1)!).toLowerCase())) return { kind: "refused", reason: "type" }
   const folder = dirname(signed.path)
-  const root = await realpath(folder).catch(() => null)
+  const roots = await Promise.all([folder, signed.root].map((root) => (root ? realpath(root).catch(() => null) : null)))
   const target = await realpath(join(folder, ...parts)).catch(() => null)
-  if (!root || !target || !target.startsWith(root + sep)) return { kind: "refused", reason: "outside" }
+  // Followed, it is still no hidden file or one in a hidden folder of where it landed.
+  const within = target ? roots.find((root) => root && target.startsWith(root + sep)) : undefined
+  if (!target || !within || target.slice(within.length + 1).split(sep).some((part) => part.startsWith(".")))
+    return { kind: "refused", reason: "outside" }
   const info = await stat(target).catch(() => null)
   return info?.isFile() ? { kind: "file", path: target, entry: false } : { kind: "refused", reason: "outside" }
 }

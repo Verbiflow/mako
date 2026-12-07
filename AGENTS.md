@@ -384,7 +384,9 @@ conversations?.live`) rather than a domain importing another's files.
   on the account read the Mac's files. For the same reason a signed URL a
   window holds doesn't expire there (`verifyFilePreview`'s `ageless`): a
   gallery opened on a video its transcript read two hours before had only a
-  dead URL. A changed file and another host's URL are still refused.
+  dead URL. A changed file and another host's URL are still refused. A page
+  the agent made loads on `mako-page://asset/…`, the one CORS-enabled scheme,
+  whose handler passes the window's reader a signed URL and nothing else.
 - **Schemas are built on first use.** A module-level composite schema, exported
   or the module's own, is `z.lazy(() => z.object(…))` unless something reads
   its structure (`.shape`, `.options`, `.extend` …): `scripts/lazy-schemas.mjs`
@@ -3772,6 +3774,23 @@ page reports (`PAGE_FIT_SCRIPT` in `contracts/page-frame.ts`), between
 big to be fitted, it holds 16:10 of the column. A page that loaded and
 drew nothing shows a quiet empty state at the minimum height, never a
 sliver.
+What a page loads beside it comes through its signed URL's folder grant
+(`verifyFilePreview`): styles, scripts and modules, data, pictures, fonts,
+media, WebAssembly, and what a 3-D page fetches (models, their buffers and
+textures, shaders), each with its type (`text/javascript`, `application/wasm`).
+A name below the page's folder may be a link elsewhere in the Thread's folder
+the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
+outside it and never to a hidden file. A window loads the page on its own
+scheme, `mako-page://asset/…` (`pageFrameUrl`, `PAGE_SCHEME`): a page loads
+modules, data and WebAssembly with CORS requests, which Chromium sends only to
+a CORS-enabled scheme, and Electron doesn't hold a custom scheme's answers to
+CORS, so `mako-file` and the desk's scheme stay closed to them (a page that
+could reach `mako-file://workspace//…` reads any file) and `mako-page` serves
+signed URLs alone. The web client loads it from the gateway's `/file/asset/…`
+the same way. A link's query (`viewer.html?model=chair.json`) is the page's:
+the page is read without it and shown with it, inline and full screen
+(`pageLink`). WebGPU is there for a page that asks; its frame grants no
+permissions beyond scripts, forms and popups. `test:page-assets-ui` holds it.
 An action of the control SDK may say what it does for the person: `{say}` on
 `click`, `activate`, `setValue`, `pressKey`, `scroll`, `selectOption`,
 `navigate`, `hover` and `drag`, and on a locator's (`Said`, at most

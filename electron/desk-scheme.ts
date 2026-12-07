@@ -1,6 +1,6 @@
 import type { CustomScheme } from "electron"
 import { resolve, sep } from "node:path"
-import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN } from "@mako/host/contracts/desk-url"
+import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN, PAGE_SCHEME } from "@mako/host/contracts/desk-url"
 
 /**
  * The packaged desk document is served from `mako-app://desk/`, not opened
@@ -57,6 +57,10 @@ export function privilegedSchemes(): CustomScheme[] {
     {
       scheme: "mako-file",
       privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true },
+    },
+    {
+      scheme: PAGE_SCHEME,
+      privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true, corsEnabled: true },
     },
     {
       scheme: DESK_SCHEME,

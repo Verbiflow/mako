@@ -10,6 +10,7 @@ import { HOST_CHANNELS } from "@mako/host/contracts/host-channels"
 import { DesktopCallInputs, isDesktopCall } from "@mako/host/contracts/desktop-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { withDesktopBoot } from "@mako/host/contracts/desktop-boot"
+import { PAGE_SCHEME } from "@mako/host/contracts/desk-url"
 import { AGENT_VIEWS_ENV, SHUTDOWN_HOLD_MS, type DesktopRole } from "@mako/host/contracts/desktop-channel"
 import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contracts/fixture-desk-policy"
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
@@ -27,7 +28,7 @@ import { HOST_OUTAGE_MESSAGE } from "@mako/host/contracts/host-connection"
 import { electronDesktopNotifier, openNotificationSettings, surfaceWindow } from "./desktop-notifications-electron.js"
 import { DESK_BACKGROUND, DESK_TITLE_BAR_OVERLAY, DESK_TRAFFIC_LIGHTS, deskUrl, privilegedSchemes } from "./desk-scheme.js"
 import { DEEP_LINK_SCHEME, deepLinkInArgv, parseDeepLink, projectLinkOpener, type DeepLink } from "./desktop-deep-link.js"
-import { serveDesk } from "./desk-protocol.js"
+import { pageFileHandler, serveDesk } from "./desk-protocol.js"
 import { adoptDeskOrigin } from "./renderer-storage.js"
 import { installCrashReporting } from "@mako/host/base/crash"
 import { electronNativeCrashes } from "./crash-electron.js"
@@ -774,6 +775,7 @@ function takeEarlyBoot(client: { id: string; sent: () => number }) {
 async function serveWindows() {
   const hostFile = async (request: Request) => { await hostReady; return runtimeFile(runtime.socket, request) }
   protocol.handle("mako-file", hostFile)
+  protocol.handle(PAGE_SCHEME, pageFileHandler(hostFile))
   if (!isDev) {
     serveDesk(rendererBundle, hostFile)
     const moved = await adoptDeskOrigin({ userData: uiRoot, dist: rendererBundle })

@@ -7,6 +7,8 @@ export interface FileCitation {
   endLine?: number
   /** A heading anchor from a `path#section` link, resolved to a line on open. */
   anchor?: string
+  /** What a page's link asks of the page (`objview.html?f=chair.glb`), as written: the page reads it from its own URL. */
+  query?: string
   purpose?: string
 }
 
@@ -89,7 +91,7 @@ export function markdownFileTarget(
     try {
       const url = new URL(target)
       if (url.hostname && url.hostname !== "localhost") return null
-      target = url.pathname + url.hash
+      target = url.pathname + (filePreviewFormat(url.pathname) === "html" ? url.search : "") + url.hash
     } catch {
       return null
     }
@@ -112,6 +114,10 @@ export function markdownFileTarget(
       anchor = decodePath(hash[1])
       target = target.slice(0, hash.index)
     }
+    // A page's query is the page's to read, never part of its name.
+    const asked = target.indexOf("?")
+    const query = asked > 0 && filePreviewFormat(target.slice(0, asked)) === "html" ? target.slice(asked) : undefined
+    if (query) target = target.slice(0, asked)
     const match = /^(.*?)(?:(?:#L|:)(\d+)(?:-L?(\d+)|:\d+)?)?$/.exec(target)
     if (!match?.[1]) return null
     const citation: FileCitation = {
@@ -120,6 +126,7 @@ export function markdownFileTarget(
       endLine: match[3] ? Number(match[3]) : undefined,
     }
     if (anchor && citation.line === undefined) citation.anchor = anchor
+    if (query) citation.query = query
     return citation
   }
   return null

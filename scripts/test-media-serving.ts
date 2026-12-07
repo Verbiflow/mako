@@ -146,6 +146,28 @@ try {
   assert.deepEqual(await verifyFilePreview(asset("../outside.css")), { kind: "invalid" })
   assert.deepEqual(await verifyFilePreview(asset("escape.css")), { kind: "refused", reason: "outside" }, "a symlink out of the folder is refused")
   assert.deepEqual(await verifyFilePreview(asset("missing.css")), { kind: "refused", reason: "outside" })
+  // What a 3-D page fetches is a page's asset too; a link beside the page reaches into the project it was read in, and
+  // no further, and nothing hidden there.
+  await writeFile(join(site, "assets", "chair.glb"), "glTF")
+  assert.deepEqual(await verifyFilePreview(asset("assets/chair.glb")), { kind: "file", path: join(site, "assets", "chair.glb"), entry: false })
+  const chairs = join(root, "chairs")
+  await mkdir(join(chairs, "walk"), { recursive: true })
+  await mkdir(join(chairs, "shared", "lib"), { recursive: true })
+  await mkdir(join(chairs, ".private"), { recursive: true })
+  await writeFile(join(chairs, "walk", "viewer.html"), "<!doctype html><script type=module src=lib/three.js></script>")
+  await writeFile(join(chairs, "shared", "lib", "three.js"), "export {}")
+  await writeFile(join(chairs, ".private", "key.json"), "{}")
+  await symlink("../shared/lib", join(chairs, "walk", "lib"))
+  await symlink("../.private", join(chairs, "walk", "private"))
+  await symlink(root, join(chairs, "walk", "up"))
+  const viewer = join(chairs, "walk", "viewer.html")
+  const real = await realpath(chairs)
+  const signedViewer = fileIdentity(await stat(viewer))
+  const linked = (relative: string, grantRoot?: string) => filePreviewUrl(viewer, signedViewer, { folder: true, ...(grantRoot && { root: grantRoot }) }).replace(/\/viewer\.html$/, `/${relative}`)
+  assert.deepEqual(await verifyFilePreview(linked("lib/three.js", real)), { kind: "file", path: join(real, "shared", "lib", "three.js"), entry: false }, "a link into the project serves")
+  assert.deepEqual(await verifyFilePreview(linked("lib/three.js")), { kind: "refused", reason: "outside" }, "without the project, only the page's folder")
+  assert.deepEqual(await verifyFilePreview(linked("private/key.json", real)), { kind: "refused", reason: "outside" }, "nothing hidden in the project")
+  assert.deepEqual(await verifyFilePreview(linked("up/outside.css", real)), { kind: "refused", reason: "outside" }, "nothing outside the project")
   const lone = filePreviewUrl(join(site, "style.css"), fileIdentity(await stat(join(site, "style.css"))))
   assert.deepEqual(await verifyFilePreview(lone.replace(/\/style\.css$/, "/index.html")), { kind: "invalid" }, "a file's URL is no grant on its folder")
 
@@ -258,6 +280,16 @@ try {
   const report = await preview(join(elsewhere, "report.html"))
   assert.equal(report.mimeType, "text/html")
   assert.ok(report.previewUrl && (await verifyFilePreview(report.previewUrl)).kind === "file", "a page comes with its folder grant")
+  // A page in the project reaches the project's shared library through a link beside it; one outside it doesn't.
+  await mkdir(join(project, "walk"))
+  await mkdir(join(project, "shared"))
+  await writeFile(join(project, "shared", "three.js"), "export {}")
+  await writeFile(join(project, "walk", "viewer.html"), "<!doctype html><title>Viewer</title>")
+  await symlink("../shared", join(project, "walk", "lib"))
+  await symlink(join(project, "shared"), join(elsewhere, "lib"))
+  const libraryOf = async (page: string) => verifyFilePreview((await preview(page)).previewUrl!.replace(/\/[^/]+\.html$/, "/lib/three.js"))
+  assert.equal((await libraryOf(join(project, "walk", "viewer.html"))).kind, "file", "a page in the project loads its linked library")
+  assert.deepEqual(await libraryOf(join(elsewhere, "report.html")), { kind: "refused", reason: "outside" }, "a page outside the Thread's folders keeps to its own")
 
   // Thumbnails, once per file version, made with sharp; posters by the video helper, never an FFmpeg.
   {

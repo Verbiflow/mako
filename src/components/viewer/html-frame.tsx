@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { z } from "zod"
 import { followPage, measuredNothing, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
 import { useVisible } from "@/components/transcript/use-visible"
+import { pageFrameUrl } from "@mako/host/contracts/page-url"
 
 /** The tallest a page grows inline; past it the page scrolls inside its frame, and the lightbox shows it whole. */
 export const HTML_FRAME_INLINE_MAX = 960
@@ -27,8 +28,10 @@ export interface PageReport {
 
 /**
  * A page the agent wrote, loaded by its signed URL in a sandbox: its own
- * styles, scripts, pictures and fonts load from beside it, and it runs in
- * an opaque origin with no Mako bridge, cookie or storage. Mounted only near
+ * styles, scripts, modules, data, pictures and fonts load from beside it, and
+ * it runs in an opaque origin with no Mako bridge, cookie or storage. In a
+ * window it loads on its own scheme (`pageFrameUrl`), the one its CORS
+ * requests can reach. Mounted only near
  * the viewport. Inline it fits the height its page reports, up to `max`;
  * expanded it fills the lightbox, and `fill` fills whatever box holds it.
  * Its first URL stays, so a re-signed URL for the same page doesn't reload it.
@@ -87,7 +90,7 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
         <iframe
           ref={frame}
           title={`Page ${name}`}
-          src={source}
+          src={pageFrameUrl(source)}
           sandbox="allow-scripts allow-forms allow-popups"
           referrerPolicy="no-referrer"
           className="html-frame block size-full border-0"

@@ -1,7 +1,7 @@
 import { net, protocol } from "electron"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { DESK_SCHEME } from "@mako/host/contracts/desk-url"
+import { DESK_SCHEME, PAGE_SCHEME } from "@mako/host/contracts/desk-url"
 import { deskFile } from "./desk-scheme.js"
 import { deskPreviewFile } from "@mako/host/contracts/desk-url"
 
@@ -34,4 +34,13 @@ export function deskFileHandler(dist: string, preview?: (request: Request) => Pr
 /** Serve the renderer bundle at `dist` on the desk scheme; call once `app` is ready. */
 export function serveDesk(dist: string, preview: (request: Request) => Promise<Response>): void {
   protocol.handle(DESK_SCHEME, deskFileHandler(dist, preview))
+}
+
+/** `mako-page://asset/…`: the signed URL it names, read by `read`, and nothing else (`PAGE_SCHEME`). */
+export function pageFileHandler(read: (request: Request) => Promise<Response>): (request: Request) => Promise<Response> {
+  return async (request) => {
+    const url = new URL(request.url)
+    if (url.protocol !== `${PAGE_SCHEME}:` || url.host !== "asset") return new Response("Not found", { status: 404 })
+    return read(new Request(`mako-file://asset${url.pathname}${url.search}`, { headers: request.headers, signal: request.signal }))
+  }
 }

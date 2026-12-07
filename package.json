@@ -59,6 +59,7 @@
     "test:page-fit-ui": "node scripts/test-page-fit-ui.mjs",
     "test:show-versions-ui": "node scripts/test-show-versions-ui.mjs",
     "test:preview-recovery-ui": "node scripts/test-preview-recovery-ui.mjs",
+    "test:page-assets-ui": "npm run build:electron && node scripts/test-page-assets-ui.mjs",
     "test:agent-load-ui": "node scripts/test-agent-load-ui.mjs",
     "test:image-marks": "tsx scripts/test-image-marks.ts",
     "test:draft-history": "tsx scripts/test-draft-history.ts",

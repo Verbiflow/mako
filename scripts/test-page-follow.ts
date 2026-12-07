@@ -29,5 +29,7 @@ assert.equal(measuredNothing({ height: 0 }), true, "a page that says nothing of 
 assert.equal(measuredNothing({ height: 0, drawn: false }), false, "a page that loaded and draws nothing says so, and counts")
 assert.equal(measuredNothing({ height: 404, drawn: true }), false)
 assert.match(PAGE_FIT_SCRIPT, /if\(next\.drawn&&next\.height===0\)return;/, "and the page posts no such report")
+// A page that never scrolls keeps no scrollbar gutter, which nothing would be drawn in.
+assert.match(PAGE_FIT_SCRIPT, /if\(y==="hidden"\|\|y==="clip"\)gutter\.remove\(\)/)
 
 console.log("page follow: ok")
