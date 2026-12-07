@@ -1468,8 +1468,9 @@ diffs-container {
  * drifts while asking its Apex and lists over when it failed. Square, like
  * every mark of Mako's. Every moving part is a box of its own that moves on
  * `transform` or `opacity`, so the compositor runs it and a frame costs the
- * main thread nothing; each runs on the shared clock and rests off screen
- * through the gate (`observePhaseLockedAnimation`). Under reduced motion it
+ * main thread nothing; each runs on the shared clock, stepped 30 times a
+ * second, and rests off screen through the gate
+ * (`observePhaseLockedAnimation`). Under reduced motion it
  * stands still in its state's pose.
  */
 /* A container sizes the marks in it with `--live-mark-size`, inherited, so it can from any cascade layer. */

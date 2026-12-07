@@ -218,6 +218,19 @@ async function check() {
   moving(await read(fin), "the working fin", "live-mark-bob")
   assert.ok((await pictures(fin)) > 1, "the working fin moves")
   assert.equal(await evaluate(inPhase), true, "the fin runs on the shared clock")
+  // Each moves 30 times a second, not at the display's rate, on one grid of steps: every loop's steps fall on the same
+  // frames, so the compositor draws the marks on screen together, 30 times a second.
+  const steps = await evaluate(`[...document.querySelectorAll(${JSON.stringify(`${spinner}, [data-fixture=status-marks] .live-mark`)})].flatMap((element) => element.getAnimations({ subtree: true })).filter((animation) => animation.playState === "running").map((animation) => {
+    const { duration, easing } = animation.effect.getTiming()
+    return { name: animation.animationName, duration, easing, start: animation.startTime }
+  })`)
+  assert.ok(steps.length >= 3, `the spinner and the working marks run: ${JSON.stringify(steps)}`)
+  for (const each of steps) {
+    assert.equal(each.easing, `steps(${Math.round((each.duration * 30) / 1000)})`, `${each.name} steps 30 times a second: ${each.easing} over ${each.duration} ms`)
+    const offGrid = Math.abs(each.start - Math.round(each.start / (1000 / 30)) * (1000 / 30))
+    assert.ok(offGrid < 0.01, `${each.name} starts on the steps' grid: ${each.start}`)
+  }
+  assert.ok((await pictures(fin, 8)) > 1, "stepped, the working fin still moves")
 
   // Covered or minimized, they rest; shown again, every one moves again.
   await visibility("hidden")

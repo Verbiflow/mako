@@ -98,6 +98,36 @@ Reduced motion already stood every mark still. What a working, attended
 desk costs (12–15% GPU while the person looks at it) is the price of the
 marks moving at all; see what's left.
 
+### Attended motion moved at 120 Hz
+
+`npm run audit:desk -- --phases motion` shows the working Apex (20 turns, a
+Shiver of Fins, the rail's spinners) on screen without focus for thirty
+seconds, then with every animation paused. Every loop moved a few pixels
+at the display's 120 Hz, so the compositor drew the window 120 times a
+second. Each loop the gate starts now moves in steps, 30 a second, its curve
+kept (`steps(n)` on the effect, the keyframes' easing within it), and every
+loop starts on one grid of steps, so all the marks on screen change in the
+same frame and nothing is drawn between. The shimmer's sweep, on its own
+clock, steps on every other step of that grid instead of its own 73 ms.
+
+| Working Apex, shown | GPU process | Renderer | Main-thread task time | Restyles in 10 s |
+| --- | --- | --- | --- | --- |
+| Before | 14.5–15.5% | 8.9–9.3% | 39–44 ms/s | 338–361 |
+| Stepped at 30 | 7.0–7.2% | 5.7–6.7% | 28–31 ms/s | 193–205 |
+| And the sweep on the grid | 6.5–7.0% | 5.8–6.4% | 30–33 ms/s | 179–183 |
+| Every animation paused | 3.0–3.2% | 2.7–4.0% | | |
+| Nothing moving at all | 0.7% | 0.9% | | |
+
+What is left is the compositor itself: any loop running keeps it waking
+every frame to find nothing changed. One spinner alone, stepped, costs 1.9%
+over a still window, and every loop at 15 a second instead of 30 cost
+within 0.3% of the same, so the marks keep 30. The four shimmer labels cost
+2.4%, every step of their crest a repaint. Driving the loops from a script
+clock at 30 or 20 a second, seeking paused animations, cut the GPU process
+to 5.4–6.3% but doubled the renderer (12%, 3,600 restyles in 10 s), and
+was dropped. The 4% the leftovers aimed for would take fewer moving marks,
+which the person would see.
+
 ### The shimmer restyled every frame
 
 With Fins working, the window spent 70–75 ms of every second on its main
@@ -215,11 +245,10 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
 - **Switching.** Each rail row still mounts its context menu, dropdown and
   tips, closed: about 90 Radix components a row. Mounting them on first open
   would cut the rail's share of a switch and of start.
-- **Attended motion.** A working Apex the person is looking at still costs
-  12–15% of a core in the GPU process and 30 ms/s of the renderer's main
-  thread: 7–17 marks, a spinner and the shiver bar compositing at 120 Hz.
-  Fewer moving marks at once (one per Thread rather than per Fin), or
-  slower loops, would cut it; that is a design call.
+- **Attended motion.** Stepped at 30 a second on one grid (above): a
+  working Apex the person is looking at costs 6.5–7% of a core in the GPU
+  process, from 15%. Under 4% would take fewer moving marks at once (one
+  per Thread rather than per Fin); that is a design call.
 - **Covered windows, properly.** The two-minute rest is a stand-in for
   occlusion Chromium doesn't report. A native occlusion signal from the main
   process (`NSWindow.occlusionState`) would rest a covered window at once,

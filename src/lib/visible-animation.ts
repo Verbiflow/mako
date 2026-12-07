@@ -20,7 +20,8 @@
  * document's one clock: each time it starts moving, its animations' start is
  * set to the timeline's origin, so every such mark on screen is at the same
  * point of its loop however late it mounted, re-sorted or came back into
- * view.
+ * view. Every loop the gate starts moves in steps, 30 a second, on one grid
+ * (`MOTION_FRAME_RATE`): the compositor draws nothing for the frames between.
  *
  * A sweep (the crest of light through a `.shimmer-text` label) moves on a
  * clock of its own (`shimmer-sweep.ts`), started and stopped on the same
@@ -42,15 +43,58 @@ let reducedMotion: MediaQueryList | null = null
 /** The sweep's clock (`shimmer-sweep.ts`), loaded with the first label that sweeps: the first paint doesn't need it. */
 let sweepClock: Promise<typeof import("./shimmer-sweep")> | undefined
 
+/**
+ * How many times a second a gated animation changes: a mark, a spinner or the Shiver bar moves a few pixels, and at a
+ * display's 120 Hz each one had the compositor draw the window 120 times a second, 15% of a core in the GPU process
+ * for a working Apex on screen (`npm run audit:desk -- --phases motion`). Stepped at 30, the frames between steps
+ * change nothing, so nothing is drawn for them: 6–7%. Every loop's length (0.9 to 4.8 s) is a whole number of steps at
+ * 30, and every one starts on the same grid of steps, so the marks on screen change together, in one drawn frame.
+ * (What stays is the compositor waking each frame to find nothing changed: at 15 a second it cost the same, so the
+ * marks keep 30.)
+ */
+export const MOTION_FRAME_RATE = 30
+const STEP_MS = 1000 / MOTION_FRAME_RATE
+
+/**
+ * Steps `animation` at `MOTION_FRAME_RATE`, keeping its curve: the steps quantize its progress through each loop
+ * (the effect's easing), and its keyframes' own easing still shapes where each step lands. A loop that already moves
+ * in steps keeps its own.
+ */
+function stepAnimation(animation: Animation) {
+  const effect = animation.effect
+  if (!(effect instanceof KeyframeEffect)) return
+  const { duration, easing } = effect.getTiming()
+  // A length in milliseconds; `auto` (and NaN) isn't one, and has nothing to step.
+  const length = Number(duration)
+  if (!(length > 0) || easing.startsWith("steps")) return
+  effect.updateTiming({ easing: `steps(${Math.max(1, Math.round(length / STEP_MS))})` })
+}
+
+/** Where `animation` starts, moved onto the steps' grid (a whole number of steps from the timeline's origin) or to it. */
+function alignStart(animation: Animation, phaseLocked: boolean) {
+  if (phaseLocked) {
+    animation.startTime = 0
+    return
+  }
+  const now = Number(document.timeline.currentTime ?? 0)
+  const start = animation.startTime === null ? now - Number(animation.currentTime ?? 0) : Number(animation.startTime)
+  animation.startTime = Math.round(start / STEP_MS) * STEP_MS
+}
+
 function apply(entry: Observed, running: boolean) {
   // In the order they're asked: every call waits on the one load.
   if (entry.element.classList.contains("shimmer-text"))
     void (sweepClock ??= import("./shimmer-sweep")).then((clock) => clock.sweepWhile(entry.element, running))
   entry.element.style.setProperty("--visible-animation-state", running ? "running" : "paused")
   entry.element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto")
+  if (!running) return
   // Reading the animations flushes the style just set, so each is already playing when its start moves.
-  if (running && entry.phaseLocked)
-    for (const animation of entry.element.getAnimations({ subtree: true })) animation.startTime = 0
+  for (const animation of entry.element.getAnimations({ subtree: true })) {
+    // Loops only: a transition or an entrance under way runs as it was asked to.
+    if (animation.effect?.getTiming().iterations !== Infinity) continue
+    stepAnimation(animation)
+    alignStart(animation, Boolean(entry.phaseLocked))
+  }
 }
 
 /**

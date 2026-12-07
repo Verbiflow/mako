@@ -3,16 +3,18 @@
  * stops each label's sweep on its gate. The crest's gradient position can't move on the compositor, and as a CSS
  * animation Chromium restyled and repainted it every frame though it was drawn in 30 steps a cycle: three labels
  * sweeping cost the window 55 ms a second of its main thread (`npm run audit:desk`, `idleLong`). The clock sets the
- * crest's place (`--shimmer-at`) on every label at once, waking only when its step changes: 21 times a cycle, about 9
- * a second, and not while it rests.
+ * crest's place (`--shimmer-at`) on every label at once, waking only when its step changes: 23 times a cycle, about 10
+ * a second, and not while it rests. Its steps fall on every other step of the marks' and spinners' 30 a second
+ * (`MOTION_FRAME_RATE` in `visible-animation.ts`), so a crest moves in a frame the window draws for them anyway
+ * rather than in one of its own.
  */
 
-/** A sweep's cycle, in steps: the crest crosses the words in the first 19.2 of 30, then rests past them. */
+/** A sweep's cycle, in steps: the crest crosses the words in the first 21.12 of 33, then rests past them. */
 const SWEEP_MS = 2_200
-const SWEEP_STEP_MS = SWEEP_MS / 30
-const SWEEP_ACROSS_STEPS = 19.2
+const SWEEP_STEP_MS = SWEEP_MS / 33
+const SWEEP_ACROSS_STEPS = 21.12
 /** Into a cycle, where the crest is past the words for the rest of it. */
-const SWEEP_RESTS_MS = 20 * SWEEP_STEP_MS
+const SWEEP_RESTS_MS = 22 * SWEEP_STEP_MS
 
 const sweeping = new Set<HTMLElement | SVGElement>()
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
