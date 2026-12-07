@@ -60,7 +60,7 @@ import type { ProviderLaunchTrace } from "../provider-launch.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { CLAUDE_AUTH_LOG, claudeAuthDiagnostics } from "./auth-diagnostics.js"
 import type { ClaudeCredentialState } from "./accounts.js"
-import { claudeStopReason } from "./sdk-notices.js"
+import { claudeStopReason, claudeUncheckedActions } from "./sdk-notices.js"
 import { claudeAcknowledged, claudeCommandLifecycle, claudeOwnTurnEnded, claudePromptSuggestion, claudeTurnGoesOn } from "./sdk-message-kinds.js"
 
 /** Claude's permission modes, placed on the shared access ladder. */
@@ -611,7 +611,7 @@ async function pump(engine: Engine, live: Live): Promise<void> {
       logTranscriptReads(live)
       // SDK subtype "success" also carries API failures; is_error is authoritative.
       const nativeFailure = declined ? "The model declined the request" : message.is_error
-        ? (message.subtype === "success" ? message.result : message.errors.join("\n")) ||
+        ? claudeUncheckedActions(message) || (message.subtype === "success" ? message.result : message.errors.join("\n")) ||
           claudeStopReason(message) || "Claude ended the turn with an error"
         : undefined
       const failure = nativeFailure?.slice(0, 2000)

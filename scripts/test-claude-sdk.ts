@@ -584,6 +584,21 @@ for (const confirmed of [true, false]) {
     assert.ok(success?.type === "live-session")
     assert.equal(success.session.status, "ready", "ordinary answer text cannot establish a failure")
     assert.equal(success.session.error, undefined)
+    const uncheckedAttempt = randomUUID()
+    await compactDriver.prompt("compact-fixture", "Unchecked prompt", [], undefined, {
+      operationId: randomUUID(), attemptId: uncheckedAttempt, report() {},
+    })
+    // Claude Code 2.1.337: auto mode refused calls its safety check couldn't judge, and the result carries the answer.
+    const denied = (tool: string, auto_mode_unchecked: "no_check_in_session" | "no_verdict") =>
+      ({ tool_name: tool, tool_use_id: randomUUID(), tool_input: {}, auto_mode_unchecked })
+    messages.send({ ...result, uuid: randomUUID(), user_message_uuid: uncheckedAttempt, is_error: true, result: "I couldn't run the tests.",
+      permission_denials: [denied("Bash", "no_verdict"), denied("Edit", "no_verdict"), denied("Bash", "no_verdict")] })
+    await delay(0)
+    const unchecked = compactEvents.findLast((event) => event.type === "live-session")
+    assert.ok(unchecked?.type === "live-session")
+    assert.equal(unchecked.session.status, "failed")
+    assert.equal(unchecked.session.error, "Auto mode didn't run Bash and Edit: its safety check gave no verdict",
+      "a turn whose unchecked calls didn't run fails naming them, not with the model's answer as its error")
   }
   await compactDriver.close("compact-fixture")
 }

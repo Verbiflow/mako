@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { SDKMessage, SDKTaskNotificationMessage } from "@anthropic-ai/claude-agent-sdk"
 import { ClaudeAgents } from "@mako/host/harnesses/claude/sdk-agents"
 import { CursorAgents } from "@mako/host/harnesses/cursor/sdk/agents"
 import type { CursorSdkMessage } from "@mako/sessions/cursor-sdk-content"
@@ -183,6 +183,21 @@ assert.equal(one({ ...started, tool_use_id: "new-tool" })?.state.kind, "working"
 assert.equal(one({ ...completed, tool_use_id: "tool-1" }), undefined,
   "Old invocation completion cannot settle a newly started invocation")
 assert.equal(one({ ...completed, tool_use_id: "new-tool" })?.state.kind, "completed")
+one({ ...started, task_id: "resumed", tool_use_id: "tool-resumed" })
+const closedAtResume: SDKTaskNotificationMessage = {
+  ...completed,
+  task_id: "resumed",
+  tool_use_id: "tool-resumed",
+  status: "stopped",
+  reason: "unfinished_at_resume",
+  task_type: "local_agent",
+  summary: "",
+}
+assert.deepEqual(
+  one(closedAtResume)?.state,
+  { kind: "unknown", reason: "Claude resumed the session and found no record of how the task ended" },
+  "A task a resumed Claude closes for want of a record (2.1.337) was nobody's stop: how it went is unknown"
+)
 const projection = new ClaudeProjection()
 assert.deepEqual(
   projection.project({
