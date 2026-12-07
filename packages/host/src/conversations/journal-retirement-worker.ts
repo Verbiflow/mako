@@ -1,18 +1,25 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
 import { exitWhenStopped } from "../base/worker-stop.js"
-import { readRetirement } from "./journal-retirements.js"
+import { READER_DATA, readRetirement } from "./journal-retirements.js"
 
 /**
- * A reader of journals' retirement states (`JournalRetirements`): each journal it's given is opened read-only, read as
- * `storedRetirementState` reads it and closed, and posted back as it's read; then `done`.
+ * The reader of journals' retirement states (`JournalRetirements`): it lives while reads come, and each batch it's
+ * sent is read a journal at a time (opened read-only, read as `storedRetirementState` reads it, closed), each posted
+ * back as it's read, then `done`.
  */
-const DataSchema = z.lazy(() => z.object({ paths: z.array(z.string()) }))
+const DataSchema = z.lazy(() => z.object({ [READER_DATA]: z.literal(true) }))
+const AskSchema = z.lazy(() => z.object({ batch: z.number(), paths: z.array(z.string()) }))
 
 exitWhenStopped()
-const asked = DataSchema.safeParse(workerData)
+const port = parentPort
 // Imported anywhere but a reader's thread, it does nothing.
-if (parentPort && asked.success) {
-  for (const path of asked.data.paths) parentPort.postMessage(readRetirement(path))
-  parentPort.postMessage({ done: true })
+if (port && DataSchema.safeParse(workerData).success) {
+  port.on("message", (message) => {
+    const asked = AskSchema.safeParse(message)
+    if (!asked.success) return
+    const { batch, paths } = asked.data
+    for (const path of paths) port.postMessage({ batch, ...readRetirement(path) })
+    port.postMessage({ batch, done: true })
+  })
 }
