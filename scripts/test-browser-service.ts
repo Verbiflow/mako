@@ -732,7 +732,7 @@ try {
     ),
     /no longer active/
   )
-  service.disconnect("fixture")
+  await service.disconnect("fixture")
   assert.equal(service.status()[0].connection.status, "disconnected")
   await run("task-b", { action: "connect", browser: "fixture" })
   await assert.rejects(
@@ -1838,4 +1838,52 @@ try {
   await frontService.releaseOwner("a")
   frontService.close()
   await frontFixture.close()
+}
+
+// A process's first call may be any verb: the host lists its browsers when asked (a catalog read by a function, as
+// `control/index.ts` makes it), not when it starts. Each of these, as a fresh service's first call, reads the catalog
+// itself rather than answering that no browser is connected until status has run once.
+const firstFixture = await browserFixture()
+const fresh = () => {
+  let reads = 0
+  const service = new BrowserService(async () => {
+    reads++
+    return [firstFixture.definition]
+  })
+  return { service, reads: () => reads }
+}
+const verb = (service: BrowserService, command: JsonValue) =>
+  service.execute("a", BrowserCommandSchema.parse(command), new AbortController().signal)
+try {
+  const connecting = fresh()
+  await connecting.service.connect("fixture")
+  assert.equal(connecting.service.status()[0]?.connection.status, "connected", "connect, first, connects")
+  assert.equal(connecting.reads(), 1, "the catalog is read once, for the first call that named a browser it didn't list")
+  await connecting.service.connect("fixture")
+  assert.equal(connecting.reads(), 1, "and not again for a browser it lists")
+  connecting.service.close()
+
+  const disconnecting = fresh()
+  await disconnecting.service.disconnect("fixture")
+  assert.equal(disconnecting.service.status()[0]?.connection.status, "disconnected", "disconnect, first, ends nothing and lists the browser")
+  disconnecting.service.close()
+
+  const agent = fresh()
+  assert.equal(z.object({ status: z.string() }).parse(await verb(agent.service, { action: "connect", browser: "fixture" })).status, "connected", "an agent's connectBrowser, first, connects")
+  await agent.service.releaseOwner("a")
+  agent.service.close()
+
+  // A verb that needs a connection, first, names the call that makes one.
+  const needConnection: JsonValue[] = [{ action: "tabs", browser: "fixture" }, { action: "open", browser: "fixture" }, { action: "select", browser: "fixture", tab: "t" }]
+  for (const command of needConnection) {
+    const unconnected = fresh()
+    await assert.rejects(verb(unconnected.service, command), /control\.connectBrowser\(id\) for this exact browser first/, `${JSON.stringify(command)}, first`)
+    unconnected.service.close()
+  }
+  const unknown = fresh()
+  await assert.rejects(unknown.service.connect("elsewhere"), /Unknown browser "elsewhere"\. Choose a browser ID returned by status: fixture/)
+  unknown.service.close()
+  console.log("First calls: connect, disconnect and an agent's verbs each read the catalog when it doesn't list their browser yet passed")
+} finally {
+  await firstFixture.close()
 }

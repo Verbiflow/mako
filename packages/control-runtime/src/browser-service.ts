@@ -715,6 +715,18 @@ export class BrowserService {
       `${desk} is a Mako desk: it opens only Mako's own interface, and ${url} is another site. Nothing was opened. ${next}.`
     )
   }
+  /**
+   * The catalog is read when asked for, not when the service starts, so a fresh process's first call may name a
+   * browser nothing has listed yet. A call naming one reads the catalog first: connect as a process's first call
+   * connects, rather than answering that no browser is connected until status has run once.
+   */
+  private async listed(id: string): Promise<void> {
+    if (!this.browsers.has(id)) await this.refresh()
+  }
+  private async known(id: string): Promise<BrowserEntry> {
+    await this.listed(id)
+    return this.entry(id)
+  }
   private entry(id: string): BrowserEntry {
     const entry = this.browsers.get(id)
     if (entry) return entry
@@ -750,16 +762,16 @@ export class BrowserService {
     return this.status()
   }
 
-  connect(id: string): Promise<BrowserConnection> {
+  async connect(id: string): Promise<BrowserConnection> {
     if (this.closing)
       fault("disconnected", "Mako browser control is shutting down.")
-    const entry = this.entry(id)
+    const entry = await this.known(id)
     if (entry.definition.setupRequired)
       fault(
         "unavailable",
         `Open ${entry.definition.name} and add the Mako Browser extension to use it.`
       )
-    if (entry.connection) return Promise.resolve(entry.connection)
+    if (entry.connection) return entry.connection
     if (!entry.connecting) {
       const abort = new AbortController()
       entry.connectAbort = abort
@@ -1519,8 +1531,11 @@ export class BrowserService {
       : "browser" in command ? command.browser
         : "id" in command ? command.id : undefined
     if (browserId) this.authorizeBrowser(owner, browserId)
+    // Any verb may be a process's first: one naming a browser the catalog hasn't listed yet reads it, so it hears
+    // what that browser needs next (connectBrowser, the extension) rather than that no browser is connected. Attach
+    // and detach name an application of the task's own, which discovery doesn't find.
+    if (browserId && command.action !== "attach" && command.action !== "detach") await this.listed(browserId)
     if (command.action === "connect") {
-      if (!this.browsers.has(command.browser)) await this.refresh()
       await this.connect(command.browser)
       return { ...this.entry(command.browser).status.connection }
     }
@@ -3514,7 +3529,7 @@ export class BrowserService {
     }
     for (const [id, attachedOwner] of this.attachmentOwners) {
       if (attachedOwner !== owner) continue
-      this.disconnect(id)
+      this.end(id, this.entry(id))
       this.attached.delete(id)
       this.attachmentOwners.delete(id)
       this.uncertainProfiles.delete(id)
@@ -3524,8 +3539,11 @@ export class BrowserService {
     return { released, closed }
   }
 
-  disconnect(id: string): void {
-    const entry = this.entry(id)
+  /** Ends this process's connection to a browser, which a fresh process may name before anything listed it. */
+  async disconnect(id: string): Promise<void> {
+    this.end(id, await this.known(id))
+  }
+  private end(id: string, entry: BrowserEntry): void {
     const connection = entry.connection
     entry.connectAbort?.abort()
     entry.connectAbort = undefined
@@ -3549,7 +3567,7 @@ export class BrowserService {
   }
   close(): void {
     this.closing = true
-    for (const id of this.browsers.keys()) this.disconnect(id)
+    for (const [id, entry] of this.browsers) this.end(id, entry)
     for (const binding of this.bindings.values()) this.endBinding(binding, "Browser service closed")
     this.bindings.clear()
     this.attachmentOwners.clear()
