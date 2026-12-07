@@ -21,7 +21,7 @@ const totals: UsageTotals = {
   estimatedCost: 40,
   input: 4_000_000,
   cacheRead: 90_000_000,
-  cacheWrite: 3_000_000,
+  cacheWrite: 2_500_000,
   output: 3_000_000,
   messages: 280,
   cacheSavings: 812.4,
@@ -35,7 +35,20 @@ const words = text(html)
 assert.match(words, /Input≈ \$1212%/, "Mako's split is an estimate, and says its share")
 assert.match(words, /Not split\$1010%/, "what's not split is a harness's own figure, unmarked")
 assert.match(words, /Cache read90M90%/, "tokens are counts, never marked")
-assert.match(html, /<div aria-hidden="true" class="flex h-1\.5 gap-px">/, "the bar is hidden from a screen reader: the legend says it")
+assert.match(html, /<div aria-hidden="true" class="flex h-2 gap-px">/, "the bar is hidden from a screen reader: the legend says it")
+
+// Each part's ink is a step of the share ramp in the bar's order, the cost no price splits dithered after them, and
+// its legend's swatch is the very same ink.
+const inks = (bar: string, mark: "segment" | "legend") => {
+  const figure = html.split(`data-share-bar="${bar}"`)[1]?.split("</figure>")[0] ?? ""
+  const pattern = mark === "segment" ? /<span class="[^"]*?\b(bg-share-\d|usage-dither)\b[^"]*" style="[^"]*" data-share-segment="([^"]+)"/g : /data-share-legend="([^"]+)"><span aria-hidden="true" class="[^"]*?\b(bg-share-\d|usage-dither)\b/g
+  return [...figure.matchAll(pattern)].map((match) => (mark === "segment" ? `${match[2]}:${match[1]}` : `${match[1]}:${match[2]}`))
+}
+const ramp = ["input:bg-share-1", "cacheRead:bg-share-2", "cacheWrite:bg-share-3", "output:bg-share-4"]
+assert.deepEqual(inks("Cost by type", "segment"), [...ramp, "unsplit:usage-dither"])
+assert.deepEqual(inks("Cost by type", "legend"), inks("Cost by type", "segment"), "a swatch is its segment's ink")
+assert.deepEqual(inks("Tokens by type", "segment"), ramp)
+assert.deepEqual(inks("Tokens by type", "legend"), ramp)
 assert.equal((html.match(/data-share-segment=/g) ?? []).length, 9, "a segment for each part with an amount")
 assert.match(html, /title="93% of input read from the cache"/)
 

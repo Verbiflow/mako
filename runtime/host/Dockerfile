@@ -94,10 +94,14 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @mako/hos
 FROM node AS system
 # Chromium, the machine's own browser, which the host starts when an agent
 # first connects to it, headless, or headed on the machine's desktop where it
-# has one; and fonts for the pages it renders. Its sandbox
-# needs user namespaces: a VM gives them, Docker's default seccomp profile
-# refuses them, so a container needs a profile that permits them.
-RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
+# has one; and fonts for the pages it renders. Bubblewrap, which Codex's
+# sandbox runs each command of its sandboxed access levels under: without
+# `bwrap` on PATH Codex warns on every Thread and falls back to a copy of its
+# own. Both sandboxes need user namespaces: a VM gives them, Docker's default
+# seccomp and AppArmor profiles refuse them, so a container runs with
+# `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`
+# (docs/linux-device.md), or Codex's sandboxed commands fail.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji bubblewrap \
       libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 libxi6 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --shell /bin/bash --create-home node \

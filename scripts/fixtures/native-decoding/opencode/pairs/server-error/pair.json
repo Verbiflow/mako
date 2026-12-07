@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.4"
+    "version": "2.4.5"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_dc451064cffeg6yp7qtCheW6HV",
+      "path": ".local/share/opencode/opencode.db#v2:ses_db280f78affeN2Uk1jUmvOiWny",
       "known": []
     }
   ]

@@ -58,8 +58,11 @@ function random(seed: number): () => number {
   }
 }
 
-/** The share of a source's tokens each type is, in every hour. */
-const MIX = { input: 0.04, cacheRead: 0.9, cacheWrite: 0.03, output: 0.03 }
+/**
+ * The share of a source's tokens each type is, in every hour: no two the same, so a figure drawn under the wrong type
+ * stands out.
+ */
+const MIX = { input: 0.04, cacheRead: 0.9, cacheWrite: 0.022, output: 0.038 }
 
 /** A source no table prices, at the person's own price for its model when they set one. */
 function ownPriced(source: FixtureSource, prices: OwnPrices | undefined): FixtureSource {
@@ -163,7 +166,7 @@ function amountOf(source: FixtureSource, tokens: number): UsageAmount {
  * Each type's part of a list-priced source's cost, from its blended price: cache reads at a tenth of input, cache
  * writes at 1.25x, output at 5x, in the shares of tokens below.
  */
-const TYPE_WEIGHT = { input: 0.04, cacheRead: 0.9 * 0.1, cacheWrite: 0.03 * 1.25, output: 0.03 * 5 }
+const TYPE_WEIGHT = { input: MIX.input, cacheRead: MIX.cacheRead * 0.1, cacheWrite: MIX.cacheWrite * 1.25, output: MIX.output * 5 }
 const WEIGHT = TYPE_WEIGHT.input + TYPE_WEIGHT.cacheRead + TYPE_WEIGHT.cacheWrite + TYPE_WEIGHT.output
 
 function totalsOf(source: FixtureSource, tokens: number): UsageTotals {
@@ -175,7 +178,7 @@ function totalsOf(source: FixtureSource, tokens: number): UsageTotals {
   const own = source.own
   const millions = tokens / 1_000_000
   return {
-    cacheSavings: own ? millions * own.saved : listed ? (Math.round(tokens * 0.9) / 1_000_000) * inputRate * 0.9 : 0,
+    cacheSavings: own ? millions * own.saved : listed ? (Math.round(tokens * MIX.cacheRead) / 1_000_000) * inputRate * 0.9 : 0,
     typeCost: own
       ? { input: millions * own.input, cacheRead: millions * own.cacheRead, cacheWrite: millions * own.cacheWrite, output: millions * own.output }
       : {
@@ -188,10 +191,10 @@ function totalsOf(source: FixtureSource, tokens: number): UsageTotals {
     cost,
     reportedCost: cost - estimatedCost,
     estimatedCost,
-    input: Math.round(tokens * 0.04),
-    cacheRead: Math.round(tokens * 0.9),
-    cacheWrite: Math.round(tokens * 0.03),
-    output: tokens - Math.round(tokens * 0.04) - Math.round(tokens * 0.9) - Math.round(tokens * 0.03),
+    input: Math.round(tokens * MIX.input),
+    cacheRead: Math.round(tokens * MIX.cacheRead),
+    cacheWrite: Math.round(tokens * MIX.cacheWrite),
+    output: tokens - Math.round(tokens * MIX.input) - Math.round(tokens * MIX.cacheRead) - Math.round(tokens * MIX.cacheWrite),
     messages: Math.round(tokens / 350_000),
     pricedTokens: priced ? tokens : 0,
     unpricedTokens: priced ? 0 : tokens,

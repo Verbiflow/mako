@@ -198,7 +198,7 @@ async function check() {
     await both(`${prefix}-add-machine`)
     await pressNamed("[data-add-machine-sheet]", "Docker")
     await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines")
-    assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device", "docker logs -f mako-device"])
+    assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device", "docker logs -f mako-device"])
     // The container's long line wraps inside its box: nothing of it lies under Copy or past the edge.
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].every((line) => line.scrollWidth <= line.clientWidth)`), true, "no line is cut")
     await both(`${prefix}-add-machine-docker`)
@@ -272,7 +272,7 @@ async function check() {
     assert.deepEqual(await commands(), ["mako-host join", "mako-host"])
     await pressNamed("[data-add-machine-sheet]", "Docker")
     await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines, the cloud unsaid")
-    assert.deepEqual(await commands(), ['docker run -d --init --name mako-device -v mako-device:/data \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "docker logs -f mako-device"])
+    assert.deepEqual(await commands(), ['docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "docker logs -f mako-device"])
     assert.match(await evaluate(`document.querySelector('[data-add-machine-sheet]').innerText`), /Set MAKO_CLOUD_URL to your Mako cloud's address first\./)
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].some((line) => /[<>]/.test(line.textContent))`), false, "nothing a shell reads as a redirection")
     await both(`${prefix}-add-machine-cloud-unsaid`)

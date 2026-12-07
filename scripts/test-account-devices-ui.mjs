@@ -262,7 +262,7 @@ async function checkWindow() {
   await both("add-machine", ["[data-machine-sheet]"])
   await evaluate(`([...document.querySelectorAll('[data-add-machine-sheet] button')].find((each) => each.innerText.trim() === 'Docker').click(), true)`)
   await until(`document.querySelector('[data-machine-command] pre').textContent.startsWith('docker run')`, "the container's lines")
-  assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  -e MAKO_CLOUD_URL=http://127.0.0.1:8787 mako-device", "docker logs -f mako-device"])
+  assert.deepEqual(await commands(), ["docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=http://127.0.0.1:8787 mako-device", "docker logs -f mako-device"])
   // The container's long line wraps inside its box: nothing of it lies under Copy or past the edge.
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-machine-command] pre')].every((line) => line.scrollWidth <= line.clientWidth)`), true, "no line is cut")
   await both("add-machine-docker", ["[data-machine-sheet]"])

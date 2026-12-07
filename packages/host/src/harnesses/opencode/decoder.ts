@@ -139,6 +139,7 @@ export const OPENCODE_QUIET_CONTENT = new Set<string>([
   "session.reasoning.ended",
   "session.tool.input.delta",
   "session.tool.input.ended",
+  "session.tool.durable",
   "session.step.streamed",
   "session.step.first-token",
   "session.step.failed",
