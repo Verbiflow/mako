@@ -3233,8 +3233,10 @@ screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
 from Settings' Usage row or a `mako:settings` asking for usage, so it has the
 screen to itself and the account's Macs are told only while it's open; a
 laptop's browser shows it as Settings' Usage section, and `settings/usage`
-opens that section there. On a phone's account rows the address has the room:
-the reset's column is a set width while there's space and gives way first.
+opens that section there. A window's account rows on a phone are one grid
+(each row a subgrid), so "58% left" and "out" share one right edge: the
+names' column as wide as the longest, the figures' as wide as the widest, and
+the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
