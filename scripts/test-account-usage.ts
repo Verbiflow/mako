@@ -19,6 +19,8 @@ import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
 import { spendWatch } from "@mako/host/usage/index"
+import { digestFollowsReadings, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { usageSummary } from "@mako/host/usage/summary"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { HostJobs, type JobDemand } from "@mako/host/base/host-jobs"
@@ -817,9 +819,10 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   assert.equal(parseChatGptUsage(JSON.stringify({ rate_limit: null, code_review_rate_limit: { primary_window: { used_percent: 5, limit_window_seconds: 604_800 } } }), now).windows[0]?.scope, CODE_REVIEW_SCOPE)
 }
 
-// A usage surface shown in some window: one job for every window reads the accounts in use about each minute, a harness
-// whose read is dear at its own pace and one with a cheaper reader through it, tells every window each read, and holds
-// no timer once no window shows one, whether a window said so, hid, or went without a word.
+// A usage surface shown in some window: one job for every window reads the accounts in use at once as the first look
+// begins, then about each minute, a harness whose read is dear at its own pace and one with a cheaper reader through
+// it, tells every window each read, and holds no timer once no window shows one, whether a window said so, hid, or
+// went without a word.
 {
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
   const even = mock.method(Math, "random", () => 0.5)
@@ -855,6 +858,13 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
   }
   const round = () => reads.splice(0).sort()
+  // The clock as far as a look's first reads: the job's at-once turn, and the reads it starts let finish.
+  const settle = async () => {
+    mock.timers.tick(0)
+    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  let rounds = 0
+  harnessAccounts.onShownRound(() => rounds++)
   try {
     harnessAccounts.watchShown(jobs, viewers, shown)
     assert.equal(job().paused, true, "nobody looks: no timer")
@@ -863,10 +873,18 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
 
     viewers.set("web:desk", true)
     assert.equal(job().paused, false)
-    await minute()
-    assert.deepEqual(round(), ["cheap:elsewhere", "dear:default", "plain:default"], "a minute on, the accounts in use and only they")
+    await settle()
+    assert.deepEqual(round(), ["cheap:elsewhere", "dear:default", "plain:default"], "as the look begins, the accounts in use and only they")
     assert.deepEqual(told.splice(0).sort(), ["cheap", "dear", "plain"], "every window hears each")
-    for (const at of [2, 3, 4, 5]) {
+    assert.equal(rounds, 1, "the round is told once its reads are done")
+    viewers.set("web:desk", true)
+    viewers.set("web:browser", true)
+    await settle()
+    assert.deepEqual(round(), [], "another look while one holds reads nothing more")
+    viewers.set("web:browser", false)
+    await minute()
+    assert.deepEqual(round(), ["cheap:elsewhere", "plain:default"], "a minute on, a dear read waits its pace")
+    for (const at of [2, 3, 4]) {
       viewers.set("web:desk", true)
       await minute()
       assert.deepEqual(round(), ["cheap:elsewhere", "plain:default"], `minute ${at}: a dear read waits its pace`)
@@ -882,16 +900,90 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
     assert.deepEqual(round(), [], "and nothing is read")
 
     viewers.set("web:browser", true)
+    await settle()
+    assert.deepEqual(round(), ["cheap:elsewhere", "plain:default"], "a look begun again reads at once, a dear one only past its pace")
+    const before = rounds
     viewers.set("web:desk", true)
     viewers.set("web:desk", false)
     await minute()
     assert.equal(round().length > 0, true, "one window hiding leaves another's look")
+    assert.equal(rounds > before, true)
     await minute()
     round()
     await minute()
     assert.deepEqual(round(), [], "a window gone without a word lapses within its lease")
     assert.equal(job().paused, true)
   } finally {
+    jobs.stop()
+    even.mock.restore()
+    mock.timers.reset()
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+// Another device's Settings › Usage, looking through the gateway: the host reads its accounts within a second of the
+// word, not at the job's minute, and the account hears the fresh reading straight after the round, not at the half
+// minute, so the screen's read 6 s after its word finds it. Each read takes 400 ms here.
+{
+  const LOOK = 2_000_000
+  const home = mkdtempSync(join(tmpdir(), "mako-usage-looked-"))
+  const reads: number[] = []
+  const registry = new ProviderRegistry<ProviderAccountCapability>()
+  registry.register({
+    provider: "plain", mode: "observed", label: "plain", loginCommand: "plain login",
+    listAccounts: async (): Promise<HarnessAccount[]> => [{ harness: "plain", name: "default", dir: "", active: true, source: "cli" }],
+    accountEnv: async (_selection, base) => ({ ...base }),
+    selectedAccount: () => ({ name: "default" }),
+    credentialRevision: async () => "fixture",
+    accountUsage: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      reads.push(Date.now())
+      return { status: "ok", windows: [{ usedPercent: 10, windowMinutes: 300, resetsAt: Date.now() + 3_600_000 }] }
+    },
+  })
+  const jobs = new HostJobs()
+  const shown = jobs.demand("a usage surface is shown")
+  const viewers = new UsageViewers(shown)
+  const harnessAccounts = new HarnessAccounts(registry, new AccountRoot(home))
+  const sent: Array<{ at: number; readAt: number[] }> = []
+  // An empty ledger's summary, read before the clock is mocked: the hours aren't what this holds.
+  const summary = await usageSummary([], join(home, "user"), join(home, "home"), undefined, { now: LOOK, env: {} })
+  const upload = new UsageDigestUpload({
+    read: async () => summary,
+    limits: () => harnessAccounts.usage.held(),
+    name: async () => "Studio Mac",
+    send: async (digest) => { sent.push({ at: Date.now(), readAt: digest.limits.map((limit) => limit.readAt) }); return "sent" },
+  })
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: LOOK })
+  const even = mock.method(Math, "random", () => 0.5)
+  digestFollowsReadings(upload, { onChange: (listener) => harnessAccounts.usage.onChange(listener), onShownRound: (listener) => harnessAccounts.onShownRound(listener) }, viewers)
+  const flush = async () => { for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve)) }
+  const step = async (ms: number) => {
+    for (let at = 0; at < ms; at += 100) {
+      mock.timers.tick(100)
+      await flush()
+    }
+  }
+  try {
+    harnessAccounts.watchShown(jobs, viewers, shown)
+    viewers.set("gateway:client:phone", true)
+    await flush()
+    await step(1_000)
+    assert.equal(reads.length, 1, "read within a second of the phone's word")
+    assert.ok(reads[0]! - LOOK <= 1_000, `read ${reads[0]! - LOOK} ms after the word`)
+    assert.equal(sent.length, 1, "and the account told once, straight after")
+    assert.deepEqual(sent[0]!.readAt, [reads[0]], "with the fresh reading")
+    assert.ok(sent[0]!.at - reads[0]! <= 100, `sent ${sent[0]!.at - reads[0]!} ms after the read`)
+    await step(10_000)
+    assert.equal(sent.length, 1, "the look's own settle sends nothing more: the round took its place")
+    viewers.set("gateway:client:phone", true)
+    await step(5_000)
+    assert.equal(reads.length, 1, "the phone's word again within the minute reads nothing more")
+    await step(USAGE_SHOWN_MS)
+    assert.equal(reads.length, 2, "and the minute's read goes on")
+    assert.equal(sent.at(-1)!.readAt[0], reads[1], "each told straight after")
+  } finally {
+    upload.close()
     jobs.stop()
     even.mock.restore()
     mock.timers.reset()
