@@ -177,10 +177,10 @@ const cookieList = z.lazy(() => z.object({
 }))
 const isolatedWorld = z.lazy(() => z.object({ executionContextId: z.number() }))
 const pdfResult = z.lazy(() => z.object({ data: z.string() }))
-/** A page check answers met or not, or the selector's syntax error. */
+/** A page check answers met or not and the milliseconds the page spent on it, or the selector's syntax error. */
 const waitResult = z.lazy(() => z.object({
   result: z.object({
-    value: z.union([z.boolean().transform((met) => ({ met })), z.string().transform((invalid) => ({ met: false, invalid }))]),
+    value: z.union([z.object({ met: z.boolean(), ms: z.number().catch(0) }), z.string().transform((invalid) => ({ met: false, ms: 0, invalid }))]),
   }),
 }))
 const dragIntercepted = z.lazy(() => z.object({ data: z.json() }))
@@ -2857,22 +2857,23 @@ export class BrowserService {
         const conditions = command.for
         const domCondition =
           conditions.selector !== undefined || conditions.text !== undefined
-        const check = `(()=>{const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return s&&t})()`
+        const check = `(()=>{const began=performance.now();const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
         let pause = WAIT_POLL_MS
         const settled = async () => {
           if (domCondition) {
-            const checked = Date.now()
             const dom = await send("Runtime.evaluate", { expression: check, returnByValue: true }).then(
               (result) => waitResult.parse(result).result.value,
               (cause: unknown) => {
                 // A navigation replaces the document mid-check; the next poll reads the new one.
-                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false }
+                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false, ms: 0 }
                 throw cause
               }
             )
             if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
-            // Large pages make innerText slow; poll no more than a third of the time.
-            pause = Math.max(WAIT_POLL_MS, 2 * (Date.now() - checked))
+            // Large pages make innerText slow; poll no more than a third of the page's time. The page times its own
+            // check: the round trip also holds the socket and a busy Mac's scheduling, and backing off by those made a
+            // small page's wait three times as late as the machine was slow.
+            pause = Math.max(WAIT_POLL_MS, 2 * dom.ms)
             if (!dom.met) return false
           }
           let url = true
