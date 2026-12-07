@@ -20,15 +20,17 @@ export class WindowCovers {
   /** Each tracked window by its number, with what it last heard. */
   readonly #windows = new Map<number, { window: BrowserWindow; covered: boolean; watched: boolean }>()
 
-  constructor(
-    private readonly options: {
-      /** The helper's path, where it exists. */
-      helper: string | undefined
-      /** `null`: the signal is gone. */
-      send: (window: BrowserWindow, covered: boolean | null) => void
-      log?: (message: string) => void
-    },
-  ) {}
+  private readonly options: {
+    /** The helper's path, where it exists. */
+    helper: string | undefined
+    /** `null`: the signal is gone. */
+    send: (window: BrowserWindow, covered: boolean | null) => void
+    log?: (message: string) => void
+  }
+
+  constructor(options: WindowCovers["options"]) {
+    this.options = options
+  }
 
   /** Starts following `window`; its listeners go with it. */
   track(window: BrowserWindow): void {
