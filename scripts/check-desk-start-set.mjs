@@ -30,8 +30,10 @@ import { build } from "vite"
  * Lowered the same day to 1,156,805 bytes and about 5 KB of room: the Appshot shortcut's default is the desk's
  * preference (`prefs.ts`), so its start reads none of the shortcut's clash rules or macOS's own shortcuts
  * (`macos-shortcuts.ts`), and a control preview's sizes (`control-preview-demand.ts`) load apart from its decoder.
+ * Raised 100 bytes on 2026-12-06 for the window reading the desktop's folder chooser and source root beside the host's
+ * boot (`bootMachine` in `desktop-boot.ts`), which the session's boot adoption needs before anything draws.
  */
-const START_BYTES = 1_162_000
+const START_BYTES = 1_162_100
 /**
  * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
@@ -81,8 +83,11 @@ const START_BYTES = 1_162_000
  * Raised 200 bytes on 2026-12-06 for the animation gate's rest in an unattended window (`visible-animation.ts`): a
  * covered desk with a Fin working drew every frame, 12–15% of a core in the GPU process, and the gate pauses the first
  * paint's marks too. The shimmer's clock that came with it loads after the first label sweeps (`motion-steps.ts`).
+ * Raised 200 bytes on 2026-12-06 for the window reading the desktop's folder chooser and source root beside the host's
+ * boot (`bootMachine`): Electron's main no longer decodes and encodes the boot to set them, and the first paint can't
+ * offer Open project without them.
  */
-const PAINT_BYTES = 2_797_200
+const PAINT_BYTES = 2_797_400
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
 /** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
 const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/
