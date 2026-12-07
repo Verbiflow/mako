@@ -193,7 +193,8 @@ async function checkClipboard() {
     clipboard.write({text:copiedText,html:copiedHtml})
     await select(missing)
     await paste(missing)
-    await until(missing, "document.querySelector('[aria-label=\"Attachments\"]').textContent.includes('Preview unavailable')")
+    // A tile whose file can't be read says so in its title, beside its name and size (#1889).
+    await until(missing, "[...document.querySelectorAll('[aria-label=\"Attachments\"] [title]')].some(tile => tile.title.includes('Preview unavailable'))")
     console.log("PASS: native screenshots, mixed paste, cross-window clipboard, references, cut/paste, repeated paste, selection replacement, undo/redo, Copy question, transcript selection, plain-text fallback, and unavailable previews")
     const pending = await createPage()
     await pending.executeJavaScript("window.mako.stageFile = name => new Promise(resolve => {window.finishClipboardStage = () => resolve({path:'/clipboard-fixture/pending-'+name,name,size:1})}); void 0")
