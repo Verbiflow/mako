@@ -74,7 +74,9 @@ async function checkClipboard() {
     }
   }
   const click = async (page, selector) => {
-    const point = await page.executeJavaScript(`(() => {const node=document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView({block:'center'}); const box=node.getBoundingClientRect(); return {x:box.x+box.width/2,y:box.y+box.height/2};})()`)
+    // Read after a frame has drawn the node where it now stands: a mouse event is routed by the last frame's hit
+    // test, and a node just mounted or scrolled into view in a hidden window isn't in one yet.
+    const point = await page.executeJavaScript(`(async () => {const node=document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView({block:'center'}); await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); const box=node.getBoundingClientRect(); return {x:box.x+box.width/2,y:box.y+box.height/2};})()`)
     for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", {type,button:"left",clickCount:1,...point})
   }
   // The textarea shows each chip's label (`@Conversation`, `@Pasted image 9:41 AM.png`); the draft keeps what it
