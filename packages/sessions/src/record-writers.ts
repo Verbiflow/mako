@@ -299,6 +299,24 @@ function interchange(reading: InstalledReading, newest: string, oldest = newest)
   return within(reading.version) && within(newest) && within(oldest)
 }
 
+/** A span of versions a harness proved read each other's sessions (`HarnessVersions.interchangeable`). */
+export type InterchangeableSpan = { from: string; through: string }
+
+/**
+ * One span from two measurements of the same harness: their union where they meet, since every version in either reads
+ * every other in it and the two share at least one; `held` alone where they don't, as nothing joins them. A Mako that
+ * moved a harness on measured its new build against the old before it shipped, so a host on an older Mako learns the
+ * span reaches the new build only from it (an arriving session's sender, `MoveArrivalInput`).
+ */
+export function joinSpans(held: InterchangeableSpan | undefined, learned: InterchangeableSpan | undefined): InterchangeableSpan | undefined {
+  if (!held || !learned) return held ?? learned
+  if (compareVersions(learned.from, held.through) > 0 || compareVersions(held.from, learned.through) > 0) return held
+  return {
+    from: compareVersions(held.from, learned.from) <= 0 ? held.from : learned.from,
+    through: compareVersions(held.through, learned.through) >= 0 ? held.through : learned.through,
+  }
+}
+
 /** The install a restore refused, as the restore's report and its caller carry it: the version that wrote the records, or the newest that could have, or neither when nothing says. */
 export const OutdatedRuntimeSchema = z.object({
   wrote: RecordWriterSchema.optional(),

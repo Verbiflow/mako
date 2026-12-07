@@ -461,6 +461,17 @@ export type CloudMovesOptions = {
    * Session on one that doesn't stays here, refused before anything is made. Absent (a test's world), nothing is.
    */
   harnessCloud?: { of(harness: string): CloudPlacement; label(harness: string): string; order(): readonly string[] }
+  /**
+   * The span of `harness`'s versions this Mako proved read each other's sessions (`HarnessVersions.interchangeable`),
+   * sent with each session it moves: a place on an older Mako takes it (`RuntimeUpdates.learnSpan`), so what this
+   * build wrote opens there natively when this Mako measured that it does. Absent, none is sent.
+   */
+  interchangeable?(harness: string): { from: string; through: string } | undefined
+}
+
+/** A harness's span as an arrival takes it, `from` and `through` alone. */
+function spanOf(span: { from: string; through: string } | undefined): { interchangeable?: { from: string; through: string } } {
+  return span ? { interchangeable: { from: span.from, through: span.through } } : {}
 }
 
 /**
@@ -1422,6 +1433,7 @@ export class CloudMoves {
     // A session pinned to an account opens on it there, so its first launch asks for that account's sign-in by name.
     const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning, account }) => ({
       harness, nativeId, ...holdings && { holdings },
+      ...spanOf(this.#options.interchangeable?.(harness)),
       open: { conversationId, ...cwd !== undefined && { cwd }, ...modeId !== undefined && { modeId }, ...tuning !== undefined && { tuning }, ...account !== undefined && plan.takesAccount && { account } },
     }))
     // With the handoff: the machine's store files the Thread under the same IDs as this Mac's. With the carry, to a
