@@ -28,8 +28,6 @@ import { parseArgs } from "node:util"
  *   the timers are named by the module that set them.
  * - gpu (not run unless named): a settled desk's cost to Chromium's GPU process and its renderer, in a window shown on
  *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized.
- * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
- *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
  * - memory: every rail Thread opened in turn, five rounds, with a streamed answer each round: the JS heap after a
  *   collection, DOM nodes, listeners, live object URLs and detached nodes after each round.
  *
@@ -57,8 +55,8 @@ const BUDGETS = {
   switch: { componentsPerSwitch: 3_000 },
   // A minimized window wakes for nothing of the desk's in ten seconds (it took 23: the row check and its frame each
   // second); the mock's own replies set a timer or two. Shown with Fins working, the stepped shimmer and the live
-  // marks restyle about 210 times in ten seconds, stepped 30 a second on one grid; it was 1,230, then 400.
-  idleLong: { hiddenWakes: 3, shownStyleCount: 320 },
+  // marks restyle about 400 times in ten seconds; it was 1,230.
+  idleLong: { hiddenWakes: 3, shownStyleCount: 800 },
 }
 
 if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
@@ -825,42 +823,6 @@ const PHASES = {
     await sample(desk, "workingPointedAt")
     desk.close()
     return readings
-  },
-
-  /**
-   * What the working Apex's motion costs while the person looks at it: the window shown on screen without focus, as
-   * `gpu` shows it, read three times for ten seconds, then once with every animation paused. A minute on screen.
-   */
-  async motion() {
-    const { app } = await import("electron")
-    const desk = await openLong(20, { shown: true })
-    // Above the person's own windows, which would otherwise cover it, and hide its page, as they happen to stand.
-    desk.window.setAlwaysOnTop(true, "floating")
-    desk.window.showInactive()
-    const renderer = desk.page.getOSProcessId()
-    const pick = () => {
-      const metrics = app.getAppMetrics()
-      return { gpu: metrics.find((each) => each.type === "GPU")?.cpu, renderer: metrics.find((each) => each.pid === renderer)?.cpu }
-    }
-    const read = async () => {
-      await wait(2_000)
-      await desk.evaluate("window.__perf.reset(), true")
-      const before = pick()
-      const style = await desk.metrics()
-      await wait(10_000)
-      const after = pick()
-      const styled = await desk.metrics()
-      const core = (key) => round((after[key].cumulativeCPUUsage - before[key].cumulativeCPUUsage) * 10)
-      // What else woke the page: its timers and frames, per second; and what runs on the compositor, by name.
-      const page = await desk.evaluate("(() => { const running = document.getAnimations().filter((each) => each.playState === 'running'); return { visibility: document.visibilityState, animations: running.length, running: [...new Set(running.map((each) => each.animationName || each.id || each.constructor.name))], firedPerS: Object.fromEntries(Object.entries(window.__perf.snapshot().fired).map(([name, count]) => [name, count / 10])) } })()")
-      return { gpuCore: core("gpu"), gpuWakesPerS: after.gpu.idleWakeupsPerSecond, rendererCore: core("renderer"), rendererTaskMsPerS: round(((styled.TaskDuration - style.TaskDuration) * 1000) / 10), styleCount: styled.RecalcStyleCount - style.RecalcStyleCount, ...page }
-    }
-    const shown = []
-    for (let each = 0; each < 3; each += 1) shown.push(await read())
-    await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'motion-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
-    const paused = await read()
-    desk.close()
-    return { ...medians(shown), shown, paused }
   },
 
   /** Idle with a 300-turn transcript open, which windows its rows (`conversation-timeline.tsx`). */

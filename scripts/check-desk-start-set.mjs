@@ -80,7 +80,7 @@ const START_BYTES = 1_162_000
  * the words beside it (`editDraftView`), so the chip isn't lost, and the composer can't draw without it.
  * Raised 200 bytes on 2026-12-06 for the animation gate's rest in an unattended window (`visible-animation.ts`): a
  * covered desk with a Fin working drew every frame, 12–15% of a core in the GPU process, and the gate pauses the first
- * paint's marks too. The shimmer's clock that came with it loads after the first label sweeps (`motion-steps.ts`).
+ * paint's marks too. The shimmer's clock that came with it loads after the first label sweeps (`shimmer-sweep.ts`).
  */
 const PAINT_BYTES = 2_797_200
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/

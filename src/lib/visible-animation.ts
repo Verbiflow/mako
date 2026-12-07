@@ -20,11 +20,10 @@
  * document's one clock: each time it starts moving, its animations' start is
  * set to the timeline's origin, so every such mark on screen is at the same
  * point of its loop however late it mounted, re-sorted or came back into
- * view. Every loop the gate starts moves in steps, 30 a second, on one grid
- * (`motion-steps.ts`): the compositor draws nothing for the frames between.
+ * view.
  *
  * A sweep (the crest of light through a `.shimmer-text` label) moves on a
- * clock of its own (`motion-steps.ts`), started and stopped on the same
+ * clock of its own (`shimmer-sweep.ts`), started and stopped on the same
  * gate.
  */
 
@@ -40,18 +39,18 @@ const observed = new Map<Element, Observed>()
 let observer: IntersectionObserver | null = null
 let reducedMotion: MediaQueryList | null = null
 
-/** The steps every gated animation moves on and the sweep's clock (`motion-steps.ts`), loaded with the first to move. */
-let motionSteps: Promise<typeof import("./motion-steps")> | undefined
+/** The sweep's clock (`shimmer-sweep.ts`), loaded with the first label that sweeps: the first paint doesn't need it. */
+let sweepClock: Promise<typeof import("./shimmer-sweep")> | undefined
 
 function apply(entry: Observed, running: boolean) {
-  const { element } = entry
-  element.style.setProperty("--visible-animation-state", running ? "running" : "paused")
-  element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto")
-  // Reading the animations flushes the style just set, so each is already playing when its start moves.
-  if (running && entry.phaseLocked) for (const animation of element.getAnimations({ subtree: true })) animation.startTime = 0
   // In the order they're asked: every call waits on the one load.
-  if (running || element.classList.contains("shimmer-text"))
-    void (motionSteps ??= import("./motion-steps")).then((steps) => steps.moved(element, running, Boolean(entry.phaseLocked)))
+  if (entry.element.classList.contains("shimmer-text"))
+    void (sweepClock ??= import("./shimmer-sweep")).then((clock) => clock.sweepWhile(entry.element, running))
+  entry.element.style.setProperty("--visible-animation-state", running ? "running" : "paused")
+  entry.element.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto")
+  // Reading the animations flushes the style just set, so each is already playing when its start moves.
+  if (running && entry.phaseLocked)
+    for (const animation of entry.element.getAnimations({ subtree: true })) animation.startTime = 0
 }
 
 /**
