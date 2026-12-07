@@ -3,7 +3,7 @@ import { z } from "zod"
 
 const PROCESS_TABLE_TIMEOUT_MS = 1_000
 const PROCESS_TABLE_MAX_BYTES = 1024 * 1024
-const errnoSchema = z.object({ code: z.string() })
+const errnoSchema = z.lazy(() => z.object({ code: z.string() }))
 
 interface ProcessRow {
   pid: number

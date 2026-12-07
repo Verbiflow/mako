@@ -7,7 +7,7 @@ import { presented } from "./present.js"
  * under a line saying how to use it. Programs still get the full value; a
  * shape these forms do not know (an `{all:true}` listing) prints as JSON.
  */
-const browsersSchema = z.looseObject({
+const browsersSchema = z.lazy(() => z.looseObject({
   available: z.boolean(),
   browsers: z.array(
     z.looseObject({
@@ -19,19 +19,19 @@ const browsersSchema = z.looseObject({
     })
   ),
   next: z.string().optional(),
-})
-const tabsSchema = z.looseObject({
+}))
+const tabsSchema = z.lazy(() => z.looseObject({
   browser: z.string(),
   pages: z.array(z.object({ tab: z.string(), title: z.string(), url: z.string(), claimed: z.boolean() }).loose()),
   hidden: z.string().optional(),
-})
-const appsSchema = z.looseObject({
+}))
+const appsSchema = z.lazy(() => z.looseObject({
   apps: z.array(
     z.object({ pid: z.number(), name: z.string(), bundle_id: z.string().optional(), active: z.boolean().optional() }).loose()
   ),
   hidden: z.string().optional(),
-})
-const windowsSchema = z.looseObject({
+}))
+const windowsSchema = z.lazy(() => z.looseObject({
   pid: z.number(),
   windows: z.array(
     z.looseObject({
@@ -44,7 +44,7 @@ const windowsSchema = z.looseObject({
     })
   ),
   next: z.string().optional(),
-})
+}))
 
 function printed<T extends object>(value: JsonValue, schema: z.ZodType<T>, text: (data: T) => string[]): JsonValue {
   const parsed = schema.safeParse(value)

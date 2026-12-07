@@ -186,6 +186,10 @@
   --color-faint: var(--faint);
   --color-fill-hover: var(--fill-hover);
   --color-fill-selected: var(--fill-selected);
+  --color-share-1: var(--share-1);
+  --color-share-2: var(--share-2);
+  --color-share-3: var(--share-3);
+  --color-share-4: var(--share-4);
   --color-sea: var(--sea);
   --color-on-sea: var(--on-sea);
   --color-sea-soft: var(--sea-soft);
@@ -259,6 +263,10 @@
   --text-prose: 16px;
   --text-prose--line-height: 1.65;
   --text-prose--letter-spacing: -0.04px;
+  /* A figure read at a glance: a plan window's "58% left" in Settings › Usage. */
+  --text-figure: 26px;
+  --text-figure--line-height: 30px;
+  --text-figure--letter-spacing: -0.6px;
 
   /*
    * Weights come off Geist's variable axis (100-900, step 1). The half
@@ -343,6 +351,17 @@
   /* Placeholder bars and the glint that crosses them: lighter in both modes. */
   --skeleton: color-mix(in oklab, var(--foreground) 7%, transparent);
   --skeleton-glint: color-mix(in oklab, var(--foreground) 13%, transparent);
+
+  /*
+   * The steps of a share bar (Settings › Usage's cost and tokens by type), the text colour from faint to full, in
+   * the bar's order. Each step is about 1.9:1 against the one before it and the first against the pane, the most
+   * four steps of one ink can be, so neighbours part at the bar's 8px. Light needs its own: the same alphas there
+   * crowd the light end.
+   */
+  --share-1: color-mix(in oklab, var(--foreground) 24%, transparent);
+  --share-2: color-mix(in oklab, var(--foreground) 45%, transparent);
+  --share-3: color-mix(in oklab, var(--foreground) 69%, transparent);
+  --share-4: var(--foreground);
 
   /*
    * Sea is the brand's one hue: the steel blue of the fin's lit face in the
@@ -503,6 +522,11 @@
 
   --skeleton: color-mix(in oklab, var(--foreground) 6%, transparent);
   --skeleton-glint: oklch(1 0 0 / 65%);
+
+  --share-1: color-mix(in oklab, var(--foreground) 31%, transparent);
+  --share-2: color-mix(in oklab, var(--foreground) 56%, transparent);
+  --share-3: color-mix(in oklab, var(--foreground) 77%, transparent);
+  --share-4: var(--foreground);
 
   --sea: oklch(0.5 0.09 248);
   --sea-soft: color-mix(in oklab, var(--sea) 12%, transparent);

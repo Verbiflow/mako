@@ -582,7 +582,8 @@ export const acp = {
       ...("goal" in first && { goal: startingGoal(first.goal, goalKeeper(harness), now) }),
     })
     const options: AcpStartOptions = { ...first }
-    if (title) options.title = title
+    // A goal's start is named from its objective, cut short, as a first prompt names one; a review's is Mako's name for it.
+    if (title) Object.assign(options, { title }, "goal" in first && { placeholderTitle: true })
     if (worktree) options.worktree = true
     if (worktree && chosen) options.worktreeStart = chosen
     const sent = await launch(starting, options)

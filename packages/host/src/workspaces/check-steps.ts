@@ -13,7 +13,7 @@ export const STEPS_FOLDER_VARIABLE = "MAKO_CHECK_STEPS"
 
 const HEADER = "# mako check steps "
 
-const StepsSchema = z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), command: z.string(), parallel: z.literal(true).optional() }).strict()).min(1)
+const StepsSchema = z.lazy(() => z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), command: z.string(), parallel: z.literal(true).optional() }).strict()).min(1))
 
 /**
  * The most steps of one check that run at once. A check holds one build slot (`BuildSlots`) however many of its steps

@@ -23,8 +23,8 @@ export const DEFAULT_WORKTREE_RETENTION: WorktreeRetentionSettings = { mode: "pr
  * before it reads the settings strictly and writes them whole, so a member added there would stop it reading them and
  * be dropped by its next save, turning removal back on. Absent, they're retired.
  */
-const FinishedFinsSchema = z.object({ keep: z.boolean() })
-const ProjectCheckoutSchema = z.object({ project: z.string().min(1) })
+const FinishedFinsSchema = z.lazy(() => z.object({ keep: z.boolean() }))
+const ProjectCheckoutSchema = z.lazy(() => z.object({ project: z.string().min(1) }))
 /** A path is at most a few KB; a larger file by that name is nothing Mako wrote, and isn't read. */
 const MARKER_MAX_BYTES = 16 * 1024
 

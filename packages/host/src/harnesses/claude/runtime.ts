@@ -115,9 +115,9 @@ export function bundledClaudeExecutable(): string | null {
   return (found.find(({ name }) => name.endsWith("-musl") === musl) ?? found[0]!).path
 }
 
-const ProcessReportSchema = z.object({
+const ProcessReportSchema = z.lazy(() => z.object({
   header: z.object({ glibcVersionRuntime: z.string().optional() }).optional(),
-})
+}))
 
 function bundledPackages(): string[] {
   const { platform, arch } = process

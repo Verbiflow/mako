@@ -19,7 +19,7 @@ import { DEVIN_SPAWNS } from "./routing.js"
 import { DEVIN_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import type { ToolKind } from "@mako/sessions/tool-identity"
 
-const DevinSettings = z.record(z.string(), z.json())
+const DevinSettings = z.lazy(() => z.record(z.string(), z.json()))
 
 /** A file of the person's Devin config, `{}` when they have none. */
 const nativeFile = (path: string) => readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {

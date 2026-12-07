@@ -87,7 +87,7 @@ async function readDescriptor(file: string): Promise<SessionDescriptor> {
 }
 
 /** A step frame of an NDJSON reply (`SessionRequest.steps`); the reply's own line has a `requestId` instead. */
-const StepFrameSchema = z.object({ steps: ControlStepsSchema }).strict()
+const StepFrameSchema = z.lazy(() => z.object({ steps: ControlStepsSchema }).strict())
 
 /**
  * Splits an NDJSON reply as it arrives: each step frame goes to `steps` at

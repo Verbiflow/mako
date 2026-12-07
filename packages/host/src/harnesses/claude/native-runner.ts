@@ -10,7 +10,7 @@ import {
 import { claudeRuntime } from "./runtime.js"
 
 const CARRIES = ["effort", "fast", "agentTeams"] as const
-const FastSettingsSchema = z.object({ fastMode: z.boolean().optional() })
+const FastSettingsSchema = z.lazy(() => z.object({ fastMode: z.boolean().optional() }))
 /** The SDK driver sets the same variable for the CLI it spawns (`sdk-options.ts`). */
 const AGENT_TEAMS = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
 

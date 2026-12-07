@@ -27,7 +27,7 @@ export type GitHubCliInstallDeps = {
   fetch?: (url: string) => Promise<Response>
 }
 
-const ReleaseSchema = z.object({ tag_name: z.string().regex(/^v\d+\.\d+\.\d+$/) })
+const ReleaseSchema = z.lazy(() => z.object({ tag_name: z.string().regex(/^v\d+\.\d+\.\d+$/) }))
 const LATEST = "https://api.github.com/repos/cli/cli/releases/latest"
 const download = (version: string, file: string) => `https://github.com/cli/cli/releases/download/v${version}/${file}`
 

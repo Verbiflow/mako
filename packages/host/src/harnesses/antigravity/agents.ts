@@ -11,18 +11,18 @@ import type { TokenCounts } from "../../contracts/providers-acp.js"
 import type { AcpAgentObserver } from "../acp-source.js"
 
 /** A subagent's live transcript line agy writes as each of its steps settles (`.system_generated/logs/transcript.jsonl`). */
-const TranscriptLine = z.object({
+const TranscriptLine = z.lazy(() => z.object({
   type: z.string(),
   content: z.string().optional(),
   thinking: z.string().optional(),
   tool_calls: z.array(z.object({ name: z.string(), args: z.record(z.string(), z.unknown()).optional() })).optional(),
-})
+}))
 /** An argument a step names its target by: the first one given as words. */
 const Argument = z.string().min(1)
-const SummaryRow = z.object({ status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean) })
+const SummaryRow = z.lazy(() => z.object({ status: z.string(), killed: z.union([z.number(), z.boolean()]).transform(Boolean) }))
 /** A call that starts subagents: `invoke_subagent`'s prompt, or the brief a `swarm` `add` posts for its workers. */
-const StartCall = z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional(), brief: z.string().optional() }).optional() })
-const NamedCall = z.object({ name: z.string() })
+const StartCall = z.lazy(() => z.object({ toolCallId: z.string(), rawInput: z.object({ Prompt: z.string().optional(), brief: z.string().optional() }).optional() }))
+const NamedCall = z.lazy(() => z.object({ name: z.string() }))
 /**
  * Calls that start, message or end a subagent: what changes the roster, so it's read again at once. A swarm's workers
  * are subagents of the call that added them; read only on the next pass, a quick one had finished before it showed.

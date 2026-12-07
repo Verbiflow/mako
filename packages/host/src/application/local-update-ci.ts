@@ -4,8 +4,8 @@ import { z } from "zod"
 const CHECKS_WORKFLOW = "checks.yml"
 const UPDATE_CHECKS_JOB = "update-checks"
 
-const Repository = z.object({ default_branch: z.string() })
-const Runs = z.object({
+const Repository = z.lazy(() => z.object({ default_branch: z.string() }))
+const Runs = z.lazy(() => z.object({
   total_count: z.number(),
   workflow_runs: z.array(z.object({
     id: z.number(),
@@ -18,11 +18,11 @@ const Runs = z.object({
     conclusion: z.string().nullable(),
     html_url: z.string(),
   })),
-})
-const Jobs = z.object({
+}))
+const Jobs = z.lazy(() => z.object({
   total_count: z.number(),
   jobs: z.array(z.object({ name: z.string(), run_attempt: z.number(), status: z.string(), conclusion: z.string().nullable() })),
-})
+}))
 
 /** Whether CI vouches for a commit: the run that did, or why it doesn't. */
 export type CiReading = { passed: true; run: string } | { passed: false; why: string }

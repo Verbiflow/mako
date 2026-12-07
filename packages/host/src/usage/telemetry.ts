@@ -45,7 +45,7 @@ interface Queued extends TelemetryEvent {
   stream: Stream
 }
 
-const StoredSchema = z.object({
+const StoredSchema = z.lazy(() => z.object({
   install: z.uuid(),
   usage: z.boolean(),
   errors: z.boolean(),
@@ -55,7 +55,7 @@ const StoredSchema = z.object({
   crashesThrough: z.string().optional(),
   /** A hash of the account this computer's history was last linked to, so `account.linked` goes once per account. */
   linked: z.string().optional(),
-})
+}))
 type Stored = z.infer<typeof StoredSchema>
 
 export interface TelemetryOptions {

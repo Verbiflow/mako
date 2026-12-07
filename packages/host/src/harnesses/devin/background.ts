@@ -2,10 +2,10 @@ import { z } from "zod"
 import type { AcpBackgroundObserver } from "../acp-source.js"
 import type { NativeAgentObservation } from "../../contracts/native-agents.js"
 
-const backgroundShell = z.object({
+const backgroundShell = z.lazy(() => z.object({
   "cognition.ai/background": z.literal(true),
   "cognition.ai/backgroundShellId": z.string(),
-})
+}))
 
 /**
  * Verified 2026-09-26 against devin 3000.6.14: a `run_in_background` shell
@@ -19,13 +19,13 @@ const backgroundShell = z.object({
  * turn leaves the shell running and reports nothing, which is true. A loaded
  * session replays each call completed and without the background marker.
  */
-const ExecCall = z.object({
+const ExecCall = z.lazy(() => z.object({
   title: z.string().nullish(),
   rawInput: z.object({ command: z.string() }).partial().nullish(),
-})
-const ExecExit = z.object({
+}))
+const ExecExit = z.lazy(() => z.object({
   terminal_exit: z.object({ exit_code: z.number().nullish(), signal: z.string().nullish() }),
-})
+}))
 
 /**
  * Devin's background shells: the running count, and each shell as a roster

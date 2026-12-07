@@ -7,10 +7,12 @@ import { z } from "zod"
 import { objectValue, stringValue } from "../base/json-values.js"
 import { hostWarn } from "../base/host-log.js"
 import type { HostUsageSummary } from "./worker-contract.js"
-import { USAGE_WINDOWS, type UsageAmount, type UsagePeriod, type UsageTotals, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
+import { USAGE_WINDOWS, type UsageAmount, type UsageModelPeriod, type UsagePeriod, type UsageTotals, type UsageTypeCost, type UsageWindow, type UsageWindowId } from "../contracts/automations-usage-updates.js"
+import { USAGE_DIGEST_HOURS } from "@mako/protocol/account-usage"
 import { HELPER_RUNS } from "./helper-runs.js"
-import { JOURNALS, UsageLedger } from "./ledger.js"
-import { priceEstimate } from "./pricing.js"
+import { JOURNALS, UsageLedger, type LedgerEvent } from "./ledger.js"
+import { CallPricer } from "./pricing.js"
+import { OWN_PRICE_TABLE, type OwnPrices } from "../contracts/own-prices.js"
 import { addBilled, BILLING_UNITS, type BilledUnits } from "../contracts/usage-ledger.js"
 import {
   DAYS,
@@ -35,6 +37,17 @@ interface Bucket extends UsageTotals {
   pricedTokens: number
   unpricedTokens: number
   billed?: BilledUnits
+  cacheSavings: number
+  typeCost: UsageTypeCost
+  ownCost: number
+}
+
+/** What one call adds beyond its tokens: its cost by type, scaled to the cost it counts as, and what its cache saved. */
+interface Split {
+  typeCost: UsageTypeCost
+  saved: number
+  /** The call's cost, when it's at the person's own price. */
+  own?: number
 }
 
 /** A harness the usage table counts, under the name Settings shows for it. */
@@ -53,6 +66,8 @@ export interface UsageSummaryOptions {
   env?: NodeJS.ProcessEnv
   /** Where the host keeps the model calls Mako made on its own behalf (`HelperRuns`). */
   helperRuns?: string
+  /** The person's own prices for models no list names (`usage.prices`), applied as the summary reads, never kept. */
+  prices?: OwnPrices
 }
 
 /** Where the harnesses' stores are: the home, the variables that move a store from it, and Mako's user root. */
@@ -84,7 +99,7 @@ export async function usageSummary(
   const ledger = options.ledger ?? new UsageLedger()
   try {
     const env = options.env ?? (homeRoot === homedir() ? process.env : {})
-    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now()))
+    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now(), options.prices))
   } finally {
     if (!options.ledger) ledger.close()
   }
@@ -96,7 +111,8 @@ async function summarize(
   home: UsageHome,
   conversationsRoot: string | undefined,
   helperRuns: string | undefined,
-  now: number
+  now: number,
+  prices: OwnPrices | undefined
 ): Promise<HostUsageSummary> {
   const spans = windowSpans(now)
   const since = spans.at(-1)?.since ?? now
@@ -115,9 +131,9 @@ async function summarize(
   for (const { source, path, reason } of unread.slice(0, 20)) hostWarn("usage", "Usage record unread", { source, path, reason })
   if (unread.length > 20) hostWarn("usage", "More usage records unread", { count: unread.length - 20 })
   const harnessOf = new Map(harnesses.map(({ provider, label }) => [label, provider]))
-  const hours = new HourDigest()
+  const hours = new HourDigest(now, spans.at(-1)?.starts ?? [])
   return {
-    windows: aggregate(spans, hours.through(ledger.events(since)), ledger.sessions(since), harnessOf),
+    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf, new CallPricer(prices), hours),
     truncated: unread.length > 0 || ledger.unreadFiles() > 0,
     ...hours.done(),
   }
@@ -133,11 +149,11 @@ interface WindowSpan {
 }
 
 const HOUR = 3_600_000
-const WINDOW_DAYS = { week: 7, month: DAYS } as const
+const WINDOW_DAYS = { week: 7, month: 30, quarter: DAYS } as const
 
 /**
  * Each window over this machine's clock, shortest first: the last 24 hours
- * from the top of each hour, and the last 7 and 30 days from local midnight,
+ * from the top of each hour, and the last 7, 30 and 90 days from local midnight,
  * so a day in the chart is the day the person lived. The longest window's
  * start is what the ledger keeps.
  */
@@ -229,15 +245,15 @@ async function scanSource(
 }
 
 /** Mako's built-in sessions: a `session` header names the session and its folder, and each message may carry usage. */
-const BuiltInContextSchema = z.object({ cwd: z.string(), session: z.string() })
+const BuiltInContextSchema = z.lazy(() => z.object({ cwd: z.string(), session: z.string() }))
 /** A built-in message's `usage`, in Mako's own names: `input` leaves out what the cache supplied. */
-const BuiltInUsage = z.object({
+const BuiltInUsage = z.lazy(() => z.object({
   input: tokenCount,
   output: tokenCount,
   cacheRead: tokenCount,
   cacheWrite: tokenCount,
   cost: z.object({ total: z.number().nonnegative() }).nullish().catch(undefined),
-})
+}))
 const BUILT_IN: JsonlReader<z.infer<typeof BuiltInContextSchema>> = {
   needles: ['"usage"', '"type":"session"'],
   start: (file) => ({ cwd: "unknown", session: basename(file.path, ".jsonl") }),
@@ -273,9 +289,9 @@ const BUILT_IN: JsonlReader<z.infer<typeof BuiltInContextSchema>> = {
 }
 
 /** A journal row: one JSON document in `value`. */
-const JournalRowSchema = z.object({ value: z.string() })
+const JournalRowSchema = z.lazy(() => z.object({ value: z.string() }))
 
-const RecordedSpendSchema = z.object({
+const RecordedSpendSchema = z.lazy(() => z.object({
   id: z.string(),
   spend: z.object({
     provider: z.string(),
@@ -287,7 +303,7 @@ const RecordedSpendSchema = z.object({
     billed: z.object({ amount: z.number().nonnegative(), unit: z.enum(BILLING_UNITS) }).optional().catch(undefined),
     unrecorded: z.enum(["tokens", "cost"]).optional(),
   }),
-})
+}))
 
 /**
  * What Mako measured while running harnesses whose own stores keep no token
@@ -367,7 +383,7 @@ interface WindowBuckets {
   span: WindowSpan
   total: Bucket
   periods: { total: UsageAmount; sources: Map<string, UsageAmount> }[]
-  models: Map<string, Bucket & { model: string; source: string }>
+  models: Map<string, Bucket & { model: string; source: string; days: Map<number, UsageAmount> }>
   projects: Map<string, Bucket>
   sources: Map<string, Bucket>
   sessions: Map<string, number>
@@ -378,10 +394,14 @@ interface WindowBuckets {
 /** Every window from one pass over the ledger's events: each event is priced once and added to each window it falls in. */
 function aggregate(
   spans: readonly WindowSpan[],
-  events: Iterable<UsageEvent>,
+  events: Iterable<LedgerEvent>,
   sessions: Iterable<{ source: string; at: number }>,
   /** Each harness's id by the label its events carry as their source. */
-  harnessOf: ReadonlyMap<string, string>
+  harnessOf: ReadonlyMap<string, string>,
+  /** Prices each call no harness priced, at the person's own prices for models no list names. */
+  pricer: CallPricer,
+  /** The account's digest, summed from the same pass. */
+  digest?: HourDigest
 ): UsageWindow[] {
   const windows: WindowBuckets[] = spans.map((span) => ({
     span,
@@ -396,28 +416,35 @@ function aggregate(
   }))
   for (const event of events) {
     // An estimate made when the call was recorded keeps its table; otherwise today's.
-    const at = Date.parse(event.timestamp)
+    const at = event.at
     const tokens = tokenTotal(event)
-    const priced = event.reportedCost === undefined ? event.estimate ?? priceEstimate(event.model, event, at) : null
+    const priced = event.reportedCost === undefined ? event.estimate ?? pricer.estimate(event.model, event, at) : null
     const estimate = priced?.amount ?? null
+    const own = priced?.table === OWN_PRICE_TABLE
+    const split = splitOf(pricer, event, at, event.reportedCost ?? estimate, own)
+    digest?.add(event, at, tokens, estimate)
     const modelKey = `${event.source}\u0000${event.model}`
     for (const window of windows) {
       if (at < window.span.since) continue
-      add(window.total, event, tokens, estimate)
-      const model = window.models.get(modelKey) ?? { ...empty(modelKey), model: event.model, source: event.source }
-      add(model, event, tokens, estimate)
+      add(window.total, event, tokens, estimate, split)
+      const model = window.models.get(modelKey) ?? { ...empty(modelKey), model: event.model, source: event.source, days: new Map() }
+      add(model, event, tokens, estimate, split)
       window.models.set(modelKey, model)
-      addTo(window.projects, event.cwd, event, tokens, estimate)
-      addTo(window.sources, event.source, event, tokens, estimate)
-      const period = window.periods[periodOf(window.span.starts, at)]
+      addTo(window.projects, event.cwd, event, tokens, estimate, split)
+      addTo(window.sources, event.source, event, tokens, estimate, split)
+      const index = periodOf(window.span.starts, at)
+      const period = window.periods[index]
       if (period) {
         addAmount(period.total, event, tokens, estimate)
         const part = period.sources.get(event.source) ?? amount()
         addAmount(part, event, tokens, estimate)
         period.sources.set(event.source, part)
+        const day = model.days.get(index) ?? amount()
+        addAmount(day, event, tokens, estimate)
+        model.days.set(index, day)
       }
       if (event.incomplete) window.incomplete.add(event.source)
-      if (priced) window.tables.add(priced.table)
+      if (priced && !own) window.tables.add(priced.table)
     }
   }
   for (const session of sessions)
@@ -446,7 +473,13 @@ function aggregate(
         if (harness) source.harness = harness
         return source
       }),
-      models: rank(window.models).map((bucket) => ({ model: bucket.model, source: bucket.source, ...totalsOf(bucket) })),
+      models: rank(window.models).map((bucket) => ({
+        model: bucket.model,
+        source: bucket.source,
+        ...totalsOf(bucket),
+        // To a millionth of a dollar: a model's days are most of a summary's bytes, and the figures say cents.
+        periods: [...bucket.days].sort(([a], [b]) => a - b).map(([index, day]): UsageModelPeriod => [index, micro(day.cost), micro(day.estimatedCost), day.tokens]),
+      })),
       projects: shown.map((bucket) => ({ cwd: bucket.key, ...totalsOf(bucket) })),
     }
     if (rest.length) {
@@ -479,7 +512,7 @@ function amount(): UsageAmount {
   return { cost: 0, estimatedCost: 0, tokens: 0 }
 }
 
-function addAmount(target: UsageAmount, event: UsageEvent, tokens: number, estimate: number | null): void {
+function addAmount(target: UsageAmount, event: LedgerEvent, tokens: number, estimate: number | null): void {
   if (event.reportedCost !== undefined) target.cost += event.reportedCost
   else if (estimate !== null) {
     target.cost += estimate
@@ -488,8 +521,28 @@ function addAmount(target: UsageAmount, event: UsageEvent, tokens: number, estim
   target.tokens += tokens
 }
 
+/**
+ * A call's cost by type at list prices, scaled to `counted` (the harness's own cost, or Mako's estimate) so the parts
+ * add up to the cost the call counts as, and what its cache reads saved at list prices. Nothing for a model the table
+ * doesn't list.
+ */
+function splitOf(pricer: CallPricer, event: LedgerEvent, at: number, counted: number | null, own: boolean): Split | undefined {
+  const parts = pricer.parts(event.model, event, at)
+  if (!parts) return undefined
+  const listed = parts.input + parts.cacheRead + parts.cacheWrite + parts.output
+  const scale = counted === null ? 0 : listed > 0 ? counted / listed : 0
+  return {
+    typeCost: { input: parts.input * scale, cacheRead: parts.cacheRead * scale, cacheWrite: parts.cacheWrite * scale, output: parts.output * scale },
+    saved: parts.saved,
+    ...own && counted !== null && { own: counted },
+  }
+}
+
 function merge(target: Bucket, bucket: Bucket): void {
   target.cost += bucket.cost
+  target.cacheSavings += bucket.cacheSavings
+  target.ownCost += bucket.ownCost
+  addTypes(target.typeCost, bucket.typeCost)
   target.reportedCost += bucket.reportedCost
   target.estimatedCost += bucket.estimatedCost
   target.input += bucket.input
@@ -505,9 +558,23 @@ function merge(target: Bucket, bucket: Bucket): void {
   }
 }
 
+function micro(usd: number): number {
+  return Math.round(usd * 1e6) / 1e6
+}
+
+function addTypes(target: UsageTypeCost, part: UsageTypeCost): void {
+  target.input += part.input
+  target.cacheRead += part.cacheRead
+  target.cacheWrite += part.cacheWrite
+  target.output += part.output
+}
+
 function empty(key: string): Bucket {
   return {
     key,
+    cacheSavings: 0,
+    ownCost: 0,
+    typeCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
     cost: 0,
     reportedCost: 0,
     estimatedCost: 0,
@@ -521,7 +588,12 @@ function empty(key: string): Bucket {
   }
 }
 
-function add(bucket: Bucket, event: UsageEvent, tokens: number, estimate: number | null): void {
+function add(bucket: Bucket, event: LedgerEvent, tokens: number, estimate: number | null, split: Split | undefined): void {
+  if (split) {
+    bucket.cacheSavings += split.saved
+    addTypes(bucket.typeCost, split.typeCost)
+    if (split.own) bucket.ownCost += split.own
+  }
   if (event.reportedCost !== undefined) {
     bucket.reportedCost += event.reportedCost
     bucket.cost += event.reportedCost
@@ -541,9 +613,9 @@ function add(bucket: Bucket, event: UsageEvent, tokens: number, estimate: number
   if (event.billed) bucket.billed = addBilled(bucket.billed, event.billed)
 }
 
-function addTo(buckets: Map<string, Bucket>, key: string, event: UsageEvent, tokens: number, estimate: number | null): void {
+function addTo(buckets: Map<string, Bucket>, key: string, event: LedgerEvent, tokens: number, estimate: number | null, split: Split | undefined): void {
   const bucket = buckets.get(key) ?? empty(key)
-  add(bucket, event, tokens, estimate)
+  add(bucket, event, tokens, estimate, split)
   buckets.set(key, bucket)
 }
 
@@ -559,6 +631,9 @@ function totalsOf(bucket: Bucket): UsageTotals {
     messages: bucket.messages,
     pricedTokens: bucket.pricedTokens,
     unpricedTokens: bucket.unpricedTokens,
+    cacheSavings: bucket.cacheSavings,
+    typeCost: { ...bucket.typeCost },
+    ...bucket.ownCost > 0 && { ownCost: bucket.ownCost },
     ...bucket.billed && { billed: { ...bucket.billed } },
   }
 }
@@ -573,39 +648,43 @@ function rank<T extends Bucket>(buckets: Map<string, T>): T[] {
 }
 
 /**
- * The events as they pass to `aggregate`, summed by the hour and source for the account's digest: priced as the
- * windows price them, a harness's own cost first, else the estimate the event keeps, else today's table.
+ * The events `aggregate` passes, summed by the hour and source for the account's digest, at the cost the windows count
+ * each at (priced once, there): a harness's own cost first, else the estimate the event keeps, else today's table.
+ * Past `USAGE_DIGEST_HOURS`, a source's day is one row at its local midnight's hour (`@mako/protocol/account-usage`).
  */
 class HourDigest {
-  *through(events: Iterable<UsageEvent>): Generator<UsageEvent> {
-    for (const event of events) {
-      const at = Date.parse(event.timestamp)
-      const hour = Math.floor(at / HOUR)
-      let index = this.#index.get(event.source)
-      if (index === undefined) {
-        index = this.#sources.push(event.source) - 1
-        this.#index.set(event.source, index)
-      }
-      const key = `${hour}:${index}`
-      const row = this.#rows.get(key) ?? [hour, index, 0, 0, 0, 0]
-      row[2] += tokenTotal(event)
-      if (event.reportedCost !== undefined) row[3] += event.reportedCost
-      else {
-        const estimate = (event.estimate ?? priceEstimate(event.model, event, at))?.amount
-        if (estimate !== undefined) {
-          row[3] += estimate
-          row[4] += estimate
-        }
-      }
-      row[5] += 1
-      this.#rows.set(key, row)
-      yield event
-    }
-  }
-
+  /** The first hour said by the hour; before it, by the day. */
+  readonly #byHour: number
+  /** The longest window's days, oldest first: where a day row begins. */
+  readonly #days: readonly number[]
   readonly #sources: string[] = []
   readonly #index = new Map<string, number>()
   readonly #rows = new Map<string, [number, number, number, number, number, number]>()
+
+  constructor(now: number, days: readonly number[]) {
+    this.#byHour = Math.floor(now / HOUR) - USAGE_DIGEST_HOURS
+    this.#days = days
+  }
+
+  add(event: LedgerEvent, at: number, tokens: number, estimate: number | null): void {
+    const exact = Math.floor(at / HOUR)
+    const hour = exact >= this.#byHour ? exact : Math.floor((this.#days[periodOf(this.#days, at)] ?? at) / HOUR)
+    let index = this.#index.get(event.source)
+    if (index === undefined) {
+      index = this.#sources.push(event.source) - 1
+      this.#index.set(event.source, index)
+    }
+    const key = `${hour}:${index}`
+    const row = this.#rows.get(key) ?? [hour, index, 0, 0, 0, 0]
+    row[2] += tokens
+    if (event.reportedCost !== undefined) row[3] += event.reportedCost
+    else if (estimate !== null) {
+      row[3] += estimate
+      row[4] += estimate
+    }
+    row[5] += 1
+    this.#rows.set(key, row)
+  }
 
   done(): Pick<HostUsageSummary, "hours" | "hourSources"> {
     return { hours: [...this.#rows.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]), hourSources: this.#sources }

@@ -101,7 +101,7 @@ async function follow(run: ScriptRun, read: ScriptReader, keep: (text: string, f
 const SHELL_LINE = /^#!\s*(?:\S*\/)?(?:env\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?:\s|$)/
 
 /** What a `package.json` says of its scripts: each a command line by name. */
-const PackageSchema = z.object({ scripts: z.record(z.string(), z.string()).optional() })
+const PackageSchema = z.lazy(() => z.object({ scripts: z.record(z.string(), z.string()).optional() }))
 
 /** The scripts of the package a command in `cwd` runs: the nearest `package.json` at or above it. */
 async function packageScripts(cwd: string, read: ScriptReader): Promise<{ folder: string; scripts: Partial<Record<string, string>> } | undefined> {

@@ -43,6 +43,7 @@ const Toaster = lazy(() => import("@/components/ui/sonner").then((module) => ({ 
 const Settings = lazy(() => import("./settings").then((module) => ({ default: module.Settings })))
 const InboxScreen = lazy(() => import("./inbox-screen").then((module) => ({ default: module.InboxScreen })))
 const SetupScreen = lazy(() => import("./setup-screen").then((module) => ({ default: module.SetupScreen })))
+const UsagePage = lazy(() => import("./usage-settings").then((module) => ({ default: module.UsagePage })))
 
 /**
  * A Thread's code first, the screen most often opened next, then New's, then a Thread's Changes and Files: one after the
@@ -84,13 +85,19 @@ export function WebApp() {
   // What the desk's own pieces ask for by `mako:settings` (a transcript notice's "Update token"): the web's one Settings.
   useEffect(() => {
     const open = (event: Event) => {
-      // The section it names ("git#pull-requests"), for the desk's Settings to open at.
-      if (event instanceof CustomEvent && event.detail) askSettingsSection(String(event.detail))
+      // The section it names ("git#pull-requests"), for the desk's Settings to open at. Under a finger Usage is a
+      // screen of its own, and opens as one.
+      const section = event instanceof CustomEvent && event.detail ? String(event.detail) : undefined
+      if (!desk && section?.split("#")[0] === "usage") {
+        navigate({ kind: "settings", section: "usage" })
+        return
+      }
+      if (section) askSettingsSection(section)
       navigate({ kind: "settings" })
     }
     window.addEventListener("mako:settings", open)
     return () => window.removeEventListener("mako:settings", open)
-  }, [navigate])
+  }, [navigate, desk])
   const signedOut = useAccountList((state) => state.phase === "signed-out")
   // The list paints first: what it doesn't need is read after (the page's own work too, such as its service worker).
   const painted = useAccountList((state) => state.phase !== "starting" && state.phase !== "signed-out")
@@ -236,10 +243,17 @@ export function WebApp() {
       ) : (
         <ThreadShell title={shownThread?.title} onBack={wide ? undefined : back} failed={threadFailed} slow={threadSlow} retry={readThread} />
       )
+    ) : under.kind === "settings" && under.section === "usage" ? (
+      // Back is Settings: the entry before on a phone, the pane's Settings again beside the list.
+      <LazyBoundary fallback={() => <ScreenFailed what="Usage" onBack={wide ? () => open({ kind: "settings" }) : back} />}>
+        <Suspense fallback={<ScreenLoading what="Usage" />}>
+          <UsagePage onBack={wide ? () => open({ kind: "settings" }) : back} />
+        </Suspense>
+      </LazyBoundary>
     ) : under.kind === "settings" ? (
       <LazyBoundary fallback={() => <ScreenFailed what="Settings" onBack={wide ? undefined : back} />}>
         <Suspense fallback={<ScreenLoading what="Settings" />}>
-          <Settings onBack={wide ? undefined : back} onSetup={(project) => open({ kind: "setup", project })} />
+          <Settings onBack={wide ? undefined : back} onSetup={(project) => open({ kind: "setup", project })} onUsage={() => open({ kind: "settings", section: "usage" })} />
         </Suspense>
       </LazyBoundary>
     ) : under.kind === "inbox" ? (

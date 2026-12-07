@@ -154,11 +154,11 @@ export function streamRequest<TResult>(
   )
 }
 
-const RpcResponseSchema = z.object({
+const RpcResponseSchema = z.lazy(() => z.object({
   id: z.number(),
   result: z.json().optional(),
   error: z.object({ code: z.number().optional() }).optional(),
-})
+}))
 
 export interface DiscoveryRpc {
   request(method: string, params?: JsonObject): Promise<JsonValue>

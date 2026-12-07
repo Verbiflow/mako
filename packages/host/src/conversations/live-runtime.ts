@@ -548,6 +548,8 @@ export interface Dependencies {
   cameToRest?(): void
   /** Test override for `CONVERSATION_MEMORY` and the wait before a sweep. */
   conversationMemory?: ResidencyBudget & { sweepMs: number }
+  /** How long a journal in memory goes unused before its connection closes (`DORMANT_MS`); a test's shorter. */
+  dormantMs?: number
   /**
    * Entries of conversation `id` were paged (`paged-entries.ts`), or the
    * conversation was let go: whatever outside the host's records holds its
@@ -621,6 +623,8 @@ export interface LiveAccess {
   actor(explicit?: Actor): Actor | undefined
   register(snapshot: LiveSnapshot, actor: Actor | undefined): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
+  /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
+  markTitle(conversationId: string, title: string): void
   markParent(conversationId: string, parent: import("../contracts/agents.js").ChildStart): void
   markApex(conversationId: string, apex: import("../contracts/apexes.js").ApexStart): void
   startingSession(session: string): string

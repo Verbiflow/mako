@@ -12,10 +12,10 @@ export type UtilityTokenCounter = (
   input: UtilityTokenInput
 ) => Promise<number | null>
 
-const countSchema = z.object({
+const countSchema = z.lazy(() => z.object({
   totalTokens: z.number().int().nonnegative().optional(),
   input_tokens: z.number().int().nonnegative().optional(),
-})
+}))
 
 export function utilityTokenCounter(
   connection: UtilityConnection,

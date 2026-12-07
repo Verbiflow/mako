@@ -11,8 +11,8 @@ import type { WorktreeStartPoint } from "../contracts/thread-worktrees.js"
 /** The file's format: a build that knows a later one reads and rewrites this one too (`jsonStoreAccess`). */
 const FORMAT = 1
 const PROJECT_FIELDS = ["baseBranch"] as const
-const FileSchema = z.object({ projects: JsonObjectSchema })
-const ProjectSchema = z.object({ baseBranch: z.string().min(1).max(255).optional() })
+const FileSchema = z.lazy(() => z.object({ projects: JsonObjectSchema }))
+const ProjectSchema = z.lazy(() => z.object({ baseBranch: z.string().min(1).max(255).optional() }))
 
 type Raw = { projects: JsonObject; rest: JsonObject; access: ReturnType<typeof jsonStoreAccess> }
 

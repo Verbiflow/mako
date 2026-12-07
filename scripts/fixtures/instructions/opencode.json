@@ -1,8 +1,8 @@
 {
  "harness": "opencode",
- "version": "2.4.4",
+ "version": "2.4.5",
  "ran": [
-  "opencode/2.4.4/package/bin/opencode"
+  "opencode/2.4.5/package/bin/opencode"
  ],
  "rows": [
   {

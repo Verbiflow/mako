@@ -85,7 +85,7 @@ export interface AutomationCloudDeps {
 
 /** How long after a cloud run ends its Thread's host is still asked for its agent's proposals. */
 export const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
-const ForwardedSchema = z.array(AutomationProposalSchema).max(200)
+const ForwardedSchema = z.lazy(() => z.array(AutomationProposalSchema).max(200))
 
 /** Whether the account holds one of its triggers: a cloud kind, or a schedule that runs in the cloud or not only here. */
 export function wantsCloud(definition: AutomationDefinition): boolean {

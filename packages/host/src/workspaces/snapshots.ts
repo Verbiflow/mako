@@ -60,13 +60,13 @@ import {
 import { copyGitIndex } from "./index-copy.js"
 import type { FileHistory, HistoryRead } from "./watch-backend.js"
 import type { HistoryMark } from "../contracts/watcher-child.js"
-const OperationSchema = z.object({
+const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
   backupId: z.string().uuid(),
   state: z.enum(["applying", "completed"]),
-})
+}))
 type RestoreOperation = z.infer<typeof OperationSchema>
-const RowSchema = z.object({ value: z.string() })
+const RowSchema = z.lazy(() => z.object({ value: z.string() }))
 const SnapshotIdSchema = z.string().uuid()
 /** Files a checkpoint takes at most: Git reads again only the ones whose stat changed, so this is the listing's cost, not hashing's. */
 const MAX_FILES = 250_000

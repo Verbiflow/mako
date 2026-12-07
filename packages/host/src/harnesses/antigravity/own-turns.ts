@@ -32,10 +32,10 @@ export interface AgyOwnTurnsOptions {
   causeWaitMs?: number
 }
 
-const StepRow = z.object({ idx: z.number(), step_type: z.number(), metadata: z.instanceof(Uint8Array).nullable() })
-const Payload = z.object({ step_payload: z.instanceof(Uint8Array).nullable() })
-const ExecutorRow = z.object({ data: z.instanceof(Uint8Array) })
-const LastStep = z.object({ idx: z.number().nullable() })
+const StepRow = z.lazy(() => z.object({ idx: z.number(), step_type: z.number(), metadata: z.instanceof(Uint8Array).nullable() }))
+const Payload = z.lazy(() => z.object({ step_payload: z.instanceof(Uint8Array).nullable() }))
+const ExecutorRow = z.lazy(() => z.object({ data: z.instanceof(Uint8Array) }))
+const LastStep = z.lazy(() => z.object({ idx: z.number().nullable() }))
 
 /** How long output with no turn running waits for agy to write the run it came from. */
 const CAUSE_WAIT_MS = 5_000

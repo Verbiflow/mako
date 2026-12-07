@@ -98,8 +98,8 @@ interface Held {
   reading: Partial<Record<BoardKind, Promise<void>>>
 }
 
-const User = z.looseObject({ login: z.string() }).nullable().optional()
-const RestPull = z.looseObject({
+const User = z.lazy(() => z.looseObject({ login: z.string() }).nullable().optional())
+const RestPull = z.lazy(() => z.looseObject({
   number: z.number().int().positive(),
   title: z.string(),
   html_url: z.string(),
@@ -113,8 +113,8 @@ const RestPull = z.looseObject({
   head: z.looseObject({ ref: z.string(), sha: z.string() }),
   base: z.looseObject({ ref: z.string() }),
   requested_reviewers: z.array(z.looseObject({ login: z.string() })).nullable().optional(),
-})
-const RestIssue = z.looseObject({
+}))
+const RestIssue = z.lazy(() => z.looseObject({
   number: z.number().int().positive(),
   title: z.string(),
   html_url: z.string(),
@@ -127,11 +127,11 @@ const RestIssue = z.looseObject({
   labels: z.array(z.union([z.string(), z.looseObject({ name: z.string().optional() }).transform((label) => label.name)])).optional(),
   comments: z.number().optional(),
   pull_request: z.unknown().optional(),
-})
-const RestPulls = z.array(RestPull)
-const RestIssues = z.array(RestIssue)
-const CommandFailure = z.object({ stderr: z.string().optional(), message: z.string().optional(), code: z.unknown().optional() })
-const RestPullDetail = z.looseObject({
+}))
+const RestPulls = z.lazy(() => z.array(RestPull))
+const RestIssues = z.lazy(() => z.array(RestIssue))
+const CommandFailure = z.lazy(() => z.object({ stderr: z.string().optional(), message: z.string().optional(), code: z.unknown().optional() }))
+const RestPullDetail = z.lazy(() => z.looseObject({
   body: z.string().nullable().optional(),
   additions: z.number().optional(),
   deletions: z.number().optional(),
@@ -139,19 +139,19 @@ const RestPullDetail = z.looseObject({
   mergeable_state: z.string().optional(),
   updated_at: z.string().optional(),
   head: z.looseObject({ sha: z.string() }),
-})
-const RestFiles = z.array(z.looseObject({
+}))
+const RestFiles = z.lazy(() => z.array(z.looseObject({
   filename: z.string(),
   status: z.enum(["added", "modified", "removed", "renamed", "copied", "changed", "unchanged"]),
   additions: z.number(),
   deletions: z.number(),
   patch: z.string().optional(),
-}))
-const CheckRuns = z.looseObject({
+})))
+const CheckRuns = z.lazy(() => z.looseObject({
   total_count: z.number(),
   check_runs: z.array(z.looseObject({ name: z.string().optional(), status: z.string(), conclusion: z.string().nullable().optional(), html_url: z.string().nullable().optional() })),
-})
-const Reviews = z.array(z.looseObject({ state: z.string(), user: User, submitted_at: z.string().nullable().optional() }))
+}))
+const Reviews = z.lazy(() => z.array(z.looseObject({ state: z.string(), user: User, submitted_at: z.string().nullable().optional() })))
 
 function time(text: string | null | undefined): number | undefined {
   const at = text ? Date.parse(text) : Number.NaN

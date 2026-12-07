@@ -36,7 +36,7 @@ export const claudeFork: RecordFork = {
 
 const SESSION_KEY = Buffer.from(`"sessionId":`)
 /** A transcript line's fields as Claude Code wrote them, in their order. */
-const Fields = z.record(z.string(), z.unknown())
+const Fields = z.lazy(() => z.record(z.string(), z.unknown()))
 const Uuid = z.string()
 
 /** A line of a subagent's transcript: it names its session, which is now the fork. */

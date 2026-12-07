@@ -1,13 +1,13 @@
 import { z } from "zod"
 import { readTurnFile, type NativeTurnReader } from "../native-turn.js"
 
-const Record = z.object({
+const Record = z.lazy(() => z.object({
   type: z.string(), uuid: z.string().optional(), parentUuid: z.string().nullable().optional(),
   sessionId: z.string().optional(), isSidechain: z.boolean().optional(), explicit: z.boolean().optional(),
   isApiErrorMessage: z.boolean().optional(), supersedes: z.array(z.string()).optional(),
   message: z.object({ stop_reason: z.string().nullable().optional(), content: z.unknown() }).optional(),
-})
-const ToolResults = z.array(z.object({ type: z.literal("tool_result") }).loose()).min(1)
+}))
+const ToolResults = z.lazy(() => z.array(z.object({ type: z.literal("tool_result") }).loose()).min(1))
 
 /** Claude's retained run ID is the UUID of the submitted user message. */
 export const readClaudeTurn: NativeTurnReader = async ({ binding, runId }) => {

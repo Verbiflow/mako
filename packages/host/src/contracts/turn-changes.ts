@@ -146,8 +146,8 @@ export function turnFilesIn(record: TurnChanges, workspace?: string): TurnFilesI
   return { root, files: record.files.filter((file) => turnFileRoot(file) === root).map(turnGitFile) }
 }
 
-const Lines = z.object({ added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() })
-const Share = z.object({ files: z.number().int().nonnegative(), added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() })
+const Lines = z.lazy(() => z.object({ added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }))
+const Share = z.lazy(() => z.object({ files: z.number().int().nonnegative(), added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }))
 
 export const TurnChangesSchema: z.ZodType<TurnChanges> = z.object({
   version: z.literal(TURN_CHANGES_VERSION),

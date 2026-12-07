@@ -103,7 +103,7 @@ function branchPull(pulls: readonly WorktreeBranchPull[], branch: string): Workt
 /** Built once: every list checks every receipt's name, and building a schema costs more than using one. */
 const ConversationIdSchema = z.string().uuid()
 
-const ReceiptSchema = z.object({
+const ReceiptSchema = z.lazy(() => z.object({
   conversation: ConversationIdSchema,
   /** The folder the Thread was started from, resolved. */
   source: z.string(),
@@ -155,7 +155,7 @@ const ReceiptSchema = z.object({
     /** The repository had the named branch before the Thread, as `adopted` says of a whole receipt. */
     adopted: z.literal(true).optional(),
   })).min(1).optional(),
-})
+}))
 type Receipt = z.infer<typeof ReceiptSchema>
 /** One repository's worktree in a Thread's checkout. */
 type Member = { repoRoot: string; path: string; base: string; from?: string; adopted?: true }

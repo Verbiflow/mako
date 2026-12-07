@@ -24,10 +24,10 @@ export {
   type LiveCapabilityKey,
 } from "../contracts/harness-capabilities.js"
 
-const DriverAbsentSchema = z.discriminatedUnion("kind", [
+const DriverAbsentSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unavailable"), reason: z.string().min(1) }),
   z.object({ kind: z.literal("not-built"), reason: z.string().min(1) }),
-])
+]))
 
 /**
  * A capability the harness or Mako doesn't have, with why. A declaration of a kind this build doesn't read (a

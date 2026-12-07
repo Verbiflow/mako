@@ -127,12 +127,12 @@ Results: every action resolves to the driver's structured data, and a refused ac
 
 Output and input file paths (screenshot_out_file, output_dir, destination_root, files) may be absolute, ~-rooted or relative to the working directory; Mako resolves symlinked parents such as /tmp before the driver inspects them. macOS permissions, Chrome debugging consent and provider tool approval are distinct.`
 const controlInstructions = controlReplDocumentation
-const toolInputSchema = z.object({
+const toolInputSchema = z.lazy(() => z.object({
   properties: z.record(z.string(), z.json()).optional(),
   required: z.array(z.string()).optional(),
-})
+}))
 // Loose on purpose: the driver's own annotations and metadata pass through.
-const toolResultSchema = z.looseObject({
+const toolResultSchema = z.lazy(() => z.looseObject({
   content: z
     .array(
       z.looseObject({
@@ -145,11 +145,11 @@ const toolResultSchema = z.looseObject({
     .optional(),
   isError: z.boolean().optional(),
   structuredContent: z.record(z.string(), z.json()).optional(),
-})
-const captureFileSchema = z.object({
+}))
+const captureFileSchema = z.lazy(() => z.object({
   screenshot_file_path: z.string().min(1),
   screenshot_mime_type: z.enum(["image/png", "image/jpeg"]).optional(),
-})
+}))
 const tokenSchema = z.string().regex(/^(s[0-9a-f]{8}):\d+$/)
 const snapshotIdSchema = z.string().regex(/^s[0-9a-f]{8}$/)
 const positiveInteger = z.number().int().positive()
@@ -192,13 +192,13 @@ export const controlHelpInputSchema = z.lazy(() => z
     message: "method requires domain",
   })
   .strict())
-const computerArgumentsSchema = z.record(z.string(), z.json())
+const computerArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 type ComputerArguments = z.infer<typeof computerArgumentsSchema>
-const programImageSchema = z.object({
+const programImageSchema = z.lazy(() => z.object({
   data: z.string().max(24 * 1024 * 1024),
   mimeType: z.enum(["image/png", "image/jpeg"]),
-})
-const programImageReceiptSchema = z.object({
+}))
+const programImageReceiptSchema = z.lazy(() => z.object({
   view: z.string().optional(),
   target: z.json().optional(),
   coordinates: z.json().optional(),
@@ -206,7 +206,7 @@ const programImageReceiptSchema = z.object({
   pid: z.number().int().positive().optional(),
   window_id: z.number().int().positive().optional(),
   screenshot_scale: z.number().positive().optional(),
-})
+}))
 const FRONTING_NOTE_ACTIONS: ReadonlySet<string> = new Set([
   "invoke_menu",
   "bring_to_front",
@@ -222,7 +222,7 @@ const NATIVE_READ_TOOLS: ReadonlySet<string> = new Set([
   "screenshot",
   "zoom",
 ])
-const namedCallSchema = z.object({ name: z.string(), args: z.record(z.string(), z.json()).optional() })
+const namedCallSchema = z.lazy(() => z.object({ name: z.string(), args: z.record(z.string(), z.json()).optional() }))
 /** How a failed cell's error names a control call that may have changed
  * something: "activate e12", "navigate", "press_key". Reads are unnamed. */
 function controlEffect(command: JsonObject): string | undefined {
@@ -499,24 +499,24 @@ function makoNotes(tool: Tool): string[] {
   return notes
 }
 
-const scriptInputSchema = z.object({
+const scriptInputSchema = z.lazy(() => z.object({
   language: z.enum(["applescript", "jxa"]).default("applescript"),
   source: z.string().min(1).max(200_000),
   timeout_ms: z.number().int().min(100).max(55_000).default(20_000),
-})
-const shellInputSchema = z.object({
+}))
+const shellInputSchema = z.lazy(() => z.object({
   command: z.string().min(1).max(200_000),
   cwd: z.string().min(1).optional(),
   timeout_ms: z.number().int().min(100).max(55_000).default(20_000),
-})
-const pageRouteLaunchSchema = z.object({
+}))
+const pageRouteLaunchSchema = z.lazy(() => z.object({
   bundle_id: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   app_path: z.string().min(1).optional(),
   additional_arguments: z.array(z.string()).default([]),
   urls: z.array(z.string()).default([]),
-})
-const versionSchema = z.object({ webSocketDebuggerUrl: z.string().url() })
+}))
+const versionSchema = z.lazy(() => z.object({ webSocketDebuggerUrl: z.string().url() }))
 function processRunning(pid: number) {
   try {
     process.kill(pid, 0)
@@ -527,9 +527,9 @@ function processRunning(pid: number) {
   }
 }
 
-const browserRowsSchema = z.array(
+const browserRowsSchema = z.lazy(() => z.array(
   z.looseObject({ id: z.string(), name: z.string(), kind: z.string().optional(), connection: BrowserStateSchema })
-)
+))
 
 /** The exact public call a discovered browser's state allows next, or the
  * user action it waits for. Discovery itself never connects. */
@@ -553,7 +553,7 @@ function browserNext({ id, name, kind, connection }: z.infer<typeof browserRowsS
   }
 }
 
-const windowRowsSchema = z.looseObject({
+const windowRowsSchema = z.lazy(() => z.looseObject({
   windows: z.array(
     z.looseObject({
       window_id: z.number().int().optional(),
@@ -561,19 +561,19 @@ const windowRowsSchema = z.looseObject({
       is_on_screen: z.boolean().nullable().optional(),
     })
   ),
-})
+}))
 const nativeElementSchema = ElementSchema.extend({
   value_exact: z.boolean().optional(),
   in_web_content: z.boolean().optional(),
   depth: z.number().int().nonnegative().default(0),
 })
-const nativeViewSchema = z.looseObject({
+const nativeViewSchema = z.lazy(() => z.looseObject({
   snapshot_id: z.string(),
   elements: z.array(z.json()).default([]),
   total_element_count: z.number().int().nonnegative().optional(),
   menu_bar_elements_omitted: z.number().int().nonnegative().default(0),
-})
-const pageViewSchema = z.looseObject({
+}))
+const pageViewSchema = z.lazy(() => z.looseObject({
   observation: z.string(),
   lineage: z.string().optional(),
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- Zod schema composition API.
@@ -583,16 +583,16 @@ const pageViewSchema = z.looseObject({
   offset: z.number().int().optional(),
   nextOffset: z.number().int().nullable().optional(),
   omitted: z.number().int().optional(),
-})
-const pageInfoSchema = z.object({
+}))
+const pageInfoSchema = z.lazy(() => z.object({
   targetInfo: z.object({ title: z.string(), url: z.string() }),
-})
+}))
 /** The driver's contract: a refused action carries no delivery. */
-const nativeRefusalSchema = z.object({
+const nativeRefusalSchema = z.lazy(() => z.object({
   status: z.literal("refused"),
   refusal: z.object({ code: z.string().min(1), message: z.string(), reason: z.string().optional() }),
   delivery: z.never().optional(),
-})
+}))
 const COMMAND_OUTPUT_LIMIT = 8 * 1024 * 1024
 /** Longer than the driver's slowest keystroke spacing (200 ms). */
 const ORPHAN_SETTLE_MS = 600
@@ -742,10 +742,10 @@ async function listenerPid(
   return Number.isInteger(pid) && pid > 0 ? pid : undefined
 }
 
-const runningApplicationSchema = z.object({
+const runningApplicationSchema = z.lazy(() => z.object({
   bundle_id: z.string().nullable(),
   bundle_path: z.string(),
-})
+}))
 
 /** Bundle identity independently reported by AppKit for an exact live pid. */
 async function runningApplication(

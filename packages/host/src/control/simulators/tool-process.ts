@@ -13,7 +13,7 @@ const READY_POLL_MS = 150
 const STABLE_MS = 60_000
 const RESTART_MAX_MS = 30_000
 
-const Recorded = z.object({ pid: z.number().int(), port: z.number().int(), entry: z.string() })
+const Recorded = z.lazy(() => z.object({ pid: z.number().int(), port: z.number().int(), entry: z.string() }))
 
 /** As much of a spawned child as a tool's server needs. */
 export interface ToolChild {

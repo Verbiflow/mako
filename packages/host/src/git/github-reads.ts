@@ -18,13 +18,13 @@ const CHECK_QUERY = `query($owner:String!,$name:String!,$number:Int!) { reposito
  __typename ... on StatusContext { context state targetUrl }
  ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
  } } } } } } } } }`
-const GraphPull = z.looseObject({
+const GraphPull = z.lazy(() => z.looseObject({
   number: z.number(), headRefName: z.string(), state: z.string(),
   latestReviews: z.object({ pageInfo: z.object({ hasNextPage: z.literal(false) }), nodes: z.array(z.unknown()) }).nullable().optional(),
   commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({ pageInfo: z.object({ hasNextPage: z.literal(false) }), nodes: z.array(z.looseObject({
     checkSuite: z.object({ workflowRun: z.object({ workflow: z.object({ name: z.string() }).nullable() }).nullable() }).nullable().optional(),
   })) }) }).nullable() }) })) }).optional(),
-})
+}))
 function graphPull(output: string): string {
   const response = z.object({ errors: z.never().optional(), data: z.object({ repository: z.object({ pullRequest: GraphPull }) }) }).parse(JSON.parse(output))
   const pull = response.data.repository.pullRequest
@@ -34,19 +34,57 @@ function graphPull(output: string): string {
     statusCheckRollup: (pull.commits?.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(check => ({ ...check, workflowName: check.checkSuite?.workflowRun?.workflow?.name })),
   })
 }
-const RepositoryIdentity = z.object({ nameWithOwner: z.string().regex(/^[^/]+\/[^/]+$/), url: z.string().url() })
+const RepositoryIdentity = z.lazy(() => z.object({ nameWithOwner: z.string().regex(/^[^/]+\/[^/]+$/), url: z.string().url() }))
 type RepositoryIdentity = z.infer<typeof RepositoryIdentity>
 const REPO_FIELDS = "url,nameWithOwner,defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
 const FRESH_MS = 60_000
-const CommandOutput = z.object({ stdout: z.string() })
+/**
+ * Who a checkout's repository is on GitHub and how it merges. It changes when the person renames the repository or
+ * changes its settings on GitHub, never as work happens, and a summaries' pass asks it of every checkout: kept five
+ * minutes, 54 checkouts were a request every six seconds at rest.
+ */
+const REPOSITORY_FRESH_MS = 30 * 60_000
+/** A pull request's checks once every one of them ended: only a re-run or a late workflow changes them at that head. */
+const ENDED_CHECKS_FRESH_MS = 15 * 60_000
+/**
+ * A checkout `gh` refused before asking GitHub (no remote on a GitHub host). Only the person adding a remote changes
+ * that; asked again each minute, every such checkout started a `gh` a minute while a window was open.
+ */
+const REFUSED_HERE_MS = 10 * 60_000
+const REFUSED_HERE = /no git remotes found|none of the git remotes.*known GitHub host/i
+const CommandOutput = z.lazy(() => z.object({ stdout: z.string() }))
+const CommandFailure = z.lazy(() => z.object({ stderr: z.string() }))
+const EndedChecks = z.lazy(() => z.object({ data: z.object({ repository: z.object({ pullRequest: z.object({ commits: z.object({ nodes: z.array(z.object({ commit: z.object({ statusCheckRollup: z.object({ contexts: z.object({
+  nodes: z.array(z.looseObject({ status: z.string().nullish(), state: z.string().nullish() })),
+}) }).nullable() }) })) }) }) }) }) }))
+
+/** A checks reading whose every check ended stands `ENDED_CHECKS_FRESH_MS`; one with none, or one still going, a minute. */
+function checksHeld(output: string): number | undefined {
+  let value: unknown
+  try { value = JSON.parse(output) } catch { return undefined }
+  const parsed = EndedChecks.safeParse(value)
+  const checks = parsed.success ? parsed.data.data.repository.pullRequest.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [] : []
+  const ended = (check: { status?: string | null; state?: string | null }) => check.status !== undefined && check.status !== null
+    ? check.status === "COMPLETED"
+    : ["SUCCESS", "FAILURE", "ERROR"].includes(check.state ?? "")
+  return checks.length > 0 && checks.every(ended) ? ENDED_CHECKS_FRESH_MS : undefined
+}
 const MAX_READS = 512
+/**
+ * What the conditional reads' kept answers (`validators`) hold together, in characters: past it the least recently
+ * answered go, and their next read is sent whole. Held by count alone, the person's host kept 110 commits' check runs
+ * at about 250 KB each, 27 MB of answers to heads nobody would ask about again (2026-12-06).
+ */
+export const VALIDATOR_CHARS = 8 * 1024 * 1024
 
 type Runner = (cwd: string, args: string[], env: Readonly<Record<string, string>> | undefined, now: () => number) => Promise<string>
-interface Entry { until: number; value: Promise<string>; etag?: string; body?: string; repository?: true; repositoryFailed?: true }
+interface Entry { until: number; value: Promise<string>; repository?: true; repositoryFailed?: true }
 interface Deps {
   run: Runner
   common(cwd: string): Promise<string>
   branch(cwd: string): Promise<string>
+  /** Whether the folder is there: a read that names its repository by the folder's remote isn't sent for one that's gone. */
+  exists?(cwd: string): Promise<boolean>
   now(): number
   /** Fixed labels and counters only: never arguments, query text, output, authentication or repository names. */
   trace?(event: "request" | "cached" | "limited" | "unchanged", kind: string): void
@@ -69,6 +107,17 @@ export class GitHubRepositoryLookupError extends Error {
     super(GITHUB_REPOSITORY_LOOKUP_FAILED)
     this.name = "GitHubRepositoryLookupError"
     this.retryAt = retryAt
+  }
+}
+
+/**
+ * The folder a read would find its repository from is gone (a Thread's worktree whose checkout was deleted): nothing
+ * is asked of `gh`, which could only fail. A summaries' pass asked it every minute of each such checkout.
+ */
+export class GitHubFolderGone extends Error {
+  constructor() {
+    super("This folder is gone, so it has no GitHub repository to read")
+    this.name = "GitHubFolderGone"
   }
 }
 
@@ -104,6 +153,7 @@ export class GitHubReads {
    * still sends `If-None-Match`, and an unchanged answer (304) costs nothing of the login's limit.
    */
   private readonly validators = new Map<string, { etag: string; body: string }>()
+  private validatorChars = 0
   private tail: Promise<unknown> = Promise.resolve()
   private blockedUntil = 0
   private failures = 0
@@ -118,11 +168,13 @@ export class GitHubReads {
     const explicit = args.indexOf("--repo")
     const common = await this.scope(cwd)
     const scope = explicit >= 0 ? args[explicit + 1]! : common
+    const byFolder = explicit < 0 && (args[0] === "pr" || (args[0] === "repo" && args[1] === "view" && (args[2] === undefined || args[2].startsWith("--"))) || (args[0] === "api" && args.some(arg => arg.includes("{owner}"))))
+    if (byFolder && this.deps.exists && !(await this.deps.exists(cwd))) throw new GitHubFolderGone()
     const prefix = `${auth}:${scope}:`
     const fields = args.indexOf("--json")
     if (args[0] === "pr" && ["view", "list"].includes(args[1]!) && fields >= 0 && !args.includes("--search")) {
       // One repository snapshot feeds all the usual lists and views. A PR outside the bounded list gets its own read.
-      const repository = RepositoryIdentity.parse(JSON.parse(await this.read(`${prefix}repo`, cwd, ["repo", "view", ...(explicit >= 0 ? [scope] : []), "--json", REPO_FIELDS], env, 5 * FRESH_MS)))
+      const repository = RepositoryIdentity.parse(JSON.parse(await this.read(`${prefix}repo`, cwd, ["repo", "view", ...(explicit >= 0 ? [scope] : []), "--json", REPO_FIELDS], env, REPOSITORY_FRESH_MS)))
       const repo = repository.nameWithOwner.toLowerCase()
       const hostname = new URL(repository.url).hostname
       if (!repo) throw new Error("GitHub did not name this repository")
@@ -151,7 +203,7 @@ export class GitHubReads {
             const head = z.object({ headRefOid: z.string() }).safeParse(JSON.parse(value))
             if (!expectedHead || head.success && head.data.headRefOid === expectedHead) return value
           }
-          return graphPull(await this.read(`${key}${checksOnly ? `:checks:${expectedHead ?? "remote"}` : ""}`, cwd, ["api", "graphql", "--hostname", hostname, "-f", `query=${checksOnly ? CHECK_QUERY : PULL_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`], env))
+          return graphPull(await this.read(`${key}${checksOnly ? `:checks:${expectedHead ?? "remote"}` : ""}`, cwd, ["api", "graphql", "--hostname", hostname, "-f", `query=${checksOnly ? CHECK_QUERY : PULL_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`], env, FRESH_MS, checksOnly ? checksHeld : undefined))
         }
         // Ambiguous fork/branch selection keeps gh's own upstream resolution, never a same-name guess.
         return this.read(`${auth}:${hostname}/${repo}:branch:${selected}`, cwd, args, env)
@@ -159,7 +211,7 @@ export class GitHubReads {
     }
     const graphRead = args[0] === "api" && args[1] === "graphql" && args.some(arg => /^query=\s*query[\s({]/.test(arg))
     const read = graphRead || (args[0] === "repo" && args[1] === "view") || (args[0] === "pr" && args[1] === "list") || (args[0] === "run" && ["view", "list"].includes(args[1]!)) || args[0] === "api" && !args.includes("--method") && !args.includes("-X") && !args.includes("-f") && !args.includes("-F")
-    if (args[0] === "repo" && args[1] === "view" && args[2] === "--json") return this.read(`${prefix}repo`, cwd, ["repo", "view", "--json", REPO_FIELDS], env, 5 * FRESH_MS).then(output => {
+    if (args[0] === "repo" && args[1] === "view" && args[2] === "--json") return this.read(`${prefix}repo`, cwd, ["repo", "view", "--json", REPO_FIELDS], env, REPOSITORY_FRESH_MS).then(output => {
       this.rememberRepository(common, auth, RepositoryIdentity.parse(JSON.parse(output)))
       return output
     })
@@ -212,13 +264,17 @@ export class GitHubReads {
     return found
   }
 
-  private read(key: string, cwd: string, args: string[], env?: Readonly<Record<string, string>>, freshMs = FRESH_MS): Promise<string> {
+  /** `held`: how long this answer stands instead of `freshMs`, decided by what it says; undefined keeps `freshMs`. */
+  private read(key: string, cwd: string, args: string[], env?: Readonly<Record<string, string>>, freshMs = FRESH_MS, held?: (output: string) => number | undefined): Promise<string> {
     const prior = this.entries.get(key)
     if (prior && prior.until > this.deps.now()) {
       this.deps.trace?.("cached", args[0]!)
       return prior.value
     }
-    if (this.entries.size >= MAX_READS && !prior) {
+    // An answer past its time is asked for again, by its kept ETag (`validators`) where it has one: left here, it held
+    // its whole body until the next write forgot it.
+    for (const [old, value] of this.entries) if (value.until <= this.deps.now() && !this.keepRepositoryRead(value)) this.entries.delete(old)
+    if (this.entries.size >= MAX_READS && !this.entries.has(key)) {
       for (const [old, value] of this.entries) if (value.until !== Infinity && !this.keepRepositoryRead(value)) this.entries.delete(old)
       if (this.entries.size >= MAX_READS) throw new Error("GitHub has too many readings waiting. Try again later.")
     }
@@ -226,7 +282,7 @@ export class GitHubReads {
     // Only plain REST GETs: jq output cannot be reused as an HTTP body, and GraphQL has no ETag contract.
     const conditional = args[0] === "api" && args.length === 2 && args[1] !== "graphql"
     const include = args[0] === "api" && !args.includes("--include")
-    const validator = conditional ? (prior?.etag !== undefined && prior.body !== undefined ? { etag: prior.etag, body: prior.body } : this.validators.get(key)) : undefined
+    const validator = conditional ? this.validators.get(key) : undefined
     entry.value = this.send(cwd, include ? [...args, "--include", ...(validator ? ["-H", `If-None-Match: ${validator.etag}`] : [])] : args, env).catch((cause: unknown) => {
       // `gh api` exits 1 on a 304, its response on standard output: that's the unchanged answer, not a failure.
       const failed = CommandOutput.safeParse(cause)
@@ -239,28 +295,40 @@ export class GitHubReads {
           if (validator === undefined) throw new Error("GitHub returned an unowned conditional response")
           // An unchanged answer costs nothing of the login's limit; said apart so a budget can be read from the log.
           this.deps.trace?.("unchanged", args[0]!)
-          entry.body = validator.body
-          entry.etag = validator.etag
-        } else {
-          entry.body = response.body
-          entry.etag = response.headers.get("etag")
-        }
-        if (conditional && entry.etag !== undefined) {
-          if (this.validators.size >= MAX_READS && !this.validators.has(key)) this.validators.delete(this.validators.keys().next().value!)
-          this.validators.set(key, { etag: entry.etag, body: entry.body! })
-        }
-        output = entry.body!
+          output = validator.body
+        } else output = response.body
+        const etag = response.status === 304 ? validator!.etag : response.headers.get("etag")
+        if (conditional && etag !== undefined) this.keepValidator(key, etag, output)
       }
-      entry.until = this.deps.now() + freshMs
+      entry.until = this.deps.now() + (held?.(output) ?? freshMs)
       return output
     }).catch(cause => {
-      // Negative readings are shared for one minute too. Never serve old checks after a failed refresh.
-      entry.until = cause instanceof GitHubRepositoryLookupError ? cause.retryAt : this.deps.now() + FRESH_MS
+      // Negative readings are shared for one minute too, a refusal that never left this Mac longer. Never serve old
+      // checks after a failed refresh.
+      const stderr = CommandFailure.safeParse(cause)
+      entry.until = cause instanceof GitHubRepositoryLookupError ? cause.retryAt : this.deps.now() + (stderr.success && REFUSED_HERE.test(stderr.data.stderr) ? REFUSED_HERE_MS : FRESH_MS)
       if (cause instanceof GitHubRepositoryLookupError) entry.repositoryFailed = true
       throw cause
     })
     this.entries.set(key, entry)
     return entry.value
+  }
+
+  /** Keeps `key`'s last answer as its newest, letting the least recently answered go past `MAX_READS` or `VALIDATOR_CHARS`. */
+  private keepValidator(key: string, etag: string, body: string): void {
+    const prior = this.validators.get(key)
+    if (prior) {
+      this.validators.delete(key)
+      this.validatorChars -= prior.body.length
+    }
+    if (body.length > VALIDATOR_CHARS) return
+    this.validators.set(key, { etag, body })
+    this.validatorChars += body.length
+    for (const [old, kept] of this.validators) {
+      if (this.validators.size <= MAX_READS && this.validatorChars <= VALIDATOR_CHARS) break
+      this.validators.delete(old)
+      this.validatorChars -= kept.body.length
+    }
   }
 
   private send(cwd: string, args: string[], env?: Readonly<Record<string, string>>): Promise<string> {

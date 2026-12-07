@@ -55,7 +55,7 @@ export type LeaveOutcome =
   | { kind: "stayed"; paths: string[] }
   | { kind: "nothing" }
 
-const StayedSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), z.object({ paths: z.array(z.string()), at: z.number() })) })
+const StayedSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.record(z.string(), z.object({ paths: z.array(z.string()), at: z.number() })) }))
 
 export class CheckoutLeave {
   readonly #folder: string

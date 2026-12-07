@@ -3,6 +3,7 @@ import { useAcp, activeLiveAcp } from "@/state/acp"
 import { useHarnessLabels } from "@/components/rail/harness-meta"
 import { describeTransferRecovery } from "@mako/host/contracts/operation-recovery"
 import type { ComposerNotice } from "@/extend/notices"
+import { openSettings } from "@/lib/open-settings"
 
 /** A provider switch above the composer while it is prepared or went wrong; once accepted it lives in the history. */
 export function useTransferNotice(): ComposerNotice | null {
@@ -30,7 +31,7 @@ export function useTransferNotice(): ComposerNotice | null {
     ) : undefined,
     actions: transfer.compaction && state.kind === "failed" && ["auth", "permission", "sign-in-check", "wrong-account", "plan"].includes(state.failure ?? "")
       ? [{ label: state.failure === "auth" ? "Sign in" : "Check account", primary: true,
-        onClick: () => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" })) }]
+        onClick: () => openSettings("agents") }]
       : troubled && recovery.retryLabel
       ? [{ label: recovery.retryLabel, primary: true, disabled: !id, onClick: () => { if (id) void retryTransfer(id, transfer.input.id) } }]
       : undefined,

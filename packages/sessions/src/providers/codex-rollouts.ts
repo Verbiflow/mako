@@ -59,11 +59,11 @@ export function namedRollout(candidates: readonly string[], named: string | unde
   return candidates.find((path) => plainRecordPath(path) === plain)
 }
 
-const HistoryBase = z.object({
+const HistoryBase = z.lazy(() => z.object({
   thread_id: z.string().regex(ANY_ID),
   end_byte_offset: z.number().int().nonnegative(),
-})
-const Meta = z.object({
+}))
+const Meta = z.lazy(() => z.object({
   type: z.literal("session_meta"),
   payload: z.object({
     id: z.string(),
@@ -80,7 +80,7 @@ const Meta = z.object({
     originator: z.string().nullish(),
     history_base: HistoryBase.nullish(),
   }),
-})
+}))
 export type RolloutMeta = z.infer<typeof Meta>["payload"]
 
 /** A rollout's history, oldest first, and what of it this machine doesn't keep. */

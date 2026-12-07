@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.5"
   },
   "about": "Read only lines 10 to 20 of log.md with your file read tool, once, and tell me the last line you were shown. Don't run commands. A read of lines 10 to 20 of a long file, so a harness's own cut can be told from one the model asked for.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-d1ab83cf230e3d52172f330e63dcd0b8c563aa6bff56eede5984aca39ca38be1/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-b8a90be3245454929bb5c2c9fe02be7aaaf3c341cdc2aba33f75c23a6bc0c292/store.db",
       "known": []
     }
   ]

@@ -43,7 +43,7 @@ interface Originals {
   record(path: string, id: string): Promise<EntryOriginal | null>
   streams: string
 }
-const snapshotIdentity = z.object({
+const snapshotIdentity = z.lazy(() => z.object({
   session: z.object({ id: z.string() }), revision: z.number(), createdAt: z.number(),
   // These are already typed internal arrays. Check the response category
   // without cloning/validating every retained block on the host's main loop.
@@ -51,9 +51,9 @@ const snapshotIdentity = z.object({
   permissions: z.custom<LiveSnapshot["permissions"]>(Array.isArray),
   requests: z.custom<LiveSnapshot["requests"]>(Array.isArray),
   base: z.object({ entries: z.custom<Entry[]>(Array.isArray), start: z.number() }).nullable(),
-})
-const snapshotContainer = z.object({ snapshot: snapshotIdentity.nullable() })
-const resultArray = z.array(z.unknown())
+}))
+const snapshotContainer = z.lazy(() => z.object({ snapshot: snapshotIdentity.nullable() }))
+const resultArray = z.lazy(() => z.array(z.unknown()))
 
 /** The journal stays complete. Only display windows and explicitly requested
  * details cross the bridge; every read is pinned to an immutable capture. */

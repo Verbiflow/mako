@@ -16,10 +16,10 @@ export const CONNECTION_KEYS_PATH = "/.well-known/jwks.json"
 const B64U = z.string().regex(/^[A-Za-z0-9_-]*$/)
 
 /** One published key: ML-DSA-65 (`AKP`) or Ed25519 (`OKP`), by its `kid`. Any other is passed over. */
-const ConnectionKeySchema = z.discriminatedUnion("kty", [
+const ConnectionKeySchema = z.lazy(() => z.discriminatedUnion("kty", [
   z.object({ kty: z.literal("AKP"), alg: z.literal("ML-DSA-65"), pub: B64U.min(1), kid: z.string().min(1) }),
   z.object({ kty: z.literal("OKP"), crv: z.literal("Ed25519"), x: B64U.min(1), kid: z.string().min(1) }),
-])
+]))
 export type ConnectionKey = z.infer<typeof ConnectionKeySchema>
 
 /** The keys a gateway publishes, each read on its own: one of a kind this build doesn't know is left out. */
@@ -28,8 +28,8 @@ export const ConnectionKeysSchema = z.lazy(() => z.object({ keys: z.array(z.unkn
   return read.success ? [read.data] : []
 })))
 
-const HeaderSchema = z.object({ alg: z.string(), kid: z.string() })
-const ClaimsSchema = z.object({
+const HeaderSchema = z.lazy(() => z.object({ alg: z.string(), kid: z.string() }))
+const ClaimsSchema = z.lazy(() => z.object({
   sub: z.string().min(1).max(200),
   did: z.string().min(1).max(200),
   dkd: z.string().min(1).max(40),
@@ -39,9 +39,9 @@ const ClaimsSchema = z.object({
   iss: z.string().min(1).max(200),
   // One audience or several: read as a list either way.
   aud: z.union([z.string().transform((audience) => [audience]), z.array(z.string())]),
-})
+}))
 
-const SaidClaimsSchema = z.object({ iss: z.string().optional(), sub: z.string().optional(), did: z.string().optional() })
+const SaidClaimsSchema = z.lazy(() => z.object({ iss: z.string().optional(), sub: z.string().optional(), did: z.string().optional() }))
 
 /**
  * The longest a gateway's connection token lives: the gateway's `CONNECTION_TOKEN_SECONDS`, which an environment may

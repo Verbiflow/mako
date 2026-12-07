@@ -17,7 +17,7 @@ const retiredScripts = new Map<string, string>([
   ["mako-control", "computer-tools-main.js"],
   ["mako-local-tools", "local-tools-main.js"],
 ])
-const RetiredLaunchSchema = z
+const RetiredLaunchSchema = z.lazy(() => z
   .object({
     command: z.union([z.string(), z.array(z.string())]).optional(),
     args: z.array(z.string()).optional(),
@@ -31,13 +31,13 @@ const RetiredLaunchSchema = z
           : []),
       ...(value.args ?? []),
     ],
-  }))
-const McpFileSchema = z
+  })))
+const McpFileSchema = z.lazy(() => z
   .object({
     mcpServers: z.record(z.string(), z.json()).optional(),
     mcp: z.record(z.string(), z.json()).optional(),
   })
-  .catchall(z.json())
+  .catchall(z.json()))
 
 export interface RetiredMcpLaunch {
   command?: string | readonly string[]

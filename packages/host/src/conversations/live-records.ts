@@ -28,6 +28,7 @@ import { conversationControl, residentOf, type Dependencies, type Resident } fro
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
 import { isPaged, pagedWeight } from "./paged-entries.js"
 import { WalPrimer } from "./wal-primer.js"
+import { JournalDormancy } from "./journal-dormancy.js"
 
 /**
  * What the host holds of conversations nothing is using; see `ResidencyBudget`.
@@ -201,10 +202,13 @@ export class LiveRecords {
   private readonly primer = new WalPrimer()
   /** Where running turns' streamed rows are written (`JournalWriter`); `MAKO_JOURNAL_WRITER=0` has each journal write its own, as before. */
   private readonly writer = process.env.MAKO_JOURNAL_WRITER === "0" ? undefined : new JournalWriter()
+  /** Closes the connections of journals in memory that nothing has used for a while (`LiveJournal.sleep`). */
+  private readonly dormancy: JournalDormancy
 
   constructor(dependencies: Dependencies, hooks: RecordHooks) {
     this.dependencies = dependencies
     this.hooks = hooks
+    this.dormancy = new JournalDormancy(dependencies.dormantMs)
   }
 
   /**
@@ -290,6 +294,7 @@ export class LiveRecords {
     resident.journal.checkpointWith(this.primer)
     if (this.writer) resident.journal.writeWith(this.writer)
     resident.journal.rest()
+    resident.journal.sleepWith(this.dormancy)
     this.residents.set(resident.snapshot.session.id, resident)
     // A fork made now joins the index as a saved one does at `open`.
     const ancestry = resident.snapshot.control?.ancestry
@@ -868,6 +873,7 @@ export class LiveRecords {
     this.sweepTimer = undefined
     clearTimeout(this.idleTimer)
     this.idleTimer = undefined
+    this.dormancy.stop()
     return this.readers.stop()
   }
 

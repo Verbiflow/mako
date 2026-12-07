@@ -15,7 +15,8 @@ export type DeskSettingsRoute = Extract<ScreenRoute, { kind: "settings" | "setup
  */
 export default function DeskSettings({ route, open }: { route: DeskSettingsRoute; open: (next: ScreenRoute) => void }) {
   if (route.kind === "setup") return <SetupScreen project={route.project} onBack={() => open({ kind: "settings" })} desk />
-  return <DeskSettingsPanes open={open} />
+  // An address naming a section (`settings/usage`, a phone's Usage screen opened here) opens at it.
+  return <DeskSettingsPanes open={open} named={route.section} />
 }
 
 /** The part of an asked-for section after "#", as `SettingsPanes` lights it. */
@@ -24,7 +25,7 @@ function anchorOf(asked: string | undefined): { anchor: string; at: number } | u
   return anchor ? { anchor, at: performance.now() } : undefined
 }
 
-function DeskSettingsPanes({ open }: { open: (next: ScreenRoute) => void }) {
+function DeskSettingsPanes({ open, named }: { open: (next: ScreenRoute) => void; named: string | undefined }) {
   const sections = useMemo(() => webSettingsSections((project) => open({ kind: "setup", project })), [open])
   // A section asked for by name opens here as on the desk: its id or an id merged into it, the part after "#" a group.
   const resolve = (asked: string | undefined) => {
@@ -32,7 +33,14 @@ function DeskSettingsPanes({ open }: { open: (next: ScreenRoute) => void }) {
     return sections.find((entry) => entry.id === id || entry.aliases?.includes(id ?? ""))?.id
   }
   const [first] = useState(() => takeAskedSettingsSection())
-  const [section, setSection] = useState(() => resolve(first) ?? sections[0]!.id)
+  const [section, setSection] = useState(() => resolve(first) ?? resolve(named) ?? sections[0]!.id)
+  // A newly named one moves the panes once; choosing another section after is the person's.
+  const [lastNamed, setLastNamed] = useState(named)
+  if (named !== lastNamed) {
+    setLastNamed(named)
+    const id = resolve(named)
+    if (id) setSection(id)
+  }
   // The setting the link names after "#", lit once its section is drawn, and again each time it's asked for.
   const [asked, setAsked] = useState(() => anchorOf(first))
   useEffect(() => onSettingsSectionAsked((next) => {

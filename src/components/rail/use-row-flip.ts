@@ -121,12 +121,16 @@ export function useRowFlip<Order>(
       cancelIdle(refresh.current)
       refresh.current = null
     }
+    // Rows in the same order, a first fill or a new scene: nothing moves, and the places are read when the frame is
+    // idle, never by forcing a layout inside the commit. At start that read was the whole desk's first layout, about a
+    // sixth of the long task before the first Thread, and the rail's rows arriving read it again (`npm run audit:desk`,
+    // `start`).
+    if (previous.current?.scene !== scene) previous.current = null
     const before = previous.current
-    if (before && before.scene === scene && before.order === order) {
+    if (!before || before.order === order) {
       refresh.current = whenIdle(() => {
         refresh.current = null
-        if (previous.current !== before) return
-        if (nodes.some(gliding)) return
+        if (previous.current !== before || nodes.some(gliding)) return
         previous.current = { scene, order, tops: measure(root, nodes).tops }
       })
       return
@@ -137,7 +141,6 @@ export function useRowFlip<Order>(
         if (running.id === FLIP) running.cancel()
     const { bounds, origin, tops } = measure(root, nodes)
     previous.current = { scene, order, tops }
-    if (!before || before.scene !== scene) return
     if (document.hidden || reducedMotion()) return
     // Back to screen coordinates for the "is this worth animating" test: a
     // row nobody can see should not schedule an animation.

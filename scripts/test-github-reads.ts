@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { GitHubReads, GitHubRepositoryLookupError } from "@mako/host/git/github-reads"
+import { GitHubReads, GitHubRepositoryLookupError, VALIDATOR_CHARS } from "@mako/host/git/github-reads"
 
 let now = 0
 const calls: string[][] = []
@@ -109,6 +109,28 @@ now += 60_001
 assert.equal(await rest.run("/one", ["api", "user"]), '{"id":7}')
 assert.equal(request, 2)
 
+// Kept answers are held to VALIDATOR_CHARS: a commit's check runs (a quarter of a megabyte each on the person's host)
+// let the least recently answered go, which is then read whole; the newest still sends its ETag.
+const big = "x".repeat(VALIDATOR_CHARS / 8)
+const conditional: string[] = []
+const heavy = new GitHubReads({ now: () => now, common: async cwd => cwd, branch: async () => "fix", run: async (_cwd, args) => {
+  const tag = args.find(arg => arg.startsWith("If-None-Match: "))
+  conditional.push(tag ?? "")
+  const sha = /commits\/(\w+)\//.exec(args[1]!)![1]!
+  if (tag) throw Object.assign(new Error("Command failed: gh api"), { code: 1, stdout: `HTTP/2.0 304 Not Modified\nETag: ${sha}\n\n`, stderr: "gh: HTTP 304" })
+  return `HTTP/2.0 200 OK\nETag: ${sha}\n\n${big}`
+} })
+const runs = (sha: number) => ["api", `repos/fixture/project/commits/${sha}/check-runs?per_page=100`]
+for (let sha = 0; sha < 20; sha += 1) assert.equal((await heavy.run("/repo", runs(sha))).length, big.length)
+now += 60_001
+assert.equal((await heavy.run("/repo", runs(19))).length, big.length, "the newest answer is kept")
+assert.equal(conditional.at(-1), "If-None-Match: 19", "and asked for again by its ETag")
+assert.equal((await heavy.run("/repo", runs(0))).length, big.length)
+assert.equal(conditional.at(-1), "", "the oldest past the budget is read whole")
+now += 60_001
+await heavy.run("/repo", runs(0))
+assert.equal(conditional.at(-1), "If-None-Match: 0", "and kept again as the newest")
+
 // Filtering a full snapshot must not hide older open PRs, and explicit large lists keep their contract.
 const fullCalls: string[][] = []
 const full = new GitHubReads({ now: () => now, common: async () => "/repo", branch: async () => "fix", run: async (_cwd, args) => {
@@ -120,7 +142,7 @@ await full.run("/repo", ["pr", "list", "--limit", "20", "--json", "number"])
 assert.ok(fullCalls.some(args => args.includes("20")), "a short filtered snapshot falls back to the full requested query")
 await full.run("/repo", ["pr", "list", "--state", "all", "--limit", "100", "--json", "number"])
 assert.ok(fullCalls.some(args => args.includes("100")))
-console.log("GitHub reader: shared snapshots, serial admission, invalidation, credential isolation, backoff and ETags passed")
+console.log("GitHub reader: shared snapshots, serial admission, invalidation, credential isolation, backoff, ETags and their byte budget passed")
 
 // A failed refresh never falls back to an old passing check, and a denied write is not retried.
 now += 60_001
@@ -193,3 +215,40 @@ await scoped.run("/one/other-alias", list)
 assert.equal(scopedQueries.length, beforeScope + 1)
 assert.equal(scopedQueries.at(-1), "one")
 console.log("GitHub ref invalidation: canonical aliases share eviction; other repositories and foreign waits retain their readings")
+
+// At rest, what can't have changed isn't asked again: a repository's identity for half an hour, a pull request's
+// checks once all ended for a quarter of an hour (a minute while any runs), a checkout `gh` refused before asking
+// GitHub for ten minutes, and nothing at all for a folder that's gone.
+{
+  let clock = 0, running = true, gone = false
+  const asked: string[] = []
+  const rest = new GitHubReads({ now: () => clock, common: async cwd => cwd, branch: async () => "fix", exists: async () => !gone, run: async (cwd, args) => {
+    asked.push(args[0] === "repo" ? `repo ${cwd}` : args.some(arg => arg.startsWith("number=")) ? "checks" : "list")
+    if (cwd === "/local") throw Object.assign(new Error("Command failed: gh"), { stderr: "none of the git remotes configured for this repository point to a known GitHub host" })
+    if (args[0] === "repo") return JSON.stringify({ nameWithOwner: "fixture/project", url: "https://github.com/fixture/project" })
+    if (!args.some(arg => arg.startsWith("number="))) return "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequests: { nodes: [pull()] } } } })
+    const check = running ? { __typename: "CheckRun", name: "build", status: "IN_PROGRESS" } : { __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" }
+    return "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequest: { ...pull(), latestReviews: null, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [check] } } } }] } } } } })
+  } })
+  const checks = ["pr", "view", "7", "--json", "number,headRefOid,statusCheckRollup"]
+  const count = (what: string) => asked.filter(each => each === what).length
+  for (let minute = 0; minute < 30; minute++, clock += 60_000) {
+    if (minute === 3) running = false
+    await rest.run("/repo", checks)
+    await rest.run("/local", list).catch(() => {})
+  }
+  assert.equal(count("repo /repo"), 1, "a repository's identity stands half an hour")
+  assert.equal(count("repo /local"), 3, "a checkout refused here is asked again every ten minutes, not every minute")
+  assert.equal(count("checks"), 4 + 1, "checks are read each minute while one runs, then each quarter hour once all ended")
+  await rest.forgetRepository("/repo")
+  await rest.run("/repo", checks)
+  assert.equal(count("checks"), 6, "a push to the repository reads its checks again at once")
+  gone = true
+  const before = asked.length
+  await assert.rejects(rest.run("/repo", list), (error: Error) => error.name === "GitHubFolderGone")
+  await assert.rejects(rest.run("/repo", ["api", "repos/{owner}/{repo}/pulls"]), (error: Error) => error.name === "GitHubFolderGone")
+  assert.equal(asked.length, before, "a folder that's gone starts no gh")
+  await rest.run("/repo", ["api", "repos/fixture/project/issues/1"])
+  assert.equal(asked.length, before + 1, "a read naming its repository doesn't need the folder")
+  console.log("GitHub at rest: identity, ended checks and refusals held; gone folders ask nothing")
+}

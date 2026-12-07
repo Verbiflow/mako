@@ -329,7 +329,7 @@ async function audit() {
  * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
  * throttled when hidden, and the caller shows it.
  */
-async function open(query = "", { ready = true, shown = false } = {}) {
+async function open(query = "", { ready = true, shown = false, profile = "" } = {}) {
   const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
   const page = window.webContents
   // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
@@ -355,6 +355,13 @@ async function open(query = "", { ready = true, shown = false } = {}) {
       if (details.level === "error") console.log(`[page] ${details.message}`)
     })
   }
+  // With `MAKO_DESK_AUDIT_PROFILE`, a page opened with `profile` is profiled from its navigation (`start`'s first load).
+  const startProfile = profile && process.env.MAKO_DESK_AUDIT_PROFILE
+  if (startProfile) {
+    await send("Profiler.enable")
+    await send("Profiler.setSamplingInterval", { interval: 100 })
+    await send("Profiler.start")
+  }
   await page.loadURL(`${settings.url}${query}`).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
@@ -362,7 +369,10 @@ async function open(query = "", { ready = true, shown = false } = {}) {
     await until("Boolean(document.querySelector('[data-exchange]'))", "a transcript's turn")
     await evaluate("document.fonts.ready.then(() => true)")
   }
-  const close = () => window.destroy()
+  const close = async () => {
+    if (startProfile) await writeFile(join(startProfile, `${profile}.cpuprofile`), JSON.stringify((await send("Profiler.stop")).profile))
+    window.destroy()
+  }
   /** With `MAKO_DESK_AUDIT_PROFILE=<folder>`, a CPU profile of `run` there as `<name>.cpuprofile`. */
   const profiled = async (name, run) => {
     const folder = process.env.MAKO_DESK_AUDIT_PROFILE
@@ -398,7 +408,7 @@ const PHASES = {
     const runs = []
     let commitsToTurn = []
     for (let run = 0; run < settings.runs; run += 1) {
-      const desk = await open("", { ready: false })
+      const desk = await open("", { ready: false, profile: run === 0 ? "start" : "" })
       await desk.until("window.__perf.firstTurn > 0", "the first turn", 60_000)
       const commits = await desk.evaluate("window.__perf.commits")
       commitsToTurn.push(commits)
@@ -414,7 +424,7 @@ const PHASES = {
         return { paint, mock, turn, interactive: Math.max(turn, last), longTasksToTurn: before.length, longTaskMsToTurn: before.reduce((total, task) => total + task.ms, 0), longestToTurn: Math.max(0, ...before.map((task) => task.ms)), longTasks5s: tasks.length, longTaskMs5s: tasks.reduce((total, task) => total + task.ms, 0), scriptsLoaded: scripts.length, scriptKB: scripts.reduce((total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0), 0) / 1024, nodes: document.getElementsByTagName('*').length }
       })()`)
       const metric = await desk.metrics()
-      desk.close()
+      await desk.close()
       runs.push({
         fcpMs: read.paint,
         firstTurnMs: read.turn,

@@ -128,7 +128,11 @@ const GOOGLE_PRICES = new Map<string, ModelPrice>([
 
 /** The list price of `model` as of `at` (epoch ms), from `CURRENT_PRICE_TABLE`; `null` for a model the table doesn't list. */
 export function listPrice(model: string | undefined, at = Date.now()): ModelPrice | null {
-  const key = pricingKey(model)
+  return listedPrice(pricingKey(model), at)
+}
+
+/** `listPrice` by the table's key (`pricingKey`), for a caller that works each model's key out once. */
+export function listedPrice(key: string | null, at = Date.now()): ModelPrice | null {
   if (key === null) return null
   const listed = CLAUDE_PRICES.get(key) ?? OPENAI_PRICES.get(key) ?? GOOGLE_PRICES.get(key)
   if (!listed) return null
@@ -137,6 +141,14 @@ export function listPrice(model: string | undefined, at = Date.now()): ModelPric
 
 /** The table a `listPrice` reads, for a line that names where a price came from. */
 export const LIST_PRICE_TABLE = CURRENT_PRICE_TABLE.id
+
+/**
+ * Every model the table lists, by its key, for a person choosing which listed model's price another model takes. A
+ * function, so the desk's first paint, which reads this module for the model picker, doesn't build the list.
+ */
+export function listedModels(): string[] {
+  return [...CLAUDE_PRICES.keys(), ...OPENAI_PRICES.keys(), ...GOOGLE_PRICES.keys()]
+}
 
 /** A tier of `priceTier`: how dear a model is, 1 the cheapest. */
 export type PriceTier = 1 | 2 | 3 | 4

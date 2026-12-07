@@ -39,8 +39,8 @@ export type AppshotRead = (
   args: JsonObject
 ) => Promise<AppshotReply>
 
-const BoundsSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
-const WindowListSchema = z.object({
+const BoundsSchema = z.lazy(() => z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }))
+const WindowListSchema = z.lazy(() => z.object({
   windows: z
     .array(
       z.looseObject({
@@ -55,9 +55,9 @@ const WindowListSchema = z.object({
       })
     )
     .max(2000),
-})
+}))
 type ListedWindow = z.infer<typeof WindowListSchema>["windows"][number]
-const PictureSchema = z.looseObject({
+const PictureSchema = z.lazy(() => z.looseObject({
   app_name: z.string().optional(),
   window_title: z.string().optional(),
   window_bounds: BoundsSchema.optional(),
@@ -65,8 +65,8 @@ const PictureSchema = z.looseObject({
   screenshot_height: z.number().optional(),
   screenshot_scale: z.number().optional(),
   screenshot_frame_valid: z.boolean().optional(),
-})
-const PermissionsSchema = z.looseObject({ screen_recording: z.boolean().optional() })
+}))
+const PermissionsSchema = z.lazy(() => z.looseObject({ screen_recording: z.boolean().optional() }))
 
 /**
  * How far the driver walks a window's tree for an Appshot. Web content nests

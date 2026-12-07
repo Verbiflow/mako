@@ -66,14 +66,14 @@ type InboxItem = Extract<OpenCodeEvent, { type: "session.inbox.enqueued" }>["dat
 type InterruptReason = Extract<OpenCodeEvent, { type: "session.execution.interrupted" }>["data"]["reason"]
 
 /** A notice's metadata: what ended (a shell, or a subagent's session), and how. */
-const NoticeMetadata = z.object({
+const NoticeMetadata = z.lazy(() => z.object({
   source: z.string().optional(),
   state: z.string().optional(),
   shellID: z.string().optional(),
   childID: z.string().optional(),
   exit: z.number().int().optional(),
   signal: z.string().optional(),
-})
+}))
 
 export function openCodeNotice(item: InboxItem): OpenCodeNotice | undefined {
   if (item.type !== "synthetic") return undefined
@@ -139,6 +139,7 @@ export const OPENCODE_QUIET_CONTENT = new Set<string>([
   "session.reasoning.ended",
   "session.tool.input.delta",
   "session.tool.input.ended",
+  "session.tool.durable",
   "session.step.streamed",
   "session.step.first-token",
   "session.step.failed",
@@ -164,7 +165,7 @@ export const OPENCODE_DECODED = new Set<string>([
   "session.revert.committed",
 ])
 
-const SessionScope = z.object({ sessionID: z.string() })
+const SessionScope = z.lazy(() => z.object({ sessionID: z.string() }))
 
 /** The stored message OpenCode projects from an event that names none: the event's id under the message prefix. */
 function projectedMessage(eventID: string): string {

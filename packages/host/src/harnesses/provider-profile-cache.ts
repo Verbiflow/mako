@@ -12,7 +12,7 @@ import type { HarnessProfile } from "../contracts/providers-acp.js"
 import { publishFile } from "../base/published-files.js"
 import { JsonValueSchema, jsonStoreAccess } from "@mako/sessions/store-format"
 
-const profileSchema = z.object({
+const profileSchema = z.lazy(() => z.object({
   id: z.string(),
   label: z.string(),
   available: z.boolean(),
@@ -24,21 +24,21 @@ const profileSchema = z.object({
   configurationError: z.string().optional(),
   signInRequired: z.literal(true).optional(),
   error: z.string().optional(),
-})
+}))
 // Entries, folders and the file itself are loose: what a newer Mako adds to one is written back as it was found.
-const entrySchema = z.looseObject({ hash: z.string(), savedAt: z.number(), stamp: z.string().optional() })
-const folderSchema = z.looseObject({
+const entrySchema = z.lazy(() => z.looseObject({ hash: z.string(), savedAt: z.number(), stamp: z.string().optional() }))
+const folderSchema = z.lazy(() => z.looseObject({
   account: z.string(),
   savedAt: z.number(),
   settings: SessionSettingsSchema.optional(),
   configuredModel: z.string().optional(),
-})
-const fileSchema = z.looseObject({
+}))
+const fileSchema = z.lazy(() => z.looseObject({
   version: z.literal(3),
   entries: z.record(z.string(), entrySchema),
   snapshots: z.record(z.string(), profileSchema),
   folders: z.record(z.string(), folderSchema).optional(),
-})
+}))
 
 type CacheFile = z.infer<typeof fileSchema>
 type Entry = z.infer<typeof entrySchema>

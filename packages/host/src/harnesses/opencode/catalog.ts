@@ -102,10 +102,10 @@ export async function loadOpenCodeCatalog(
   }
 }
 
-const ModelStateSchema = z.object({
+const ModelStateSchema = z.lazy(() => z.object({
   recent: z.array(z.object({ providerID: z.string().min(1), modelID: z.string().min(1) })).catch([]),
   variant: z.record(z.string(), z.string().min(1)).catch({}),
-})
+}))
 
 interface OpenCodeModelState {
   /** Newest first. */

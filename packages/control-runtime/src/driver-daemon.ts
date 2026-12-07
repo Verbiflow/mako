@@ -75,7 +75,7 @@ export interface DaemonPeer {
   gone?: AbortSignal
 }
 
-const ProofSchema = z.looseObject({ ok: z.literal(true), result: z.looseObject({ proof: z.string() }) })
+const ProofSchema = z.lazy(() => z.looseObject({ ok: z.literal(true), result: z.looseObject({ proof: z.string() }) }))
 
 /** A connection to the daemon's socket, proven where the caller has its key, or the reason there is none. */
 async function connect(socket: string, peer: DaemonPeer = {}): Promise<Socket> {
@@ -203,7 +203,7 @@ export function daemonToolResult(reply: DaemonReply): ComputerDriverResult {
   }
 }
 
-const DaemonToolSchema = z.looseObject({
+const DaemonToolSchema = z.lazy(() => z.looseObject({
   name: z.string(),
   description: z.string().optional(),
   input_schema: z.record(z.string(), z.json()).optional(),
@@ -212,7 +212,7 @@ const DaemonToolSchema = z.looseObject({
   destructive: z.boolean().optional(),
   idempotent: z.boolean().optional(),
   open_world: z.boolean().optional(),
-})
+}))
 const InputSchemaSchema = z.looseObject({ type: z.literal("object") })
 
 /**

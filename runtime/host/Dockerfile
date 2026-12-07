@@ -11,14 +11,15 @@ ARG DRIVER=driver-build
 
 FROM debian:bookworm-slim AS node
 # Node publishes its pointer-compressed build from its unofficial-builds
-# farm, for x64 only. Every native module the host loads is Node-API, which
-# does not depend on V8's pointer size; each isolate's heap is capped at 4 GB.
-# On arm64 the image runs Node's own build, as a machine set up over SSH does
-# (MACHINE_NODE in packages/host/src/usage/machine-setup.ts, whose builds and
-# sums these are).
-ARG NODE_VERSION=24.22.3
-ARG NODE_SHA256_X64=384aa2ac9edc33519952f35fd82363382257602907234e2712b43588f4cdc8e8
-ARG NODE_SHA256_ARM64=261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
+# farm. Every native module the host loads is Node-API, which does not depend
+# on V8's pointer size; each isolate's heap is capped at 4 GB. Its arm64 build
+# (from 24.23.0) needs glibc 2.38, past this image's Debian 12, so on arm64 the
+# image runs Node's own build; a machine set up over SSH runs the same builds,
+# and the arm64 pointer-compressed one where its glibc runs it (MACHINE_NODE in
+# packages/host/src/usage/machine-setup.ts, whose builds and sums these are).
+ARG NODE_VERSION=24.23.0
+ARG NODE_SHA256_X64=ba2a27957230a421e4b7fa54a9622940802fe8a994093f49abf90a90aa9e9bb1
+ARG NODE_SHA256_ARM64=bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd
 # git for Threads' repositories and worktrees; ps and lsof for the process
 # table and ports; curl for the harnesses' own installers.
 RUN set -e; case "$(dpkg --print-architecture)" in \
@@ -93,10 +94,14 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @mako/hos
 FROM node AS system
 # Chromium, the machine's own browser, which the host starts when an agent
 # first connects to it, headless, or headed on the machine's desktop where it
-# has one; and fonts for the pages it renders. Its sandbox
-# needs user namespaces: a VM gives them, Docker's default seccomp profile
-# refuses them, so a container needs a profile that permits them.
-RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
+# has one; and fonts for the pages it renders. Bubblewrap, which Codex's
+# sandbox runs each command of its sandboxed access levels under: without
+# `bwrap` on PATH Codex warns on every Thread and falls back to a copy of its
+# own. Both sandboxes need user namespaces: a VM gives them, Docker's default
+# seccomp and AppArmor profiles refuse them, so a container runs with
+# `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`
+# (docs/linux-device.md), or Codex's sandboxed commands fail.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji bubblewrap \
       libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 libxi6 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --shell /bin/bash --create-home node \

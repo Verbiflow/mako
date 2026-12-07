@@ -25,7 +25,7 @@ export function openCodeFileName(name: string | undefined): string {
   return name ? basename(name) : "Attachment"
 }
 
-const ExitMetadata = z.object({ exit: z.number().nullish().catch(undefined) }).nullish().catch(undefined)
+const ExitMetadata = z.lazy(() => z.object({ exit: z.number().nullish().catch(undefined) }).nullish().catch(undefined))
 
 /**
  * Whether a tool result's metadata says its shell exited non-zero. OpenCode

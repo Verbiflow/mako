@@ -3,8 +3,8 @@ import { z } from "zod"
 import { hostWarn } from "../base/host-log.js"
 
 /** A call about one thing names it first, and a read says its kind second. */
-const NamedCall = z.tuple([z.string()]).rest(z.unknown())
-const ReadKind = z.object({ kind: z.string() })
+const NamedCall = z.lazy(() => z.tuple([z.string()]).rest(z.unknown()))
+const ReadKind = z.lazy(() => z.object({ kind: z.string() }))
 
 /** What a call is about: the conversation or other thing its first argument names, and for a history read its kind. */
 function subject(channel: string, args: readonly unknown[]): string | undefined {

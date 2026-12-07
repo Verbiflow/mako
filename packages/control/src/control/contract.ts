@@ -44,29 +44,29 @@ export type NativeScreenshotOptions = z.infer<
   typeof NativeScreenshotOptionsSchema
 >
 
-const setTextOperationSchema = z
+const setTextOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("set-text"),
     ref: z.string().min(1),
     text: z.string().max(100_000),
   })
-  .strict()
-const activateOperationSchema = z
+  .strict())
+const activateOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("activate"),
     ref: z.string().min(1),
     action: z.enum(["press", "confirm", "pick", "open"]).default("press"),
   })
-  .strict()
-const pressKeyOperationSchema = z
+  .strict())
+const pressKeyOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("press-key"),
     key: z.string().min(1).max(32),
     modifiers: z.array(z.string().min(1).max(32)).max(4).default([]),
     ref: z.string().min(1).optional(),
   })
-  .strict()
-const pointSchema = z.union([
+  .strict())
+const pointSchema = z.lazy(() => z.union([
   z.object({ ref: z.string().min(1) }).strict(),
   z
     .object({
@@ -75,7 +75,7 @@ const pointSchema = z.union([
       view: z.string().min(1).optional(),
     })
     .strict(),
-])
+]))
 export const pointerOperationSchema = z
   .object({
     kind: z.literal("pointer"),
@@ -84,15 +84,15 @@ export const pointerOperationSchema = z
     count: z.number().int().min(1).max(3).default(1),
   })
   .strict()
-const scrollOperationSchema = z
+const scrollOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("scroll"),
     at: pointSchema.optional(),
     deltaX: z.number().finite().default(0),
     deltaY: z.number().finite().default(0),
   })
-  .strict()
-const selectOptionOperationSchema = z
+  .strict())
+const selectOptionOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("select-option"),
     ref: z.string().min(1),
@@ -103,15 +103,15 @@ const selectOptionOperationSchema = z
     (operation) =>
       (operation.value === undefined) !== (operation.label === undefined),
     { message: "Pass exactly one of value or label" }
-  )
-const commandOperationSchema = z
+  ))
+const commandOperationSchema = z.lazy(() => z
   .object({
     kind: z.literal("command"),
     language: z.enum(["shell", "applescript", "jxa"]),
     source: z.string().min(1).max(200_000),
     cwd: z.string().min(1).optional(),
   })
-  .strict()
+  .strict())
 
 export const ControlOperationSchema = z.lazy(() => z.discriminatedUnion("kind", [
   setTextOperationSchema,

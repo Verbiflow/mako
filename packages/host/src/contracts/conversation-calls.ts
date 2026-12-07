@@ -5,9 +5,9 @@ import { z } from "zod"
  * cloud Thread's machine. Workspace state, app lifecycle, provider discovery and new conversations stay on the
  * receiving host. One list for every client that routes them: a Mac's host and a browser alike.
  */
-const liveTarget = z.object({ kind: z.literal("live"), id: z.string() })
+const liveTarget = z.lazy(() => z.object({ kind: z.literal("live"), id: z.string() }))
 /** A call's first argument that may name its conversation: a move hold's target, a diff comments owner's. */
-const namedConversation = z.object({ conversation: z.string().optional() })
+const namedConversation = z.lazy(() => z.object({ conversation: z.string().optional() }))
 
 export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-read",

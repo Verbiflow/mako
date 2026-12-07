@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { navigate } from "./lib/test-window.mjs"
+import { navigate, wheelIntoView } from "./lib/test-window.mjs"
 
 // What `show` showed under one name, three times, as the transcript draws it (src/dev/media-shelf-check.tsx, scene
 // `versions`): each card says its name and version, the earlier ones say the newest is newer, and that jumps to it.
@@ -60,9 +60,10 @@ async function checkVersions() {
     assert.ok(await page.executeJavaScript(`[...document.querySelectorAll('[data-shown-version]')].every((line) => line.closest('[data-turn-media="shown"]'))`))
     // The first card's link brings the newest into view.
     const viewport = "document.querySelector('[data-transcript-viewport]')"
-    await page.executeJavaScript(`${viewport}.scrollTop = 0`)
-    await new Promise((done) => setTimeout(done, 200))
-    const point = await page.executeJavaScript(`(() => { const button = document.querySelector('[data-shown-version="Signups report@1"] [data-shown-newer]'); button.scrollIntoView({ block: 'center' }); const box = button.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 } })()`)
+    // Brought into view with the wheel, as a reader brings it: moved by script, the transcript would still follow its
+    // end, and go back there from under the press at its next change.
+    await wheelIntoView(page, `document.querySelector('[data-shown-version="Signups report@1"] [data-shown-newer]')`)
+    const point = await page.executeJavaScript(`(() => { const button = document.querySelector('[data-shown-version="Signups report@1"] [data-shown-newer]'); const box = button.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 } })()`)
     for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point })
     await until(`(() => { const card = document.querySelector('[data-shown-version="Signups report@3"]'); const pane = ${viewport}.getBoundingClientRect(); const box = card?.closest('[data-exchange]')?.getBoundingClientRect(); return Boolean(box) && box.top >= pane.top - 1 && box.top < pane.bottom })()`)
     console.log("Show versions: each card says its name and version, the earlier link the newest, and the link brings it into view")

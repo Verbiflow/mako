@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
 
 // Both ends of a handoff between Apexes on the mock bridge (design §8.6, §33.3). In the sender's transcript, its
 // `agents_send` with kind handoff is one quiet divider, "Handed off to Backend", with its first words and task and
@@ -55,8 +55,10 @@ async function shoot() {
   const out = process.env.MAKO_HANDOFF_SHOTS
   const base = process.env.MAKO_HANDOFF_URL
   app.setPath("userData", join(out, "electron", "profile"))
+  withMotion(app)
   await app.whenReady()
   const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { contextIsolation: true, backgroundThrottling: false } })
+  atSize(window, 1440, 900)
   const page = window.webContents
   const evaluate = (code) => page.executeJavaScript(code)
   const pause = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -70,12 +72,18 @@ async function shoot() {
       await pause(50)
     }
   }
-  const box = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); if (!r) return undefined; const x = Math.max(0, Math.floor(r.x) - 16), y = Math.max(0, Math.floor(r.y) - 16); return { x, y, width: Math.min(Math.ceil(r.width) + 32, innerWidth - x), height: Math.min(Math.ceil(r.height) + 32, innerHeight - y) } })()`)
+  /**
+   * The element `selector` names that is drawn, which is what the person reads, rather than the first match in the
+   * document. On the runner the held line once read empty just after it showed; an empty read now says what the page
+   * held (`text`).
+   */
+  const shown = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find((node) => node.getClientRects().length > 0)`
+  const box = (selector) => evaluate(`(() => { const r = ${shown(selector)}?.getBoundingClientRect(); if (!r) return undefined; const x = Math.max(0, Math.floor(r.x) - 16), y = Math.max(0, Math.floor(r.y) - 16); return { x, y, width: Math.min(Math.ceil(r.width) + 32, innerWidth - x), height: Math.min(Math.ceil(r.height) + 32, innerHeight - y) } })()`)
   // Its transcript's scroller moved so it stands mid-view: a wheel first, as the person's would, lets go of the
   // timeline's hold on its newest turn.
   const into = async (selector) => {
     await evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)})
+      const el = ${shown(selector)}
       let scroller = el?.parentElement
       while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
       if (!el || !scroller) return false
@@ -96,7 +104,10 @@ async function shoot() {
   // Brought into view first: a turn off screen skips its rendering (`contain-turn`), and its text with it.
   const text = async (selector) => {
     await into(selector)
-    return evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+    const read = await evaluate(`${shown(selector)}?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+    // Empty, it says what the page held, so a failure says whether the line went or was there and not drawn.
+    if (!read) console.error(`${selector} read empty: ${await evaluate(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(selector)})].map((node) => ({ drawn: node.getClientRects().length > 0, text: node.textContent.slice(0, 80) })))`)}`)
+    return read
   }
   const bordered = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${selector}, ${selector} *`)})].filter((n) => ['Top','Bottom','Left','Right'].some((side) => parseFloat(getComputedStyle(n)['border' + side + 'Width']) > 0)).length`)
   const boxed = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${selector}, ${selector} *`)})].filter((n) => { const bg = getComputedStyle(n).backgroundColor; return bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' && n.getBoundingClientRect().height > 30 }).length`)
@@ -121,7 +132,7 @@ async function shoot() {
     // 1. The sender: held by the account while Backend's device is off.
     await evaluate(`window.apexScene.sent(${JSON.stringify(APEX)}, ${JSON.stringify({ to: "Backend", kind: "handoff", task: TASK, text: WORDS, request: "m:held" })})`)
     await until("document.querySelector('[data-apex-sent=handoff] [data-apex-sent-state=held]')", "the sender's held line")
-    const held = await text("[data-apex-sent=handoff]")
+    const held = await text("[data-apex-sent=handoff]:has([data-apex-sent-state=held])")
     assert.match(held, /^Handed off to Backend task github:acme\/app#431 \d/, held)
     assert.match(held, /“\/v2\/orders returns 100× prices since #412: the widget divides by 100 and the API now returns dollars\.”/, held)
     assert.match(held, /Held · Backend's device is off \(2h\)$/, held)
@@ -129,7 +140,7 @@ async function shoot() {
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-exchange]')].at(-1).textContent.includes('agents send')`), false, "the call's row folds into the turn; the line says it")
     assert.equal(await bordered("[data-apex-sent]"), 0, "no borders")
     assert.equal(await boxed("[data-apex-sent]"), 0, "no boxes")
-    await capture(`handoff-sent-held-${theme}.png`, "[data-apex-sent=handoff]")
+    await capture(`handoff-sent-held-${theme}.png`, "[data-apex-sent=handoff]:has([data-apex-sent-state=held])")
 
     // 2. The sender: delivered to Backend on this device, which Open Backend opens.
     await evaluate(`window.apexScene.sent(${JSON.stringify(APEX)}, ${JSON.stringify({ to: "Backend", kind: "handoff", task: "github:acme/app#418", text: "The sheet's keyboard inset is wrong on the iPad.", request: "local-send", asked: "The iPad sheet jumps when the keyboard opens." })})`)

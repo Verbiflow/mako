@@ -25,16 +25,16 @@ import type { CloudWorktrees } from "./cloud-worktrees.js"
  * each repository, and when the person's edit stopped it.
  */
 
-const FollowStateSchema = z.object({
+const FollowStateSchema = z.lazy(() => z.object({
   cloudThread: z.string(),
   /** By repository's path, the checkpoint last laid there. */
   laid: z.record(z.string(), MoveCheckpointSchema).default({}),
   /** When following stopped because the person changed the worktree here, and where. */
   edited: z.object({ at: z.number(), folders: z.array(z.string()) }).optional(),
-})
+}))
 export type FollowState = z.infer<typeof FollowStateSchema>
 
-const FollowAnswerSchema = z.object({ repositories: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema })) })
+const FollowAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema })) }))
 
 export type CloudFollowOptions = {
   /** `<data root>/cloud/follow`. */

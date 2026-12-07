@@ -209,6 +209,13 @@ try {
 `
 
 /**
+ * What the device image's container runs with (docs/linux-device.md): Docker's default seccomp and AppArmor profiles
+ * refuse the unprivileged user namespaces that Codex's sandbox (bubblewrap) and Chromium's make, and without them every
+ * command Codex runs sandboxed fails.
+ */
+export const DEVICE_SECURITY = ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"] as const
+
+/**
  * A device as a Linux machine: a container of `image`, joined as its entrypoint does, its OpenCode and Codex
  * answered by a scripted model on this computer that it reaches at `host.docker.internal`. Its host runs as the
  * image's user; the proof reaches it only by `docker exec`.
@@ -227,8 +234,9 @@ export async function containerDevice(setup: DeviceSetup, options: { name: strin
     return (await child).stdout
   }
   await docker(["volume", "create", volume])
-  // The image's own platform: an arm64 image runs natively on Apple silicon, an amd64 one emulated.
-  await docker(["run", "-d", "--init", "--platform", await imagePlatform(image), "--name", container, "-v", `${volume}:/data`, "-e", `MAKO_CLOUD_URL=${setup.cloud}`, "-e", "MAKO_GATEWAY_TRACE=1", "-e", "OPENCODE_DISABLE_MODELS_FETCH=1", "-e", "GIT_AUTHOR_NAME=Device proof", "-e", "GIT_AUTHOR_EMAIL=proof@example.invalid", "-e", "GIT_COMMITTER_NAME=Device proof", "-e", "GIT_COMMITTER_EMAIL=proof@example.invalid", "--add-host", "host.docker.internal:host-gateway", image, "--name", name])
+  // The image's own platform: an arm64 image runs natively on Apple silicon, an amd64 one emulated. With the user
+  // namespaces Codex's sandbox and Chromium's need, as docs/linux-device.md runs it.
+  await docker(["run", "-d", "--init", "--platform", await imagePlatform(image), ...DEVICE_SECURITY, "--name", container, "-v", `${volume}:/data`, "-e", `MAKO_CLOUD_URL=${setup.cloud}`, "-e", "MAKO_GATEWAY_TRACE=1", "-e", "OPENCODE_DISABLE_MODELS_FETCH=1", "-e", "GIT_AUTHOR_NAME=Device proof", "-e", "GIT_AUTHOR_EMAIL=proof@example.invalid", "-e", "GIT_COMMITTER_NAME=Device proof", "-e", "GIT_COMMITTER_EMAIL=proof@example.invalid", "--add-host", "host.docker.internal:host-gateway", image, "--name", name])
   const inside = (command: string, cwd?: string) => docker(["exec", ...(cwd ? ["-w", cwd] : []), container, "sh", "-c", command])
   // Copied rather than read through `exec`, so a container that stopped early still leaves its host's log, and says why it stopped.
   const keepLogs = async () => {

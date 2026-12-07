@@ -41,7 +41,7 @@ export interface WakeProbe {
 }
 
 /** What a command that failed or ran out of time printed before it did, as `hostCommand` attaches it to its error. */
-const PrintedSchema = z.object({ stdout: z.string() })
+const PrintedSchema = z.lazy(() => z.object({ stdout: z.string() }))
 
 /** How long a reading command may take; a Sleep Proxy browse runs for `PROXY_LOOK_MS` and is then stopped. */
 const READ_MS = 4_000

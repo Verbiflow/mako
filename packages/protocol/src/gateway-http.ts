@@ -80,10 +80,10 @@ export type GatewayCall = (path: string, init?: { method?: string; json?: unknow
 export const CORRELATION_HEADER = "x-mako-correlation-id"
 const REPEATED = new Set([429, 500, 502, 503, 504])
 export const ProblemTitle = z.lazy(() => z.object({ title: z.string() }).partial())
-const ProblemCorrelation = z.object({ title: z.string(), detail: z.string(), correlationId: z.string() }).partial()
+const ProblemCorrelation = z.lazy(() => z.object({ title: z.string(), detail: z.string(), correlationId: z.string() }).partial())
 
 /** What ended a try that got no answer: the network's code ("ECONNRESET"), else the error's name ("TimeoutError"). */
-const TryFailure = z.object({ name: z.string(), cause: z.object({ code: z.string() }).partial().optional() }).partial()
+const TryFailure = z.lazy(() => z.object({ name: z.string(), cause: z.object({ code: z.string() }).partial().optional() }).partial())
 
 export function gatewayCalls(options: GatewayHttpOptions): GatewayCall {
   const send = options.fetch ?? fetch

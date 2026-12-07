@@ -5,7 +5,7 @@ import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
 import { publishFile } from "../../base/published-files.js"
 
-const Config = z.looseObject({ instructions: z.array(z.string()).optional() })
+const Config = z.lazy(() => z.looseObject({ instructions: z.array(z.string()).optional() }))
 
 /**
  * Names Mako's primer in the launch's inline config, as a file OpenCode

@@ -29,10 +29,10 @@ import { z } from "zod"
 import { cursorSdkInstallRoot, installedCursorSdkRoot } from "./installed.js"
 
 /** Which line a refused one was, read without its content. */
-const LineEnvelopeSchema = z.object({
+const LineEnvelopeSchema = z.lazy(() => z.object({
   event: z.string().optional(),
   message: z.object({ type: z.string() }).optional(),
-})
+}))
 
 /** Where the wire refused a line: a field path, never its value. */
 function refusedField(error: z.ZodError): string {
@@ -185,7 +185,7 @@ function cursorSdkChild(options: Pick<CursorSdkClientOptions, "env" | "entry" | 
   }
 }
 
-const PackageName = z.object({ name: z.string() }).loose()
+const PackageName = z.lazy(() => z.object({ name: z.string() }).loose())
 /** Whether `directory` is the `@cursor/sdk` package itself, not a folder inside it that has a manifest of its own. */
 function isCursorSdk(directory: string): boolean {
   try {

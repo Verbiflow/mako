@@ -74,7 +74,7 @@ interface SessionRow {
  * in a v1 store) the session's messages are undone, shown and sent no more,
  * yet kept until the next prompt deletes them or `/redo` clears the revert.
  */
-const StagedRevert = z.object({ messageID: z.string().min(1), partID: z.string().min(1).optional() })
+const StagedRevert = z.lazy(() => z.object({ messageID: z.string().min(1), partID: z.string().min(1).optional() }))
 type StagedRevert = z.infer<typeof StagedRevert>
 
 interface StoredRow {
@@ -1146,11 +1146,11 @@ function withPlanCard(messageId: string, data: JsonObject, blocks: DecodedBlock[
   return card ? [...blocks.filter((block) => block.type !== "text"), card] : blocks
 }
 
-const StoredToolContent = z.union([
+const StoredToolContent = z.lazy(() => z.union([
   z.object({ type: z.literal("text"), text: z.string() }),
   z.object({ type: z.literal("file"), name: z.string().optional(), mime: z.string(), uri: z.string() }),
-])
-const StoredTool = z.object({
+]))
+const StoredTool = z.lazy(() => z.object({
   type: z.literal("tool"),
   id: z.string(),
   name: z.string(),
@@ -1161,12 +1161,12 @@ const StoredTool = z.object({
     metadata: z.json().optional(),
     error: z.object({ type: z.string(), message: z.string() }).optional(),
   }).optional(),
-})
-const StoredPart = z.discriminatedUnion("type", [
+}))
+const StoredPart = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string() }),
   z.object({ type: z.literal("reasoning"), text: z.string() }),
   StoredTool,
-])
+]))
 
 /**
  * A current assistant message as the live projection draws it: each part it

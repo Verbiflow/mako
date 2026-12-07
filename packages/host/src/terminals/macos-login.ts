@@ -11,7 +11,7 @@ const MARKER = "MAKO_LOGIN_PREFLIGHT_OK"
 const TIMEOUT_MS = 750
 const RETRY_MS = 5_000
 const REVALIDATE_MS = 30 * 60_000
-const errorSchema = z.object({ killed: z.boolean().optional() })
+const errorSchema = z.lazy(() => z.object({ killed: z.boolean().optional() }))
 
 interface ShellCommand {
   file: string

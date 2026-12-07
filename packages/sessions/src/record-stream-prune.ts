@@ -66,7 +66,7 @@ export class PruneMemory {
 }
 
 /** A stream line that says the launch's transport is gone (`NativeStream.ended`). */
-const EndedSchema = z.object({ ended: z.literal(true) })
+const EndedSchema = z.lazy(() => z.object({ ended: z.literal(true) }))
 /** The `ended` line is a timestamp and a flag; the last line of a file is read from this far back. */
 const TAIL = 512
 

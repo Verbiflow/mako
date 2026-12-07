@@ -56,7 +56,7 @@ const READS_ONLY: ReadonlySet<AccessTier> = new Set(["plan", "chat", "deny"])
 
 const SETTLE_MS = 15_000
 
-const Remembered = z.object({ alwaysAllowed: z.array(z.string()) })
+const Remembered = z.lazy(() => z.object({ alwaysAllowed: z.array(z.string()) }))
 
 function remembered(file: string): string[] {
   try {

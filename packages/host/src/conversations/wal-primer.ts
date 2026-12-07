@@ -19,7 +19,7 @@ const CHECKPOINT_PAGES = 250
 export const CHECKPOINT_WAL_LIMIT = 4 * 1024 * 1024
 
 /** Workers use this process's SQLite build. Unknown NOOP used to mean PASSIVE before SQLite 3.51. */
-function checkpointCountersAvailable(): boolean {
+export function checkpointCountersAvailable(): boolean {
   const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(process.versions.sqlite ?? "")
   if (!parts) return false
   const [major, minor, patch] = parts.slice(1).map(Number)
@@ -39,6 +39,12 @@ parentPort.on("message", ({ id, kind, path, lease, pages }) => {
         db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL")
         const { user_version } = db.prepare("PRAGMA user_version").get()
         db.exec("PRAGMA user_version=" + Number(user_version))
+      } finally { db.close() }
+    } else if (kind === "checkpoint") {
+      const db = new DatabaseSync(path)
+      try {
+        db.exec("PRAGMA busy_timeout=0")
+        db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get()
       } finally { db.close() }
     } else if (kind === "open") {
       if (journals.size >= ${MAX_OPEN}) throw new Error("Checkpoint connection limit")
@@ -72,13 +78,13 @@ parentPort.on("message", ({ id, kind, path, lease, pages }) => {
 `
 
 const ReplyId = z.number().int().positive()
-const Reply = z.union([
-  z.object({ id: ReplyId, kind: z.enum(["prime", "open", "release"]), ok: z.boolean() }),
+const Reply = z.lazy(() => z.union([
+  z.object({ id: ReplyId, kind: z.enum(["prime", "checkpoint", "open", "release"]), ok: z.boolean() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(true), bytes: z.number().nonnegative(), log: z.number().int(), checkpointed: z.number().int() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(false) }),
-])
+]))
 type Answer = z.infer<typeof Reply>
-type Ask = { kind: "prime"; path: string } | { kind: "open"; lease: number; path: string } | { kind: "check"; lease: number; pages: number } | { kind: "release"; lease: number }
+type Ask = { kind: "prime"; path: string } | { kind: "checkpoint"; path: string } | { kind: "open"; lease: number; path: string } | { kind: "check"; lease: number; pages: number } | { kind: "release"; lease: number }
 interface Generation {
   thread: Worker
   exited: Promise<void>
@@ -128,6 +134,17 @@ export class WalPrimer {
   async prime(path: string): Promise<boolean> {
     if (this.stopped || !walEmpty(path)) return false
     return Boolean((await this.ask(this.worker(), { kind: "prime", path }))?.ok)
+  }
+
+  /**
+   * Checkpoints a journal's WAL on the worker, before its connection at rest closes (`LiveJournal.sleep`): closing the
+   * last connection checkpoints whatever the WAL holds on the thread that closes it. Settles once the worker's
+   * connection is closed again, true if it checkpointed; undefined when the worker has too much waiting to take it
+   * now, and the journal asks again later.
+   */
+  checkpoint(path: string): Promise<boolean> | undefined {
+    if (this.stopped || this.waiting.size >= MAX_PENDING / 2) return undefined
+    return this.ask(this.worker(), { kind: "checkpoint", path }).then((answer) => Boolean(answer?.ok))
   }
 
   /** Foreground until this path's own connection is acknowledged; capacity refusal changes no policy. */

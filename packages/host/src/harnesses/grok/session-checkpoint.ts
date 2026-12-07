@@ -18,4 +18,4 @@ export const grokSessionCheckpoint = conversationCheckpoint("g1:", (line) => {
   }
 })
 
-const HookRunSchema = z.object({ params: z.object({ update: z.object({ sessionUpdate: z.literal("hook_execution") }) }) })
+const HookRunSchema = z.lazy(() => z.object({ params: z.object({ update: z.object({ sessionUpdate: z.literal("hook_execution") }) }) }))

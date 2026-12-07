@@ -281,7 +281,7 @@ export function serializeDaemonFrame(
  * apart; this is for the moment they meet anyway), so a scope it sent still goes up, in its order.
  */
 const EARLIER_TIERS = { month: "week" } as const satisfies Record<string, SyncTier>
-const SyncTierWireSchema = z.union([SyncTierSchema, z.enum(["month"]).transform((tier): SyncTier => EARLIER_TIERS[tier])])
+const SyncTierWireSchema = z.lazy(() => z.union([SyncTierSchema, z.enum(["month"]).transform((tier): SyncTier => EARLIER_TIERS[tier])]))
 const SyncScopeWireSchema = SyncScopeSchema.extend({
   sessions: z.array(SyncScopeSessionSchema.extend({ tier: SyncTierWireSchema })).max(SYNC_SCOPE_MOST),
 })
@@ -319,25 +319,25 @@ export function readDaemonFrameId(record: JsonRecord): number | undefined {
   return readNumber(record, "id")
 }
 
-const SentRecordsList = z.array(SentRecordsSchema)
-const ReceivedRecordsList = z.array(ReceivedRecordsSchema)
-const StagedRecordsList = z.array(StagedRecordsSchema)
-const UnreadRecordList = z.array(UnreadRecordSchema)
+const SentRecordsList = z.lazy(() => z.array(SentRecordsSchema))
+const ReceivedRecordsList = z.lazy(() => z.array(ReceivedRecordsSchema))
+const StagedRecordsList = z.lazy(() => z.array(StagedRecordsSchema))
+const UnreadRecordList = z.lazy(() => z.array(UnreadRecordSchema))
 /** The record operations' arguments, each schema made once: one built per request compiles anew each time. */
-const SendRecordsSchema = z.object({ link: RecordsLinkSchema, paths: z.array(z.string().min(1)) })
-const ReceiveRecordsSchema = z.object({
+const SendRecordsSchema = z.lazy(() => z.object({ link: RecordsLinkSchema, paths: z.array(z.string().min(1)) }))
+const ReceiveRecordsSchema = z.lazy(() => z.object({
   link: RecordsLinkSchema,
   sessions: z.array(ReceivingSessionSchema),
   installed: z.record(z.string(), InstalledReadingSchema.nullable()),
   /** A session the build here may not read stays kept and refuses nothing (`SessionCatalog.receiveRecords`). */
   keepOutdated: z.boolean().optional(),
-})
-const StageRecordsSchema = z.object({ link: RecordsLinkSchema, sessions: z.array(ReceivingSessionSchema) })
-const VerifyHeldRequest = z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST) })
-const HeldVerdictList = z.array(HeldVerdictSchema)
-const ColdRecordsRequest = z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST), evict: z.boolean() })
-const ColdOutcomeList = z.array(ColdOutcomeSchema)
-const CopyPageRequest = z.object({ link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) })
+}))
+const StageRecordsSchema = z.lazy(() => z.object({ link: RecordsLinkSchema, sessions: z.array(ReceivingSessionSchema) }))
+const VerifyHeldRequest = z.lazy(() => z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST) }))
+const HeldVerdictList = z.lazy(() => z.array(HeldVerdictSchema))
+const ColdRecordsRequest = z.lazy(() => z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST), evict: z.boolean() }))
+const ColdOutcomeList = z.lazy(() => z.array(ColdOutcomeSchema))
+const CopyPageRequest = z.lazy(() => z.object({ link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) }))
 
 export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
   const record = parseJsonRecord(raw)

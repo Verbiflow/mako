@@ -60,7 +60,7 @@ export interface ClaudeRouting {
 /** Mako's tools as Claude names an MCP server's tool. */
 const claudeNames = (tool: string) => `mcp__${MAKO_THREAD_SERVER}__${tool}`
 
-const BashInput = z.object({ command: z.string(), run_in_background: z.boolean() }).partial().catch({})
+const BashInput = z.lazy(() => z.object({ command: z.string(), run_in_background: z.boolean() }).partial().catch({}))
 
 /** A Claude tool call's route among Mako's tools: Bash by its command, `mcp__<server>__<tool>` by its server. */
 function claudeCallRoute(thread: CallThread, input: PreToolUseHookInput): CallRoute {

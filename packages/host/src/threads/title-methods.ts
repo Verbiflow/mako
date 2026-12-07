@@ -6,7 +6,7 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "./store.js"
 
 const TitleSchema = z.string().max(400)
-const ImportSchema = z.array(z.object({ thread: ThreadIdSchema, title: TitleSchema })).max(5_000)
+const ImportSchema = z.lazy(() => z.array(z.object({ thread: ThreadIdSchema, title: TitleSchema })).max(5_000))
 
 /**
  * Threads' names for every window: the ones to draw, a generated title

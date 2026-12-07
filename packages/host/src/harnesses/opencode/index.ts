@@ -6,8 +6,7 @@ import { byDefault, harnessLacks, implemented } from "../live-capabilities.js"
 import { makosOwn, native, shownAs, TOOL_ROWS } from "../../contracts/harness-features.js"
 import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { openCodeAccountCapability } from "./accounts.js"
-import { openCodeDecoderSource } from "./decoder-source.js"
-import { createOpenCodeDriver } from "./live-driver.js"
+import { createOpenCodeLiveDriver } from "./live-declared.js"
 import { openCodeMcpSource } from "./mcp.js"
 import { openCodeNativeRunner } from "./native-runner.js"
 import { openCodeProcessProbeFor } from "./process-probe.js"
@@ -89,7 +88,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),
     skillEditing: { provider: "opencode", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createOpenCodeMcpEditing(),
-    live: createOpenCodeDriver({
+    live: createOpenCodeLiveDriver({
       stores: context.stores,
       approvalRoot: () => Promise.resolve(approvalRoot(context)),
       streams: context.streams,
@@ -98,7 +97,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       ...context.writeHolds && { writeHolds: context.writeHolds },
       attachments: stagedAttachmentsFolder(context.userRoot),
     }),
-    decoder: openCodeDecoderSource,
+    decoder: { provider: "opencode", load: async () => (await import("./decoder-source.js")).openCodeDecoderSource },
     profile: openCodeProfileLoader(servers, versions),
     accounts: openCodeAccountCapability(context.stores),
     acp: lacks("Runs on OpenCode’s native API"),

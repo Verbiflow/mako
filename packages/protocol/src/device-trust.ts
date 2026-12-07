@@ -129,13 +129,13 @@ const Ms = z.number().int().nonnegative().safe()
 const Env = z.string().min(1).max(200)
 const Id = z.string().min(1).max(200)
 const Label = z.string().max(200)
-const Version = z.union([z.literal(1), z.literal(2)])
+const Version = z.lazy(() => z.union([z.literal(1), z.literal(2)]))
 
 /** A hybrid key's signature: its P-256 half's and its ML-DSA-65 half's, of the same bytes. */
 export const HybridSigSchema = z.lazy(() => z.object({ p256: Sig, mldsa: MlDsaSig }).strict())
 export type HybridSig = z.infer<typeof HybridSigSchema>
 /** A signature as an object carries it: P-256 alone, a string, from a key without an ML-DSA half; else hybrid. */
-const TrustSig = z.union([Sig, HybridSigSchema])
+const TrustSig = z.lazy(() => z.union([Sig, HybridSigSchema]))
 export type TrustSig = z.infer<typeof TrustSig>
 
 /** Whether a value carries any hybrid part: an ML-DSA key, or a hybrid signature. Exactly such an object is `v: 2`. */

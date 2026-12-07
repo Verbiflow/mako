@@ -8,7 +8,7 @@ import type { ProposalStore } from "./config-proposals.js"
 /** Decided proposals kept for their rows, besides every pending one. */
 const DECIDED_KEPT = 200
 
-const FileSchema = z.object({ version: z.literal(1), proposals: z.array(z.unknown()) })
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), proposals: z.array(z.unknown()) }))
 
 /**
  * One kind's proposals in a file of its own (`<data root>/proposals/<kind>.json`), for each kind but automations, whose

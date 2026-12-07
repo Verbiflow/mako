@@ -168,7 +168,7 @@ export function hostOperationHandler(options: Pick<GatewayHostOptions, "invoke" 
   }
 }
 
-const LiveBatchIdentity = z.object({ batch: z.object({ id: z.string(), revision: z.number(), epoch: z.string().optional() }) })
+const LiveBatchIdentity = z.lazy(() => z.object({ batch: z.object({ id: z.string(), revision: z.number(), epoch: z.string().optional() }) }))
 
 /**
  * The notice that a live batch's conversation changed, at its revision, in place of the batch: what a reader that

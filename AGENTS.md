@@ -67,8 +67,12 @@ which `create-host.ts` imports a part a turn of the loop before the core
 opens (workspaces, harnesses, conversations: with the compile cache warm no
 part holds the loop 50 ms, where each whole held it 60 to 90). A part is
 only modules the entry imports anyway; a harness added to the host is a
-part of `harnesses/load.ts`. `transport/` is how a host is
-reached: the socket server and the method table, and the wire's client end
+part of `harnesses/load.ts`. That part is the harness's description (its
+definition, capabilities, accounts and profile); the code that runs its
+sessions, its SDK and its decoder load at its first start
+(`harnesses/session-code.ts`, `DecoderLoader`), or on a cloud machine at its
+boot-time run ahead, so a host reads only the harnesses it starts.
+`transport/` is how a host is reached: the socket server and the method table, and the wire's client end
 (`connection.ts`, and `service.ts` for where a host lives and how it starts),
 which the desktop imports by file and another host through the entry.
 `application/` is the host's own life: its lifecycle (quit, restart, install
@@ -208,7 +212,9 @@ conversations?.live`) rather than a domain importing another's files.
   `bench:host-load --scale person --record` says where the thread's time
   went by source (`host-load-sources.ts`), and `npm run bench:host-person`
   (local, with `MAKO_BENCH_OUT` naming a folder) fails when the steady busy
-  share or a hold outside start and stop passes its budget. What walks a
+  share or a hold outside start and stop passes its budget, or when, left
+  alone after the run (`--rest`), the host holds more than one descriptor on
+  journals for each conversation in memory (`--max-journal-files`). What walks a
   whole journal or every journal isn't on the thread either: a cold open's
   count and turn lines come from a reader (`JournalReaders.scan`), the
   start's listing, the stop's closes, the sweep that measures each journal's
@@ -314,10 +320,25 @@ conversations?.live`) rather than a domain importing another's files.
   and are let go to their listing's line; reading one back takes about a
   millisecond. What waits on the person (an approval, a question, an
   agent's ask) keeps a conversation in memory, so a row never reads one back
-  to say what it waits on.
-  A worker that parses much (a journal reader, the catalog's) has its young
-  generation held to 32 MB (`maxYoungGenerationSizeMb`): V8 grew each to 76
-  to 122 MB while it read and kept it at rest with a few MB in use.
+  to say what it waits on. A journal nothing has read or written for a minute
+  closes its connection (`JournalDormancy`, `LiveJournal.sleep`), and its next
+  read or write opens it again, in about half a millisecond: SQLite keeps a
+  file open once more for each kind of connection another thread opened and
+  closed on it (the primer's, the writer's, a reader's) for as long as any
+  connection in the process holds it, so every conversation in memory held
+  about six descriptors (5,336 sessions, 312 of them in memory: about 2,000).
+  A running turn, writes with the writer and a place on the checkpoint worker
+  keep it open; a WAL ahead of its checkpoint is checkpointed on the primer's
+  thread first, since closing the last connection checkpoints it on the
+  closing thread. `test-journal-dormancy.ts` and `test-live-retention.ts` hold
+  a journal at rest to no descriptors.
+  The host's young generation is held to 32 MB (`HOST_YOUNG_GENERATION`,
+  `--max-semi-space-size=16`, in `HOST_NODE_OPTIONS` and `mako-host`'s first
+  line): left to itself V8 grew it to 128 MB, which a host at rest kept with
+  4 MB in it. The flag holds every worker's too, and V8 takes it over a
+  worker's own `maxYoungGenerationSizeMb`, so in the host no worker's young
+  generation is set lower than 32 MB; the per-worker limits apply where the
+  host runs without the flag.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).
@@ -344,6 +365,11 @@ conversations?.live`) rather than a domain importing another's files.
   window holds doesn't expire there (`verifyFilePreview`'s `ageless`): a
   gallery opened on a video its transcript read two hours before had only a
   dead URL. A changed file and another host's URL are still refused.
+- **Schemas are built on first use.** A module-level composite schema, exported
+  or the module's own, is `z.lazy(() => z.object(…))` unless something reads
+  its structure (`.shape`, `.options`, `.extend` …): `scripts/lazy-schemas.mjs`
+  (in `npm run lint`, `--fix` wraps them) holds it. A lazy schema parses as
+  the eager one did; a start builds only those it parses.
 - **No module-level state.** What the host holds lives in what `createHost`
   builds, so a test makes the one domain it needs. `check-host-module-state.mjs`
   (in `npm run lint`) fails on any module-level `let` and any empty
@@ -3024,9 +3050,23 @@ memory, its open files and the processes under it (`--runtime helper` runs it
 under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
 A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
-budgets: the JavaScript read once it settles, its start, and its idle timers,
-which come only from `HostJobs` and the loop's watch while a job runs; a timer
-of its own that fires again and again is a poll outside them.
+budgets: the JavaScript read once it settles, its start, its idle timers,
+which come only from `HostJobs` and the loop's watch while a job runs (a timer
+of its own that fires again and again is a poll outside them), and the file
+events its threads hear while idle (`--fs-sites` also names where each file
+system request was asked). In an empty home only the host writes, so a watch
+that hears anything hears the host's own files: the catalog's worker waited
+for a missing store Mako places (`cursor-sdk`, the record store's `streams`) by
+watching the user root above it, and every write to the files there woke it:
+37 times in its first 75 s, most as the host started, and the catalog's own
+cache saves after. A missing root in Mako's own user root is made, not
+waited for (`makeOwnRoot`); one in a harness's folder is waited for there, and
+a write that isn't the root rests that watch 5 s (`AWAIT_REST_MS`), so a
+harness's logs beside a sessions folder it hasn't made yet wake the catalog
+once every few seconds, not once a write.
+`bench:host-wake` times what a woken cloud machine's first message waits
+for: the same host, spawned, sent a Claude Code message the moment `/health`
+answers, to the call accepted and to the scripted model hearing it.
 
 The harnesses' sign-ins are read for Mako Cloud (`CloudSignInSync`) on a
 minute's timer only while there is somewhere to send them: signed in to an
@@ -3078,13 +3118,52 @@ passed off as one, and neither is a bill. Every model call Mako makes itself
 `usage/helper-runs/`, with what asked for it, and Settings › Usage lists each
 purpose as a source. `npm run usage -- <conversation>` prints one
 conversation's ledger with where each number came from. Every surface says
-a token count and a dollar amount through `@mako/sessions/amounts`
-(`formatTokens`: K, M, B, T in three figures; `formatUsd`: cents below $10,
-whole dollars grouped above), and a figure is "at API prices", never "spent":
+a token count, a dollar amount, a share and a count through
+`@mako/sessions/amounts` (`formatTokens`: compact in three figures, K, M, B,
+T in English; `formatUsd`: cents below $10, whole dollars grouped above) and
+`amount-shares` (`formatUsdRate`, `formatShare`, `formatPercent`,
+`formatCount`, apart so the desk's first paint doesn't load them), each in the
+person's locale through `Intl` ("1,24 Mio.", "1 294 $", "124万") while the
+words stay English, and a limit's reset time likewise (`resetWords`); nothing
+pins `en-US`. The runtime locale's formats are made once at load: a module
+holds no cache (`check-host-module-state`). A figure is "at API prices", never "spent":
 a subscription is billed by its plan. The usage ledger keeps each event's
 reader, so a harness that gains its own history drops what Mako's journals
 measured of it; `scripts/test-usage-truth.ts` holds every harness's real
 records to totals worked out by hand.
+
+Settings › Usage › Spend reads 24 hours, 7, 30 and 90 days (`USAGE_WINDOWS`;
+`heldUsageWindow` falls back for an older host that sends three). The ledger
+keeps the longest window's events (`scan.ts` `DAYS`, 90). A ledger that held
+fewer days re-reads every file once to recover what it pruned, without a
+version bump, because an older build drops a ledger of any other version. The
+`kept` row says how many days it holds, and a trigger zeroes it when an older
+build cuts a recent event (`UsageLedger.keepDays`). The account's digest says
+the last `USAGE_DIGEST_HOURS` by the hour and up to `USAGE_DIGEST_DAYS` (92)
+as one row per source per day at its local midnight, in the same `hours`
+tuples, so an older viewer reads the rows as hours and nothing changes shape.
+Each window says what the cache saved (`cacheSavings`, its reads at the
+model's input rate less their own, at list prices, always "≈") and its cost
+by type (`typeCost`: each call's list-price parts scaled to the cost it
+counts as; a harness's price for a model no list names stays "Not split",
+never spread over the rest). Each model row keeps its own `periods`, so the
+dialog a Breakdown row opens (`usage-model-dialog.tsx`, loaded on hover or
+focus) charts that model alone. The share bars and the chart
+(`usage-share-bar.tsx`, `usage-chart.tsx`) size by their container, so a
+phone draws them as the desk does. A share bar's parts are the share ramp's
+steps in the bar's order (`--share-1`…`--share-4`, the text colour faint to
+full, set per theme so each step is about 1.9:1 from the one before), the
+unsplit cost dithered after them, and each legend swatch is its segment's
+own ink at the bar's 8px height (`test-usage-spend-ui.tsx`, in `test:usage`). A model no list prices can have the
+person's own price (`usage.prices`, which follows the account: rates per
+million tokens, or a listed model's price, `contracts/own-prices.ts`, apart
+from the model picker's `model-prices.ts` so the first paint doesn't load it). It applies
+wherever a cost is worked out: the summary and the digest as the worker reads
+(`UsageRead.prices`), agents' spend figures (`ConversationsDeps.prices`), and
+the composer's popover (`conversationSpend`'s `price`). It is never kept in a
+record, so a changed price reprices every call. Its figures are marked "your
+price" (`OWN_PRICE_TABLE`, `ownCost`), and a listed model always keeps its
+list price.
 
 The model picker says, beside each model, how much of its plan's limit is left
 for it and how dear it is, from readings Mako already holds: the active
@@ -3122,6 +3201,41 @@ words and the near-limit warning. The picker's bar and its reset (`WindowBar`,
 `WindowResets`, `meter-bar.tsx`) are code of their own read on idle
 (`meterBarCode`), and the reading (`usage-meter.ts`), its words
 (`usage-meter-words.ts`) and `UsageMeter` load with the views that draw them.
+
+Settings › Usage reads each window on its own (`PoolMeter`,
+`components/usage/pool-meter.tsx`, from `lib/usage-pool.ts`): what's left as a
+figure ("58% left"), then what the next reset gives back and when ("+20% in
+2h"), hatched on the bar. A harness with two or more accounts reading the window
+pools them: the figure is across them, an even share each (no harness says how
+big a plan is beside its others; Claude reads "max" for 5x and 20x alike), and
+the bar is a segment per account, each its own meter with its own gap, named,
+with what it has left and when it resets. Only the segment whose reset comes
+next is hatched. An account whose own unscoped window is out counts as out in
+its other windows too, until that window resets (`held`). A segment opens a
+card of its account's window on hover or click (`SegmentDetail`): its plan,
+what's left, its reset, where an even pace would leave it, what its next reset
+gives back, a kept reading's age, and Manage accounts. Nothing in a pool
+switches accounts; the one switch is the person's ("Continue on …"). Under the
+pool each account keeps its row with what isn't a window: in use, its plan,
+balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
+Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
+palette finds Usage by that command, its key beside it.
+
+The phone's and the browser's Settings › Usage (`web-client/usage-settings.tsx`)
+read only what the account keeps, so they work with every Mac asleep: each
+harness's windows pooled the same way (`PoolMeter form="phone"`, a row a
+finger's height for each account under its bar, each opening its card) from
+each account's latest reading by any place (`latestLimits`), the accounts with
+their plans and readings' ages, then what every place spent over 24 hours, 7
+or 30 days: a figure, the desk's own chart drawn from the digests' hours
+(`placePeriods`), and a row a place (`placeTotals`). Under a finger it's a
+screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
+from Settings' Usage row or a `mako:settings` asking for usage, so it has the
+screen to itself and the account's Macs are told only while it's open; a
+laptop's browser shows it as Settings' Usage section, and `settings/usage`
+opens that section there. On a phone's account rows the address has the room:
+the reset's column is a set width while there's space and gives way first.
+`scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
 A reading is read on demand and kept a minute (`AccountUsageReadings`), and read
@@ -3130,15 +3244,31 @@ identity menu, the meter's popover) is shown in a window someone can see, the
 window says so as it opens and each minute after (`useUsageShown`,
 `mako:usage-shown`), and one host job for every window (`watchShown`, keyed by
 `UsageViewers`, which lets a window's word lapse after 150 s or with its stream)
-reads the accounts in use each minute and tells every window: through the
+reads the accounts in use at once as the first look begins, then each minute,
+and tells every window (another look while one holds reads nothing more): through the
 harness's cheaper reader where it declares one (`usedElsewhere`), else its own,
 no more often than its read's cost allows (`shownReads`: Antigravity's starts
-agy, Grok's a Grok agent, so five minutes). And a harness whose plan is spent
+agy, Grok's a Grok agent, so five minutes, and at a look's start only if its
+last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
 name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
 holds both.
+
+The phone's and the browser's Settings › Usage say the same word to every Mac
+of the account that's up, through the gateway (`mako:usage-shown`, allowed in
+`gateway-allowed.ts`, `passive` so it wakes none): it counts as a window looking,
+on the same minute and 150 s lapse, under the caller's `gateway:` client. While
+another device looks (`UsageViewers.remote`), a round of `watchShown` that
+read an account anew goes to the account straight after (`onShownRound`,
+`UsageDigestUpload.fresh`), and any other change within seconds
+(`UsageDigestUpload.soon`: a 3 s settle, at most each half minute) instead of
+at a spend's ten minutes (`digestFollowsReadings`). The look's first round is
+read at once, so the screen's read of the account 6 s after its word finds the
+host's fresh reading; its readings' ages are the host's.
+`test-account-usage.ts` (a look read within a second and told straight after)
+and `test-account-usage-places.ts` hold it.
 
 ## The hot path
 
@@ -3298,7 +3428,12 @@ Four rules hold this together, and each has a specific failure it prevents:
   with no `scrollend`: left standing, the next layout shift would read as the
   reader's. Focus resting in a turn keeps that turn, and only a selection or
   moving input postpones what's released; `test-follow-ui.mjs` holds all of it
-  through bursts of reports on every form. A message the person just sent is
+  through bursts of reports on every form. So a UI check that brings something
+  in the transcript into view to hover, press, read as drawn or picture it does
+  so with the wheel (`wheelIntoView`, `wheelUntil` in
+  `scripts/lib/test-window.mjs`): moved by script (`scrollIntoView`,
+  `scrollTop`), the transcript still follows its end and goes back there at its
+  next change, from under the pointer (#1974). A message the person just sent is
   placed 24 px below the pane's top with its answer growing under it
   (`sentTurn`): still the end being followed, over room kept after the
   column (`data-send-room`) that is as tall as it takes and shorter by every
@@ -3956,7 +4091,8 @@ after still turns it. Over SSH, the first way a Mac's sheet offers (`ssh` on `De
 (`usage/machine-setup.ts`, `MachineSetups`): the person's own `ssh` with
 `BatchMode` and `StrictHostKeyChecking=accept-new`, one POSIX script on its
 stdin (`machine-setup-script.ts`) that lays the host out as the Linux image
-does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's on x64; the Mac's own
+does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's, pointer-compressed on
+arm64 too where its glibc runs that build, `machineNodeBuild`; the Mac's own
 build from `hostBuildCheckout`, `npm ci --omit=dev --workspace @mako/host`
 there, pruned), joins with `mako-host join --json` and runs it as
 `mako-host.service` does. The code is the person's to approve on the account's
@@ -4743,7 +4879,11 @@ window's wakes, and the restyles of a working Apex. Raise a budget only with
 the measured reason in its comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
 nodes are read once, at the end: DevTools keeps every node it is handed, so
-asking each round looked like a leak.
+asking each round looked like a leak. The desk's first render is a
+transition (`src/main.tsx`), so React draws it in slices; a layout read in a
+row or pane's first layout effect forces the whole desk's first layout into
+that one task, so a measurement nothing uses until something moves waits for
+idle (`use-row-flip.ts`).
 
 ## Hosted service boundary
 
@@ -5198,7 +5338,11 @@ words, in the attention hue only when it waits on the person (`needsYou`, what
 the tab's reading and the Needs you view count). `j`/`k` walk, `[`/`]` step
 between sections and open a folded one as they enter it. Everything comes from
 `ProjectBoard`'s REST reads, each a conditional GET (`If-None-Match`; a 304
-costs no rate limit) and never GraphQL: whether one merges is GitHub's
+costs no rate limit; the answers `GitHubReads` keeps to send them with are held
+to `VALIDATOR_CHARS`, least recently answered going first, and an answer past
+its time is dropped from the readings: a commit's check runs are a quarter of a
+megabyte, and held by count the person's host kept 27 MB of them for heads
+nobody asked about again) and never GraphQL: whether one merges is GitHub's
 `mergeable_state` of the pull request itself, asked only of one nothing else
 holds back, when its head or `updated_at` moves and every ten minutes after
 (`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
@@ -5224,6 +5368,23 @@ closed, once per closing (`done_for`), never by a closing it was started after
 a Thread that isn't Done, each a conditional `repos/o/n/issues/N` GET from two
 minutes, doubling while it doesn't change to thirty, waiting out a rate limit,
 and only while a window watches. `test:issue-links` covers it.
+
+A worktree's row says its pull request and one word for its checks. While a
+window watches, the summaries' pass asks once a minute a repository
+(`pullsIn`), through the one reader every `gh` read of the host shares
+(`GitHubReads`: one at a time, one answer for every checkout of a repository,
+a rate limit stopping all of them). What can't have changed at rest isn't asked
+again: who a checkout's repository is on GitHub stands half an hour
+(`REPOSITORY_FRESH_MS`), the recent list five minutes, a pull request's checks
+a minute while one runs and a quarter of an hour once every one ended
+(`ENDED_CHECKS_FRESH_MS`), and a push or a write forgets them. A checkout `gh`
+refused before asking GitHub (no remote on a GitHub host) is asked again in
+ten minutes, and a folder that's gone (a Thread's worktree whose checkout was
+deleted) starts no `gh` at all (`GitHubFolderGone`). The host's log says
+`github request` for every `gh` it ran for GitHub: on 2026-12-06 the person's
+said 14 a minute, of which about 8 were checkouts that were gone, failing in
+a millisecond, and under one a minute at rest reached GitHub.
+`test-github-idle.ts` holds a minute at rest over such a world.
 
 ## Design rules
 
@@ -6772,7 +6933,15 @@ sends the account carries the name worked out over its whole list as it goes
 (`withThreadNames`, never kept in the list, so a few rows worked out again are
 named by the same Sessions), and the web, the phone and another Mac read that
 word; a row from a host before it is named by the same rule where it's read
-(`threadTitleOf`). A captured or terminal session is named as any other: the
+(`threadTitleOf`). A title a new Thread is started under (a start's `title`,
+not `placeholderTitle`: not the desk's, the web's or a goal's first prompt cut
+short, nor a resume's, a `+` tab's or a Fin's) is the Thread's own name, kept
+in the store as Mako's (`frozen`, `startNamesThread`, `LiveThreads.markTitle`)
+for every harness alike: a Session's title is its harness's, which Codex's
+session never keeps and a move or a harness switch leaves behind, so a Thread
+named only there was listed as "Codex session" on the phone while its Mac said
+its name. The store's name goes with the Thread when it moves.
+`test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
 generated title is for a Thread whose harness gave none, and with no API key
 or Title Threads off, the harness's title or the first message's stands.
 The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a
@@ -7327,8 +7496,8 @@ machine's own refresh on open and wake takes too, routed to the machine as its a
 setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
 how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
 (`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
-never naming a machine, and goes by itself once the Thread's next turn has run and ended. `test:cloud-machine-ui` and
-`test:machine-notice-ui` cover them.
+never naming a machine, and goes by itself once the Thread's next turn has run and ended: a turn already running as it
+came doesn't count. `test:cloud-machine-ui` and `test:machine-notice-ui` cover them.
 
 A ready provider process is a warm cache, not active work. `LiveConversations`
 keeps as many warm bindings per host as its memory allows and hibernates either

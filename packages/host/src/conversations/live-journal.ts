@@ -1,6 +1,7 @@
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
-import type { WalPrimer, WalCheckpoint } from "./wal-primer.js"
+import { checkpointCountersAvailable, type WalPrimer, type WalCheckpoint } from "./wal-primer.js"
+import type { JournalDormancy, Sleeper } from "./journal-dormancy.js"
 import { ProviderFailureEvidenceSchema, StoredFailureFields, readStoredFailure, savedFailure, storedFailureEvidence, type ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import type { ProviderFailureKind } from "../contracts/provider-failure.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
@@ -60,7 +61,7 @@ import { atOnce, inSlices, StepsStopped, type Steps } from "@mako/sessions/slice
 import { holdDue, holdOf, sooner, transferDue } from "../contracts/request-hold.js"
 
 /** The folder a held message waits for, read from the journal's requests for its summary (`LiveSummary.folderHold`). */
-const HeldFolderRowSchema = z.object({ path: z.string() }).optional()
+const HeldFolderRowSchema = z.lazy(() => z.object({ path: z.string() }).optional())
 
 export const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
   id: z.string(),
@@ -70,8 +71,8 @@ export const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
   description: z.string().optional(),
 })
 
-const LegacyHostModeSchema = z.object({ enforcement: z.literal("host") })
-const DelegatedSchema = z.looseObject({ ancestry: z.looseObject({ kind: z.literal("delegation") }) })
+const LegacyHostModeSchema = z.lazy(() => z.object({ enforcement: z.literal("host") }))
+const DelegatedSchema = z.lazy(() => z.looseObject({ ancestry: z.looseObject({ kind: z.literal("delegation") }) }))
 /**
  * Delegate, retired, made each child a fork of its parent with a task: its
  * journal reads as a fork. A parent's list of children isn't read, and goes
@@ -83,17 +84,17 @@ const StoredControlSchema = z.preprocess((value) => {
 }, ConversationControlSchema)
 
 
-const TokenCountsSchema = z.object({
+const TokenCountsSchema = z.lazy(() => z.object({
   input: z.number(),
   cacheRead: z.number(),
   cacheWrite: z.number(),
   output: z.number(),
   reasoning: z.number().optional(),
-})
-const CostSchema = z.object({ amount: z.number(), currency: z.string() })
-const UnrecordedSchema = z.object({ tokens: z.number().int().nonnegative(), cost: z.number().int().nonnegative() })
+}))
+const CostSchema = z.lazy(() => z.object({ amount: z.number(), currency: z.string() }))
+const UnrecordedSchema = z.lazy(() => z.object({ tokens: z.number().int().nonnegative(), cost: z.number().int().nonnegative() }))
 /** What a turn spent, as Mako measured it; see `TurnSpend`. */
-const TurnSpendSchema = z.object({
+const TurnSpendSchema = z.lazy(() => z.object({
   provider: z.string(),
   model: z.string().optional(),
   at: z.number(),
@@ -103,7 +104,7 @@ const TurnSpendSchema = z.object({
   // A unit this build doesn't know drops the figure, not the turn.
   billed: z.object({ amount: z.number().nonnegative(), unit: z.enum(BILLING_UNITS) }).optional().catch(undefined),
   unrecorded: z.enum(["tokens", "cost"]).optional(),
-})
+}))
 /** A turn Mako didn't send, or what was spent after the last; see `HarnessTurn`. */
 export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z.enum(["turn", "after"]), spend: TurnSpendSchema }))
 
@@ -113,10 +114,10 @@ export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z
  * journal this build writes still opens in a build before it.
  */
 /** Only owned slots (failure evidence and kind) are encoded; native permission/tool payloads remain opaque. */
-const RequestEvidenceFieldsSchema = z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional() }).overwrite(readStoredFailure)
-const RequestEvidencePatchSchema = z.looseObject({ set: RequestEvidenceFieldsSchema.optional() })
-const TransferFailureFieldsSchema = z.looseObject({ state: z.looseObject(StoredFailureFields).overwrite(readStoredFailure).optional() })
-const TransferFailurePatchSchema = z.looseObject({ set: TransferFailureFieldsSchema.optional() })
+const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional() }).overwrite(readStoredFailure))
+const RequestEvidencePatchSchema = z.lazy(() => z.looseObject({ set: RequestEvidenceFieldsSchema.optional() }))
+const TransferFailureFieldsSchema = z.lazy(() => z.looseObject({ state: z.looseObject(StoredFailureFields).overwrite(readStoredFailure).optional() }))
+const TransferFailurePatchSchema = z.lazy(() => z.looseObject({ set: TransferFailureFieldsSchema.optional() }))
 function storedRequestFields<Fields extends { failure?: ProviderFailureKind | undefined; failureEvidence?: ProviderFailureEvidence | undefined }>(fields: Fields): Fields {
   return { ...fields, ...savedFailure(fields.failure), failureEvidence: fields.failureEvidence && storedFailureEvidence(fields.failureEvidence) }
 }
@@ -277,7 +278,7 @@ export const LiveRequestSchema = z.object({
 })
 /** A request as its row keeps it, its exact failure kind restored (`savedFailure`). */
 const StoredRequestSchema = LiveRequestSchema.transform(readStoredFailure)
-const MetadataSchema = z.object({
+const MetadataSchema = z.lazy(() => z.object({
   baseSource: z.object({
     harness: z.string(), nativeId: z.string(), path: z.string(),
     span: z.object({ entries: z.number().int().nonnegative(), ids: z.string(), heldAt: z.number() }).optional(),
@@ -356,7 +357,7 @@ const MetadataSchema = z.object({
       gone: z.literal(true).optional(),
     })
   ),
-})
+}))
 const BaseFields = z.object({
   ref: ThreadRefSchema,
   checkpoint: z.number().optional(),
@@ -370,13 +371,13 @@ const BaseSchema = BaseFields.extend({ entries: z.array(EntrySchema) })
 const MessageBaseSchema = BaseFields.extend({ entries: z.array(DecodedEntrySchema) })
 
 /** A journal's order of keys, an id, and a count, each read with a schema made once. */
-const KeyListSchema = z.array(z.string())
+const KeyListSchema = z.lazy(() => z.array(z.string()))
 const UuidSchema = z.string().uuid()
-const CountRow = z.object({ count: z.number() })
+const CountRow = z.lazy(() => z.object({ count: z.number() }))
 /** The pragmas a journal's free space is read from, each schema made once. */
-const PageSizeRow = z.object({ page_size: z.number() })
-const PageCountRow = z.object({ page_count: z.number() })
-const FreelistRow = z.object({ freelist_count: z.number() })
+const PageSizeRow = z.lazy(() => z.object({ page_size: z.number() }))
+const PageCountRow = z.lazy(() => z.object({ page_count: z.number() }))
+const FreelistRow = z.lazy(() => z.object({ freelist_count: z.number() }))
 
 /** How many rows a journal's read (`LiveJournal.reading`) reads and parses between two stops. */
 const ROWS_PER_STEP = 128
@@ -405,7 +406,7 @@ type BaseWrite = { kept: false } | { kept: true; rows: Map<number, Entry>; lengt
 
 /** The base row of a base kept an entry a row (`base_entries`): its page without entries, and how many rows hold them. */
 const BaseHeaderRowSchema = BaseFields.extend({ entryRows: z.number().int().nonnegative() })
-const BaseEntryRowSchema = z.object({ id: z.number().int().nonnegative(), value: z.string() })
+const BaseEntryRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), value: z.string() }))
 
 /** A stored base as `readBase` gives it back. `whole` is one an earlier build wrote as one row: written as rows once it changes. */
 export interface StoredBase {
@@ -558,13 +559,13 @@ function* makoLogRowSteps(db: DatabaseSync): Steps<MakoLogEntry[]> {
 function itemsIn(message: DecodedEntry): number {
   return message.kind === "assistant" ? message.blocks.length : 1
 }
-const RowSchema = z.object({ value: z.string() })
-const BlockRowSchema = z.object({ id: z.number().int(), value: z.string() })
-const RowAtSchema = z.object({ at: z.number().int(), value: z.string() })
-const RowKeysSchema = z.object({ keys: z.string() })
+const RowSchema = z.lazy(() => z.object({ value: z.string() }))
+const BlockRowSchema = z.lazy(() => z.object({ id: z.number().int(), value: z.string() }))
+const RowAtSchema = z.lazy(() => z.object({ at: z.number().int(), value: z.string() }))
+const RowKeysSchema = z.lazy(() => z.object({ keys: z.string() }))
 /** A request's status and why it was cut short, as `LiveJournal.cut` reads them. */
 type CutRow = z.infer<typeof CutRowSchema>
-const CutRowSchema = z.object({ status: z.enum(["queued", "held", "canceled", "dispatching", "completed", "failed", "uncertain", "interrupted"]), reason: z.enum(INTERRUPTION_REASONS).nullable() })
+const CutRowSchema = z.lazy(() => z.object({ status: z.enum(["queued", "held", "canceled", "dispatching", "completed", "failed", "uncertain", "interrupted"]), reason: z.enum(INTERRUPTION_REASONS).nullable() }))
 
 /**
  * Whether `next` is `previous` with requests added after it and none moved: the rows' insertion order still says the
@@ -595,22 +596,22 @@ function inOrder(requests: LiveRequest[], order: readonly string[]): void {
   indexed.sort((left, right) => left.key - right.key)
   indexed.forEach((item, index) => { requests[index] = item.request })
 }
-const AppendRowSchema = z.object({
+const AppendRowSchema = z.lazy(() => z.object({
   block_id: z.number().int().nonnegative(),
   value: z.string(),
-})
+}))
 /** A text block's new end, stored as a JSON string, or what a tool block's input and output gained. */
-const AppendValueSchema = z.union([
+const AppendValueSchema = z.lazy(() => z.union([
   z.string().transform((text) => ({ kind: "text" as const, text })),
   ToolGrowthSchema.transform((growth) => ({ kind: "tool" as const, growth })),
-])
+]))
 type AppendValue = z.infer<typeof AppendValueSchema>
-const ProgressSchema = z.object({ revision: z.number().int().nonnegative() })
+const ProgressSchema = z.lazy(() => z.object({ revision: z.number().int().nonnegative() }))
 /** The `prompted` row: when the person last sent a request here, or null for never, and how many requests it read. */
-const PromptedRowSchema = z.object({ at: z.number().nonnegative().nullable(), requests: z.number().int().nonnegative() })
-const CountSchema = z.object({ count: z.number().int().nonnegative() })
+const PromptedRowSchema = z.lazy(() => z.object({ at: z.number().nonnegative().nullable(), requests: z.number().int().nonnegative() }))
+const CountSchema = z.lazy(() => z.object({ count: z.number().int().nonnegative() }))
 /** A request's admission and who sent it, as `requestTimes` projects them; an older journal's request has neither. */
-const RequestTimeSchema = z.object({ at: z.number().nonnegative().nullable(), kind: z.enum(["person", "agent", "service"]).nullable() })
+const RequestTimeSchema = z.lazy(() => z.object({ at: z.number().nonnegative().nullable(), kind: z.enum(["person", "agent", "service"]).nullable() }))
 
 /**
  * Mako's log (`mako-log.ts`), in the conversation's own file so each event
@@ -619,15 +620,15 @@ const RequestTimeSchema = z.object({ at: z.number().nonnegative().nullable(), ki
  */
 const MAKO_LOG_TABLE = `CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
   origin TEXT NOT NULL, schema INTEGER NOT NULL);`
-const LogRowSchema = z.object({
+const LogRowSchema = z.lazy(() => z.object({
   seq: z.number().int().positive(),
   at: z.number(),
   kind: z.string(),
   value: z.string(),
   origin: z.enum(["host", "journal"]),
   schema: z.number().int().positive(),
-})
-const LogValueSchema = z.record(z.string(), z.json())
+}))
+const LogValueSchema = z.lazy(() => z.record(z.string(), z.json()))
 export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLogEvent
 
 /**
@@ -668,10 +669,10 @@ function metadataChanged(previous: LiveSnapshot, next: LiveSnapshot): boolean {
   return Object.values(changed).some(Boolean)
 }
 
-const AppendCountSchema = z.object({
+const AppendCountSchema = z.lazy(() => z.object({
   block_id: z.number().int().nonnegative(),
   count: z.number().int().nonnegative(),
-})
+}))
 
 /** The metadata row with the session's model options, which have a row of their own, put back. */
 function metadataRow(db: DatabaseSync): string | null {
@@ -737,7 +738,11 @@ const WAL_KEPT_BYTES = 2 * 1024 * 1024
 /** Two commits this close together are a journal at rest that commits often; this long without one, it's quiet. */
 const OFTEN_MS = 2_000
 const QUIET_MS = 5_000
-const AutoCheckpointSchema = z.object({ wal_autocheckpoint: z.number().int().nonnegative() })
+const AutoCheckpointSchema = z.lazy(() => z.object({ wal_autocheckpoint: z.number().int().nonnegative() }))
+/** `PRAGMA wal_checkpoint(NOOP)`: the pages in the WAL and those of them already in the database file. */
+const WalCountersSchema = z.lazy(() => z.object({ log: z.number().int(), checkpointed: z.number().int() }))
+/** How many passes a journal at rest waits for the primer to checkpoint its WAL before it closes anyway (`sleep`). */
+const SLEEP_ASKS = 3
 
 /**
  * Each commit's milliseconds by part, for a bench that asks what a commit waits on (`bench:host-load --record`): taking
@@ -762,9 +767,23 @@ export const journalCommits = topic<{ conversation: string; running: boolean; be
  * every streamed flush fsynced the WAL on the host's main thread, several
  * times a second per running conversation.
  */
-export class LiveJournal {
-  /** The journal's own connection, read through `db`. */
-  private readonly connection: DatabaseSync
+export class LiveJournal implements Sleeper {
+  /**
+   * The journal's own connection, read through `db`; closed while the conversation is at rest and unused
+   * (`sleep`), and opened again by the next read or write.
+   */
+  private connection: DatabaseSync | undefined
+  /** When the connection was last asked for (`db`), by `performance.now()`. */
+  private usedAt = performance.now()
+  /** What closes the connection once unused (`sleepWith`); without one it stays open until the journal closes. */
+  private dormancy?: JournalDormancy
+  /** Times `sleep` asked the primer to checkpoint the WAL before closing (`SLEEP_ASKS`), and the one it waits on. */
+  private sleepAsks = 0
+  private walSettling?: Promise<boolean>
+  /** The connection is closed for good (`close`, `discard`): nothing opens it again. */
+  private sealed = false
+  /** Whether its last commit was of a running turn: its connection stays open through the turn, however quiet. */
+  private running = false
   /**
    * A running turn's streamed rows go to a writer thread (`writeWith`) through these, opened at its first streamed flush
    * and let go at rest, and what they have queued since this connection last wrote. Opened for every conversation in
@@ -853,7 +872,7 @@ export class LiveJournal {
     journalOpened.publish(this.releaseKey)
     // A different LiveRecords owner, or an independent opener, takes the same file too. Even a failed open keeps
     // its data: an old close must not tidy a file another owner may already have begun opening.
-    this.connection = new DatabaseSync(this.path)
+    const connection = this.connection = new DatabaseSync(this.path)
     try {
       // The checkpoint owner's final close may still hold the WAL lock. Install the existing wait before opening it.
       this.db
@@ -876,7 +895,7 @@ export class LiveJournal {
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       COMMIT`)
-      this.indexed = turnIndexed(this.connection)
+      this.indexed = turnIndexed(connection)
       for (const value of this.db
         .prepare(
           "SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id"
@@ -890,10 +909,69 @@ export class LiveJournal {
       // Every commit writes the metadata and the base row together: a journal without the one has neither.
       if (!this.db.prepare("SELECT 1 FROM metadata WHERE id=1").get()) this.rowsNamed = false
     } catch (error) {
-      this.db.close()
+      connection.close()
       throw error
     }
     this.pager = new EntryPager(journalRows(() => this.db, () => this.appends))
+  }
+
+  /** Closes the connection once the conversation is at rest and unused for a while (`JournalDormancy`). */
+  sleepWith(dormancy: JournalDormancy): void {
+    if (this.sealed) return
+    this.dormancy = dormancy
+    if (this.connection) dormancy.woke(this)
+  }
+
+  /**
+   * Closes the connection if nothing has asked for it for `idleMs` and nothing is under way on it: no transaction, no
+   * writes with the writer, no place on the checkpoint worker, no rows being written ahead. With its connection go its
+   * descriptors (the database file, once more for each kind of connection another thread closed on it meanwhile, the
+   * WAL and its shared memory) and SQLite's memory for it. Closing the last connection checkpoints the WAL on this
+   * thread, so a WAL ahead of its checkpoint is checkpointed on the primer's thread first and this closes at the next
+   * pass.
+   */
+  sleep(now: number, idleMs: number): "slept" | "awake" | "gone" {
+    const connection = this.connection
+    if (this.sealed || !connection) return "gone"
+    if (now - this.usedAt < idleMs || this.walSettling) return "awake"
+    if (this.running || this.writes || this.queued || this.settling || this.checkpoints || this.staging || this.checkpointPages !== undefined || this.checkpointPolicyDirty || connection.isTransaction) return "awake"
+    try {
+      if (this.primer && this.sleepAsks < SLEEP_ASKS && checkpointCountersAvailable()) {
+        const { log, checkpointed } = WalCountersSchema.parse(connection.prepare("PRAGMA wal_checkpoint(NOOP)").get())
+        if (log > checkpointed) {
+          const asked = this.primer.checkpoint(this.path)
+          if (asked) {
+            this.sleepAsks += 1
+            const settling = this.walSettling = asked.finally(() => { if (this.walSettling === settling) this.walSettling = undefined })
+          }
+          return "awake"
+        }
+      }
+      this.statements.clear()
+      connection.close()
+    } catch (error) {
+      hostWarn("journal", "a journal at rest couldn't close its connection", { path: this.path, error: errorMessage({ error }) })
+      return "awake"
+    }
+    this.connection = undefined
+    this.sleepAsks = 0
+    return "slept"
+  }
+
+  /** The connection, opened again if it was closed at rest (`sleep`). */
+  private open(): DatabaseSync {
+    if (this.connection) return this.connection
+    if (this.sealed) throw new Error("The journal is closed")
+    const connection = new DatabaseSync(this.path)
+    try {
+      connection.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${WAL_KEPT_BYTES}`)
+    } catch (error) {
+      connection.close()
+      throw error
+    }
+    this.connection = connection
+    this.dormancy?.woke(this)
+    return connection
   }
 
   /**
@@ -902,7 +980,8 @@ export class LiveJournal {
    */
   private get db(): DatabaseSync {
     if (this.writes) this.settleWrites()
-    return this.connection
+    this.usedAt = performance.now()
+    return this.open()
   }
 
   /**
@@ -934,7 +1013,7 @@ export class LiveJournal {
       writes.close()
       hostWarn("journal", "a journal's writer couldn't write its streamed rows; the journal writes them itself", { path: this.path, error: failure })
       if (!queued) return
-      const db = this.connection
+      const db = this.open()
       try {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
@@ -1070,9 +1149,10 @@ export class LiveJournal {
   rest(): void {
     if (this.closed) return
     this.releaseWrites()
-    if (this.connection.isTransaction) return
+    const connection = this.connection
+    if (!connection || connection.isTransaction) return
     try {
-      this.connection.exec("PRAGMA shrink_memory")
+      connection.exec("PRAGMA shrink_memory")
     } catch { /* The pages stay until it closes. */ }
   }
 
@@ -1083,6 +1163,7 @@ export class LiveJournal {
    */
   private checkpointWhile(running: boolean): void {
     if (this.closed) return
+    this.running = running
     // A journal at rest that still commits often (an Apex's, which takes its Fins' roster as they work) keeps a place
     // too, until it has been quiet a while: its commits were the slowest left once the running ones had theirs.
     const now = performance.now()
@@ -1780,7 +1861,7 @@ export class LiveJournal {
       }
     }
     this.leaveWriter()
-    this.connection.close()
+    this.seal()
     // Closed, it writes nothing more, so it lets go of what its rows held by identity: kept, they were the paged
     // entries' last holder, so none was ever collected and a journal waiting on them (`LiveRecords.releasing`) stayed
     // for the host's life with its connection and its log (2026-11-12: 68 journals, 80 MB, after 60 opens).
@@ -1818,8 +1899,14 @@ export class LiveJournal {
     this.untidy = true
     this.stopStaging()
     this.leaveWriter()
-    this.connection.close()
+    this.seal()
     this.closing = this.leftWorker()
+  }
+
+  /** Closes the connection for good, if it is open. */
+  private seal(): void {
+    this.sealed = true
+    this.connection?.close()
   }
 
   /** Once the worker holds no connection to this journal's file: the place it has, and one it was already leaving. */
@@ -1870,13 +1957,19 @@ export class LiveJournal {
 
 /** Rows as the journal at `db` holds them; a block's appends (`appends`, by block) are folded in. */
 function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<number, number>): PagedRows {
+  let on: DatabaseSync | undefined
   let base: ReturnType<DatabaseSync["prepare"]> | undefined
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
   let tail: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
     read(table: PagedTable, row: number): string | undefined {
-      // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first.
+      // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first, and one
+      // whose connection closed at rest opens another, which the statements are prepared on again.
       const db = connection()
+      if (db !== on) {
+        on = db
+        base = block = tail = undefined
+      }
       if (table === "base") {
         base ??= db.prepare("SELECT value FROM base_entries WHERE id=?")
         return RowSchema.safeParse(base.get(row)).data?.value
@@ -1987,7 +2080,7 @@ export function* copiedBaseBytesSteps(root: string, id: string): Steps<number> {
   }
 }
 
-const BaseHeaderSchema = z.object({
+const BaseHeaderSchema = z.lazy(() => z.object({
   bytes: z.number().nullable(),
   start: z.number().nullable(),
   hasEarlier: z.number().nullable(),
@@ -1999,8 +2092,8 @@ const BaseHeaderSchema = z.object({
   entryRows: z.number().nullable(),
   /** A copy kept whole: how many entries it holds. */
   entries: z.number().nullable(),
-})
-const RowBytesSchema = z.object({ bytes: z.number().nullable() })
+}))
+const RowBytesSchema = z.lazy(() => z.object({ bytes: z.number().nullable() }))
 const OptionalBaseHeaderSchema = BaseHeaderSchema.optional()
 
 /** How many rows of a copy one step of `baseHeader` sums: a couple of milliseconds' reading. */
@@ -2025,7 +2118,7 @@ function* baseHeader(db: DatabaseSync) {
   }
   return { ...header, entries: header.entryRows ?? header.entries, copiedBytes: kept ? (header.bytes ?? 0) + rows : 0 }
 }
-const PragmaSchema = z.object({ size: z.number(), pages: z.number(), free: z.number() })
+const PragmaSchema = z.lazy(() => z.object({ size: z.number(), pages: z.number(), free: z.number() }))
 
 export type JournalInspection = ReturnType<typeof inspectJournal>
 
@@ -2094,8 +2187,8 @@ export function listJournal(root: string, id: string): ListedJournal {
 }
 
 /** A block that begins a turn or names a request, as a cold journal's index holds it (`ColdJournal`). */
-const TurnRowSchema = z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() })
-const BlockCountSchema = z.object({ count: z.number().int().nonnegative(), last: z.number().int().nullable() })
+const TurnRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() }))
+const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnegative(), last: z.number().int().nullable() }))
 const TURN_ROWS_WHERE = "WHERE json_extract(value,'$.type') IN ('user','provider-turn') ORDER BY id"
 
 /**
@@ -2118,8 +2211,8 @@ const TURN_INDEX_TABLE = "CREATE TABLE IF NOT EXISTS turn_index (id INTEGER PRIM
 const TURN_INDEX_PUT = "INSERT OR REPLACE INTO turn_index VALUES (?, ?, ?, ?, ?)"
 const TURN_INDEX_DROP = "DELETE FROM turn_index WHERE id=?"
 const TURN_INDEX_THROUGH = "INSERT OR REPLACE INTO progress VALUES (2, ?)"
-const ThroughRowsSchema = z.array(z.object({ id: z.number(), revision: z.number() }))
-const LastBlockSchema = z.object({ last: z.number().int().nullable() })
+const ThroughRowsSchema = z.lazy(() => z.array(z.object({ id: z.number(), revision: z.number() })))
+const LastBlockSchema = z.lazy(() => z.object({ last: z.number().int().nullable() }))
 
 /** A block's line of the turn index, as `TURN_ROWS` reads the same block; null for one that has none. */
 export function turnRowOf(block: Entry): [type: string, steering: number, request: string | null, message: string | null] | null {
@@ -2408,7 +2501,7 @@ export class ColdJournal {
   }
 }
 
-const SnapshotRequestRowSchema = z.object({ status: z.string(), snapshots: z.string().nullable() })
+const SnapshotRequestRowSchema = z.lazy(() => z.object({ status: z.string(), snapshots: z.string().nullable() }))
 
 /** Only request status/checkpoint metadata, never transcript content or request text. */
 export function storedSnapshotSettlement(root: string, elsewhere: (id: string) => boolean = () => false): SnapshotSettlement {

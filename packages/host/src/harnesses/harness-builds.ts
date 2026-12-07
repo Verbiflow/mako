@@ -100,99 +100,99 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "opencode": {
-      "version": "2.4.4",
+      "version": "2.4.5",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.4.4.tgz",
-          "sha256": "a54e3fd88862c08712e880e474c83f0c0a3ff0c36209c51e8c438cf8a6062f79",
-          "size": 115524048,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.4.5.tgz",
+          "sha256": "6d3574347b05616daca69153ea3b0e571893466582be60c29f50e7a651bc079a",
+          "size": 117366346,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.4.4.tgz",
-          "sha256": "7ae410ecb61743ef15e56ef2f5788d5a681eca784ad60975eabb1fd3461759e8",
-          "size": 115637613,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.4.5.tgz",
+          "sha256": "1d6a1adbefb1f7840a8fd97d0a33053c98ce17f8022b7d48c2a3bfbd9a328cfe",
+          "size": 117617645,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.4.tgz",
-          "sha256": "199f7fedf5d86784d2143a1d2315a38dd1f1f98431acac2caf96e01391fed251",
-          "size": 130485529,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.5.tgz",
+          "sha256": "b8267b620dc96ff1b093c25a601226e315c346b9eb9a5ab0a8be5849ac871c7e",
+          "size": 132779833,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.4.4.tgz",
-          "sha256": "442f7da51e81ce8e56a3006452e5a1dd6d9cfdf0057e094023bbc0c978c04d45",
-          "size": 128630228,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.4.5.tgz",
+          "sha256": "057ac6274a93efb63f6356d4f3f32b3c76873a787abcdbd913a540c841939bfa",
+          "size": 130547971,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.4.4.tgz",
-          "sha256": "1d6f07267a615b0327d23b12b54a544342b530defff5c59cf447bbe7f132c2cd",
-          "size": 132981893,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.4.5.tgz",
+          "sha256": "ff0db34450e5f956b02398b6715d7a5ee64ec7a82fa5b8e0242426d9df7fd026",
+          "size": 134901455,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.4.4.tgz",
-          "sha256": "2a9f75d6e6a6f0c8037be441b52a3da2952f374f1e10f1ac01b1238fdb37dcb9",
-          "size": 125790916,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.4.5.tgz",
+          "sha256": "4766ea4c0f78f35b3f497999e08fb906acddbd7f048f3b54280659af177d993f",
+          "size": 127586249,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         }
       }
     },
     "grok": {
-      "version": "1.0.100",
+      "version": "1.0.104",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.100.tgz",
-          "sha256": "3a72ae1fefc0ec91f3a49c2739e344ec7a5e76321f0eae6f7fd2b29d9b89ef47",
-          "size": 53904193,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.104.tgz",
+          "sha256": "baf3b6e75c00da78b5a4f1c2b9e240c420dfbd3dc858fa0abba155a700d53e77",
+          "size": 54009558,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.100.tgz",
-          "sha256": "f552dbd5c1fe4e27041d5a25fe5f3bba575d227070fb6deebdd1eafaa440023d",
-          "size": 60857096,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.104.tgz",
+          "sha256": "be59eb785bc03777f9bd72a4920279462d2e518170f7fb56d513fbca15f1bc34",
+          "size": 60769982,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.100.tgz",
-          "sha256": "9d2f27a4a5a4cfcd9f940ba9b126b29334b17738ae2391ffb2fab0eb832d2ce3",
-          "size": 60000139,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.104.tgz",
+          "sha256": "970adb5c992e32e4567b971614649d2af95c6094c60f88b0e737e2eaed9304ff",
+          "size": 58365586,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.100.tgz",
-          "sha256": "ed8f53fd82c90830730d27fb2a9b27c1f270f741b074f55f21d61d3186fe3da5",
-          "size": 54475079,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.104.tgz",
+          "sha256": "149dde52d0e21384947b2226621044a732cb122fe2b3418dd10a0acb05adbfbe",
+          "size": 53350236,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.100.tgz",
-          "sha256": "c549fcc5143bbf79d2c0ffe8ef992cf1e563c6c8239dba8a24ffedcbe0df6431",
-          "size": 54772924,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.104.tgz",
+          "sha256": "fe91b48c4d9eb2e366304c7bf20c96a4a65644933068e3840de41d6b01cca1fe",
+          "size": 53855065,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.100.tgz",
-          "sha256": "99bb7110402ef6086d697b0451ad819eb45195ad15284a446b23090af6a1306a",
-          "size": 50538462,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.104.tgz",
+          "sha256": "3e47f7bcf94e3c92aed351b85195538c271db5f73ddca9ef2c183765d62b3a5a",
+          "size": 49785204,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
@@ -251,47 +251,47 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "antigravity": {
-      "version": "1.5.24",
+      "version": "1.5.25",
       "targets": {
         "darwin-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/darwin-arm/cli_mac_arm64.tar.gz",
-          "sha256": "a0b8efcf888738fb0abc9d6f011a9c105e8b301d45f9132717e712741414b0ab",
-          "size": 88075822,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-arm/cli_mac_arm64.tar.gz",
+          "sha256": "e9ed99d5c5fda4dd3e426382e1b4d89965f52bfedea5883f9539225cb3f408c7",
+          "size": 90615429,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "darwin-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/darwin-x64/cli_mac_x64.tar.gz",
-          "sha256": "0ae614d6af70ae34e240d3dc28d408c8a2bada7e6f093d10062bf4334de177d0",
-          "size": 93850914,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-x64/cli_mac_x64.tar.gz",
+          "sha256": "bd2b65c41a0d5790f162de3b47b5769612d2919a264ef0115aa7eada95fe4782",
+          "size": 96716938,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "linux-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz",
-          "sha256": "65bbc9ed7e880eece4a7ff8a81c16fd7f469010384080708a531cf3f1fe1520e",
-          "size": 105998435,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz",
+          "sha256": "1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210",
+          "size": 108905425,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "linux-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-arm/cli_linux_arm64.tar.gz",
-          "sha256": "f52384af98841b81c8ed47748301688a3df011e47da67c5f0592c525a64f2a36",
-          "size": 96577919,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-arm/cli_linux_arm64.tar.gz",
+          "sha256": "b0b2245872d8d1663d62567ecb8c58138c92597aca8ebaabcdfa30b03bfb9115",
+          "size": 99467579,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "win32-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/windows-x64/cli_windows_x64.exe",
-          "sha256": "1f9bb9c4f41f20af8dd1f9abedbc9d05c11c52c0cdcd84f8eba17f444a2dc826",
-          "size": 252955888,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-x64/cli_windows_x64.exe",
+          "sha256": "c6b97f2ed1745ebca73357ef7299e16f65f03dc36e60a7e1a6c26121e0d6e954",
+          "size": 281153824,
           "archive": "file",
           "executable": "agy.exe"
         },
         "win32-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/windows-arm/cli_windows_arm64.exe",
-          "sha256": "c445c50ebc433fca767955750b67a173356f013614cd9d85aedd4d299b4a4516",
-          "size": 239430488,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/windows-arm/cli_windows_arm64.exe",
+          "sha256": "34bee843533e26a3041c9069fcda11af1be575ad2b0c3f95d8f9235f5d53379d",
+          "size": 266103648,
           "archive": "file",
           "executable": "agy.exe"
         }

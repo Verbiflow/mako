@@ -34,9 +34,9 @@ export interface JournalWrites {
 /** How long `settle` waits for one write before it reads it as failed: a write this late is a disk that isn't answering. */
 const SETTLE_MS = 30_000
 
-const ReplySchema = z.object({ key: z.number(), seq: z.number(), error: z.string().optional() })
+const ReplySchema = z.lazy(() => z.object({ key: z.number(), seq: z.number(), error: z.string().optional() }))
 /** What the worker says once its module has run and it takes messages (`JournalWriter.ready`). */
-const ReadySchema = z.object({ ready: z.literal(true) })
+const ReadySchema = z.lazy(() => z.object({ ready: z.literal(true) }))
 
 interface Handle {
   key: number

@@ -28,11 +28,11 @@ const POLL_MS = 20_000
 /** Room around a crop, CSS pixels, so the element reads in place. */
 const CROP_PADDING = 8
 
-const frameTreeSchema = z.object({
+const frameTreeSchema = z.lazy(() => z.object({
   frameTree: z.object({ frame: z.object({ id: z.string(), url: z.string() }) }),
-})
-const worldSchema = z.object({ executionContextId: z.number() })
-const reactSchema = z.object({
+}))
+const worldSchema = z.lazy(() => z.object({ executionContextId: z.number() }))
+const reactSchema = z.lazy(() => z.object({
   component: z.string().max(200).optional(),
   stack: z.string().max(8000).optional(),
   source: z
@@ -42,8 +42,8 @@ const reactSchema = z.object({
       columnNumber: z.number().int().positive().optional(),
     })
     .optional(),
-})
-const captureSchema = z.object({
+}))
+const captureSchema = z.lazy(() => z.object({
   tag: z.string().max(200),
   selector: z.string().max(4000).nullable(),
   html: z.string().max(8000),
@@ -55,28 +55,28 @@ const captureSchema = z.object({
   frame: z.boolean(),
   shadow: z.boolean(),
   react: reactSchema.optional(),
-})
+}))
 type Capture = z.infer<typeof captureSchema>
-const progressSchema = z.discriminatedUnion("state", [
+const progressSchema = z.lazy(() => z.discriminatedUnion("state", [
   z.object({ state: z.literal("picking") }),
   z.object({ state: z.literal("done"), count: z.number().int().min(0).max(64), comment: z.string().max(8000), send: z.boolean() }),
   z.object({ state: z.literal("cancelled") }),
-])
-const rectSchema = z
+]))
+const rectSchema = z.lazy(() => z
   .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number(), viewportWidth: z.number(), viewportHeight: z.number() })
-  .nullable()
-const positionSchema = z.discriminatedUnion("kind", [
+  .nullable())
+const positionSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mapped"), source: z.string(), map: z.string(), line: z.number().int().positive(), column: z.number().int().positive() }),
   z.object({ kind: z.literal("unmapped") }),
   z.object({ kind: z.literal("failed"), reason: z.string() }),
-])
-const evaluationSchema = z.object({
+]))
+const evaluationSchema = z.lazy(() => z.object({
   result: z.object({ value: z.json().optional(), objectId: z.string().optional() }).optional(),
   exceptionDetails: z
     .object({ text: z.string().optional(), exception: z.object({ description: z.string().optional() }).optional() })
     .optional(),
-})
-const axSchema = z.object({
+}))
+const axSchema = z.lazy(() => z.object({
   nodes: z.array(
     z.object({
       backendDOMNodeId: z.number().optional(),
@@ -85,9 +85,9 @@ const axSchema = z.object({
       name: z.object({ value: z.json().optional() }).optional(),
     })
   ),
-})
-const nodeSchema = z.object({ node: z.object({ backendNodeId: z.number() }) })
-const pageSchema = z.object({ url: z.string(), title: z.string() })
+}))
+const nodeSchema = z.lazy(() => z.object({ node: z.object({ backendNodeId: z.number() }) }))
+const pageSchema = z.lazy(() => z.object({ url: z.string(), title: z.string() }))
 
 /** What the accessibility tree calls an element, when it says more than its tag. */
 interface AccessibleName {

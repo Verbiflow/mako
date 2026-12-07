@@ -8,7 +8,7 @@ import { listJournal } from "./live-journal.js"
  * as the host's own thread did (`listJournal`), and posted back as it's read; then `done`. It runs as the host
  * starts, before the host opens any journal of its own.
  */
-const DataSchema = z.object({ root: z.string(), ids: z.array(z.string()) })
+const DataSchema = z.lazy(() => z.object({ root: z.string(), ids: z.array(z.string()) }))
 
 exitWhenStopped()
 const asked = DataSchema.safeParse(workerData)

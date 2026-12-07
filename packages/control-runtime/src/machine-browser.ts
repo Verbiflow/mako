@@ -190,7 +190,7 @@ export class MachineBrowser {
   }
 }
 
-const loaded = z.object({ result: z.object({ id: z.string() }).optional(), error: z.object({ message: z.string() }).optional() })
+const loaded = z.lazy(() => z.object({ result: z.object({ id: z.string() }).optional(), error: z.object({ message: z.string() }).optional() }))
 
 /**
  * Loads an unpacked extension over Chromium's DevTools pipe (`--remote-debugging-pipe`): one command, NUL-terminated

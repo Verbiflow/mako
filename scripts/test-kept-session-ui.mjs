@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // Sessions their harness deleted, against the mock bridge's kept scene
 // (`?mock&app=kept`), light and dark: one only Mako's copy keeps
@@ -83,6 +83,17 @@ async function check() {
     await mouse("mousePressed", point)
     await mouse("mouseReleased", point)
   }
+  /**
+   * The kept opening's tip as the pointer shows it: the pointer rests on the opening, and the tip says `words`. Known by
+   * its words, since the rail's tip (`rail-tip.tsx`) is a `role="tooltip"` too and would pass for it.
+   */
+  const hoverOpening = async (words, what) => {
+    // Reached as a reader reaches it (`wheelIntoView`): moved there by script, the transcript went back to its end as a
+    // row finished its drawing on a slow runner, from under the pointer, and the tip never showed (CI, 13 times).
+    await wheelIntoView(page, "document.querySelector('[data-kept-opening]')", { block: "start" })
+    await mouse("mouseMoved", await center("document.querySelector('[data-kept-opening]')"))
+    await until(`document.querySelector('[data-slot="tooltip-content"]')?.textContent.includes(${JSON.stringify(words)})`, what, 4000)
+  }
   const field = "[data-composer] textarea"
   const copyTitle = "Plan the billing ledger migration"
   const recordsTitle = "Audit the webhook signatures"
@@ -116,24 +127,15 @@ async function check() {
       const placeholder = await evaluate(`document.querySelector(${JSON.stringify(field)}).placeholder`)
       assert.match(placeholder, /continues from this transcript in a new .+ session/, `the composer offers a transcript continuation: ${placeholder}`)
       // Its tip, as a hover shows it, at the top of the history.
-      await evaluate("document.querySelector('[data-kept-opening]').scrollIntoView({ block: 'center' }); true")
-      await pause(200)
-      const mark = await center("document.querySelector('[data-kept-opening]')")
-      await mouse("mouseMoved", mark)
-      await until("Boolean(document.querySelector('[data-slot=\"tooltip-content\"], [role=\"tooltip\"]'))", "the opening's tip", 4000)
-      const tip = await evaluate("(document.querySelector('[data-slot=\"tooltip-content\"]') ?? document.querySelector('[role=\"tooltip\"]')).textContent")
-      assert.match(tip, /can't resume it and newer versions of Mako can't read it again/)
+      await hoverOpening("can't resume it and newer versions of Mako can't read it again", "the opening's tip")
       await capture(`kept-copy-${theme}.png`)
       await mouse("mouseMoved", { x: 640, y: 20 })
 
       // The session whose records Mako kept.
       await openRow(recordsTitle)
       await until("document.querySelector('[data-kept-opening]')?.textContent.startsWith('Kept by Mako')", "the records' opening line")
-      await evaluate("document.querySelector('[data-kept-opening]').scrollIntoView({ block: 'center' }); true")
       assert.match(await evaluate(`document.querySelector(${JSON.stringify(field)}).placeholder`), /^Reply — Mako restores this session and .+ resumes it$/, "a session whose records Mako keeps resumes natively")
-      const recordsMark = await center("document.querySelector('[data-kept-opening]')")
-      await mouse("mouseMoved", recordsMark)
-      await until("(document.querySelector('[data-slot=\"tooltip-content\"]') ?? document.querySelector('[role=\"tooltip\"]'))?.textContent.includes('resumes it as the same session')", "the records' tip", 4000)
+      await hoverOpening("resumes it as the same session", "the records' tip")
       await pause(200)
       await capture(`kept-records-${theme}.png`)
       await mouse("mouseMoved", { x: 640, y: 20 })

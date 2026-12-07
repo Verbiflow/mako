@@ -4,19 +4,19 @@ import { toolTitle, type CursorSdkDelta, type CursorSdkMessage, type CursorTurnO
 
 type SubagentCall = Extract<CursorSdkDelta, { type: "subagent-call" }>
 
-const taskArgs = z.object({
+const taskArgs = z.lazy(() => z.object({
   agentId: z.string().min(1).max(512),
   description: z.string(),
   model: z.string().optional(),
   subagentType: z.object({ kind: z.string(), name: z.string().optional() }).optional(),
-})
-const taskResult = z.object({
+}))
+const taskResult = z.lazy(() => z.object({
   status: z.literal("success"),
   value: z.object({
     agentId: z.string().optional(),
     isBackground: z.boolean(),
   }),
-})
+}))
 
 /** Native Task identity and invocation bookends, not enclosing SDK task/status messages. */
 export class CursorAgents {

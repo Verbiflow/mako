@@ -1,5 +1,6 @@
 import type { UsageAmount, UsageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { formatTokens, formatUsd } from "@/lib/format"
+import { formatShare } from "@mako/sessions/amount-shares"
 
 // How Settings › Usage says its figures: the measure, amounts, shares, the chart's scale and its periods' names.
 
@@ -64,7 +65,7 @@ const HOUR = new Intl.DateTimeFormat(undefined, { hour: "numeric" })
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" })
 
-export function axisLabel(start: number, window: UsageWindow): string {
+export function axisLabel(start: number, window: Pick<UsageWindow, "resolution">): string {
   return window.resolution === "hour" ? HOUR.format(start) : DAY.format(start)
 }
 
@@ -74,12 +75,9 @@ export function periodLabel(start: number, resolution: UsageWindow["resolution"]
   return `${DAY.format(start)}, ${HOUR.format(start)} – ${HOUR.format(start + 3_600_000)}`
 }
 
-/** A share as a person reads it: small ones keep a decimal, and a share that isn't zero never reads as 0%. */
+/** A share as a person reads it, in their locale: small ones keep a decimal, and a share that isn't zero never reads as 0%. */
 export function share(count: number, total: number): string {
-  if (!count || !total) return "0%"
-  const part = (count / total) * 100
-  if (part < 0.1) return "<0.1%"
-  return part < 10 && part % 1 ? `${part.toFixed(1)}%` : `${Math.round(part)}%`
+  return formatShare(count, total)
 }
 
 export function shortPath(path: string): string {

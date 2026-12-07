@@ -23,7 +23,7 @@ export interface HarnessToolDeps {
   startedAfterMs?: number
 }
 
-const ReceiptSchema = z.object({ result: HarnessUpdateResultSchema.optional() }).loose()
+const ReceiptSchema = z.lazy(() => z.object({ result: HarnessUpdateResultSchema.optional() }).loose())
 
 /** An agent's or a shell's Install and Update of a harness, through the calls Settings › Harnesses makes. */
 export class HarnessTool {

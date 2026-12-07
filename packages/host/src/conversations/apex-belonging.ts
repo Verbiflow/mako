@@ -56,7 +56,7 @@ export interface ApexBelongingDeps {
 }
 
 /** What a Thread's offer remembers: what the router said of it, and what the person did. */
-const VerdictSchema = z.object({
+const VerdictSchema = z.lazy(() => z.object({
   /** The words the router read: asked again only once they change. */
   task: z.string().max(400),
   level: z.enum(["clear", "likely", "unsure", "none"]),
@@ -67,10 +67,10 @@ const VerdictSchema = z.object({
   dismissed: z.literal(true).optional(),
   /** The person filed it, and under which Apex. */
   filed: z.string().max(200).optional(),
-})
+}))
 type Verdict = z.infer<typeof VerdictSchema>
 
-const FileSchema = z.object({ version: z.literal(1), threads: z.record(z.string(), z.unknown()).catch({}) })
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.record(z.string(), z.unknown()).catch({}) }))
 
 /** The most Threads an Apex's Overview has judged at once: each is one utility-model call, kept. */
 const JUDGED_PER_LOOK = 6

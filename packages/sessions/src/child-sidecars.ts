@@ -59,18 +59,18 @@ const PARALLEL = 4
 const UNUSED_MS = 30 * 24 * 60 * 60 * 1000
 const SWEEP_EVERY_MS = 60 * 60 * 1000
 
-const LastSchema = z.object({
+const LastSchema = z.lazy(() => z.object({
   at: z.string().optional(),
   text: z.string(),
   after: z.object({ calls: z.number().int().nonnegative(), at: z.string().optional(), call: z.string() }).optional(),
-})
-const SummarySchema = z.object({
+}))
+const SummarySchema = z.lazy(() => z.object({
   rendering: z.literal(RENDERING),
   entries: z.number().int().nonnegative(),
   characters: z.number().int().nonnegative(),
   files: z.array(z.string()),
   last: LastSchema.optional(),
-})
+}))
 type Summary = z.infer<typeof SummarySchema>
 
 /** The ids of the calls `entries` carry, which pick the children a bundle carries. */

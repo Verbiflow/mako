@@ -12,15 +12,15 @@ import { errorMessage } from "../base/error-message.js"
  * A journal's cell says how far it got: `[0]` the last message done, `[1]` the last that failed. The host reads it
  * without waiting for a message, and waits on it when it must have everything written before it goes on.
  */
-const OpSchema = z.union([
+const OpSchema = z.lazy(() => z.union([
   z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable()]),
   z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string()]),
-])
-const AskSchema = z.discriminatedUnion("kind", [
+]))
+const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), key: z.number(), path: z.string(), cell: z.instanceof(SharedArrayBuffer), keptBytes: z.number() }),
   z.object({ kind: z.literal("write"), key: z.number(), seq: z.number(), revision: z.number(), ops: z.array(OpSchema), indexed: z.boolean() }),
   z.object({ kind: z.literal("close"), key: z.number(), seq: z.number() }),
-])
+]))
 
 interface Connection {
   db: DatabaseSync

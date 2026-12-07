@@ -220,8 +220,8 @@ function joinedJson(account: CloudAccount, already: boolean): number {
 }
 
 /** What `mako:harness-updates` and `mako:harness-install` answer, as far as an install reads them. */
-const InstalledSchema = z.record(z.string(), z.object({ installed: z.string().optional() }).loose())
-const InstallReceiptSchema = z.object({ result: z.object({ outcome: z.string(), message: z.string().optional() }).loose().optional() }).loose()
+const InstalledSchema = z.lazy(() => z.record(z.string(), z.object({ installed: z.string().optional() }).loose()))
+const InstallReceiptSchema = z.lazy(() => z.object({ result: z.object({ outcome: z.string(), message: z.string().optional() }).loose().optional() }).loose())
 
 /**
  * `mako-host harness install <harness>`: Install as Settings › Harnesses presses it, through the running host (the

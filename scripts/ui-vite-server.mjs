@@ -17,7 +17,10 @@ if (!Number.isInteger(port) || port <= 0) {
   process.exit(64)
 }
 const manual = args.includes("--manual")
-const options = { server: { host: "127.0.0.1", port, strictPort: true, hmr: false, fs: { strict: false }, watch: { ignored: ["**"] } } }
+// Each server optimizes its dependencies into a folder of its own. Both started at once into Vite's one default folder
+// (node_modules/.vite), each wrote its optimized React over the other's: a page then ran two copies of React
+// ("Invalid hook call", `SearchPane`) or failed to fetch a module the other had replaced.
+const options = { cacheDir: `node_modules/.vite/ui-${manual ? "manual" : "plain"}`, server: { host: "127.0.0.1", port, strictPort: true, hmr: false, fs: { strict: false }, watch: { ignored: ["**"] } } }
 if (manual) {
   options.define = MANUAL_RELOAD
   options.plugins = [manualDevUpdates()]

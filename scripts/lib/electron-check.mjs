@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { createRequire } from "node:module"
+import { rendererDeath, watchConsole } from "./test-window.mjs"
 
 /**
  * Every way an Electron UI check can end says why. A check that ran past
@@ -23,7 +24,12 @@ export function guardElectronCheck({ app, page, name, ms }) {
   const timer = setTimeout(() => fail(`it ran past ${Math.round(ms / 1000)} s`), ms)
   process.on("unhandledRejection", (reason) => fail(`an unhandled rejection: ${described(reason)}`))
   process.on("uncaughtException", (error) => fail(`an uncaught exception: ${described(error)}`))
-  page.on("render-process-gone", (_event, details) => fail(`the page's renderer went (${details.reason}, exit code ${details.exitCode})`))
+  // Said with what the renderer left: its last console lines and the machine's memory (`rendererDeath`).
+  const contents = page.webContents ?? page
+  watchConsole(contents)
+  page.on("render-process-gone", (_event, details) => {
+    rendererDeath(contents, details).then(fail, () => fail(`the page's renderer died (${details.reason}, exit code ${details.exitCode})`))
+  })
   // -3 is a navigation the check itself replaced with the next one.
   page.on("did-fail-load", (_event, code, description, url, mainFrame) => {
     if (mainFrame && code !== -3) fail(`the page didn't load: ${description} (${code}) ${url}`)

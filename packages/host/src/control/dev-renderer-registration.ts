@@ -22,7 +22,7 @@ import type { HostJobs } from "../base/host-jobs.js"
 
 const FILE_NAME = "dev-renderer.json"
 const MAX_BYTES = 8_192
-const DevRendererRegistrationSchema = z
+const DevRendererRegistrationSchema = z.lazy(() => z
   .object({
     version: z.literal(1),
     runtimeId: z.string().regex(/^[a-f0-9]{16}$/),
@@ -33,7 +33,7 @@ const DevRendererRegistrationSchema = z
     sourceRoot: z.string().min(1).max(4_096),
     url: z.string().url(),
   })
-  .strict()
+  .strict())
 
 export type DevRendererRegistration = z.infer<
   typeof DevRendererRegistrationSchema

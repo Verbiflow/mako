@@ -43,16 +43,16 @@ export function variableNames(path: string, bytes: Buffer): string[] {
   return [...names].sort()
 }
 
-const ProjectStateSchema = z.object({
+const ProjectStateSchema = z.lazy(() => z.object({
   decision: z.enum(["allowed", "declined"]),
   decidedAt: z.number(),
   /** Files the person removed from the cloud, kept on this Mac until they copy them again. */
   kept: z.array(z.string()).default([]),
   /** Each file this Mac sent: its content's hash, and the version the cloud gave it. */
   sent: z.record(z.string(), z.object({ sha256: z.string(), version: z.string() })).default({}),
-})
+}))
 type ProjectState = z.infer<typeof ProjectStateSchema>
-const StateSchema = z.object({ accounts: z.record(z.string(), z.record(z.string(), ProjectStateSchema)).default({}) })
+const StateSchema = z.lazy(() => z.object({ accounts: z.record(z.string(), z.record(z.string(), ProjectStateSchema)).default({}) }))
 type State = z.infer<typeof StateSchema>
 
 /** The account's store, as this Mac's device reaches it (`CloudAccount.carriedFiles`). */

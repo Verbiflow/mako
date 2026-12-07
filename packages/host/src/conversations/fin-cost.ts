@@ -20,11 +20,11 @@ const TRUSTED_AFTER = 60
 /** How far each reading moves an estimate: about a few days of readings at one every 10 s while Fins work. */
 const STEP = 0.002
 
-const Estimate = z.object({ value: z.number(), scale: z.number().nonnegative() })
+const Estimate = z.lazy(() => z.object({ value: z.number(), scale: z.number().nonnegative() }))
 type Estimate = z.infer<typeof Estimate>
-const HarnessCost = z.object({ light: z.number().int().nonnegative(), builds: z.number().int().nonnegative(), cores: Estimate, memory: Estimate, buildCores: Estimate, buildMemory: Estimate })
+const HarnessCost = z.lazy(() => z.object({ light: z.number().int().nonnegative(), builds: z.number().int().nonnegative(), cores: Estimate, memory: Estimate, buildCores: Estimate, buildMemory: Estimate }))
 type HarnessCost = z.infer<typeof HarnessCost>
-const Stored = z.object({ version: z.literal(1), harnesses: z.record(z.string(), HarnessCost.optional().catch(undefined)) })
+const Stored = z.lazy(() => z.object({ version: z.literal(1), harnesses: z.record(z.string(), HarnessCost.optional().catch(undefined)) }))
 
 /**
  * What a Fin costs on this machine, per harness (`fin-capacity.ts`): the 75th percentile of its light cores and

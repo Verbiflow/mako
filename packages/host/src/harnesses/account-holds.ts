@@ -49,12 +49,12 @@ const LIVENESS_TIMEOUT_MS = 2_000
  * it: a live host whose accounts this build can't read counts as holding
  * the account, so removal waits rather than guessing.
  */
-const Lease = z.object({
+const Lease = z.lazy(() => z.object({
   version: z.number().int(),
   pid: z.number().int().positive(),
   startedAt: z.number(),
   accounts: z.array(z.string()).optional(),
-})
+}))
 
 function accountKey(provider: string, name: string): string {
   return `${provider}/${name}`

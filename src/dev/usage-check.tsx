@@ -33,7 +33,6 @@ document.documentElement.classList.toggle("light", new URLSearchParams(location.
 installMockBridge()
 const day = 86_400_000
 const now = Date.now()
-const summary = fixtureUsageSummary(now)
 const changes: ChangeUsage = {
   days: 14,
   total: { files: 1_284, added: 48_210, removed: 17_932, threads: 23 },
@@ -147,11 +146,25 @@ accountsStore.set({
 const bridge = window.mako
 if (bridge) window.mako = {
   ...bridge,
-  usage: async () => summary,
+  // Read at the person's own prices, as a host reads them: a price set on the page reprices the unpriced model.
+  usage: async () => fixtureUsageSummary(now, (await bridge.preferences())["usage.prices"]),
   changeUsage: async () => changes,
   accounts: async () => ({ providers: accountsStore.get().providers, accounts: accountsStore.get().accounts.map((account) => ({ ...account, dir: "" })) }),
   accountUsage: async (harness, name) => accountsStore.get().usage[`${harness}:${name}`] ?? { status: "unavailable" },
   liveContextBreakdown: async (id) => id === "fixture-cursor" ? cursorBreakdown : id === longClaude.key ? longBreakdown : bridge.liveContextBreakdown(id),
+}
+
+/** Settings › Usage alone at a phone's width (`?form=phone`): the share bars and the chart as the phone's screen draws them. */
+function PhoneFixture() {
+  return (
+    <TooltipProvider>
+      <main className="min-h-screen bg-background px-4 py-6 text-foreground">
+        <section className="w-[358px]" data-fixture-settings data-fixture-phone>
+          <UsageSection />
+        </section>
+      </main>
+    </TooltipProvider>
+  )
 }
 
 function Fixture() {
@@ -195,4 +208,4 @@ function Fixture() {
   )
 }
 
-createRoot(document.getElementById("root")!).render(<Fixture />)
+createRoot(document.getElementById("root")!).render(new URLSearchParams(location.search).get("form") === "phone" ? <PhoneFixture /> : <Fixture />)

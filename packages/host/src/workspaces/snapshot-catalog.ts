@@ -3,8 +3,8 @@ import { z } from "zod"
 import { WorkspaceSnapshotSchema } from "../contracts/workspace-snapshots.js"
 import { SnapshotRecordSchema, type SnapshotRecord } from "./snapshot-retention.js"
 
-const RowSchema = z.object({ value: z.string() })
-const GenerationSchema = z.object({ n: z.number() })
+const RowSchema = z.lazy(() => z.object({ value: z.string() }))
+const GenerationSchema = z.lazy(() => z.object({ n: z.number() }))
 
 /**
  * The catalog's generation: a count every write to `snapshots` or `groups` moves, by whatever connection, process or

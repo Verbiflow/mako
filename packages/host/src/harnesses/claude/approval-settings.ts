@@ -8,11 +8,11 @@ const CHECK_MS = 2_000
 /** A worker no check has asked of for this long is stopped; the next check starts another. */
 const IDLE_MS = 10 * 60_000
 
-const Answer = z.union([
+const Answer = z.lazy(() => z.union([
   z.object({ ready: z.literal(true) }),
   z.object({ id: z.number(), compatible: z.boolean() }),
   z.object({ id: z.number(), personCode: z.boolean() }),
-])
+]))
 
 interface Loaded {
   thread: Worker

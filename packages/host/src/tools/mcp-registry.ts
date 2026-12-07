@@ -22,9 +22,9 @@ const SECRET_KEY =
   /(?:authorization|api[-_]?key|access[-_]?token|bearer|credential|oauth|password|secret|token)/i
 const MAX_CLI_OUTPUT = 4 * 1024 * 1024
 
-const StringMapSchema = z.record(z.string(), z.string()).catch({})
+const StringMapSchema = z.lazy(() => z.record(z.string(), z.string()).catch({}))
 /** A TOML document or one of its tables, by key. */
-const TableSchema = z.record(z.string(), z.unknown())
+const TableSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const OptionalStringSchema = z
   .string()
   .min(1)
@@ -52,17 +52,17 @@ const RawDefinitionSchema = RawTransportSchema.extend({
   enabled: z.boolean().optional(),
   disabled: z.boolean().optional(),
 })
-const JsonMapSchema = z.record(z.string(), z.json())
-const NamedRootSchema = z
+const JsonMapSchema = z.lazy(() => z.record(z.string(), z.json()))
+const NamedRootSchema = z.lazy(() => z
   .object({
     mcpServers: JsonMapSchema.optional(),
     mcp_servers: JsonMapSchema.optional(),
     mcp: JsonMapSchema.optional(),
     servers: JsonMapSchema.optional(),
   })
-  .catchall(z.json())
+  .catchall(z.json()))
 /** One OpenCode server: `mcp.servers.<name>` in 2.x (`disabled`), or 1.x's `mcp.<name>` (`enabled`). */
-const OpenCodeServerSchema = z
+const OpenCodeServerSchema = z.lazy(() => z
   .object({
     type: OptionalStringSchema,
     command: z.array(z.string()).optional(),
@@ -73,7 +73,7 @@ const OpenCodeServerSchema = z
     enabled: z.boolean().optional(),
     disabled: z.boolean().optional(),
   })
-  .passthrough()
+  .passthrough())
 /** Keys of OpenCode's `mcp` that aren't servers. */
 const OPENCODE_MCP_KEYS = new Set(["servers", "timeout"])
 

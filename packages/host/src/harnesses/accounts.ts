@@ -103,7 +103,7 @@ export class ExecutionIdentityMismatch extends HostFailureError {
 const SUGGEST_THROTTLE_MS = 60 * 60 * 1000
 /** How long a warning counts for a window with no reset to read: a day. */
 const WARNED_UNREAD_RESET_MS = 24 * 60 * 60_000
-const WarnedSchema = z.record(z.string(), z.number())
+const WarnedSchema = z.lazy(() => z.record(z.string(), z.number()))
 
 /** What's kept of a provider's warnings: nothing, should it not read, which at worst warns once more. */
 function readWarned(text: string | null): Record<string, number> {
@@ -191,6 +191,8 @@ export class HarnessAccounts {
   /** Serializes identity mutations per provider so selecting and deleting cannot race. */
   private readonly mutations = new Map<string, Promise<unknown>>()
   private readonly removalListeners = new Set<(harness: string, name: string, event: AccountRemovalEvent) => void>()
+  /** Hear each round of `watchShown` that read an account anew. */
+  private readonly shownRoundListeners = new Set<() => void>()
   private readonly suggestedAt = new Map<string, number>()
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
@@ -829,19 +831,29 @@ export class HarnessAccounts {
   }
 
   /**
-   * Re-reads, while anyone looks at a usage surface (`UsageViewers`), the accounts in use of every harness: each
-   * minute through its cheaper reader where it has one (`usedElsewhere`), else through its own, no more often than
-   * that read's cost allows (`shownReads`). One job for every window, which holds no timer while nobody looks.
+   * Re-reads, while anyone looks at a usage surface (`UsageViewers`), the accounts in use of every harness: at once as
+   * the first look begins (a surface opening, or another device's Settings › Usage), then each minute, through its
+   * cheaper reader where it has one (`usedElsewhere`), else through its own, no more often than that read's cost allows
+   * (`shownReads`): a dear one is read at once only if its last reading is older than its pace. One job for every
+   * window, which holds no timer while nobody looks; another look while one holds reads nothing more. A round that
+   * read an account anew is told (`onShownRound`), so another device's look gets it at once (`UsageDigestUpload.fresh`).
    */
   watchShown(jobs: Pick<HostJobs, "every">, viewers: UsageViewers, shown: JobDemand): () => void {
     return jobs.every("account-usage-shown", USAGE_SHOWN_MS, async () => {
       if (!viewers.any()) return
-      await Promise.all(this.capabilities.list().map(async (capability) => {
+      const read = await Promise.all(this.capabilities.list().map(async (capability) => {
         const every = capability.usedElsewhere ? USAGE_SHOWN_MS : capability.shownReads?.everyMs ?? USAGE_SHOWN_MS
         const active = (await this.capabilityAccounts(capability)).filter((account) => account.active && !account.missing && !account.signedOut && !account.removing)
-        await Promise.all(active.map((account) => withDeadline(this.usage.readShown(capability.provider, account.name, every, capability.usedElsewhere?.read, this.revisions.holder(capability.provider)), ELSEWHERE_READ_DEADLINE_MS)))
+        return Promise.all(active.map((account) => withDeadline(this.usage.readShown(capability.provider, account.name, every, capability.usedElsewhere?.read, this.revisions.holder(capability.provider)), ELSEWHERE_READ_DEADLINE_MS)))
       }))
-    }, { needs: [shown] })
+      if (read.flat().some((usage) => usage?.status === "ok")) for (const listener of this.shownRoundListeners) listener()
+    }, { needs: [shown], firstAfterMs: 0 })
+  }
+
+  /** Hears each round of `watchShown` that read an account anew, once its reads are done. */
+  onShownRound(listener: () => void): () => void {
+    this.shownRoundListeners.add(listener)
+    return () => this.shownRoundListeners.delete(listener)
   }
 
   /** The same offer in a sentence, for a headless run's notice. */

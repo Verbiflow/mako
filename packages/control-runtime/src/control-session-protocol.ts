@@ -42,12 +42,12 @@ export const CONTROL_HELP_TOPICS = [
   "output",
   "examples",
 ] as const
-const jsonObject = z.record(z.string(), z.json())
+const jsonObject = z.lazy(() => z.record(z.string(), z.json()))
 const elementSelectorSchema = ControlSelectorSchema.extend({
   within: z.array(ControlScopeSchema).optional(),
 }).strict()
 /** The ref-free forms of dispatch operations; the locator supplies the ref. */
-const locatorOperationSchema = z.discriminatedUnion("kind", [
+const locatorOperationSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-text"), text: z.string().max(100_000) }).strict(),
   z.object({ kind: z.literal("activate") }).strict(),
   z
@@ -69,7 +69,7 @@ const locatorOperationSchema = z.discriminatedUnion("kind", [
         (operation.value === undefined) !== (operation.label === undefined),
       { message: "Pass exactly one of value or label" }
     ),
-])
+]))
 export const SessionOperationSchema = z.lazy(() => z.discriminatedUnion("method", [
   z.object({ method: z.literal("status") }).strict(),
   ControlJsInputSchema.extend({ method: z.literal("js") }),

@@ -36,7 +36,7 @@ import type { RoutingRecords } from "./routing-records.js"
 const UNAVAILABLE: ApexRefused = { refused: "unavailable", why: "Apexes need the Thread store, which didn't open on this host." }
 const MACHINE: ApexRefused = { refused: "not-yours", why: NOT_THE_PERSON }
 const LayerSchema = z.enum(RULE_LAYERS)
-const ThreadsSchema = z.array(z.string().min(1).max(512)).max(20)
+const ThreadsSchema = z.lazy(() => z.array(z.string().min(1).max(512)).max(20))
 const TextSchema = z.string()
 const ItemSchema = z.number().int().nonnegative()
 const ReaderSchema = z.enum(["apex", "fin"])
@@ -102,7 +102,7 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
 
 const KeySchema = z.string().min(1).max(400)
 const ConversationSchema = z.string().min(1).max(200)
-const RouteMoveSchema = z.object({ to: z.string().min(1).max(200) })
+const RouteMoveSchema = z.lazy(() => z.object({ to: z.string().min(1).max(200) }))
 
 /**
  * Where routed tasks went (`mako:routing-*`, design §7 and §27): the records a Thread's lines read, the composer's

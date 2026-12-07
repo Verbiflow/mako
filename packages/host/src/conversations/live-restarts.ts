@@ -9,14 +9,14 @@ import type { ConversationSettings } from "../contracts/turn-continuation.js"
 import type { LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
 import { holdOf } from "../contracts/request-hold.js"
 
-const SettingsFileSchema = z.object({ version: z.literal(1), continueAfterRestart: z.boolean() })
-const LeftFileSchema = z.object({
+const SettingsFileSchema = z.lazy(() => z.object({ version: z.literal(1), continueAfterRestart: z.boolean() }))
+const LeftFileSchema = z.lazy(() => z.object({
   version: z.literal(1),
   turns: z.array(z.object({
     conversationId: z.string(), requestId: z.string(), always: z.literal(true).optional(),
     waiting: z.array(z.object({ id: z.string(), inputDigest: z.string() })).optional(),
   })),
-})
+}))
 
 /**
  * A turn the host's exit cut short (`host-quit`), for the next host to

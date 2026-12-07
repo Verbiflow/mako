@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { JsonValue } from "../json.js"
 
-const PageNodeSchema = z.looseObject({
+const PageNodeSchema = z.lazy(() => z.looseObject({
   ref: z.string().optional(),
   depth: z.number().int().nonnegative().optional(),
   role: z.string().nullable().optional(),
@@ -12,7 +12,7 @@ const PageNodeSchema = z.looseObject({
   focused: z.union([z.string(), z.boolean()]).optional(),
   expanded: z.union([z.string(), z.boolean()]).optional(),
   visibleText: z.string().optional(),
-})
+}))
 
 const VALUE_LENGTH = 80
 

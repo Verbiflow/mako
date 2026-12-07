@@ -375,8 +375,8 @@ export async function startConversationMcp(
 /** A tools/call result's content as JSON, and one text in it. */
 const CallContent = z.object({ content: z.array(z.json()) })
 const CallAnswer = CallContent.catchall(z.json())
-const TextContent = z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json())
-const ToolCall = z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) })
+const TextContent = z.lazy(() => z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json()))
+const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) }))
 
 /**
  * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced

@@ -31,29 +31,29 @@ import type { WrappingKeys } from "./wrapping-keys.js"
  * reads format 2.
  */
 const IdSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
-const LegacyKeyFileSchema = z.object({
+const LegacyKeyFileSchema = z.lazy(() => z.object({
   format: z.literal(1),
   id: IdSchema,
   wrapped: z.string().min(1),
-})
-const WrapSchema = z.object({
+}))
+const WrapSchema = z.lazy(() => z.object({
   holder: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   /** 12 bytes, base64url. */
   iv: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
   /** The key's 32 bytes sealed, then GCM's 16-byte tag, base64url. */
   sealed: z.string().regex(/^[A-Za-z0-9_-]{64}$/),
-})
+}))
 /** Enough for every binary a person runs; past it the oldest other binary's wrap goes, and it opens the store as a newcomer would. */
 const MAX_WRAPS = 16
-const WrappedGenerationSchema = z.object({ id: IdSchema, wraps: z.array(WrapSchema).min(1).max(MAX_WRAPS) })
-const RotationSchema = z.discriminatedUnion("state", [
+const WrappedGenerationSchema = z.lazy(() => z.object({ id: IdSchema, wraps: z.array(WrapSchema).min(1).max(MAX_WRAPS) }))
+const RotationSchema = z.lazy(() => z.discriminatedUnion("state", [
   z.object({ state: z.literal("pending"), previous: WrappedGenerationSchema }),
   z.object({ state: z.literal("complete") }),
-])
-const KeyFileSchema = z.discriminatedUnion("format", [
+]))
+const KeyFileSchema = z.lazy(() => z.discriminatedUnion("format", [
   LegacyKeyFileSchema,
   z.object({ format: z.literal(2), id: IdSchema, wraps: z.array(WrapSchema).min(1).max(MAX_WRAPS), rotation: RotationSchema.optional() }),
-])
+]))
 type KeyFile = z.infer<typeof KeyFileSchema>
 type CurrentKeyFile = Extract<KeyFile, { format: 2 }>
 type Wrap = z.infer<typeof WrapSchema>

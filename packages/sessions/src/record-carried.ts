@@ -19,7 +19,7 @@ import type { SessionRecords } from "./harness-records.js"
  * parent lies, so two profiles' transcript folders never share a key.
  */
 const CARRIED = "carried"
-const IndexSchema = z.object({ folders: z.array(z.string()) })
+const IndexSchema = z.lazy(() => z.object({ folders: z.array(z.string()) }))
 
 /** Where the record store keeps which transcript folders a session was given. */
 export function carriedIndexPath(records: string, harness: string, nativeId: string): string {

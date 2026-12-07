@@ -5,7 +5,7 @@ import { describeFollow, describeList } from "@mako/host/contracts/sync-readings
 import { webContinues } from "./continue-actions"
 import { readingWords, useReadings } from "./probe"
 import { webSync } from "./sync-readings"
-import { ArrowUpRightIcon, BellIcon, BellOffIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, GitPullRequestIcon, LogOutIcon, MoonIcon, ShareIcon, SmartphoneIcon } from "lucide-react"
+import { ArrowUpRightIcon, BellIcon, BellOffIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, GaugeIcon, GitPullRequestIcon, LogOutIcon, MoonIcon, ShareIcon, SmartphoneIcon } from "lucide-react"
 import { MAKO_GITHUB_APP, NEW_PERSON_TOKEN_URL, PERSON_TOKEN, PERSON_TOKEN_PERMISSIONS } from "@mako/host/contracts/github-person"
 import type { CommitAuthor } from "@mako/host/contracts/github-authorship"
 import { PullRequestsAsMe } from "@/components/settings/pull-requests-as-me"
@@ -33,7 +33,6 @@ import { Fins } from "./fins"
 import { WebDevices } from "./devices"
 import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
-import { UsageSettings } from "./usage-settings"
 import { WebCloudAccess } from "./cloud-access-settings"
 
 const DEFAULT_QUIET: QuietHours = { start: "22:00", end: "07:00" }
@@ -41,7 +40,7 @@ const DEFAULT_QUIET: QuietHours = { start: "22:00", end: "07:00" }
 const READINGS_SHOWN = 8
 
 /** Settings: a screen of its own on a phone, Back to the list; wide, the pane beside the rail, opened from its foot. */
-export function Settings({ onBack, onSetup }: { onBack: (() => void) | undefined; onSetup?: (project: string) => void }) {
+export function Settings({ onBack, onSetup, onUsage }: { onBack: (() => void) | undefined; onSetup?: (project: string) => void; onUsage: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-shell">
       <header className={cn("web-bar flex shrink-0 items-center gap-1", onBack ? "px-1.5" : "px-5")}>
@@ -57,7 +56,7 @@ export function Settings({ onBack, onSetup }: { onBack: (() => void) | undefined
           <AccountGroup />
           <AgentsSettings />
           <ModelsSettings />
-          <UsageSettings />
+          <UsageEntry onOpen={onUsage} />
           {onSetup ? <Setups onOpen={onSetup} /> : null}
           <Notifications />
           <Conversation />
@@ -71,6 +70,20 @@ export function Settings({ onBack, onSetup }: { onBack: (() => void) | undefined
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * Usage's row: under a finger it's a screen of its own (`UsagePage`), titled Usage, so the plan limits and the spend
+ * chart have the screen to themselves, and the account's Macs read again only while that screen is open.
+ */
+function UsageEntry({ onOpen }: { onOpen: () => void }) {
+  return (
+    <Group>
+      <button type="button" data-usage-entry onClick={onOpen} className="pressable text-left">
+        <Row label="Usage" detail="Plan limits, and what each place spent" icon={<GaugeIcon aria-hidden className="size-4" />} end={<ChevronRightIcon aria-hidden className="size-4 text-faint" />} />
+      </button>
+    </Group>
   )
 }
 

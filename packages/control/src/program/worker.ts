@@ -19,7 +19,7 @@ import { ControlRepl, syntaxError } from "./repl.js"
 import { checkpointTask, recallTask } from "./task-state.js"
 
 const identifier = z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/)
-const incoming = z.discriminatedUnion("kind", [
+const incoming = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("run"),
     source: z.string(),
@@ -39,11 +39,11 @@ const incoming = z.discriminatedUnion("kind", [
     error: z.string().optional(),
     fault: ControlFaultSchema.optional(),
   }),
-])
-const imageValue = z.object({
+]))
+const imageValue = z.lazy(() => z.object({
   data: z.string(),
   mimeType: z.enum(["image/png", "image/jpeg"]),
-})
+}))
 
 const port = (() => {
   if (!parentPort) throw new Error("Control programs run in a worker")
@@ -131,7 +131,7 @@ const runs = new AsyncLocalStorage<RunContext>()
 /** Runs are serialized, so at most one is in progress. */
 let current: RunContext | undefined
 /** Errors thrown in the REPL's own context are not this realm's Error. */
-const ThrownMessageSchema = z.object({ message: z.string() })
+const ThrownMessageSchema = z.lazy(() => z.object({ message: z.string() }))
 function errorMessage(cause: unknown): string {
   return ThrownMessageSchema.safeParse(cause).data?.message ?? String(cause)
 }

@@ -20,12 +20,12 @@ const IMPORT = /(?:^|\s)@((?:~\/|\.{1,2}\/|[A-Za-z0-9_])[^\s`]*\.(?:md|mdc))/g
  * The person's word, and what the account was last told: the set it confirmed it keeps (`sent`), or that the copy it
  * keeps is still to be deleted (`dropping`), which every later sync tries again until the account answers.
  */
-const StateSchema = z.object({
+const StateSchema = z.lazy(() => z.object({
   decision: z.enum(["allowed", "declined"]),
   decidedAt: z.number(),
   sent: z.object({ sha256: z.string(), at: z.number(), files: z.number() }).optional(),
   dropping: z.literal(true).optional(),
-})
+}))
 type State = z.infer<typeof StateSchema>
 
 /** A burst of edits to the instruction files is one sync, this long after the last. */

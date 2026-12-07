@@ -17,7 +17,7 @@ export interface CommandFolder {
 }
 
 const SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/
-const ObjectSchema = z.record(z.string(), z.json())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 
 export function commandEntryId(sourceId: string, key: string): string {

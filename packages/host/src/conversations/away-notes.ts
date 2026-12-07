@@ -8,12 +8,12 @@ import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
-const AwayFileSchema = z.object({
+const AwayFileSchema = z.lazy(() => z.object({
   version: z.literal(1),
   note: z.string(),
   at: z.number(),
   sessions: z.array(z.object({ session: z.string(), generation: z.number().int().nonnegative() })),
-})
+}))
 type AwayFile = z.infer<typeof AwayFileSchema>
 
 /** How long after a going-away's note settled this Mac, still running, takes it as one that didn't happen (`AwayNotes.lapse`). */

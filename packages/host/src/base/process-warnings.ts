@@ -20,5 +20,14 @@ export const DISABLED_HOST_WARNINGS = [
  */
 export const HOST_HEAP_GROWTH = "--heap-growing-percent=30"
 
+/**
+ * How large the host's young generation may grow: each of its two halves 16 MB. Left to itself V8 grows them to 64 MB
+ * each as the host allocates, and keeps them: a host at rest after a day of 5,336 sessions and 8 Fins at work held
+ * 128 MB of young generation with 4 MB in it. A scavenge then comes every 16 MB allocated rather than every 64, each
+ * as quick, since what it copies is what's live, not what's allocated. The flag holds every worker's young generation
+ * the same, and V8 takes it over a worker's own `maxYoungGenerationSizeMb`.
+ */
+export const HOST_YOUNG_GENERATION = "--max-semi-space-size=16"
+
 /** Node's options for the host process, before its program. */
-export const HOST_NODE_OPTIONS: readonly string[] = [...DISABLED_HOST_WARNINGS.map(({ code }) => `--disable-warning=${code}`), HOST_HEAP_GROWTH]
+export const HOST_NODE_OPTIONS: readonly string[] = [...DISABLED_HOST_WARNINGS.map(({ code }) => `--disable-warning=${code}`), HOST_HEAP_GROWTH, HOST_YOUNG_GENERATION]

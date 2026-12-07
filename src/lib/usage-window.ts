@@ -25,6 +25,7 @@ function amount(balance: UsageBalance, value: number): string {
   return value.toLocaleString(undefined, {
     style: "currency",
     currency: "USD",
+    currencyDisplay: "narrowSymbol",
     maximumFractionDigits: value >= 100 ? 0 : 2,
     minimumFractionDigits: value >= 100 || Number.isInteger(value) ? 0 : 2,
   })

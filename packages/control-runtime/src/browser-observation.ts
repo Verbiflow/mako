@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { BrowserTarget } from "./contracts/browser-control.js"
 import type { JsonObject, JsonValue } from "./json.js"
 
-const accessibilityText = z
+const accessibilityText = z.lazy(() => z
   .union([
     z.string(),
     z.number(),
@@ -14,11 +14,11 @@ const accessibilityText = z
     z.record(z.string(), z.json()).transform((value) => JSON.stringify(value)),
   ])
   .transform((value) => String(value))
-  .nullish()
+  .nullish())
 
-const relatedNodes = z
+const relatedNodes = z.lazy(() => z
   .object({ relatedNodes: z.array(z.object({ backendDOMNodeId: z.number().optional() })).optional() })
-  .optional()
+  .optional())
 
 export const AccessibilityNodeSchema = z.lazy(() => z.object({
   nodeId: z.string(),
@@ -95,14 +95,14 @@ export function scopeAccessibilityNodes(
     )
   return selected
 }
-const ObservationInfoSchema = z.object({
+const ObservationInfoSchema = z.lazy(() => z.object({
   targetInfo: z.object({
     targetId: z.string(),
     type: z.string(),
     title: z.string(),
     url: z.string(),
   }),
-})
+}))
 export interface ObservationViewport {
   pageX: number
   pageY: number

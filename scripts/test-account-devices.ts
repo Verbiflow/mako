@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -39,7 +39,8 @@ import { PlaceSignIns, type PlaceSignInDeps } from "@mako/host/harnesses/place-s
 import { followPlaceSignIn, PLACE_SIGN_IN_WAIT_MS, type PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
 import type { AccountCatalog, AccountLoginResult } from "@mako/host/contracts/accounts"
 import { answerOf } from "@mako/host/conversations/machine-tool"
-import { deviceNameOk, MACHINE_NODE, machineArch, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
+import { deviceNameOk, MACHINE_NODE, machineArch, machineNodeBuild, MachineSetups, packedBuild, shellWord, sshDestination, sshProblem } from "@mako/host/usage/machine-setup"
+import { MACHINE_SETUP_SCRIPT } from "@mako/host/usage/machine-setup-script"
 import { deviceEvidence, placeCounts } from "../src/lib/device-places"
 import { placeFix, placeRowFix, updateThere, type PlaceUpdating } from "../src/lib/place-fixes"
 import type { DeviceWaker } from "../src/state/device-wake"
@@ -280,8 +281,8 @@ test("the lines that add a machine name the account's cloud", () => {
   assert.equal(cloudAddress("https://cloud.example.com/"), "https://cloud.example.com")
   assert.equal(joinCommand("cloud.example.com"), "mako-host join --cloud https://cloud.example.com")
   assert.equal(joinCommand(undefined), "mako-host join", "a window that can't say the cloud leaves it to the host's build")
-  assert.equal(containerCommand("cloud.example.com"), "docker run -d --init --name mako-device -v mako-device:/data \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device")
-  assert.equal(containerCommand(undefined), 'docker run -d --init --name mako-device -v mako-device:/data \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "a window that can't say the cloud passes the shell's own on")
+  assert.equal(containerCommand("cloud.example.com"), "docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device")
+  assert.equal(containerCommand(undefined), 'docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL="$MAKO_CLOUD_URL" mako-device', "a window that can't say the cloud passes the shell's own on")
   assert.equal(codePage("cloud.example.com"), "https://cloud.example.com/device")
 })
 
@@ -605,7 +606,7 @@ test("the lines a browser shows name the cloud its gateway says of itself, and e
         assert.doesNotMatch(line, /[<>]/, "nothing a shell reads as a redirection")
       }
     }
-    assert.deepEqual(run(containerCommand(said)).stdout.trim().split("\n"), ["docker", "run", "-d", "--init", "--name", "mako-device", "-v", "mako-device:/data", "-e", "MAKO_CLOUD_URL=https://api.example.com", "mako-device"])
+    assert.deepEqual(run(containerCommand(said)).stdout.trim().split("\n"), ["docker", "run", "-d", "--init", "--name", "mako-device", "-v", "mako-device:/data", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "-e", "MAKO_CLOUD_URL=https://api.example.com", "mako-device"])
     // Without the gateway's word, the container takes the address the person set in their shell.
     assert.deepEqual(run(containerCommand(unsaid), { MAKO_CLOUD_URL: "https://set-by-hand.example.com" }).stdout.trim().split("\n").slice(-3), ["-e", "MAKO_CLOUD_URL=https://set-by-hand.example.com", "mako-device"])
     assert.deepEqual(run(joinCommand(unsaid)).stdout.trim().split("\n"), ["mako-host", "join"])
@@ -638,6 +639,24 @@ test("a machine set up over SSH: the destination as ssh takes it, each line quot
   assert.equal(sshProblem("ssh: connect to host box port 22: Connection refused", "box").fix.kind, "retry")
 })
 
+test("a machine set up over SSH runs the image's Node, pointer-compressed on arm64 where its glibc runs that build", () => {
+  const dockerfile = readFileSync(join(import.meta.dirname, "../runtime/host/Dockerfile"), "utf8")
+  const arg = (name: string) => new RegExp(`^ARG ${name}=(\\S+)$`, "m").exec(dockerfile)?.[1]
+  assert.equal(arg("NODE_VERSION"), MACHINE_NODE.version)
+  assert.equal(arg("NODE_SHA256_X64"), MACHINE_NODE.x64.sha256)
+  assert.equal(arg("NODE_SHA256_ARM64"), MACHINE_NODE.arm64.sha256)
+  const unofficial = (name: string) => `https://unofficial-builds.nodejs.org/download/release/v${MACHINE_NODE.version}/node-v${MACHINE_NODE.version}-linux-${name}.tar.gz`
+  assert.equal(MACHINE_NODE.x64.url, unofficial("x64-pointer-compression"))
+  assert.equal(MACHINE_NODE.arm64PointerCompressed.url, unofficial("arm64-pointer-compression"))
+  assert.equal(MACHINE_NODE.arm64.url, `https://nodejs.org/dist/v${MACHINE_NODE.version}/node-v${MACHINE_NODE.version}-linux-arm64.tar.gz`)
+  // Node's arm64 pointer-compressed build asks for GLIBC_2.38: Ubuntu 24.04 and Debian 13 run it, Debian 12 (2.36) can't.
+  assert.equal(machineNodeBuild("x64", "2.28").name, "x64-pointer-compression")
+  assert.equal(machineNodeBuild("arm64", "2.36").name, "arm64")
+  assert.equal(machineNodeBuild("arm64", "2.38").name, "arm64-pointer-compression")
+  assert.equal(machineNodeBuild("arm64", "2.41").sha256, MACHINE_NODE.arm64PointerCompressed.sha256)
+  assert.equal(machineNodeBuild("arm64", "3.0").name, "arm64-pointer-compression")
+})
+
 test("a machine's setup goes from SSH to its approval to ready, and a key it refuses stops with the line that adds it", async () => {
   const folder = mkdtempSync(join(tmpdir(), "mako-machine-setup-"))
   try {
@@ -663,6 +682,7 @@ esac
 case "$*" in
   *"'probe'"*) echo 'MAKO-PROBE {"os":"Linux","arch":"aarch64","glibc":"2.39","systemd":true,"build":"","node":"${MACHINE_NODE.version}","host":"box","user":"ada"}' ;;
   *"'install'"*) echo 'MAKO-HAVE {}' ;;
+  *"'sandbox'"*) echo 'MAKO-SANDBOX {"bubblewrap":"installed","root":true,"works":true}' ;;
   *"'join'"*) echo '{"code":"BCDF-GHJK","page":"https://cloud.example.com/device?code=BCDF-GHJK","codePage":"https://cloud.example.com/device","expiresAt":"2026-11-30T00:10:00Z"}'; sleep 0.3; echo '{"joined":{"id":"d-box","name":"box","kind":"runtime"},"already":false}' ;;
   *"'start'"*) echo 'MAKO-STARTED {"service":"systemd","linger":true}' ;;
   *"'agents'"*) echo '{"harness":"claude","outcome":"installed"}' ;;
@@ -672,7 +692,8 @@ esac
     )
     chmodSync(ssh, 0o755)
     const seen: string[] = []
-    const setups = new MachineSetups({ buildRoot: () => root, cloud: () => "https://cloud.example.com", cacheRoot: join(folder, "cache"), harnesses: async () => ["claude"], changed: (setup) => seen.push(setup.state.step), ssh })
+    const logged: { message: string; fields?: object }[] = []
+    const setups = new MachineSetups({ buildRoot: () => root, cloud: () => "https://cloud.example.com", cacheRoot: join(folder, "cache"), harnesses: async () => ["claude"], changed: (setup) => seen.push(setup.state.step), ssh, log: (message, fields) => logged.push({ message, ...(fields && { fields }) }) })
     const setup = setups.start({ ssh: "ada@box" })
     assert.equal(setups.start({ ssh: "ada@box" }).id, setup.id, "a second add while it runs is the same setup")
     const approving = await setups.settled(setup.id)
@@ -682,6 +703,8 @@ esac
     while (setups.get(setup.id)?.state.step !== "ready") await new Promise((resolve) => setTimeout(resolve, 50))
     assert.deepEqual(setups.get(setup.id)?.state, { step: "ready", device: { id: "d-box", name: "box" }, already: false, service: "systemd", linger: true, agents: [{ harness: "claude", outcome: "installed" }] })
     assert.deepEqual([...new Set(seen)], ["send", "install", "approve", "start", "agents", "ready"])
+    assert.deepEqual(logged.find((line) => line.message === "machine setup sandbox")?.fields, { setup: setup.id, bubblewrap: "installed", root: true, works: true },
+      "bubblewrap for Codex's sandbox is seen to, as part of the install, and what came of it is logged")
     // Ready, it's recorded by its device: Remove in Settings takes Mako off it, over the same SSH, and forgets it.
     const known = () => JSON.parse(readFileSync(join(folder, "cache", "machines.json"), "utf8"))
     assert.deepEqual(known(), { "d-box": "ada@box" })
@@ -720,6 +743,29 @@ esac
     assert.deepEqual(kept(join(box, ".mako")), ["attribution/a.json", "records/r.jsonl", "session-memory.sqlite", "threads.sqlite", "threads.sqlite-wal"], "only the person's history stays")
     assert.ok(!existsSync(join(box, ".mako-host")), "the host's install is gone")
     assert.equal(readFileSync(join(box, ".claude/projects/p/s.jsonl"), "utf8"), "the person's own session", "a harness's own store isn't Mako's to touch")
+
+    // The sandbox step as the machine runs it: bubblewrap installed by the package manager through sudo that asks no
+    // password, once, then had; with no such sudo, missing, and never asked for a password.
+    const tools = join(folder, "tools")
+    mkdirSync(tools, { recursive: true })
+    const asked = join(folder, "asked.log")
+    const stub = (name: string, body: string) => {
+      writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`)
+      chmodSync(join(tools, name), 0o755)
+    }
+    stub("id", `[ "$1" = -u ] && { echo 1000; exit 0; }; exec /usr/bin/id "$@"`)
+    stub("sudo", `[ "$1" = -n ] && shift; [ -f '${folder}/no-sudo' ] && { echo "sudo: a password is required" >&2; exit 1; }; echo "sudo $*" >> '${asked}'; exec "$@"`)
+    stub("apt-get", `echo "apt-get $*" >> '${asked}'; case "$*" in *install*bubblewrap*) printf '#!/bin/sh\\nexit 0\\n' > '${tools}/bwrap'; chmod 755 '${tools}/bwrap' ;; esac`)
+    const sandboxStep = (home: string) => {
+      mkdirSync(join(home, ".mako-host"), { recursive: true })
+      return execFileSync("sh", ["-s", "--", "sandbox"], { input: MACHINE_SETUP_SCRIPT, env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` }, encoding: "utf8" }).trim()
+    }
+    assert.equal(sandboxStep(join(folder, "sandbox-home")), 'MAKO-SANDBOX {"bubblewrap":"installed","root":true,"works":true}')
+    assert.match(readFileSync(asked, "utf8"), /^sudo true\nsudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends bubblewrap\n/, "installed through sudo -n, with nothing asked")
+    assert.equal(sandboxStep(join(folder, "sandbox-home")), 'MAKO-SANDBOX {"bubblewrap":"had","root":true,"works":true}', "once there, it's had")
+    rmSync(join(tools, "bwrap"))
+    writeFileSync(join(folder, "no-sudo"), "")
+    assert.equal(sandboxStep(join(folder, "sandbox-home")), 'MAKO-SANDBOX {"bubblewrap":"missing","root":false,"works":false}', "with no sudo that asks no password, it's left missing")
 
     const refused = setups.start({ ssh: "refuse@box" })
     const stopped = await setups.settled(refused.id)

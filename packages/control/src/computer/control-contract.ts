@@ -34,24 +34,24 @@ export const VerificationKindSchema = z.enum([
 ])
 export type VerificationKind = z.infer<typeof VerificationKindSchema>
 
-const availableRouteSchema = z.object({
+const availableRouteSchema = z.lazy(() => z.object({
   route: ControlRouteSchema,
   status: z.literal("available"),
   background: z.boolean(),
   verification: VerificationKindSchema,
   detail: z.string(),
   browser: z.string().optional(),
-})
-const unavailableRouteSchema = z.object({
+}))
+const unavailableRouteSchema = z.lazy(() => z.object({
   route: ControlRouteSchema,
   status: z.literal("unavailable"),
   reason: z.string(),
-})
-const foregroundRouteSchema = z.object({
+}))
+const foregroundRouteSchema = z.lazy(() => z.object({
   route: ControlRouteSchema,
   status: z.literal("foreground-required"),
   reason: z.string(),
-})
+}))
 export const RouteCapabilitySchema = z.lazy(() => z.discriminatedUnion("status", [
   availableRouteSchema,
   unavailableRouteSchema,
@@ -292,7 +292,7 @@ export function withReceiptVerification(
   })
 }
 
-const driverResultSchema = z.looseObject({
+const driverResultSchema = z.lazy(() => z.looseObject({
   route: z.string().optional(),
   effect: z.string().optional(),
   verified: z.boolean().optional(),
@@ -304,7 +304,7 @@ const driverResultSchema = z.looseObject({
       ms: z.number().nonnegative(),
     })
     .optional(),
-})
+}))
 
 function canonicalRoute(
   action: string,

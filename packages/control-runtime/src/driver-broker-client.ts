@@ -57,7 +57,7 @@ export const BrokerFaultSchema = z.lazy(() => z.object({
 }))
 export type BrokerFault = z.infer<typeof BrokerFaultSchema>
 
-const LeaseReplySchema = z.union([
+const LeaseReplySchema = z.lazy(() => z.union([
   z.object({
     ok: z.literal(true),
     lease: z.string(),
@@ -67,13 +67,13 @@ const LeaseReplySchema = z.union([
     tools: z.array(z.looseObject({ name: z.string() })),
   }),
   BrokerFaultSchema,
-])
-const EventSchema = z.object({
+]))
+const EventSchema = z.lazy(() => z.object({
   event: z.literal("superseded"),
   pid: z.number().int(),
   window_id: z.number().int(),
   by: z.string(),
-})
+}))
 
 /** A call the broker answered without reaching the daemon: nothing was dispatched. */
 export class DriverNotDispatchedError extends Error {

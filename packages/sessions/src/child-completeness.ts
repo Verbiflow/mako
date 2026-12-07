@@ -14,7 +14,7 @@ import type { SessionProvider } from "./providers/types.js"
  */
 
 /** What a reader threw, as a report line. */
-const FailureText = z.union([z.instanceof(Error).transform((error) => error.message), z.unknown().transform(String)])
+const FailureText = z.lazy(() => z.union([z.instanceof(Error).transform((error) => error.message), z.unknown().transform(String)]))
 
 export interface ChildFailure {
   parent: string

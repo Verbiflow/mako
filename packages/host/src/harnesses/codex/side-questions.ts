@@ -57,12 +57,12 @@ interface SideThread {
   listener?: (method: string, params: JsonObject) => void
 }
 
-const ThreadSchema = z.looseObject({ threadId: z.string() })
-const DeveloperSchema = z.looseObject({ config: z.looseObject({ developer_instructions: z.string().nullable().optional() }) })
-const DeltaSchema = z.looseObject({ itemId: z.string(), delta: z.string() })
-const TurnCompletedSchema = z.looseObject({
+const ThreadSchema = z.lazy(() => z.looseObject({ threadId: z.string() }))
+const DeveloperSchema = z.lazy(() => z.looseObject({ config: z.looseObject({ developer_instructions: z.string().nullable().optional() }) }))
+const DeltaSchema = z.lazy(() => z.looseObject({ itemId: z.string(), delta: z.string() }))
+const TurnCompletedSchema = z.lazy(() => z.looseObject({
   turn: z.looseObject({ status: z.string(), error: z.looseObject({ message: z.string().optional() }).nullable().optional() }),
-})
+}))
 
 /** How long Close waits for a stopped side turn before letting its thread go. */
 const SIDE_SETTLE_MS = 5_000

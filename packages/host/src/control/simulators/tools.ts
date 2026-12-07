@@ -42,7 +42,7 @@ type ToolSpec = (typeof PINNED_TOOLS)[number]
 const SENTINEL = ".install-complete"
 const INSTALL_TIMEOUT_MS = 10 * 60_000
 /** What `execFile` rejects with when npm ran and failed. */
-const NpmFailure = z.object({ stderr: z.string() })
+const NpmFailure = z.lazy(() => z.object({ stderr: z.string() }))
 
 export function toolsRoot(dataRoot: string): string {
   return join(dataRoot, "simulators", "tools")

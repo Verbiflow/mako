@@ -720,7 +720,7 @@ async function lockedSessionIds(
 /** A read's result as the model saw it, the file between line-number gutters. */
 const FILE_VIEW = /^<file-view\b[^>]*\bstart_line="(\d+)"[^>]*\bend_line="(\d+)"[^>]*\btotal_lines="(\d+)"[^>]*>[\s\S]*<\/file-view>\s*$/
 
-const ReadRange = z.object({ offset: z.number().optional(), limit: z.number().optional() }).loose()
+const ReadRange = z.lazy(() => z.object({ offset: z.number().optional(), limit: z.number().optional() }).loose())
 
 /** A subagent's report as the model read it (devin 3000.11.205): this header, then the report. */
 const SUBAGENT_REPORT = /^Subagent agent_id=\S+ completed successfully:\n\n/
@@ -750,10 +750,10 @@ function devinClientResult(name: string, output: string, input: string | undefin
 
 /** A question's picks (devin 3000.10.23); the model read them as JSON in the result's text. */
 const DEVIN_QUESTION_ANSWERS = "chisel/user_question_answers"
-const DevinQuestionAnswers = z.object({
+const DevinQuestionAnswers = z.lazy(() => z.object({
   answers: z.array(z.object({ question_index: z.number().int().nonnegative().nullish(), selected: z.array(z.string()) }).loose()),
-}).loose().optional().catch(undefined)
-const DevinQuestions = z.object({ questions: z.array(z.object({ header: z.string().nullish() }).loose()) }).loose()
+}).loose().optional().catch(undefined))
+const DevinQuestions = z.lazy(() => z.object({ questions: z.array(z.object({ header: z.string().nullish() }).loose()) }).loose())
 
 function devinPicks(answers: JsonValue | undefined, input: string | undefined): string | undefined {
   const picked = DevinQuestionAnswers.parse(answers)
@@ -762,7 +762,7 @@ function devinPicks(answers: JsonValue | undefined, input: string | undefined): 
   return devinAnswersShown(picked.answers.map((answer, index) => ({ index: answer.question_index ?? index, picks: answer.selected })), questions.map((question) => question.header))
 }
 
-const ImageSize = z.object({ width: z.number(), height: z.number() }).loose().optional().catch(undefined)
+const ImageSize = z.lazy(() => z.object({ width: z.number(), height: z.number() }).loose().optional().catch(undefined))
 
 /**
  * What a read of an image showed Devin's client (devin 3000.10.23): `View
@@ -814,14 +814,14 @@ const DEVIN_SUMMARY = "devin-rs/summary"
 const DEVIN_REPORTING_AGENT = "subagent/agent_id"
 const DEVIN_TOOL_FAILURE = "chisel/tool_failure"
 /** Why a tool failed; a call the person stopped failed `Canceled`. */
-const DevinToolFailure = z.object({ reason: z.string() }).loose()
+const DevinToolFailure = z.lazy(() => z.object({ reason: z.string() }).loose())
 /**
  * A command's output and exit (devin 3000.10.23). A command that exited
  * non-zero isn't a `chisel/tool_failure`, though it failed: `cat` of a
  * missing file is kept `success: true` with exit code 1.
  */
 const DEVIN_TERMINAL_OUTPUT = "chisel/terminal_output"
-const DevinTerminalOutput = z.object({ text: z.string().nullish(), exit: z.object({ exit_code: z.number().nullish() }).loose().nullish() }).loose().optional().catch(undefined)
+const DevinTerminalOutput = z.lazy(() => z.object({ text: z.string().nullish(), exit: z.object({ exit_code: z.number().nullish() }).loose().nullish() }).loose().optional().catch(undefined))
 
 /** A command that printed nothing, whose exit code the store keeps without the line Devin's client was shown. */
 function devinQuietExit(terminal: JsonValue | undefined): string | undefined {
@@ -1174,7 +1174,7 @@ function parseMessageRow(fields: SqliteFields): MessageRow {
  * reads as `undefined` where absent rather than failing a `safeParse`, which
  * builds an `Error` each time.
  */
-const SummarizedFromSchema = z.object({ summarized_from: z.number() }).optional().catch(undefined)
+const SummarizedFromSchema = z.lazy(() => z.object({ summarized_from: z.number() }).optional().catch(undefined))
 const StoredCallMetrics = DevinCallMetrics.optional().catch(undefined)
 
 function usageFromMetadata(
@@ -1359,11 +1359,11 @@ function devinAttachments(
   return attachments
 }
 
-const StoredImage = z.object({
+const StoredImage = z.lazy(() => z.object({
   source_path: z.string().refine(isAbsolute).optional(),
   mime_type: z.string().regex(/^image\/[\w.+-]+$/),
   base64_data: z.string().optional(),
-})
+}))
 interface NativeStoredImage {
   path?: string
   attachment: AttachmentContent

@@ -98,16 +98,16 @@ export function tailscaleCli(paths: readonly string[] = ["tailscale", "/Applicat
   }
 }
 
-const TailscaleStatusSchema = z.object({
+const TailscaleStatusSchema = z.lazy(() => z.object({
   BackendState: z.string(),
   Self: z.object({ DNSName: z.string().optional() }).loose().optional(),
   CertDomains: z.array(z.string()).nullish(),
-}).loose()
+}).loose())
 
-const ServeStatusSchema = z.object({
+const ServeStatusSchema = z.lazy(() => z.object({
   TCP: z.record(z.string(), z.object({ HTTPS: z.boolean().optional() }).loose()).optional(),
   Web: z.record(z.string(), z.object({ Handlers: z.record(z.string(), z.object({ Proxy: z.string().optional() }).loose()).optional() }).loose()).optional(),
-}).loose()
+}).loose())
 
 /** The device on its tailnet: its MagicDNS name, when Tailscale runs with HTTPS certificates; else why not. */
 export async function tailnetName(run: TailscaleRun): Promise<{ name: string } | { why: string }> {
@@ -151,7 +151,7 @@ export function serveHolder(stdout: string, name: string, port: number, ours: nu
 }
 
 /** The ports a device's listeners keep across starts, so a route a client learned still works after a restart. */
-const KeptCertificateSchema = z.object({ key: z.string(), cert: z.string(), notAfter: z.number() })
+const KeptCertificateSchema = z.lazy(() => z.object({ key: z.string(), cert: z.string(), notAfter: z.number() }))
 
 /** A command's exit code as `execFile` says it: a number when it ran and ended, a system error's name when it didn't. */
 function exitCode(code: string | number | null | undefined): number {
@@ -159,8 +159,8 @@ function exitCode(code: string | number | null | undefined): number {
 }
 
 /** The removed devices held refused, each until when (ms since 1970): kept in the data folder across restarts. */
-const RemovedSchema = z.object({ removed: z.array(z.object({ device: z.string().min(1).max(200), until: z.number() })).max(REMOVED_KEPT) })
-const PortsSchema = z.object({ lan: z.number().int().optional(), loopback: z.number().int().optional(), served: z.number().int().optional() })
+const RemovedSchema = z.lazy(() => z.object({ removed: z.array(z.object({ device: z.string().min(1).max(200), until: z.number() })).max(REMOVED_KEPT) }))
+const PortsSchema = z.lazy(() => z.object({ lan: z.number().int().optional(), loopback: z.number().int().optional(), served: z.number().int().optional() }))
 type Ports = z.infer<typeof PortsSchema>
 
 /**

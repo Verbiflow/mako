@@ -29,9 +29,9 @@ import { RetainedApprovalDecisions, readRetainedApprovalDecisions } from "../ret
 /** The four answers Grok offers for a shell command, by its own option ids. */
 const SHELL_OPTIONS = ["always-allow", "allow-once", "reject-once", "reject-always"] as const
 type ShellOption = (typeof SHELL_OPTIONS)[number]
-const Command = z.object({ command: z.string().min(1).max(16 * 1024) })
-const Saved = z.object({ allowed_bash_commands: z.array(z.string()).default([]), disallowed_bash_commands: z.array(z.string()).default([]) })
-const Text = z.object({ content: z.object({ type: z.literal("text"), text: z.string() }) })
+const Command = z.lazy(() => z.object({ command: z.string().min(1).max(16 * 1024) }))
+const Saved = z.lazy(() => z.object({ allowed_bash_commands: z.array(z.string()).default([]), disallowed_bash_commands: z.array(z.string()).default([]) }))
+const Text = z.lazy(() => z.object({ content: z.object({ type: z.literal("text"), text: z.string() }) }))
 
 interface Pending {
   identity: NativeApprovalIdentity

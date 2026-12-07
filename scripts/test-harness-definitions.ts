@@ -11,6 +11,8 @@ import {
   type HarnessFamily,
 } from "@mako/host/harnesses/harness-definition"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import type { LoadedLiveDriver } from "@mako/host/harnesses/session-code"
+import type { AdmittedLiveDriver, ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { capabilityText, harnessLacks, liveCapabilities, makoLacks, LIVE_CAPABILITY_KEYS } from "@mako/host/harnesses/live-capabilities"
 import { HARNESS_USAGE_KEYS } from "@mako/host/contracts/harness-usage"
 import { HARNESS_FEATURE_KEYS, HARNESS_FEATURES, makosOwn, native, shownAs, TOOL_ROWS, type FeatureDeclarations } from "@mako/host/contracts/harness-features"
@@ -118,6 +120,26 @@ for (const { provider, absent } of harnesses) {
     assert.ok(runner.transport.trim(), `${provider} declares its actual headless transport`)
     assert.ok(runner.launchCredentials.kind === "resolved" || runner.launchCredentials.reason.trim(), `${provider} declares credential resolution or explains its absence`)
   }
+}
+
+// A driver whose session code loads at its first use (`session-code.ts`) declares what that code declares, and hands
+// on every call that code answers: what the host reads at its start (capabilities, the contract, admission) is what
+// runs a session. Installing a harness loads none of it, nor its decoder. Left out of the comparison: what the declared
+// driver answers itself, the run ahead and warm-up that load the code and the calls with nothing to do before a session.
+const SESSION_CODE_OWN = ["startPrefetch", "hostWarmup", "sessionCode", "stop", "projectFilesUnread", "renewBy"]
+/** What admission adds to every driver as the host hands it out (`withExecutionAdmission`), which the loaded one isn't. */
+const ADMISSION_OWN: readonly Exclude<keyof AdmittedLiveDriver, keyof ProviderLiveDriver>[] = ["admitAhead", "runtimeOldest"]
+/** A driver as the host reads it, each call as a mark: what two drivers declare and answer, compared whole. */
+const described = (driver: LoadedLiveDriver): string => JSON.stringify(
+  Object.fromEntries(Object.entries(driver).filter(([key]) => !SESSION_CODE_OWN.includes(key) && !ADMISSION_OWN.some((own) => own === key))),
+  (_key, value) => (value instanceof Function ? "a call" : value),
+)
+const lazy = providerHost.liveDrivers.list().filter((driver) => driver.sessionCode)
+assert.deepEqual(lazy.map((driver) => driver.provider).sort(), ["claude", "cursor", "opencode"], "Claude, Cursor and OpenCode load their session code at their first use")
+for (const driver of lazy) assert.equal(driver.sessionCode?.loaded, undefined, `installing ${driver.provider} loads none of its session code`)
+for (const driver of lazy) {
+  const loaded = await driver.sessionCode!.load()
+  assert.deepEqual(JSON.parse(described(driver)), JSON.parse(described(loaded)), `${driver.provider} declares what its session code declares and hands on every call it answers`)
 }
 
 // Every harness decodes its native messages through a declared decoder with

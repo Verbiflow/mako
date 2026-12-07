@@ -59,8 +59,8 @@ function isDirectory(path: string): boolean {
   }
 }
 
-const RememberedFileSchema = z.object({ worktrees: z.record(z.string(), z.unknown()) })
-const RememberedSchema = z.object({ repoRoot: z.string(), seenAt: z.number() })
+const RememberedFileSchema = z.lazy(() => z.object({ worktrees: z.record(z.string(), z.unknown()) }))
+const RememberedSchema = z.lazy(() => z.object({ repoRoot: z.string(), seenAt: z.number() }))
 
 /**
  * The file as it was, for writing back what this build doesn't name;
@@ -291,7 +291,7 @@ export class WorktreeOrigins {
   }
 }
 
-const EXISTS = z.object({ code: z.literal("EEXIST") })
+const EXISTS = z.lazy(() => z.object({ code: z.literal("EEXIST") }))
 
 /** Creates `lock`, waiting out another host's save; false when that takes too long. */
 async function takeTurn(lock: string): Promise<boolean> {

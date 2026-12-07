@@ -6,10 +6,10 @@ import {
 } from "./contracts/browser-control.js"
 import type { JsonValue } from "./json.js"
 
-const reply = z.discriminatedUnion("ok", [
+const reply = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), value: z.json() }),
   z.object({ ok: z.literal(false), fault: BrowserFaultSchema }),
-])
+]))
 export function browserControlClient(env: NodeJS.ProcessEnv = process.env) {
   const call = async (
     command: BrowserCommand,

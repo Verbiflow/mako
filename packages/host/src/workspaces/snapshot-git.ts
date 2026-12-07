@@ -9,12 +9,12 @@ export interface SnapshotObjects {
   write?: string
   read?: string[]
 }
-const CaptureOwnerSchema = z.object({
+const CaptureOwnerSchema = z.lazy(() => z.object({
   owner: z.literal("mako-checkpoint"),
   scope: z.string(),
   pid: z.number().int().positive(),
   state: z.enum(["preparing", "committed"]).default("preparing"),
-})
+}))
 
 /**
  * A checkpoint folder's owner (`capture-owner.json`), awaited and whole: written beside it and renamed over it, so an

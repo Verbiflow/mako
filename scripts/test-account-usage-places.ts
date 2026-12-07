@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
-import { AccountUsageAnswerSchema, latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, USAGE_DIGEST_ROWS, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { usageSummary } from "@mako/host/usage/summary"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
-import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, fitted, LOOKED_EVERY_MS, LOOKED_SETTLE_MS, UsageDigestUpload } from "@mako/host/usage/account-digest"
+import { UsageViewers } from "@mako/host/harnesses/usage-viewers"
 
 /**
  * Account-wide usage: a place's summary says its hours, its digest is what the account keeps, and every viewer cuts
@@ -36,8 +37,17 @@ try {
   const limits = [{ harness: "claude", account: "you@example.com", plan: "max", readAt: NOW - 60_000, windows: [{ usedPercent: 42, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }]
   const mac = digestOf(summary, limits, "Studio Mac", NOW)
   assert.equal(mac.hours.length, 2)
-  const old = digestOf({ ...summary, hours: [[hour - 40 * 24, 0, 9, 0, 0, 1], ...summary.hours ?? []] }, [], "Studio Mac", NOW)
-  assert.equal(old.hours.length, 2, "hours past the longest window aren't sent")
+  const old = digestOf({ ...summary, hours: [[hour - 100 * 24, 0, 9, 0, 0, 1], [hour - 60 * 24, 0, 7, 0, 0, 1], ...summary.hours ?? []] }, [], "Studio Mac", NOW)
+  assert.equal(old.hours.length, 3, "rows past the longest window (USAGE_DIGEST_DAYS) aren't sent; a day row within it is")
+  // A busy place: seven sources every hour for 40 days is past the cap; its oldest days are summed by the day, nothing lost.
+  const busy = Array.from({ length: 40 * 24 * 7 }, (_, index): [number, number, number, number, number, number] => [hour - 40 * 24 + Math.floor(index / 7), index % 7, 10, 0.01, 0.005, 1])
+  const fit = fitted(busy, USAGE_DIGEST_ROWS)
+  assert.ok(fit.length <= USAGE_DIGEST_ROWS && fit.length > USAGE_DIGEST_ROWS - 7 * 24, "folded a day at a time, only as far as needed")
+  assert.equal(fit.reduce((sum, row) => sum + row[2], 0), busy.length * 10, "every token stays in")
+  assert.equal(fit.reduce((sum, row) => sum + row[5], 0), busy.length)
+  assert.deepEqual(fit.at(-1), busy.at(-1), "the newest hours stay hours")
+  assert.ok(fit[0]![0] <= busy[0]![0], "the oldest day is still said")
+  assert.deepEqual(fitted(busy.slice(-100), USAGE_DIGEST_ROWS), busy.slice(-100), "rows that fit are as they were")
 
   // A cloud machine's turn, told on its own credential, and a phone's read of both: the same rows as the desk's.
   const machine: UsageDigest = { name: "Cloud machine", at: NOW, sources: ["Claude Code"], hours: [[hour - 1, 0, 50_000, 0.75, 0.75, 4]], limits: [{ ...limits[0]!, readAt: NOW - 1_000, windows: [{ usedPercent: 47, windowMinutes: 10_080, resetsAt: NOW + 86_400_000 }] }] }
@@ -51,6 +61,18 @@ try {
   assert.equal(rows[0]!.estimated, 0.75)
   assert.deepEqual(latestLimits(answer).map((reading) => reading.windows[0]!.usedPercent), [47], "each account's latest reading, wherever it was read")
   assert.deepEqual(placeTotals(answer, NOW - HOUR / 2, NOW + 1), [], "a span with nothing spent has no rows")
+  // The phone's chart of the same hours: every period of the span, oldest first, whole and by source, summing to the rows.
+  const day = placePeriods(answer, "day", NOW)
+  assert.deepEqual([day.id, day.resolution, day.periods.length], ["day", "hour", 24], "the last 24 hours by the hour, the empty ones included")
+  assert.equal(day.periods[0]!.start, usageWindowSince("day", NOW))
+  const summed = day.periods.reduce((sum, period) => sum + period.total.tokens, 0)
+  assert.equal(summed, rows.reduce((sum, row) => sum + row.tokens, 0), "the chart and the rows read the same hours")
+  const last = day.periods.find((period) => period.start === (hour - 1) * HOUR)!
+  assert.deepEqual(Object.keys(last.sources).sort(), ["Claude Code", "Mako"], "each source's part of an hour")
+  assert.equal(last.total.estimatedCost, 0.75, "an estimate stays one, so the chart's readout marks it")
+  const month = placePeriods(answer, "month", NOW)
+  assert.deepEqual([month.resolution, month.periods.length], ["day", 30], "the last 30 days by the viewer's days")
+  assert.equal(month.periods.reduce((sum, period) => sum + period.total.tokens, 0), summed, "every hour in one of the month's days")
 
   // Sending: once a spend settles, at most every ten minutes, and nothing to a cloud without the route for an hour.
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
@@ -80,6 +102,45 @@ try {
     mock.timers.tick(DIGEST_EVERY_MS)
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(sent.length, asked, "a cloud without the route isn't asked again within the hour")
+    upload.close()
+  } finally {
+    mock.timers.reset()
+  }
+
+  // Another device shows the account's usage: its word reaches the host through the gateway, and what the host reads
+  // then reaches the account within seconds, not at the next spend's ten minutes.
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
+  try {
+    const demand: boolean[] = []
+    const viewers = new UsageViewers({ set: (on: boolean) => demand.push(on) })
+    let looks = 0
+    viewers.onRemoteLook(() => looks++)
+    viewers.set("web:desk", true)
+    assert.equal(viewers.remote(), false, "this Mac's own window reads its host, not the account")
+    assert.equal(looks, 0)
+    viewers.set("gateway:client:phone", true)
+    assert.equal(viewers.remote(), true, "the phone's look, through the gateway")
+    assert.equal(looks, 1, "heard as it's said")
+    mock.timers.tick(150_000)
+    assert.equal(viewers.remote(), false, "and let go once its word lapses")
+    assert.equal(demand.at(-1), false)
+
+    const sent: UsageDigest[] = []
+    const upload = new UsageDigestUpload({ read: async () => summary, limits: () => limits, name: async () => "Studio Mac", send: async (digest) => { sent.push(digest); return "sent" } })
+    upload.spent()
+    upload.soon()
+    mock.timers.tick(LOOKED_SETTLE_MS - 1)
+    assert.equal(sent.length, 0, "a round of readings settles first")
+    mock.timers.tick(1)
+    await upload.sendNow()
+    assert.equal(sent.length, 1, "seconds after a look, not the spend's minute")
+    upload.soon()
+    mock.timers.tick(LOOKED_SETTLE_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent.length, 1, "at most each half minute while it looks")
+    mock.timers.tick(LOOKED_EVERY_MS)
+    await upload.sendNow()
+    assert.equal(sent.length, 2)
     upload.close()
   } finally {
     mock.timers.reset()

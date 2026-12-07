@@ -189,4 +189,4 @@ const LaunchText = z.string().transform((text, context) => {
 }).pipe(z.object({ dataRoot: z.string().min(1), liveAssetsTouch: z.literal(true).optional() }))
 type Launch = z.infer<typeof LaunchText>
 /** An error that says the folder is gone: there is nothing in it to name. */
-const Gone = z.object({ code: z.enum(["ENOENT", "ENOTDIR"]) })
+const Gone = z.lazy(() => z.object({ code: z.enum(["ENOENT", "ENOTDIR"]) }))

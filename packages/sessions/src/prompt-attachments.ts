@@ -1,12 +1,12 @@
 import { z } from "zod"
 import type { AttachmentContent } from "./content.js"
 
-const FileReference = z.object({
+const FileReference = z.lazy(() => z.object({
   name: z.string().min(1).max(1024),
   mimeType: z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(256),
   path: z.string().min(1).max(16 * 1024).regex(/^(?:\/|[a-z]:[\\/]|\\\\)/i),
-}).strict()
-const Manifest = z.object({ version: z.literal(1), files: z.array(FileReference).min(1).max(128) }).strict()
+}).strict())
+const Manifest = z.lazy(() => z.object({ version: z.literal(1), files: z.array(FileReference).min(1).max(128) }).strict())
 const OPEN = "\n\n<mako-attachments>\n"
 const CLOSE = "\n</mako-attachments>"
 const MAX_MANIFEST = 1024 * 1024

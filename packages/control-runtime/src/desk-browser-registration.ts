@@ -22,7 +22,7 @@ import {
 export const DESK_OUTSIDE_ORIGIN = "A Mako desk opens only its own origin; open other sites in Chrome."
 
 const MAX_REGISTRATION_BYTES = 8_192
-const DeskBrowserRegistrationSchema = z
+const DeskBrowserRegistrationSchema = z.lazy(() => z
   .object({
     version: z.literal(1),
     id: z.string().regex(/^mako-dev-[a-f0-9]{16}$/),
@@ -35,7 +35,7 @@ const DeskBrowserRegistrationSchema = z
     sourceRoot: z.string().min(1).max(4_096),
     fixture: z.literal(true).optional(),
   })
-  .strict()
+  .strict())
 
 type DeskBrowserRegistration = z.infer<
   typeof DeskBrowserRegistrationSchema

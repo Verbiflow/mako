@@ -3,7 +3,7 @@ import { z } from "zod"
 import type { ModelRoute } from "../../contracts/model-routes.js"
 import type { ModelRouteAdapter, RoutedLaunch } from "../model-routes.js"
 
-const Config = z.looseObject({ providers: z.record(z.string(), z.unknown()).optional() })
+const Config = z.lazy(() => z.looseObject({ providers: z.record(z.string(), z.unknown()).optional() }))
 
 /** The OpenCode provider a connection is: its own id, apart from OpenCode's built-in providers of the same name. */
 export function openCodeConnectionProvider(connection: string): string {

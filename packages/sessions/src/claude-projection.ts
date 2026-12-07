@@ -45,16 +45,16 @@ export function claudeAttachment(block: ClaudeAttachmentBlock): AttachmentConten
   return { type: "attachment", name, mimeType, source: { kind: "inline", data } }
 }
 
-const PlanInputSchema = z.object({ plan: z.string().trim().min(1) })
+const PlanInputSchema = z.lazy(() => z.object({ plan: z.string().trim().min(1) }))
 /** A `Read`'s file, which names the image it returned. */
-const ReadInputSchema = z.object({ file_path: z.string().min(1) })
+const ReadInputSchema = z.lazy(() => z.object({ file_path: z.string().min(1) }))
 /**
  * The MCP result's `_meta` Claude Code passes its SDK host beside a tool's
  * result and keeps in its transcript as `mcpMeta` (`savedMessage` reads it
  * into the same field); never the model's. Most results carry none, which
  * reads as `undefined` rather than failing a `safeParse`.
  */
-const McpMetaSchema = z.object({ mcp_meta: z.object({ _meta: z.json() }).loose() }).optional().catch(undefined)
+const McpMetaSchema = z.lazy(() => z.object({ mcp_meta: z.object({ _meta: z.json() }).loose() }).optional().catch(undefined))
 
 /** The file a `Read` call's input names. */
 function readPath(input: string): string | undefined {
@@ -70,7 +70,7 @@ function readPath(input: string): string | undefined {
  * 2.1.283 streams it as a synthetic reply carrying the output it writes to
  * its transcript as a `local_command` line, under that line's uuid.
  */
-const LocalCommandReplySchema = z.object({ local_command_source: z.string() })
+const LocalCommandReplySchema = z.lazy(() => z.object({ local_command_source: z.string() }))
 type ClaudeToolCall = Pick<Extract<SDKAssistantMessage["message"]["content"][number], { type: "tool_use" }>, "name" | "input" | "id">
 
 export function claudeProposedPlan({ name, input, id }: ClaudeToolCall): LiveUpdate[] {

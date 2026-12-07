@@ -201,7 +201,7 @@ function withReply(comment: DiffComment, reply: { id: string; body: string }, by
 }
 
 /** A kept file, read record by record: each comment is held to its schema on its own. */
-const KeptFileSchema = z.object({ comments: z.array(z.unknown()) })
+const KeptFileSchema = z.lazy(() => z.object({ comments: z.array(z.unknown()) }))
 
 /** The owner's file name: a conversation's id as it is when it's a plain id, a folder's path hashed. */
 export function ownerKey(owner: DiffCommentOwner): string {

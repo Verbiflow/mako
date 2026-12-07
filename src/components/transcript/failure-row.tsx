@@ -22,6 +22,7 @@ import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
 import { desktop } from "@/state/desktop"
 import { turnWords } from "@/state/prompt-delivery"
+import { openSettings } from "@/lib/open-settings"
 
 
 /** The failure row an exchange ends on, when its request failed; nothing for every other exchange. */
@@ -147,10 +148,10 @@ export function FailureRow({ conversationId, request, quoted = false, compact = 
         return
       }
       case "settings":
-        window.dispatchEvent(new CustomEvent("mako:settings", { detail: action.section }))
+        openSettings(action.section)
         return
       case "sign-in":
-        window.dispatchEvent(new CustomEvent("mako:settings", { detail: "agents" }))
+        openSettings("agents")
         return
       case "open":
         void desktop.openUrl(action.url)

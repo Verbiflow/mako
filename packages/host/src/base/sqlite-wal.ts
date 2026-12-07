@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
-const SqliteBusy = z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.literal(5) })
+const SqliteBusy = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.literal(5) }))
 
 /**
  * Put a database that several Mako hosts open into WAL mode. Switching a new

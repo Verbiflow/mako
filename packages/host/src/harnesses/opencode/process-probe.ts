@@ -12,22 +12,22 @@ import type {
 import { openCodeRecordLocator } from "./resume-store.js"
 import type { OpenCodeServers } from "./servers.js"
 
-const registration = z.object({
+const registration = z.lazy(() => z.object({
   url: z.string().url(),
   pid: z.number().int().positive(),
   version: z.string().optional(),
   password: z.string().max(4096).optional(),
-})
-const serverInfo = z.object({
+}))
+const serverInfo = z.lazy(() => z.object({
   pid: z.number().int().positive(),
   version: z.string(),
-})
-const running = z.object({
+}))
+const running = z.lazy(() => z.object({
   data: z.record(
     z.string().regex(/^ses/).max(160),
     z.object({ type: z.literal("running") })
   ),
-})
+}))
 
 /** Registration credentials stay in this provider-owned reader. Never launch a service to observe it. */
 async function readRegistration(path: string, signal: AbortSignal) {

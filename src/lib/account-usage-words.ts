@@ -4,7 +4,7 @@ import { usageWindowName } from "@/lib/usage-window"
 import { meterReading, resetWords } from "@/lib/usage-meter"
 import { leftWords, paceWords } from "@/lib/usage-meter-words"
 
-export const ACCOUNT_SINCE = { day: "in the last 24 hours", week: "in the last 7 days", month: "in the last 30 days" } satisfies Record<AccountUsageWindow, string>
+export const ACCOUNT_SINCE = { day: "in the last 24 hours", week: "in the last 7 days", month: "in the last 30 days", quarter: "in the last 90 days" } satisfies Record<AccountUsageWindow, string>
 
 /**
  * A plan reading in one line, as the desk's Settings › Usage says it of another place's reading: its fullest window as

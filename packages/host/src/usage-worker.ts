@@ -1,19 +1,17 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { z } from "zod"
 import { exitWhenStopped } from "./base/worker-stop.js"
 import { createHarnessHost, detachedHarnessContext, usageHarnesses } from "./harnesses/index.js"
-import { UsageLedger, UsageWorkerDataSchema, usageSummary, type UsageWorkerReply } from "./usage/index.js"
+import { UsageLedger, UsageReadSchema, UsageWorkerDataSchema, usageSummary, type UsageWorkerReply } from "./usage/index.js"
 
 const port = parentPort
 if (!port) throw new Error("Usage history requires a worker port")
 const data = UsageWorkerDataSchema.parse(workerData)
 const ledger = new UsageLedger(data.ledgerPath)
 const harnesses = usageHarnesses(createHarnessHost(detachedHarnessContext(new NativeStores(data.strictStores))))
-const request = z.object({ type: z.literal("read") })
 let pending = Promise.resolve()
 port.on("message", raw => {
-  request.parse(raw)
+  const { prices } = UsageReadSchema.parse(raw)
   pending = pending.then(async () => {
     let reply: UsageWorkerReply
     try {
@@ -22,6 +20,7 @@ port.on("message", raw => {
         env: data.env,
         now: data.now,
         helperRuns: data.helperRuns,
+        ...prices && { prices },
       })
       reply = { type: "summary", summary }
     } catch (error) {

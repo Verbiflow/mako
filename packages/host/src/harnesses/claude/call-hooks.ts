@@ -18,11 +18,11 @@ const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"])
 const NEVER_WRITE = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch", "TodoWrite", "ToolSearch", "Agent", "Task"])
 
 /** What the hooks read of a tool's input: the file it writes, and whether it leaves work running. */
-const ToolInputSchema = z.object({
+const ToolInputSchema = z.lazy(() => z.object({
   file_path: z.string().optional(),
   notebook_path: z.string().optional(),
   run_in_background: z.boolean().optional(),
-})
+}))
 
 /** Whether PreToolUse's answer stops the call, so it never runs. */
 /** Whether a PreToolUse answer lets the call go past the permission prompt: an Apex's own bookkeeping. */

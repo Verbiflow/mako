@@ -18,14 +18,14 @@ const FORK_MS = 30_000
 const KEPT = 64
 const TURN = /^\d+$/
 
-const Forked = z.object({ newSessionId: z.string().min(1) })
-const Update = z.looseObject({
+const Forked = z.lazy(() => z.object({ newSessionId: z.string().min(1) }))
+const Update = z.lazy(() => z.looseObject({
   sessionUpdate: z.string(),
   _meta: z.looseObject({ promptIndex: z.number().int().nonnegative().optional(), hostTurn: z.boolean().optional() }).nullish().catch(undefined),
   target_prompt_index: z.number().int().nonnegative().optional().catch(undefined),
-})
-const Envelope = z.looseObject({ method: z.string().optional(), params: z.looseObject({ update: Update.optional() }).optional() })
-const Bare = z.looseObject({ update: Update.optional() })
+}))
+const Envelope = z.lazy(() => z.looseObject({ method: z.string().optional(), params: z.looseObject({ update: Update.optional() }).optional() }))
+const Bare = z.lazy(() => z.looseObject({ update: Update.optional() }))
 
 /** A fork asks nothing of the client; anything asked is refused. */
 const client: Client = {

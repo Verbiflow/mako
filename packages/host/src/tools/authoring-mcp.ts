@@ -20,8 +20,8 @@ export interface McpSwitchKey {
   off: boolean
 }
 
-const ObjectSchema = z.record(z.string(), z.json())
-const NamesSchema = z.array(z.string())
+const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
+const NamesSchema = z.lazy(() => z.array(z.string()))
 const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 
 export function mcpEntryId(sourceId: string, name: string): string {

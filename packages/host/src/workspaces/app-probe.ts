@@ -70,17 +70,17 @@ const SEALED = ["Library/Containers", "Library/Group Containers"]
 /** Beside an app's records: what the probe compares against, from when the app came up. */
 const TRACE = "probe.json"
 
-const ChangedSchema = z.object({ paths: z.array(z.string()), more: z.boolean().optional() }).strict()
+const ChangedSchema = z.lazy(() => z.object({ paths: z.array(z.string()), more: z.boolean().optional() }).strict())
 type Changed = z.infer<typeof ChangedSchema>
 
 /** Files held open in one folder when Mako last looked, those held for writing first; `inner` is "" for the folder itself. */
-const HeldSchema = z.object({
+const HeldSchema = z.lazy(() => z.object({
   at: z.number(),
   files: z.array(z.object({ inner: z.string(), pid: z.number().int(), command: z.string(), writing: z.boolean() }).strict()),
-}).strict()
+}).strict())
 type Held = z.infer<typeof HeldSchema>
 
-const TraceSchema = z.object({
+const TraceSchema = z.lazy(() => z.object({
   /** The app's `up` this belongs to; a start from nothing running begins another. */
   up: z.number(),
   /** Where the next read of the file system's history starts. Without one, folders are compared by modification time. */
@@ -107,7 +107,7 @@ const TraceSchema = z.object({
     handlers: z.record(z.string(), z.string()).optional(),
     items: z.number(),
   }).strict().optional(),
-}).strict()
+}).strict())
 type Trace = z.infer<typeof TraceSchema>
 
 /** What processes hold open, from one `lsof`. */
@@ -744,7 +744,7 @@ async function addedServices(before: string[] | undefined, after?: string[]): Pr
   }))
 }
 
-const AgentSchema = z.object({ Label: z.string().optional(), Program: z.string().optional(), ProgramArguments: z.array(z.string()).optional() })
+const AgentSchema = z.lazy(() => z.object({ Label: z.string().optional(), Program: z.string().optional(), ProgramArguments: z.array(z.string()).optional() }))
 
 async function launchAgents(since: number, home: string, until = Infinity): Promise<{ label: string; file: string; program?: string }[]> {
   const folder = join(home, "Library", "LaunchAgents")
@@ -762,9 +762,9 @@ async function launchAgents(since: number, home: string, until = Infinity): Prom
 }
 
 const HANDLERS = ["Library", "Preferences", "com.apple.LaunchServices", "com.apple.launchservices.secure.plist"]
-const HandlersSchema = z.object({
+const HandlersSchema = z.lazy(() => z.object({
   LSHandlers: z.array(z.object({ LSHandlerURLScheme: z.string().optional(), LSHandlerRoleAll: z.string().optional(), LSHandlerRoleViewer: z.string().optional() })).optional(),
-})
+}))
 
 /** The default app for each URL scheme, by bundle id, as LaunchServices keeps them; none when the file isn't there. */
 async function urlHandlers(home: string): Promise<Record<string, string> | undefined> {
@@ -795,8 +795,8 @@ async function changedHandlers(before: Record<string, string> | undefined, since
   }))
 }
 
-const UrlTypesSchema = z.array(z.object({ CFBundleURLSchemes: z.array(z.string()).optional() }))
-const HandlerAppsSchema = z.record(z.string(), z.object({ apps: z.array(z.string()), chosen: z.string().nullable() }))
+const UrlTypesSchema = z.lazy(() => z.array(z.object({ CFBundleURLSchemes: z.array(z.string()).optional() })))
+const HandlerAppsSchema = z.lazy(() => z.record(z.string(), z.object({ apps: z.array(z.string()), chosen: z.string().nullable() })))
 
 /**
  * Every app bundle the app's processes run from, by the path in their

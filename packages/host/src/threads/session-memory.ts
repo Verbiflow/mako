@@ -55,11 +55,11 @@ import { localWords } from "@mako/protocol/computer-words"
  * through SQLite's write lock, so two hosts racing
  * to open one session see one winner.
  */
-const MemoryRowSchema = z.object({
+const MemoryRowSchema = z.lazy(() => z.object({
   settings: z.string().nullable(),
   mode_id: z.string().nullable(),
   updated_at: z.number(),
-})
+}))
 const HoldRowSchema = z.object({
   host_pid: z.number().int(),
   host_started_at: z.number(),
@@ -68,8 +68,8 @@ const HoldRowSchema = z.object({
   since: z.number(),
   heartbeat_at: z.number(),
 })
-const StaleHoldsSchema = z.array(HoldRowSchema.extend({ provider: z.string(), native_id: z.string() }))
-const ConversationEndpointSchema = z.object({ conversationId: z.string(), socket: z.string() })
+const StaleHoldsSchema = z.lazy(() => z.array(HoldRowSchema.extend({ provider: z.string(), native_id: z.string() })))
+const ConversationEndpointSchema = z.lazy(() => z.object({ conversationId: z.string(), socket: z.string() }))
 
 export interface SessionMemoryEntry {
   settings?: SessionSettings
@@ -94,11 +94,11 @@ export interface ConversationRoute extends ConversationEndpoint {
   nativeId: string
 }
 
-const RouteSchema = z.object({
+const RouteSchema = z.lazy(() => z.object({
   conversationId: z.string(), provider: z.string(), nativeId: z.string(), socket: z.string(),
-})
+}))
 
-const RuntimeLaunchSchema = z.object({
+const RuntimeLaunchSchema = z.lazy(() => z.object({
   dataRoot: z.string(), executable: z.string(), args: z.array(z.string()), cwd: z.string(), profile: z.string(),
   /**
    * This host's `LiveAssets` restarts a file's times when a prompt reuses it
@@ -107,7 +107,7 @@ const RuntimeLaunchSchema = z.object({
    * field, and their profile's folder waits (`attachment-readers.ts`).
    */
   liveAssetsTouch: z.literal(true).optional(),
-})
+}))
 export type RuntimeLaunch = z.infer<typeof RuntimeLaunchSchema>
 
 export interface SessionMemoryHost {
@@ -205,8 +205,8 @@ function processAlive(pid: number): boolean {
   }
 }
 
-const DataVersionSchema = z.object({ data_version: z.number() })
-const LegacyRoutesSchema = z.object({ watched_since: z.number(), last_write: z.number().nullable(), retired_at: z.number().nullable() })
+const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
+const LegacyRoutesSchema = z.lazy(() => z.object({ watched_since: z.number(), last_write: z.number().nullable(), retired_at: z.number().nullable() }))
 
 /** What an older build's write to `conversation_routes` becomes, and when it came. */
 const LEGACY_ROUTE_FORWARDING = (["INSERT", "UPDATE"] as const).map((event) => `

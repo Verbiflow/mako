@@ -3,7 +3,7 @@ import type { AttachmentContent } from "@mako/sessions"
 import { codexLocalPath } from "@mako/sessions/codex-presentation"
 import { z } from "zod"
 
-const Source = z.object({
+const Source = z.lazy(() => z.object({
   type: z.string().optional(),
   path: z.string().optional(),
   imageUrl: z.string().optional(),
@@ -11,7 +11,7 @@ const Source = z.object({
   result: z.string().optional(),
   mimeType: z.string().optional(),
   filename: z.string().optional(),
-})
+}))
 
 export function attachmentFromCodexContent(
   value: JsonObject

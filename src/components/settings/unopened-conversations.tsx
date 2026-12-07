@@ -3,9 +3,10 @@ import { IfCanReveal } from "@/components/ui/machine-gate"
 import { cn } from "@/lib/utils"
 import { desktop } from "@/state/desktop"
 import { useUnopened } from "@/state/unopened-conversations"
+import { openSettings } from "@/lib/open-settings"
 
 function openDiagnostics() {
-  window.dispatchEvent(new CustomEvent("mako:settings", { detail: "diagnostics" }))
+  openSettings("diagnostics")
 }
 
 function counted(count: number): string {

@@ -19,6 +19,10 @@ import { SLEEP_WATCH_HELPER, sleepWatchHelper } from "@mako/host/conversations/s
  * A hold is shown only once the helper says it holds. The real assertion is `pmset -g assertions`'s to prove.
  */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+/** Waits for what no promise says is done, such as a count started by a timer, up to 10 seconds. */
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (const deadline = Date.now() + 10_000; !done(); await settle()) if (Date.now() > deadline) throw new Error(`${what} never came`)
+}
 
 /** The helper as `KeepAwake` sees it: what it was told, and what it says. */
 function standIn() {
@@ -164,10 +168,13 @@ try {
   {
     // Woken by another device: idle sleep is held for the time asked with no agent at work, said to windows as no
     // agents' hold, and let go when it runs out; work starting meanwhile takes the hold over by its own name.
+    // `holdFor` starts its count without being awaited, and that first count reads the settings file and starts the
+    // helper: waited for rather than given 10 ms, which a busy runner overran (2026-12-06), and given a hold long
+    // enough that it can't run out before the count reads it.
     const { awake, work, newest } = harness()
-    awake.holdFor(60)
-    await settle()
-    await settle()
+    const woken = Date.now()
+    awake.holdFor(1_000)
+    await until(() => Boolean(newest()?.told.length), "the woken count")
     assert.deepEqual(newest()?.told, [`hold idle ${WOKEN_ASSERTION}`], "a woken Mac holds idle sleep off")
     assert.deepEqual((await awake.state()).hold, { kind: "rest" }, "and windows show no agents' hold")
     work.agents = 1
@@ -175,9 +182,8 @@ try {
     await settle()
     assert.deepEqual(newest()?.told.at(-1), "hold idle Mako: 1 agent working", "an agent starting takes the hold over")
     work.agents = 0
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    await settle()
-    assert.deepEqual(newest()?.told.at(-1), "release", "and once the time and the work are over, it's let go")
+    await until(() => newest()?.told.at(-1) === "release", "the hold's end")
+    assert.ok(Date.now() - woken >= 1_000, "and once the time and the work are over, it's let go, not before")
     awake.stop()
   }
 
@@ -268,17 +274,23 @@ try {
 
   {
     // Stop while the helper starts up: it's ended, told nothing, and nothing is said of it.
+    // Stopped once the helper is spawned, not 5 ms after the count began: the count reads the settings file first, and
+    // a stop that came before the spawn tested a stop before the helper starts instead.
     const helper = standIn()
     const shown: KeepAwakeState[] = []
+    let spawned = false
     const awake = new KeepAwake({
       file: join(root, "stopped-starting.json"),
       helper: async () => "/helper",
       working: () => 1,
       changed: (state) => shown.push(state),
-      spawn: () => helper.process,
+      spawn: () => {
+        spawned = true
+        return helper.process
+      },
     })
     const refreshed = awake.refresh()
-    await settle()
+    await until(() => spawned, "the helper's start")
     awake.stop()
     helper.say("ready")
     helper.say("power ac")

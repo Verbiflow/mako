@@ -2,12 +2,12 @@ import { z } from "zod"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import type { ClaudeCredentialState } from "./accounts.js"
 
-const ErrorDetailSchema = z.looseObject({ type: z.string().optional(), code: z.string().optional(), message: z.string().optional() })
-const ProviderErrorSchema = z.looseObject({
+const ErrorDetailSchema = z.lazy(() => z.looseObject({ type: z.string().optional(), code: z.string().optional(), message: z.string().optional() }))
+const ProviderErrorSchema = z.lazy(() => z.looseObject({
   type: z.string().optional(),
   code: z.string().optional(),
   error: z.union([z.string().transform(code => ({ code })), ErrorDetailSchema]).pipe(ErrorDetailSchema).optional(),
-})
+}))
 const AUTH_ERROR = /^(?:authentication_error|invalid_token|token_revoked|invalid_api_key)$/
 const PERMISSION_ERROR = /^(?:permission_error|forbidden|oauth_org_not_allowed)$/
 const REFRESH_FAILED = "Failed to authenticate: OAuth session expired and could not be refreshed"

@@ -111,7 +111,7 @@ async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessE
  * read by T3 Code in a scratch home; a refresh keeps it, and fills it again from Google's ID token if it's gone). A label
  * for the person, never what tells two sign-ins apart.
  */
-const SignInFile = z.object({ id_token_email: z.string() })
+const SignInFile = z.lazy(() => z.object({ id_token_email: z.string() }))
 async function signInEmail(file: string): Promise<string | undefined> {
   try {
     const email = SignInFile.safeParse(JSON.parse(await readFile(file, "utf8"))).data?.id_token_email.trim()

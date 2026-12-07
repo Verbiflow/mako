@@ -138,7 +138,7 @@ export function cursorChatIdentity(store: string, nativeId: string, siblings: It
     : `chats:${basename(dirname(dirname(store)))}:${nativeId}`
 }
 
-const ChatMeta = z.object({ createdAtMs: z.number() })
+const ChatMeta = z.lazy(() => z.object({ createdAtMs: z.number() }))
 
 /** When a chats store began; one without a readable meta.json sorts last. */
 function chatCreatedAt(store: string): number {

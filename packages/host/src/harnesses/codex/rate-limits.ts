@@ -10,14 +10,14 @@ import { orderWindows } from "../../contracts/account-usage.js"
  * refreshes its own sign-in to answer, so this has no stale-token state.
  * Upstream shape: codex-rs app-server-protocol v2 `RateLimitSnapshot`.
  */
-const WindowSchema = z.object({
+const WindowSchema = z.lazy(() => z.object({
   usedPercent: z.number(),
   windowDurationMins: z.number().nullish(),
   /** Unix seconds. */
   resetsAt: z.number().nullish(),
-})
+}))
 
-const SnapshotSchema = z.object({
+const SnapshotSchema = z.lazy(() => z.object({
   limitId: z.string().nullish(),
   limitName: z.string().nullish(),
   primary: WindowSchema.nullish(),
@@ -28,9 +28,9 @@ const SnapshotSchema = z.object({
     balance: z.string().nullish(),
   }).nullish(),
   planType: z.string().nullish(),
-})
+}))
 
-const ReadSchema = z.object({
+const ReadSchema = z.lazy(() => z.object({
   rateLimits: SnapshotSchema,
   rateLimitsByLimitId: z.record(z.string(), SnapshotSchema).nullish(),
   rateLimitResetCredits: z.object({
@@ -40,9 +40,9 @@ const ReadSchema = z.object({
       expiresAt: z.number().nullish(),
     })).nullish(),
   }).nullish(),
-})
+}))
 
-const UpdatedSchema = z.object({ rateLimits: SnapshotSchema })
+const UpdatedSchema = z.lazy(() => z.object({ rateLimits: SnapshotSchema }))
 
 type Snapshot = z.infer<typeof SnapshotSchema>
 
@@ -109,7 +109,7 @@ export function codexUpdatedWindows(value: JsonValue): UsageWindow[] {
   return parsed.success ? snapshotWindows(parsed.data.rateLimits) : []
 }
 
-const OutcomeSchema = z.object({ outcome: z.enum(["reset", "nothingToReset", "noCredit", "alreadyRedeemed"]) })
+const OutcomeSchema = z.lazy(() => z.object({ outcome: z.enum(["reset", "nothingToReset", "noCredit", "alreadyRedeemed"]) }))
 
 const OUTCOMES = {
   reset: "reset",

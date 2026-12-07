@@ -83,8 +83,8 @@ export function controlRecordingsRoot(): string {
 }
 
 const jsonString = z.string()
-const jsonArray = z.array(z.json())
-const jsonObject = z.record(z.string(), z.json())
+const jsonArray = z.lazy(() => z.array(z.json()))
+const jsonObject = z.lazy(() => z.record(z.string(), z.json()))
 
 function typeOf(value: JsonValue): ArtifactOutline["type"] {
   if (value === null) return "null"

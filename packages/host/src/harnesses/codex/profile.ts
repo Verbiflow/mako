@@ -12,7 +12,7 @@ import type { DiscoveryProcesses } from "../discovery-process.js"
 import { z } from "zod"
 import { CodexConfigSchema, codexConfiguredSettings } from "./settings.js"
 
-const ModelPageSchema = z.object({
+const ModelPageSchema = z.lazy(() => z.object({
   data: z.array(
     z.object({
       model: z.string(),
@@ -40,7 +40,7 @@ const ModelPageSchema = z.object({
     })
   ),
   nextCursor: z.string().nullish(),
-})
+}))
 
 type ModelListParams = { limit: number; cursor?: string }
 type ConfigReadParams = { includeLayers: boolean; cwd?: string }

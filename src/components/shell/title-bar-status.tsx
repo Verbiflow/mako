@@ -10,6 +10,7 @@ import { IconAction } from "@/components/ui/kit"
 import { useEffect } from "react"
 import { ArrowUpCircleIcon, BatteryLowIcon, CoffeeIcon, PlugZapIcon, TriangleAlertIcon } from "lucide-react"
 import { localWords } from "@mako/protocol/computer-words"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * What is wrong, in the titlebar's right cluster — and nothing else.
@@ -111,7 +112,7 @@ function KeepAwakePill() {
       dot={held ? "positive" : "caution"}
       data-keep-awake={hold.kind}
       className={cn(!held && "text-caution hover:not-disabled:bg-caution/10 hover:not-disabled:text-caution")}
-      onClick={() => window.dispatchEvent(new CustomEvent("mako:settings", { detail: "transcript#keep-awake" }))}
+      onClick={() => openSettings("transcript#keep-awake")}
     >
       <Icon />
     </IconAction>

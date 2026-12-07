@@ -159,6 +159,8 @@ export interface FirstMessage {
   text: string
   attachments: PromptAttachment[]
   title?: string
+  /** `title` is only the message cut short (`LiveStartOptions.placeholderTitle`): it names the row until the harness or Mako names the Thread. */
+  placeholderTitle?: boolean
 }
 
 /** What a start runs with besides its message: the model, and the access mode the person chose for the harness. */
@@ -172,6 +174,7 @@ export interface Loadout {
 function startOptions(conversationId: string, message: FirstMessage, loadout: Loadout, extra: Partial<LiveStartOptions> = {}): LiveStartOptions {
   const options: LiveStartOptions = { conversationId, initialRequest: { id: crypto.randomUUID(), text: message.text, attachments: message.attachments }, ...extra }
   if (message.title) options.title = message.title
+  if (message.title && message.placeholderTitle) options.placeholderTitle = true
   if (loadout.model) options.tuning = { model: loadout.model }
   if (loadout.mode) options.modeId = loadout.mode
   return options

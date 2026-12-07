@@ -4,6 +4,7 @@ import { assertDraftsSaved } from "@/lib/draft-persistence"
 import { handOff } from "@/state/handoff"
 import { prefsStore, setPref } from "@/state/prefs"
 import type { LifecycleAction, LifecycleCommand, LifecycleState, UpdateBuildFrom, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
+import { openSettings } from "@/lib/open-settings"
 
 export const applicationStore = createStore<{
   lifecycle: LifecycleState | null
@@ -67,9 +68,7 @@ export const application = {
     }
   },
   openUpdates() {
-    window.dispatchEvent(
-      new CustomEvent("mako:settings", { detail: "updates" })
-    )
+    openSettings("updates")
   },
   request(action: LifecycleAction): Promise<void> {
     return perform(async () => {

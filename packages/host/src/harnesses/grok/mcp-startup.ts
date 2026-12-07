@@ -29,21 +29,21 @@ import type { AcpMcpStartupDecoder, AcpNotificationDecoding } from "../acp-sourc
  */
 const STARTING = new Set(["ready", "initializing", "starting", "pending", "connecting", "disabled"])
 
-const ServersUpdated = z.object({ mcpServers: z.array(z.looseObject({ name: z.string().min(1) })) })
-const ServerStatus = z.object({
+const ServersUpdated = z.lazy(() => z.object({ mcpServers: z.array(z.looseObject({ name: z.string().min(1) })) }))
+const ServerStatus = z.lazy(() => z.object({
   sessionId: z.string(),
   name: z.string().min(1),
   status: z.string().min(1),
   reason: z.string().nullish(),
   detail: z.string().nullish(),
-})
-const Session = z.object({ sessionId: z.string() })
+}))
+const Session = z.lazy(() => z.object({ sessionId: z.string() }))
 /**
  * Undefined for every other session notification, rather than a failed
  * `safeParse`, which builds an `Error`: until the first turn completes,
  * each notification is read here.
  */
-const ResponseCompleted = z.object({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.literal("response_completed") }) }).optional().catch(undefined)
+const ResponseCompleted = z.lazy(() => z.object({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.literal("response_completed") }) }).optional().catch(undefined))
 
 const QUIET = new Set(["_x.ai/mcp/init_progress", "_x.ai/mcp_initialized"])
 

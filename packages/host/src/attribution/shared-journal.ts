@@ -140,19 +140,19 @@ export interface OwnedJournal {
   close(): Promise<void>
 }
 
-const MoveRecordSchema = z.object({
+const MoveRecordSchema = z.lazy(() => z.object({
   at: z.number().int().nonnegative(),
   thread: ThreadIdSchema,
   kind: z.enum(["move", "put-back", "bring"]),
   files: z.number().int().nonnegative(),
   guessed: z.number().int().nonnegative(),
   offered: z.number().int().nonnegative(),
-}).strict()
+}).strict())
 const Instant = z.number().int().nonnegative()
-const FileChoiceSchema = z.object({ thread: ThreadIdSchema, spelling: z.string().min(1).max(4_096), path: AbsolutePathSchema, at: Instant }).strict()
+const FileChoiceSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, spelling: z.string().min(1).max(4_096), path: AbsolutePathSchema, at: Instant }).strict())
 const WriteId = z.string().min(1).max(100)
 
-const OneWaySchema = z.discriminatedUnion("kind", [
+const OneWaySchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("activity"), mark: ActivityMarkSchema }),
   z.object({ kind: z.literal("reported"), call: ReportedCallSchema }),
   z.object({ kind: z.literal("mako-start"), id: WriteId, write: MakoWriteSchema, at: Instant }),
@@ -162,11 +162,11 @@ const OneWaySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chose"), choice: FileChoiceSchema }),
   z.object({ kind: z.literal("counted"), summary: TurnChangesSchema, session: SessionRefSchema }),
   z.object({ kind: z.literal("sessions"), sessions: z.array(PlacedSessionSchema).max(50_000) }),
-])
+]))
 type OneWay = z.infer<typeof OneWaySchema>
 
-const LostTargetSchema = z.union([z.object({ thread: ThreadIdSchema }).strict(), z.object({ path: AbsolutePathSchema }).strict()])
-const RequestSchema = z.discriminatedUnion("kind", [
+const LostTargetSchema = z.lazy(() => z.union([z.object({ thread: ThreadIdSchema }).strict(), z.object({ path: AbsolutePathSchema }).strict()]))
+const RequestSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("track"), root: AbsolutePathSchema }),
   // `rescans` is new: an owner from before it reads every `settled` as a full one, and this one reads a follower's without it so.
   z.object({ kind: z.literal("settled"), rescans: z.boolean().optional(), checkouts: z.array(AbsolutePathSchema).max(100).optional() }),
@@ -175,31 +175,31 @@ const RequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("restore"), root: z.string().min(1).max(200), entry: z.number().int().positive() }),
   // A history can be past a message's size, so it waits in a file of the journal's folder.
   z.object({ kind: z.literal("carry"), file: AbsolutePathSchema }),
-])
+]))
 type Request = z.infer<typeof RequestSchema>
 
-const CarryFileSchema = z.object({ history: ThreadFileHistorySchema, map: PathMapSchema }).strict()
-const CarryResultSchema = z.object({
+const CarryFileSchema = z.lazy(() => z.object({ history: ThreadFileHistorySchema, map: PathMapSchema }).strict())
+const CarryResultSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema,
   taken: z.array(JournalIdSchema),
   left: z.array(z.object({ journal: JournalIdSchema, why: z.enum(["own", "had"]) })),
   choices: z.number().int().nonnegative(),
-})
+}))
 
-const BackfillResultSchema = z.object({ sessions: z.number(), calls: z.number(), entries: z.number(), lines: z.number(), ms: z.number(), partial: z.boolean() })
-const LostVersionSchema = z.object({
+const BackfillResultSchema = z.lazy(() => z.object({ sessions: z.number(), calls: z.number(), entries: z.number(), lines: z.number(), ms: z.number(), partial: z.boolean() }))
+const LostVersionSchema = z.lazy(() => z.object({
   root: z.string(), entry: z.number(), path: z.string(), at: z.number(), size: z.number().optional(), thread: z.string().optional(),
   by: z.enum(["thread", "person", "mako", "unknown"]),
-})
+}))
 /** A request's answer, by the request's kind. */
-const ReplySchema = z.discriminatedUnion("kind", [
+const ReplySchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("track") }),
   z.object({ kind: z.literal("settled"), complete: z.boolean().optional() }),
   z.object({ kind: z.literal("read-back"), result: BackfillResultSchema.nullable() }),
   z.object({ kind: z.literal("lost"), versions: z.array(LostVersionSchema) }),
   z.object({ kind: z.literal("restore"), path: z.string() }),
   z.object({ kind: z.literal("carry"), result: CarryResultSchema }),
-])
+]))
 type Reply = z.infer<typeof ReplySchema>
 
 function answer<K extends Reply["kind"]>(reply: Reply, kind: K): Extract<Reply, { kind: K }> {
@@ -208,23 +208,23 @@ function answer<K extends Reply["kind"]>(reply: Reply, kind: K): Extract<Reply, 
 }
 const isReply = <K extends Reply["kind"]>(reply: Reply, kind: K): reply is Extract<Reply, { kind: K }> => reply.kind === kind
 
-const HostSchema = z.object({ pid: z.number().int().positive(), dataRoot: z.string().min(1), label: z.string().min(1).max(200) }).strict()
+const HostSchema = z.lazy(() => z.object({ pid: z.number().int().positive(), dataRoot: z.string().min(1), label: z.string().min(1).max(200) }).strict())
 export type JournalHost = z.infer<typeof HostSchema>
 
-const ToOwnerSchema = z.discriminatedUnion("t", [
+const ToOwnerSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("hello"), format: z.string(), host: HostSchema }),
   z.object({ t: z.literal("send"), n: z.number().int().positive(), m: OneWaySchema }),
   z.object({ t: z.literal("call"), id: z.number().int().positive(), m: RequestSchema }),
-])
+]))
 type ToOwner = z.infer<typeof ToOwnerSchema>
 
-const ToFollowerSchema = z.union([
+const ToFollowerSchema = z.lazy(() => z.union([
   z.object({ t: z.literal("welcome"), format: z.string(), host: HostSchema }),
   z.object({ t: z.literal("refuse"), format: z.string(), why: z.string() }),
   z.object({ t: z.literal("ack"), n: z.number().int().nonnegative() }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(true), value: ReplySchema }),
   z.object({ t: z.literal("reply"), id: z.number().int().positive(), ok: z.literal(false), error: z.string() }),
-])
+]))
 type ToFollower = z.infer<typeof ToFollowerSchema>
 
 /** Where a host leaves a Thread's history for the owner to carry in, inside the journal's folder. */

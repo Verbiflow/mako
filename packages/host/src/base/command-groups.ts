@@ -208,12 +208,12 @@ async function terminate(table: () => Promise<Row[]>, targets: (rows: readonly R
   return ended
 }
 
-const KeptRecord = z.object({
+const KeptRecord = z.lazy(() => z.object({
   /** The host that noted them, which never ends its own providers' groups from here. */
   host: z.number().int(),
   leader: z.object({ pid: z.number().int().positive(), startedMs: z.number() }),
   groups: z.array(z.object({ pgid: z.number().int().positive(), members: z.array(z.string()) })),
-})
+}))
 type KeptRecord = z.infer<typeof KeptRecord>
 
 /** One provider's noted groups as the ledger keeps them: written as they change, removed once ended or gone. */

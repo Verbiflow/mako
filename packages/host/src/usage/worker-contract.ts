@@ -1,10 +1,12 @@
 import { z } from "zod"
 import { UsageSummarySchema } from "../contracts/automations-usage-updates.js"
+import { OwnPricesSchema } from "../contracts/own-prices.js"
 
 /**
- * A summary as the worker answers it, with the longest window by the hour and source, as this place's digest to the
- * account says it (`@mako/protocol/account-usage`): `[hour, index in hourSources, tokens, cost, estimated part, calls]`.
- * The host's own; a window reads the summary without them.
+ * A summary as the worker answers it, with the longest window by the hour and source (by the day past
+ * `USAGE_DIGEST_HOURS`), as this place's digest to the account says it (`@mako/protocol/account-usage`):
+ * `[hour, index in hourSources, tokens, cost, estimated part, calls]`. The host's own; a window reads the summary
+ * without them.
  */
 export const HostUsageSummarySchema = z.lazy(() => UsageSummarySchema.and(z.object({
   hours: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).optional(),
@@ -32,3 +34,7 @@ export const UsageWorkerReplySchema = z.lazy(() => z.discriminatedUnion("type", 
   z.object({ type: z.literal("error"), error: z.string() }),
 ]))
 export type UsageWorkerReply = z.infer<typeof UsageWorkerReplySchema>
+
+/** What the host asks of the worker: a summary, at the person's own prices for models no list names. */
+export const UsageReadSchema = z.lazy(() => z.object({ type: z.literal("read"), prices: OwnPricesSchema.optional() }))
+export type UsageRead = z.infer<typeof UsageReadSchema>

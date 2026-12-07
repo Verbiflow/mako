@@ -13,7 +13,7 @@ import type { AccountUsageReadings } from "./account-usage-readings.js"
 /** A record no refusal or reading has touched in this long is dropped when the file is next written: nothing waits on it. */
 const FORGET_AFTER_MS = 7 * 24 * 60 * 60_000
 
-const CooldownSchema = z.object({
+const CooldownSchema = z.lazy(() => z.object({
   harness: z.string(),
   account: z.string(),
   scope: z.union([z.literal("account"), z.templateLiteral(["model:", z.string()])]),
@@ -26,8 +26,8 @@ const CooldownSchema = z.object({
   refusedAt: z.number(),
   seen: z.object({ spent: z.boolean(), resets: z.array(z.number()) }).optional(),
   window: z.string().max(80).optional(),
-}).loose()
-const FileSchema = z.object({ version: z.literal(1), cooldowns: z.array(z.unknown()) })
+}).loose())
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), cooldowns: z.array(z.unknown()) }))
 
 /** What a refusal on a limit says, as the harness and its turn gave it. */
 export interface RefusalInput {

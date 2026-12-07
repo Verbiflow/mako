@@ -63,19 +63,19 @@ export async function writeMachineCaptureExtension(directory: string, script: st
   return { directory, id: MACHINE_CAPTURE_EXTENSION_ID }
 }
 
-const eventSchema = z.discriminatedUnion("type", [
+const eventSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("unit"), session: z.string(), packet: z.string() }),
   z.object({ type: z.literal("ended"), session: z.string(), reason: z.string() }),
   z.object({ type: z.literal("opened"), session: z.string() }),
   z.object({ type: z.literal("accepted"), session: z.string() }),
   z.object({ type: z.literal("dropped"), session: z.string() }),
-])
-const attached = z.object({ sessionId: z.string() })
-const targets = z.object({ targetInfos: z.array(z.object({ targetId: z.string(), url: z.string() })) })
-const evaluated = z.object({
+]))
+const attached = z.lazy(() => z.object({ sessionId: z.string() }))
+const targets = z.lazy(() => z.object({ targetInfos: z.array(z.object({ targetId: z.string(), url: z.string() })) }))
+const evaluated = z.lazy(() => z.object({
   result: z.object({ value: z.json().optional() }).optional(),
   exceptionDetails: z.object({ text: z.string(), exception: z.object({ description: z.string().optional() }).optional() }).optional(),
-})
+}))
 
 interface Listener {
   link: Link

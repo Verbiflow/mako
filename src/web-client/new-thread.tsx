@@ -254,7 +254,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         return false
       }
     }
-    const message = { text, attachments, title: titleFromPrompt(text || attachments[0]?.name || "New thread") }
+    // Named from the message until its harness or Mako names it, as the desk's New does: not the Thread's own name.
+    const message = { text, attachments, title: titleFromPrompt(text || attachments[0]?.name || "New thread"), placeholderTitle: true }
     try {
       let started: Started
       if (adding) {

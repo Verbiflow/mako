@@ -120,7 +120,7 @@ export function machineMail(link: () => NoticeLink | null, fetching: typeof fetc
 }
 
 /** What's kept of a message to post: the message, and the local request its posting settles, for an answer this host owes. */
-const OutRecordSchema = z.object({ mail: z.unknown(), request: z.string().optional() })
+const OutRecordSchema = z.lazy(() => z.object({ mail: z.unknown(), request: z.string().optional() }))
 
 /** What became of a send: the account's answer, or held in the outbox with why it couldn't go now. */
 export type MailSent = { answer: ApexMailAnswer } | { held: string }

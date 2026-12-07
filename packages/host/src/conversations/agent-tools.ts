@@ -102,7 +102,7 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
 export type AgentCallTrust = (via: string, channel: string, args: Json[]) => Promise<AgentRefused | undefined>
 /** What crosses as an agents call's argument: a caller or an input, read as the JSON it is to be checked. */
 type AgentCallArgument = AgentCaller | AgentsPlaceInput | AgentsCancelInput | AgentsMoveInput | AgentsListInput | AgentsReadInput | AgentsSendInput | AgentsAnswerInput | AgentsStopInput
-const ArgsJson = z.array(z.json())
+const ArgsJson = z.lazy(() => z.array(z.json()))
 
 /** A turn's wait (`wait` on the `mako` server), which the agents engine keeps. */
 export interface TurnWaitOperations {
@@ -147,7 +147,7 @@ function literalsOf(schema: z.core.JSONSchema._JSONSchema): string[] {
   return union.success ? union.data.anyOf.flatMap((option) => option.const === undefined ? [] : [option.const]) : []
 }
 
-const UnionSchema = z.looseObject({ anyOf: z.array(z.looseObject({ const: z.string().optional() })) })
+const UnionSchema = z.lazy(() => z.looseObject({ anyOf: z.array(z.looseObject({ const: z.string().optional() })) }))
 
 
 /** An operation's answer as a door relays it: the JSON the host sent, a refusal named by `refused`. */
@@ -165,7 +165,7 @@ export function agentToolText(answer: AgentAnswer, tool?: string): string {
 }
 
 /** A model's arguments to a tool, as the MCP schema let them through. */
-const ToolArgumentsSchema = z.record(z.string(), z.json())
+const ToolArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 export interface AgentToolDoor {
   /** Calls the host as a client would (`HostMethods.invoke`), its answer parsed (`AgentAnswerSchema`). */

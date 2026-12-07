@@ -4,7 +4,7 @@ import type { Decoded } from "../contracts/native-decoding.js"
 import type { ProviderCapability } from "./registry.js"
 
 /** Undefined for anything but an object, rather than a failed `safeParse`, which builds an `Error`. */
-const PlainObjectSchema = z.looseObject({}).optional().catch(undefined)
+const PlainObjectSchema = z.lazy(() => z.looseObject({}).optional().catch(undefined))
 
 /**
  * Parts of a recorded message, which is JSON already
@@ -45,6 +45,14 @@ export interface ProviderDecoderSource extends ProviderCapability {
    * knew before the first message arrived (for Codex, the thread id).
    */
   open(session: JsonObject): RecordedDecoder
+}
+
+/**
+ * A harness's decoder as the host holds it: loaded by whoever reads recorded messages (the fixture runner, the decode
+ * tool), never by a host's start, since the live driver decodes with its own.
+ */
+export interface DecoderLoader extends ProviderCapability {
+  load(): Promise<ProviderDecoderSource>
 }
 
 export interface RecordedDecoder {

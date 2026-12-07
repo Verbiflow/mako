@@ -60,7 +60,7 @@ export function credentialFreeJson<Frame>(value: Frame): string | undefined {
   return JSON.stringify(value, (key, item: JsonValue | undefined) => credentialFree(key, item))
 }
 
-const Fields = z.record(z.string(), z.json())
+const Fields = z.lazy(() => z.record(z.string(), z.json()))
 const REDACTED = "[redacted]"
 
 function withoutValues(item: JsonValue): JsonValue {

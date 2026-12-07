@@ -9,8 +9,13 @@ import { usageWindow, type UsageSummary, type UsageWindow } from "@mako/host/con
 import { usageSummary, type UsageHarness } from "@mako/host/usage/summary"
 import { usageHarnesses } from "@mako/host/harnesses/usage-harnesses"
 import { UsageLedger } from "@mako/host/usage/ledger"
+import { digestOf } from "@mako/host/usage/account-digest"
+import { placeTotals, usageWindowSince } from "@mako/protocol/account-usage"
 import { discover, readAppended } from "@mako/host/usage/scan"
-import { estimateUsageCost } from "@mako/host/usage/pricing"
+import { estimateUsageCost, priceEstimate } from "@mako/host/usage/pricing"
+import { OWN_PRICE_TABLE, OwnPricesSchema, ownEstimate, type OwnPrices } from "@mako/host/contracts/own-prices"
+import { conversationSpend } from "@mako/host/contracts/usage-ledger"
+import { readPreference } from "@mako/host/contracts/preferences"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { SqliteLocalAgentStore } from "@cursor/sdk/sqlite"
 
@@ -255,6 +260,9 @@ try {
   await antigravityUsage(join(root, "antigravity-home"))
 
   await keptLedger(join(root, "ledger"))
+  await ninetyDays(join(root, "ninety-days"))
+  await savingsAndSplit(join(root, "savings"))
+  await ownPrices(join(root, "own-prices"))
   await invalidLedgerState(join(root, "invalid-ledger"))
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -444,8 +452,8 @@ function month(summary: UsageSummary): UsageWindow {
 
 /**
  * Summaries over one kept ledger: each rollout is read from where its last
- * read stopped, wherever it has moved; the window is exactly the 30 days
- * charted; and anything in it left unread is said, every time.
+ * read stopped, wherever it has moved; each window is exactly the days it
+ * charts; and anything in it left unread is said, every time.
  */
 async function keptLedger(root: string): Promise<void> {
   const home = join(root, "home")
@@ -520,7 +528,8 @@ async function keptLedger(root: string): Promise<void> {
       assert.equal(sum(window), total, `the ${window.id} chart adds up to its total`)
       assert.equal(window.sources.reduce((count, source) => count + source.sessions, 0), window.sessions, `the ${window.id} sessions by source add up`)
     }
-    assert.deepEqual(summary.windows.map((window) => [window.id, window.resolution, window.periods.length]), [["day", "hour", 24], ["week", "day", 7], ["month", "day", 30]])
+    assert.deepEqual(summary.windows.map((window) => [window.id, window.resolution, window.periods.length]), [["day", "hour", 24], ["week", "day", 7], ["month", "day", 30], ["quarter", "day", 90]])
+    assert.equal(usageWindow(summary, "quarter").sources.find((source) => source.source === "Codex")?.messages, 6, "the 90 days keep the call the month leaves out")
 
     // A rollout Codex archives is the same calls, and keeps its reader's state when it grows there.
     const archived = join(home, ".codex", "archived_sessions")
@@ -625,6 +634,217 @@ async function keptLedger(root: string): Promise<void> {
   } finally {
     ledger.close()
   }
+}
+
+/**
+ * The ledger keeps 90 days. One that kept 30 (written before, or cut back by a build from before since) keeps its
+ * events, a deleted file's among them, and reads every file again once, getting back the calls its window dropped. The
+ * account's digest says the last 31 days by the hour and the 61 before by the day, each at the place's local midnight.
+ */
+async function ninetyDays(root: string): Promise<void> {
+  const home = join(root, "home")
+  const now = Date.now()
+  const midnight = (daysBack: number) => {
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    day.setDate(day.getDate() - daysBack)
+    return day.getTime()
+  }
+  const at = (ms: number) => new Date(ms).toISOString()
+  const sessions = join(home, ".codex", "sessions")
+  await mkdir(sessions, { recursive: true })
+  const path = join(root, "ledger.sqlite")
+  const summarize = (ledger: UsageLedger) => usageSummary(usageHarnesses(providerHost), join(root, "no-mako-user"), home, undefined, { now, ledger, env: {} })
+  const codex = (summary: UsageSummary, id: "month" | "quarter") => usageWindow(summary, id).sources.find((source) => source.source === "Codex")?.messages ?? 0
+  const prefix = (id: string) => [
+    JSON.stringify({ type: "session_meta", payload: { id, cwd: "/work/ninety" } }),
+    JSON.stringify({ type: "turn_context", payload: { cwd: "/work/ninety", model: "gpt-6.1-sol" } }),
+  ]
+  // One rollout with a call today and two of 60 and 80 days ago; one written today, then deleted, with a call 45 days ago.
+  await putJsonl(join(sessions, "rollout-long.jsonl"), [
+    ...prefix("long"),
+    codexUsage(at(midnight(80) + 3_600_000), rawCodex(100, 0, 0, 10), rawCodex(100, 0, 0, 10)),
+    codexUsage(at(midnight(60) + 7_200_000), rawCodex(300, 0, 0, 30), rawCodex(200, 0, 0, 20)),
+    codexUsage(at(now - 60_000), rawCodex(600, 0, 0, 60), rawCodex(300, 0, 0, 30)),
+  ])
+  await putJsonl(join(sessions, "rollout-gone.jsonl"), [...prefix("gone"), codexUsage(at(midnight(45) + 3_600_000), rawCodex(40, 0, 0, 4), rawCodex(40, 0, 0, 4))])
+
+  let ledger = new UsageLedger(path)
+  let summary = await summarize(ledger)
+  assert.deepEqual([codex(summary, "month"), codex(summary, "quarter")], [1, 4], "the month has today's call, the 90 days all four")
+  const quarter = usageWindow(summary, "quarter")
+  assert.equal(quarter.periods.length, 90)
+  assert.equal(quarter.periods[0]?.start, midnight(89), "the 90 days start at midnight 89 days before today's")
+  assert.equal(quarter.periods.find((period) => period.start === midnight(80))?.sources.Codex?.tokens, 110)
+
+  // The digest: the call today by its hour, the older ones each as its day's row at the place's midnight.
+  const digest = digestOf(summary, [], "Studio Mac", now)
+  const rows = digest.hours.map(([hour, , tokens]) => [hour, tokens])
+  assert.deepEqual(rows, [[midnight(80) / 3_600_000, 110], [midnight(60) / 3_600_000, 220], [midnight(45) / 3_600_000, 44], [Math.floor((now - 60_000) / 3_600_000), 330]])
+  const answer = { places: [{ id: "studio", kind: "device" as const, digest }] }
+  assert.equal(placeTotals(answer, usageWindowSince("quarter", now), now + 1)[0]?.calls, 4, "the account's 90 days count the day rows")
+  assert.equal(placeTotals(answer, usageWindowSince("month", now), now + 1)[0]?.calls, 1, "its 30 days leave them out")
+  ledger.close()
+
+  // A build from before keeps 30 days and drops the rest when it summarizes: the trigger left in the ledger notes it.
+  await rm(join(sessions, "rollout-gone.jsonl"))
+  const older = new DatabaseSync(path)
+  older.prepare("DELETE FROM events WHERE at < ?").run(midnight(29))
+  assert.equal(Number(older.prepare("SELECT days FROM kept").get()?.days), 0, "the cut is noted")
+  older.close()
+  ledger = new UsageLedger(path)
+  summary = await summarize(ledger)
+  assert.equal(codex(summary, "quarter"), 3, "the calls of the file still there come back; the deleted file's call went with the older build's cut")
+  ledger.close()
+
+  // A ledger from before the 90 days has no table of them: its events stay, a deleted file's too, and every file is read again.
+  await putJsonl(join(sessions, "rollout-gone.jsonl"), [...prefix("gone"), codexUsage(at(midnight(45) + 3_600_000), rawCodex(40, 0, 0, 4), rawCodex(40, 0, 0, 4))])
+  ledger = new UsageLedger(path)
+  assert.equal(codex(await summarize(ledger), "quarter"), 4)
+  ledger.close()
+  await rm(join(sessions, "rollout-gone.jsonl"))
+  const before = new DatabaseSync(path)
+  before.exec("DROP TRIGGER kept_cut; DROP TABLE kept")
+  const cursors = Number(before.prepare("SELECT count(*) AS count FROM files").get()?.count)
+  assert.ok(cursors > 0)
+  before.close()
+  ledger = new UsageLedger(path)
+  const reopened = new DatabaseSync(path)
+  assert.equal(Number(reopened.prepare("SELECT count(*) AS count FROM files").get()?.count), 0, "every file is read again")
+  assert.equal(Number(reopened.prepare("SELECT days FROM kept").get()?.days), 90, "once")
+  reopened.close()
+  summary = await summarize(ledger)
+  assert.equal(codex(summary, "quarter"), 4, "nothing counted twice, and the deleted file's call kept")
+  const settled = new DatabaseSync(path)
+  const read = Number(settled.prepare("SELECT count(*) AS count FROM files").get()?.count)
+  settled.close()
+  ledger.close()
+  ledger = new UsageLedger(path)
+  const again = new DatabaseSync(path)
+  assert.equal(Number(again.prepare("SELECT count(*) AS count FROM files").get()?.count), read, "a ledger that holds 90 days keeps its cursors")
+  again.close()
+  ledger.close()
+  console.log("Ninety days: the ledger keeps them, one from before reads its files again once and keeps its events, an older build's cut is noted and mended, and the digest says days past the month")
+}
+
+/**
+ * What the cache saved and the cost by type: each cache read at its model's input rate less its cache read rate, at
+ * list prices; each call's cost shared out by what its types cost at list prices, scaled to the cost it counts as (a
+ * harness's own, or Mako's estimate); a model with no list price splits nothing and saves nothing. A model's own
+ * periods sum to its row.
+ */
+async function savingsAndSplit(root: string): Promise<void> {
+  await mkdir(root, { recursive: true })
+  const now = Date.now()
+  const ledger = new UsageLedger(join(root, "ledger.sqlite"))
+  const at = (ms: number) => new Date(ms).toISOString()
+  const event = (key: string, model: string, ms: number, counts: { input: number; cacheRead: number; cacheWrite: number; output: number }, extra: { reportedCost?: number } = {}) =>
+    ({ key, source: "Bench", session: "s", timestamp: at(ms), model, cwd: "/work/savings", ...counts, ...extra })
+  ledger.advanceStore("Bench", "one", 1, [
+    // List: 0.4 input + 0.2 cache read + 0.2 output = 0.8; the harness said 1.00, so each part is 1.25x. Saved: 1M x (4 - 0.2).
+    event("a", "claude-opus-5-5", now - 60_000, { input: 100_000, cacheRead: 1_000_000, cacheWrite: 0, output: 10_000 }, { reportedCost: 1 }),
+    // Mako's estimate, a day before, under the long-context line: 0.02 input + 0.02 cache read + 0.01 output; saved 200K x (2 - 0.1).
+    event("b", "gpt-6.1-sol", now - 86_400_000, { input: 10_000, cacheRead: 200_000, cacheWrite: 0, output: 1_000 }),
+    // A harness's price for a model no list names: no split, nothing saved.
+    event("c", "swe-1.6", now - 120_000, { input: 50_000, cacheRead: 500_000, cacheWrite: 0, output: 5_000 }, { reportedCost: 0.3 }),
+  ])
+  const summary = await usageSummary([], join(root, "no-mako-user"), join(root, "home"), undefined, { now, ledger, env: {} })
+  const month = usageWindow(summary, "month")
+  near(month.total.cacheSavings ?? null, 3.8 + 0.38, "the cache saved its reads' input rate less their own")
+  near(month.total.cost, 1 + 0.05 + 0.3)
+  const split = month.total.typeCost
+  assert.ok(split)
+  near(split.input, 0.5 + 0.02, "input, scaled to the harness's own price and Mako's estimate")
+  near(split.cacheRead, 0.25 + 0.02)
+  near(split.output, 0.25 + 0.01)
+  near(split.cacheWrite, 0)
+  near(month.total.cost - (split.input + split.cacheRead + split.cacheWrite + split.output), 0.3, "the unlisted model's cost stays unsplit")
+  const opus = month.models.find((model) => model.model === "claude-opus-5-5")
+  near(opus?.cacheSavings ?? null, 3.8, "each model says its own")
+  near(month.models.find((model) => model.model === "swe-1.6")?.cacheSavings ?? null, 0)
+  for (const model of month.models) {
+    const periods = model.periods ?? []
+    assert.ok(periods.length > 0, `${model.model} has periods`)
+    assert.ok(Math.abs(periods.reduce((sum, [, cost]) => sum + cost, 0) - model.cost) < 1e-6 * periods.length, `${model.model}'s periods add up to its cost, each to a millionth`)
+    assert.equal(periods.reduce((sum, [, , , tokens]) => sum + tokens, 0), model.input + model.output + model.cacheRead + model.cacheWrite)
+    for (const [index] of periods) assert.ok(index >= 0 && index < month.periods.length)
+  }
+  const gpt = month.models.find((model) => model.model === "gpt-6.1-sol")
+  assert.equal(gpt?.periods?.length, 1)
+  assert.equal(month.periods[gpt?.periods?.[0]?.[0] ?? -1]?.sources.Bench?.tokens !== undefined, true, "its period is the day it spent in")
+  ledger.close()
+  console.log("Savings and split: the cache's savings at list prices, each call's cost by type scaled to the cost it counts as, an unlisted model unsplit, and each model's own periods")
+}
+
+/**
+ * The person's own prices for models no list names (`usage.prices`): a model they priced costs its tokens at their
+ * rates, or at the listed model they named, wherever a cost is worked out (the summary, the account's digest, the
+ * composer's popover), marked as theirs; a listed model keeps its list price; nothing kept in a record changes.
+ */
+async function ownPrices(root: string): Promise<void> {
+  await mkdir(root, { recursive: true })
+  const prices: OwnPrices = { "swe-1.6": { input: 2, output: 8 }, "grok-build": { as: "claude-sonnet-5" }, "claude-opus-5-5": { input: 0, output: 0 } }
+  assert.deepEqual(OwnPricesSchema.parse(prices), prices)
+  assert.deepEqual(readPreference("usage.prices", prices), prices, "the preference reads them")
+  assert.equal(readPreference("usage.prices", { "swe-1.6": { input: -1, output: 2 } }), undefined, "a price below zero isn't one")
+  assert.equal(readPreference("usage.prices", { "swe-1.6": { as: "x", input: 1 } }), undefined, "a price is rates or a model, never both")
+
+  const tokens = { input: 1_000_000, output: 100_000, cacheRead: 2_000_000, cacheWrite: 0 }
+  const own = priceEstimate("swe-1.6", tokens, Date.now(), prices)
+  // A cache read with no rate of its own is priced as input: (1M + 2M) x $2 + 0.1M x $8.
+  near(own?.amount ?? null, 6.8, "its own rates, a cache read as input")
+  assert.equal(own?.table, OWN_PRICE_TABLE)
+  near(estimateUsageCost("grok-build", tokens, Date.now(), prices), estimateUsageCost("claude-sonnet-5", tokens) ?? -1, "the listed model's price it was given")
+  near(estimateUsageCost("claude-opus-5-5", tokens, Date.now(), prices), estimateUsageCost("claude-opus-5-5", tokens) ?? -1, "a listed model keeps its list price")
+  assert.equal(priceEstimate("swe-1.6", tokens), null, "without the person's prices it has none")
+  assert.equal(priceEstimate("swe-1.6", { ...tokens, fast: true }, Date.now(), prices)?.amount, own?.amount, "own rates are what a fast call costs too")
+  assert.equal(ownEstimate("claude-opus-5-5", tokens, prices), undefined, "the popover prices only what no list names")
+  near(ownEstimate("swe-1.6", tokens, prices)?.amount ?? null, 6.8)
+
+  // The summary and the digest, from the same ledger, with and without them.
+  const now = Date.now()
+  const ledger = new UsageLedger(join(root, "ledger.sqlite"))
+  ledger.advanceStore("Another harness", "one", 1, [
+    { key: "d", source: "Another harness", session: "s", timestamp: new Date(now - 60_000).toISOString(), model: "swe-1.6", cwd: "/work/own", ...tokens },
+    { key: "c", source: "Another harness", session: "s", timestamp: new Date(now - 120_000).toISOString(), model: "claude-opus-5-5", cwd: "/work/own", input: 100_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+  ])
+  const read = (with_?: OwnPrices) => usageSummary([], join(root, "no-mako-user"), join(root, "home"), undefined, { now, ledger, env: {}, ...with_ && { prices: with_ } })
+  const plain = usageWindow(await read(), "month")
+  assert.equal(plain.total.unpricedTokens, 3_100_000)
+  assert.equal(plain.total.ownCost, undefined)
+  const priced = await read(prices)
+  const month = usageWindow(priced, "month")
+  near(month.total.ownCost ?? null, 6.8, "the part at the person's price, said apart")
+  near(month.total.cost, 6.8 + 0.4)
+  near(month.total.estimatedCost ?? null, 6.8 + 0.4)
+  assert.equal(month.total.unpricedTokens, 0)
+  assert.deepEqual(month.priceTables, plain.priceTables, "the person's price is no list's table")
+  const swe = month.models.find((model) => model.model === "swe-1.6")
+  near(swe?.ownCost ?? null, 6.8)
+  near(swe?.typeCost?.input ?? null, 2, "split at their rates")
+  near(swe?.cacheSavings ?? null, 0, "a cache read at input's rate saves nothing")
+  assert.equal(month.models.find((model) => model.model === "claude-opus-5-5")?.ownCost, undefined)
+  const digest = digestOf(priced, [], "Studio Mac", now)
+  near(digest.hours.reduce((sum, row) => sum + row[3], 0), 7.2, "the account's digest says the same cost")
+  near(digest.hours.reduce((sum, row) => sum + row[4], 0), 7.2, "as an estimate")
+  ledger.close()
+
+  // The composer's popover: a turn its record left unpriced, at the person's price; a recorded estimate stays.
+  const at = now - 60_000
+  const spend = conversationSpend(
+    [
+      { id: "r1", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "swe-1.6", at, tokens } },
+      { id: "r2", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "claude-opus-5-5", at: at + 1, tokens, estimate: { amount: 1, currency: "USD", table: "listed" } } },
+    ],
+    undefined,
+    "another",
+    { price: (model, counts, when) => ownEstimate(model, counts, prices, when) }
+  )
+  near(spend.estimate?.amount ?? null, 7.8)
+  assert.deepEqual(spend.estimate?.tables, [OWN_PRICE_TABLE, "listed"])
+  assert.equal(spend.unpriced, 0)
+  assert.equal(conversationSpend([{ id: "r1", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "swe-1.6", at, tokens } }]).unpriced, 1)
+  console.log("Own prices: a model no list names costs the person's rates or a listed model's, in the summary, the digest and the popover, marked as theirs; a listed model keeps its list price")
 }
 
 async function putOpenCodeDatabases(homeRoot: string): Promise<void> {

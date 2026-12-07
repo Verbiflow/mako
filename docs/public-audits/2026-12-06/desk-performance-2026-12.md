@@ -30,6 +30,7 @@ working.
 | Working Apex shown, restyles in 10 s | 1,230 | 356–375 | #1944 |
 | Minimized window, wakes in 10 s | 22 | 2 (the mock's own) | #1944 |
 | Components drawn per Thread switch | 3,730 | 2,560 | #1943 |
+| Longest task before the first turn | 107–109 ms | 88–89 ms | first render in slices |
 | Components drawn per key, 4,000-character draft | 134 | 53 | #1943 |
 | Components drawn per key, mention list open | 312 | 150 | #1943 |
 | Code highlighter worker file | 10.2 MB | 229 KB | #1942 |
@@ -151,6 +152,24 @@ are built as modules now (`worker.format: "es"` in `vite.config.ts`; the desk
 already starts them with `type: "module"`), so each grammar is a chunk loaded
 when a block needs it.
 
+### The first render was one task
+
+`root.render` drew the whole desk in one go: evaluating the App chunk, the
+first render of every pane and rail row, and then the first layout of all of
+it, forced by `use-row-flip.ts` reading every row's position in a layout
+effect so it would know where rows started from. That was one 107–109 ms task
+before the first turn. The first render is a transition now, so React draws
+it in slices and yields between them, and the rail's row positions are read
+when the renderer is idle: nothing moves on a first fill, and a reorder before
+then simply doesn't glide. The longest task before the first turn is 88–89 ms
+(median of five loads, twice), the long tasks' total in the first five
+seconds 139–148 ms from 160–163, and the first paint 236–240 ms from 240–248.
+
+What is left in that task is the first Thread itself: the boot payload lands,
+the transcript renders its turns' Markdown and lays them out
+(`layOutEnd`, so the newest turn paints at the end), and the composer and side
+tabs measure themselves. All of it is needed for the first turn's frame.
+
 ### No leak in a long session
 
 The first memory reading showed 169 detached nodes and 23 listeners more
@@ -186,11 +205,10 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
 
 ## What's left
 
-- **Start.** One 110–120 ms long task runs before the first turn: evaluating
-  the App chunk (1.3 MB) and its first render. The start and paint byte
-  budgets (`check-desk-start-set.mjs`) hold the bytes; this is their cost to
-  run. Splitting what the first Thread doesn't need out of `App` is the next
-  step.
+- **Start.** The longest task before the first turn is 88 ms: the first
+  Thread's own render and layout, its Markdown most of the render. Rendering
+  the turns off screen above the pane after the first paint, rather than in
+  it, is the next step.
 - **Typing.** Still three commits per key. `drafts.ts` writes every draft to
   localStorage, all of them stringified, on each key; it should write only
   the draft that changed, after a pause.

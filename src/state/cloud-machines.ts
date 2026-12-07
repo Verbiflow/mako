@@ -10,14 +10,15 @@ import { createHook, createStore } from "@/state/store"
  *   only when their own work is affected (changes that couldn't be kept, a Thread that can't start again). The gateway
  *   owns the truth; this mirrors the newest word, so every window and every device says the same. A person's dismissal
  *   is of that word only: a newer one shows again. A lost machine's word goes by itself once the Thread's next turn
- *   ran and ended (`turned`), since its agent went on from the save.
+ *   ran and ended (`turned`), since its agent went on from the save. A turn already running when the word came isn't
+ *   that next turn: the word waits to see the Thread at rest first (`rested`).
  * - `machines`: asleep, waking or awake, from this Mac's host (`cloud-machine`) and the cloud's word when a window opens
  *   the machine's controls, and until when its person keeps it awake.
  * - `time`: the account's machine time by Thread over the week, read when the controls or Settings › Usage open; null
  *   from a cloud that doesn't say.
  */
 interface CloudMachinesState {
-  notices: Record<string, { notice: ThreadMachineNotice; dismissed?: true; turned?: true }>
+  notices: Record<string, { notice: ThreadMachineNotice; dismissed?: true; rested?: true; turned?: true }>
   machines: Record<string, { state: CloudMachineState; keptAwakeUntil?: number; week?: CloudThreadMachineView["week"]; size?: CloudThreadMachineView["size"] }>
   /** A keep-awake press on its way, by conversation. */
   keeping: Record<string, true>
@@ -54,12 +55,16 @@ export function dismissMachineNotice(conversationId: string): void {
   })
 }
 
-/** Its conversation runs (`running`) or rests: a lost machine's word goes once a turn after it has run and ended. */
+/**
+ * Its conversation runs (`running`) or rests: a lost machine's word goes once a turn after it has run and ended. A turn
+ * running as the word came, which ends a moment later, isn't one: the word came of it, and went with it unread.
+ */
 export function machineNoticeTurned(conversationId: string, running: boolean): void {
   const held = cloudMachinesStore.get().notices[conversationId]
   if (!held || held.dismissed) return
-  if (running && !held.turned) cloudMachinesStore.set((state) => ({ ...state, notices: { ...state.notices, [conversationId]: { ...held, turned: true } } }))
-  else if (!running && held.turned) dismissMachineNotice(conversationId)
+  if (!running && held.turned) return dismissMachineNotice(conversationId)
+  const next = !running ? { ...held, rested: true as const } : held.rested ? { ...held, turned: true as const } : held
+  if (next.rested !== held.rested || next.turned !== held.turned) cloudMachinesStore.set((state) => ({ ...state, notices: { ...state.notices, [conversationId]: next } }))
 }
 
 /** This Mac's host heard a cloud Thread's machine fall asleep, start waking or wake (`cloud-machine`). */

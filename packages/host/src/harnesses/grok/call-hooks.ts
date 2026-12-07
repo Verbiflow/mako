@@ -19,13 +19,13 @@ const GROK_READS = new Set([
   "ask_user_question", "enter_plan_mode", "exit_plan_mode", "get_command_or_subagent_output", "scheduler_list",
 ])
 
-const HookRun = z.object({
+const HookRun = z.lazy(() => z.object({
   hookEventName: z.string(),
   toolName: z.string().optional(),
   toolInput: z.object({ command: z.string().optional() }).loose().optional(),
   cwd: z.string().optional(),
   sessionId: z.string().optional(),
-})
+}))
 
 /**
  * Grok's client hooks over ACP, as 1.0.70 reads them (Grok's
