@@ -66,7 +66,7 @@ function stepAnimation(animation: Animation) {
   const { duration, easing } = effect.getTiming()
   // A length in milliseconds; `auto` (and NaN) isn't one, and has nothing to step.
   const length = Number(duration)
-  if (!(length > 0) || easing.startsWith("steps")) return
+  if (!(length > 0) || easing?.startsWith("steps")) return
   effect.updateTiming({ easing: `steps(${Math.max(1, Math.round(length / STEP_MS))})` })
 }
 
