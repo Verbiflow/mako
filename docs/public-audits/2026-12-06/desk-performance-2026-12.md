@@ -26,6 +26,7 @@ working.
 | --- | --- | --- | --- |
 | Working Apex covered by another app's window, GPU process | 13% of a core | 0 (after 2 min unattended) | #1944 |
 | Same, its renderer | 6–16% of a core | 0 | #1944 |
+| Working Apex under a window of its own size (macOS) | 6.3% GPU until 2 min unattended | 0.2% at once | #PRNUM |
 | Working Apex shown, main-thread task time | 70–75 ms/s | 32–38 ms/s | #1944 |
 | Working Apex shown and looked at, GPU process | 14.5–15.5% of a core | 6.5–7% | #2000 |
 | Working Apex shown, restyles in 10 s | 1,230 | 356–375 | #1944 |
@@ -97,6 +98,32 @@ them again. With it:
 The phase's window appears on the Mac's screen; the person's own pointer
 passing over it counts as attention, and in one run of four it kept the
 marks moving through the unattended reading, as it should.
+
+The covered readings above were the phase's own mistake: its cover window
+never showed (its main module awaited `app.whenReady()` at the top, which
+never settles in Electron's ESM entry), so those rows read a window in
+view. With the cover shown, Chromium does hide a page under a larger
+window, after a second or two, but not one under a window of exactly its
+own bounds (two maximized windows, the usual case), and `isVisible()`
+stays true either way. `backgroundThrottling` and `paintWhenInitiallyHidden`
+don't see occlusion at all.
+
+So the desktop app reads it itself. `mako-sleep-watch --covered` (the
+helper the app already ships) takes window numbers on stdin and, once a
+second while any is watched, asks CGWindowList (no permission needed)
+whether app windows above it, opaque and below the Dock, cover it whole.
+The main process (`window-cover-electron.ts`) watches each desk window
+only while it is shown, not minimized and not focused, and sends the page
+`window-covered`; the gate rests every loop while covered and stops
+counting the unattended two minutes, which stay as the stand-in wherever
+the helper isn't (other platforms, the browser, the phone). Under a
+window of its own size, with the cover now shown:
+
+| Working Apex | GPU process | Renderer | GPU wakes/s |
+| --- | --- | --- | --- |
+| Shown, no focus | 6.3% | 6.0% | 249 |
+| Covered, at once (Chromium: `visible`) | 0.2% | 1.7% | 24 |
+| Uncovered again | 5.8% | 6.4% | 241 |
 
 Reduced motion already stood every mark still. What a working, attended
 desk costs (12–15% GPU while the person looks at it) is the price of the
@@ -258,10 +285,6 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
   working Apex the person is looking at costs 6.5–7% of a core in the GPU
   process, from 15%. Under 4% would take fewer moving marks at once (one
   per Thread rather than per Fin); that is a design call.
-- **Covered windows, properly.** The two-minute rest is a stand-in for
-  occlusion Chromium doesn't report. A native occlusion signal from the main
-  process (`NSWindow.occlusionState`) would rest a covered window at once,
-  and keep a visible, unfocused one moving.
 - **Smaller wakes.** `.skeleton::after` animates without the visibility gate;
   `stage-layout-watch.ts` reads `innerText` every 2 s while shown; two
   MutationObservers in `conversation-timeline.tsx` fire per streamed token;
