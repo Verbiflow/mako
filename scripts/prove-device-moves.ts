@@ -649,10 +649,19 @@ try {
       const takeMs = Math.round(performance.now() - began), startedMs = Math.round(began - waited)
       if (outcome.kind !== "back") throw new Error(`the take came to ${JSON.stringify(outcome)} after ${tries} tries`)
       const shot = await arrived(other, cloudThread.conversation)
+      // The Mac that moved it there hears from the account's list that another device took it, a moment after the take
+      // ends; until then it still sends to the cloud, which refuses: the Thread left. Its next message is sent once the
+      // Mac reads the Thread where it runs now, as its window does.
+      const followedFor = performance.now()
+      await until("the Mac to follow it on the device that took it", async () => {
+        const found = await snapshot(mac, cloudThread.conversation).catch(() => undefined)
+        return found?.session.cwd === shot.session.cwd ? found : undefined
+      }, 60_000)
+      const followedMs = Math.round(performance.now() - followedFor)
       await mac.call("mako:live-prompt", [cloudThread.conversation, randomUUID(), `Reply with the single word ${WORDS.cloudThere}.`, []])
       await turnEnded(other, cloudThread.conversation, WORDS.cloudThere)
       if (heardOn(mac, WORDS.cloudThere)) throw new Error("its next turn ran on the Mac")
-      return { takeMs, startedMs, tries, folder: shot.session.cwd, upMs: cloudThread.moveMs }
+      return { takeMs, startedMs, tries, followedMs, folder: shot.session.cwd, upMs: cloudThread.moveMs }
     })
   }
   ok = true
