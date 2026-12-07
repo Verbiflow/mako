@@ -4880,7 +4880,11 @@ handlers as the host's own table is) and forwards every other call as the
 window sent it, for the host to check (`HostMethods`); it registers each call
 by name from `host-channels.ts`, so the whole table (`host-call-inputs.ts`,
 190 KB) stays out of its start. The check keeps that table out and holds
-main's start to a budget of files and source bytes. Client windows are
+main's start to a budget of files and source bytes. A window's `mako:boot`
+crosses main unread too: main adds what the desktop answers itself (its folder
+chooser, and in development its source root) as one more field by text
+(`withDesktopBoot`, `BootPayload.desktop`), and the window reads the two
+together (`bootMachine`). Client windows are
 created with the shell colour as `backgroundColor` and shown on
 `ready-to-show`, so neither the first frame nor a maximize flashes white.
 
