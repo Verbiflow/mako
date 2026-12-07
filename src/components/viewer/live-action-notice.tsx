@@ -1,4 +1,4 @@
-import { compactionRecovering } from "@mako/host/contracts/conversation-control"
+import { compactionRecovering } from "@mako/host/contracts/conversation-control-states"
 import { describeProviderFailure } from "@mako/host/contracts/provider-failure"
 import { useAcp, activeLiveAcp } from "@/state/acp"
 import { actionNotice, describeActionRecovery } from "@mako/host/contracts/operation-recovery"

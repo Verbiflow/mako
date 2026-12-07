@@ -32,8 +32,13 @@ import { build } from "vite"
  * (`macos-shortcuts.ts`), and a control preview's sizes (`control-preview-demand.ts`) load apart from its decoder.
  * Raised 100 bytes on 2026-12-06 for the window reading the desktop's folder chooser and source root beside the host's
  * boot (`bootMachine` in `desktop-boot.ts`), which the session's boot adoption needs before anything draws.
+ * Lowered on 2026-12-07 to 1,120,062 bytes and about 1.3 KB of room: a copy with attachments builds Mako's clipboard
+ * form where it's offered (`copyWithAttachments`, `prompt-copy.ts`), so the store's `copy` no longer brings the
+ * attachment, draft and context code to the start, and the desk reads a compaction's recovery and a quiet switch from
+ * `conversation-control-states.ts`, without the conversation control schemas only the host parses (about 9 KB, which
+ * leave the first paint too).
  */
-const START_BYTES = 1_162_100
+const START_BYTES = 1_121_400
 /**
  * Set to what loads before the first paint, 2,812,031 bytes (42 chunks), and about 18 KB of room (2026-12-03), from
  * 3,044,965 when it was first measured. What the first paint never draws loads where it's used, or on idle once the
