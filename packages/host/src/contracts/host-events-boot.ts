@@ -14,6 +14,7 @@ import type { ThreadMarkEntry } from "./thread-marks.js"
 import type { Entry } from "@mako/sessions/entries"
 import type { WorktreeStep, WorktreeSummary, WorktreeSummaryChanges } from "./thread-worktrees.js"
 import type { MachineOffer } from "./machine-offer.js"
+import type { DesktopBoot } from "./desktop-boot.js"
 import type { CloudSignInsState } from "./cloud-sign-ins.js"
 import type { CloudStartStep, ThreadContinueStep, ThreadMoveStep, ThreadReturnStep } from "./cloud-threads.js"
 import type {
@@ -353,4 +354,6 @@ export interface BootPayload {
    * feature hides itself.
    */
   sourceRoot?: string
+  /** What the desktop app answers itself, added beside the host's answer by Electron's main (`withDesktopBoot`); `bootMachine` reads the two. */
+  desktop?: DesktopBoot
 }

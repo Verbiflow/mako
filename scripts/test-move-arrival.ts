@@ -87,18 +87,29 @@ try {
   }
 
   // A session the build here may not read (the device's own newer CLI wrote it, outside its harness's span) doesn't
-  // refuse the move: its records stay kept and it's left unopened, to go on from Mako's transcript at its next message.
+  // refuse the move: its records stay kept and its conversation is taken over them, to go on from Mako's transcript at
+  // its next message (`test-arrival-transcript.ts` follows it through the host's conversations).
   {
     const move = randomUUID()
     arrivedMove(move)
-    const { deps, order } = arriving({}, {})
+    const { deps, order, opened } = arriving({}, {})
     const writtenBy = deps.receive
     deps.receive = async (link, sessions, installed) => (await writtenBy(link, sessions, installed)).map((each) => each.harness === "codex"
-      ? { ...each, restored: { kind: "outdated", wrote: { version: "0.180.0", source: "record" }, installed: "0.173.0" } }
+      ? { ...each, restored: { kind: "outdated", wrote: { version: "0.180.0", source: "record" }, installed: "0.173.0" }, kept: "/kept/codex/n-1" }
       : each)
     const arrival = await arriveMove(deps, input(move))
-    assert.deepEqual(order, ["receive", "open cursor"], "only the session the build here reads is opened")
+    assert.deepEqual(order, ["receive", "open codex", "open cursor"], "each is opened, the one the build here can't read too")
+    assert.deepEqual(opened.map((session) => [session.harness, session.path, session.transcript]), [["codex", "/kept/codex/n-1", true], ["cursor", "/home/node/cursor/n-2", undefined]], "over its kept records, to go on from the transcript")
     assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["codex", "transcript"], ["cursor", "restored"]])
+    // Kept nowhere it can be read back from: refused while the device still has the Thread, never left to fail there.
+    const unkept = arriving({}, {})
+    const written = unkept.deps.receive
+    unkept.deps.receive = async (link, sessions, installed) => (await written(link, sessions, installed)).map((each) => each.harness === "codex"
+      ? { ...each, restored: { kind: "outdated", wrote: { version: "0.180.0", source: "record" }, installed: "0.173.0" } }
+      : each)
+    const again = randomUUID()
+    arrivedMove(again)
+    await assert.rejects(arriveMove(unkept.deps, input(again)), /Codex's session n-1 couldn't be read back here from Mako's records/)
   }
 
   // A device whose Mako moved a harness on (OpenCode 2.4.5, 2026-12-06) writes with a build this machine's older Mako

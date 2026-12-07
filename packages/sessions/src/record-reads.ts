@@ -11,6 +11,8 @@ import type { NativeStores } from "./read-only-sqlite.js"
 import type { ReaderPlace, SavedHistoryReader } from "./readers.js"
 import { plainRecordPath } from "./record-files.js"
 import type { RecordStore } from "./record-store.js"
+import { STREAMS_ROOT, streamsRoot } from "./record-streams.js"
+import type { RecordRoot } from "./harness-records.js"
 
 /** Under the record store's folder: one home per session read back. */
 export const RESTORED = "restored"
@@ -41,6 +43,16 @@ export interface RestoredSession {
  * the session since, and every reader reads the restored copy as it would
  * the original.
  */
+/**
+ * Where a session read back at `home` keeps Mako's own streams of it: under that home's user root, where its readers
+ * look. Named, since a host that kept its user root outside its home (a proof's scratch host, a profile's) captured them
+ * outside it, and a restore names a folder for every root outside the home or writes nothing; the session then read
+ * back as nothing, and a move that arrived where its build couldn't read it couldn't go on from its transcript.
+ */
+function ownStreams(home: string): RecordRoot[] {
+  return [{ name: STREAMS_ROOT, path: streamsRoot(join(makoUserRoot(home), "records")) }]
+}
+
 export class RecordReads {
   /** Homes being restored, by session and time: a session and its children read at once share one. */
   private readonly restoring = new Map<string, Promise<string | null>>()
@@ -158,7 +170,7 @@ export class RecordReads {
         const at = within(this.home, path)
         return at === null ? [] : [plainRecordPath(join(home, at))]
       }))
-      const restore = { harness: ref.harness, nativeId: ref.nativeId, home, ...children.size && { files: (target: string) => !children.has(target) } }
+      const restore = { harness: ref.harness, nativeId: ref.nativeId, home, roots: ownStreams(home), ...children.size && { files: (target: string) => !children.has(target) } }
       this.readersAt.delete(home)
       let report = await this.store.restore(restore)
       if (report.diverged.length) {
@@ -184,7 +196,7 @@ export class RecordReads {
     let work = this.writingChild.get(target)
     if (!work) {
       work = (async () => {
-        const restore = { harness: ref.harness, nativeId: ref.nativeId, home, files: (at: string) => at === target }
+        const restore = { harness: ref.harness, nativeId: ref.nativeId, home, roots: ownStreams(home), files: (at: string) => at === target }
         let report = await this.store.restore(restore)
         if (report.diverged.length) {
           // Written from an earlier capture the session has gone on from since: written again whole.
@@ -219,7 +231,7 @@ export class RecordReads {
     if (!existsSync(mark)) {
       // A half-written home from a read that stopped is written again whole.
       await rm(home, { recursive: true, force: true })
-      const report = await this.store.restoreAsOf({ harness: ref.harness, nativeId: ref.nativeId, home, asOf })
+      const report = await this.store.restoreAsOf({ harness: ref.harness, nativeId: ref.nativeId, home, roots: ownStreams(home), asOf })
       if (report.diverged.length || !report.written) {
         await rm(home, { recursive: true, force: true })
         return null
