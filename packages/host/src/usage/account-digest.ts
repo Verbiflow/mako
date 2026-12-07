@@ -75,6 +75,21 @@ export class UsageDigestUpload {
     this.#timer.unref?.()
   }
 
+  /**
+   * A round of readings made for another device's look just ended (`HarnessAccounts.onShownRound`): sent at once, not
+   * at `soon`'s settle or half minute, so the screen's read 6 s after its word finds it. Rounds come at most each
+   * minute and as a look begins, so this never floods. A send under way is followed by this one, which reads the
+   * limits it missed.
+   */
+  fresh(): void {
+    if (this.#closed) return
+    if (this.#now() - this.#unservedAt < 60 * 60_000) return
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    const sending = this.#sending
+    void (sending ? sending.then(() => this.sendNow()) : this.sendNow())
+  }
+
   /** Reads and sends at once; one at a time. */
   sendNow(): Promise<void> {
     this.#sending ??= this.#send().finally(() => { this.#sending = undefined })
@@ -159,4 +174,21 @@ export function fitted(rows: readonly HourRow[], cap: number): HourRow[] {
     }
   }
   return [...days.values(), ...rows.slice(index)].slice(-cap)
+}
+
+/**
+ * How a place's digest follows its readings, on a host: a change while another device looks reaches the account
+ * within seconds (`soon`), else at a spend's pace (`spent`); another device's look is answered with what's held
+ * (`soon`); and a round read for such a look goes at once (`fresh`).
+ */
+export function digestFollowsReadings(
+  upload: Pick<UsageDigestUpload, "spent" | "soon" | "fresh">,
+  readings: { onChange(listener: () => void): void; onShownRound(listener: () => void): void },
+  viewers: { remote(): boolean; onRemoteLook(listener: () => void): void },
+): void {
+  readings.onChange(() => (viewers.remote() ? upload.soon() : upload.spent()))
+  readings.onShownRound(() => {
+    if (viewers.remote()) upload.fresh()
+  })
+  viewers.onRemoteLook(() => upload.soon())
 }

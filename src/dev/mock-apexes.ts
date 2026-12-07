@@ -298,7 +298,8 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         ...mockBetween,
         { key: "m1", at: now - 25 * 60_000, way: "out" as const, peer: "Backend", kind: "handoff" as const, text: "/v2/orders returns 100× prices since #412", task: "github:acme/app#431", state: "held" as const },
         { key: "m2", at: now - 2 * 3_600_000, way: "in" as const, peer: "Web", kind: "ask" as const, text: "Which token for the widget's accent?", state: "answered" as const, answeredAt: now - 100 * 60_000 },
-        { key: "m3", at: now - 26 * 3_600_000, way: "in" as const, peer: "Backend", kind: "fyi" as const, text: "Merged /v2/orders", state: "delivered" as const },
+        // Yesterday at noon, so it reads "Yest." at any hour: 26 hours back is two days back before 2 a.m.
+        { key: "m3", at: new Date(now).setHours(-12, 0, 0, 0), way: "in" as const, peer: "Backend", kind: "fyi" as const, text: "Merged /v2/orders", state: "delivered" as const },
       ]
     },
     // The person sends a handoff back: its row says when, as the host's `markApexSentBack` would.

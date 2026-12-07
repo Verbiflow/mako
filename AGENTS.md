@@ -3240,10 +3240,12 @@ identity menu, the meter's popover) is shown in a window someone can see, the
 window says so as it opens and each minute after (`useUsageShown`,
 `mako:usage-shown`), and one host job for every window (`watchShown`, keyed by
 `UsageViewers`, which lets a window's word lapse after 150 s or with its stream)
-reads the accounts in use each minute and tells every window: through the
+reads the accounts in use at once as the first look begins, then each minute,
+and tells every window (another look while one holds reads nothing more): through the
 harness's cheaper reader where it declares one (`usedElsewhere`), else its own,
 no more often than its read's cost allows (`shownReads`: Antigravity's starts
-agy, Grok's a Grok agent, so five minutes). And a harness whose plan is spent
+agy, Grok's a Grok agent, so five minutes, and at a look's start only if its
+last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
@@ -3254,11 +3256,15 @@ The phone's and the browser's Settings › Usage say the same word to every Mac
 of the account that's up, through the gateway (`mako:usage-shown`, allowed in
 `gateway-allowed.ts`, `passive` so it wakes none): it counts as a window looking,
 on the same minute and 150 s lapse, under the caller's `gateway:` client. While
-another device looks (`UsageViewers.remote`), what the host reads reaches the
-account within seconds (`UsageDigestUpload.soon`: a 3 s settle, at most each
-half minute) instead of at a spend's ten minutes, and the screen reads the
-account again 6 s after each word, so its readings' ages are the host's.
-`test-account-usage-places.ts` holds it.
+another device looks (`UsageViewers.remote`), a round of `watchShown` that
+read an account anew goes to the account straight after (`onShownRound`,
+`UsageDigestUpload.fresh`), and any other change within seconds
+(`UsageDigestUpload.soon`: a 3 s settle, at most each half minute) instead of
+at a spend's ten minutes (`digestFollowsReadings`). The look's first round is
+read at once, so the screen's read of the account 6 s after its word finds the
+host's fresh reading; its readings' ages are the host's.
+`test-account-usage.ts` (a look read within a second and told straight after)
+and `test-account-usage-places.ts` hold it.
 
 ## The hot path
 
@@ -5324,7 +5330,11 @@ words, in the attention hue only when it waits on the person (`needsYou`, what
 the tab's reading and the Needs you view count). `j`/`k` walk, `[`/`]` step
 between sections and open a folded one as they enter it. Everything comes from
 `ProjectBoard`'s REST reads, each a conditional GET (`If-None-Match`; a 304
-costs no rate limit) and never GraphQL: whether one merges is GitHub's
+costs no rate limit; the answers `GitHubReads` keeps to send them with are held
+to `VALIDATOR_CHARS`, least recently answered going first, and an answer past
+its time is dropped from the readings: a commit's check runs are a quarter of a
+megabyte, and held by count the person's host kept 27 MB of them for heads
+nobody asked about again) and never GraphQL: whether one merges is GitHub's
 `mergeable_state` of the pull request itself, asked only of one nothing else
 holds back, when its head or `updated_at` moves and every ten minutes after
 (`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
@@ -6915,7 +6925,15 @@ sends the account carries the name worked out over its whole list as it goes
 (`withThreadNames`, never kept in the list, so a few rows worked out again are
 named by the same Sessions), and the web, the phone and another Mac read that
 word; a row from a host before it is named by the same rule where it's read
-(`threadTitleOf`). A captured or terminal session is named as any other: the
+(`threadTitleOf`). A title a new Thread is started under (a start's `title`,
+not `placeholderTitle`: not the desk's, the web's or a goal's first prompt cut
+short, nor a resume's, a `+` tab's or a Fin's) is the Thread's own name, kept
+in the store as Mako's (`frozen`, `startNamesThread`, `LiveThreads.markTitle`)
+for every harness alike: a Session's title is its harness's, which Codex's
+session never keeps and a move or a harness switch leaves behind, so a Thread
+named only there was listed as "Codex session" on the phone while its Mac said
+its name. The store's name goes with the Thread when it moves.
+`test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
 generated title is for a Thread whose harness gave none, and with no API key
 or Title Threads off, the harness's title or the first message's stands.
 The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a

@@ -95,7 +95,8 @@ Each step is the cloud's, in order:
 4. **Handed over.** What changed since goes the same way, then the owner sends the destination the hand-over
    (`mako:move-hand-over`: a `MoveHandOverRequest`, its arrival first, then each start, each paused turn's
    continuation and each waiting message, all encoded as for the cloud). Each start names its Session's title here,
-   since a harness whose own session keeps none (Codex's) would go on untitled there. The destination:
+   since a harness whose own session keeps none (Codex's) would go on untitled there; the Thread's own name, which
+   every device's list reads, comes with the hand-over's Thread. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
      the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
    - claims the move in its store (`ThreadStore.claim`), each Session one generation on, and records the answer;
@@ -184,8 +185,12 @@ chip; and a cloud Thread taken straight by the Linux host, which never ran it (5
 the person finishing Codex's page at OpenAI: the proof cancels that sign-in and writes the key sign-in Codex's
 `login --with-api-key` would. It found Codex with no login there read ready (Codex lists its models whatever its
 login; its own login with no credentials now reads signed out, and a device refuses a harness whose active account
-does). Open: a Thread started on Codex with a title is listed as "Codex session" on the phone before and after it
-moves, though each start of a hand-over now names its Session's title; where the account's list loses it isn't found.
+does). It also found a Thread started on Codex with a title listed as "Codex session" on the phone before and after it
+moved (and "OpenCode session" once the phone switched it to OpenCode): a start's title named only its Session, never
+the Thread, so the Thread had no name of its own for the list to say or a move to carry, and the list fell back to
+whatever title the row's Session had there, which a Codex session doesn't keep. A title a new Thread is started under
+is now the Thread's own name in its store (`startNamesThread`), for every harness, and the move carries it; the
+driver finds both phone Threads by their title again.
 
 ## 3. Starting anywhere
 
