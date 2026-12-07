@@ -33,6 +33,7 @@ import {
   sessionDelta,
   sharedFields,
   sharedSession,
+  startNamesThread,
   traceOf,
   type InterruptionReason,
   type LiveBatch,
@@ -339,6 +340,7 @@ export class LiveConversations {
       actor: (explicit) => this.threads.actor(explicit),
       register: (snapshot, actor) => this.threads.register(snapshot, actor),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
+      markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
       markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
       markApex: (conversationId, apex) => this.threads.markApex(conversationId, apex),
       startingSession: (session) => this.threads.startingSession(session),
@@ -1093,6 +1095,9 @@ export class LiveConversations {
       resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, title: options.title } }
       this.threads.register(resident.snapshot, actor)
     }
+    // The name the start gave its Thread is the Thread's, as a start that made it names it (`LiveLaunches.open`).
+    const named = startNamesThread(options)
+    if (named) this.threads.markTitle(options.conversationId, named)
     this.submit(options.conversationId, request.id, request.text, request.attachments, options.tuning, undefined, options.displayPrompt, actor)
   }
 

@@ -20,8 +20,11 @@ import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
  * A Thread with several Sessions in the conversation host, for all six
  * harnesses: live summaries and snapshots name their Thread and Session, a
  * fork joins its parent's Thread unless asked for a new one, a `+` tab's
- * first message starts any harness in the Session the tab created, and a
- * restart places every journal where it was.
+ * first message starts any harness in the Session the tab created, a title
+ * someone chose names the new Thread itself (not only its first Session, which
+ * a Codex session never keeps and a move or a harness switch leaves behind) while
+ * a first prompt cut short, a resume and a `+` tab name none, and a restart
+ * places every journal where it was.
  */
 
 const HARNESSES = registeredHarnessIds()
@@ -189,6 +192,34 @@ async function main(): Promise<void> {
     assert.equal(purposeAtSpawn.get(setupTabId), undefined, `${harness}: a new tab of a Thread never makes it a setup Thread`)
     expected.set(setupId, setup)
     expected.set(setupTabId, setupTab)
+
+    // A Thread started under a title someone chose is called that by its own name, the one every device's list reads
+    // (`titlesOf`) and a move carries, whatever its harness keeps of it; a first prompt cut short, a resume of a
+    // native session and a `+` tab's start name no Thread.
+    const titledId = randomUUID()
+    const chosen = `Fix the flaky test (${harness})`
+    const toldTitles = events.length
+    await owner.start(harness, CWD, { conversationId: titledId, title: chosen, initialRequest: { id: randomUUID(), text: "fix it", attachments: [] } })
+    const titled = threads.journalPlacement(titledId)
+    assert.ok(titled)
+    assert.deepEqual(threads.titleEntry(titled.thread), { thread: titled.thread, title: chosen, source: "frozen" }, `${harness}: a title someone chose is its Thread's own name`)
+    assert.deepEqual(threads.titlesOf([titled.thread]).get(titled.thread), { title: chosen, titleSource: "frozen" }, `${harness}: which the account's list reads`)
+    assert.ok(events.slice(toldTitles).some((event) => event.type === "thread-titles" && event.titles.some((entry) => entry.thread === titled.thread && entry.title === chosen)),
+      `${harness}: windows hear it`)
+    expected.set(titledId, titled)
+    const unnamed = async (what: string, options: Omit<Parameters<LiveConversations["start"]>[2], "conversationId">) => {
+      const startId = randomUUID()
+      await owner.start(harness, CWD, { conversationId: startId, ...options })
+      const placed = threads.journalPlacement(startId)
+      assert.ok(placed)
+      if (placed.thread !== home.thread) assert.equal(threads.titleEntry(placed.thread)?.title, null, `${harness}: ${what} names no Thread`)
+      else assert.equal(threads.titleEntry(home.thread)?.title, null, `${harness}: ${what} leaves its Thread's name alone`)
+      expected.set(startId, placed)
+    }
+    await unnamed("a first prompt cut short", { title: "fix it", placeholderTitle: true, initialRequest: { id: randomUUID(), text: "fix it", attachments: [] } })
+    await unnamed("a resume", { title: "An old session", resume: `native-${harness}-resumed` })
+    const titledTab = threads.createSession({ operationId: randomUUID(), thread: home.thread, actor: threads.person() })
+    await unnamed("a + tab", { title: "Another tab", session: titledTab.session, initialRequest: { id: randomUUID(), text: "from the tab", attachments: [] } })
   }
   assert.equal(threads.purposes().length, HARNESSES.length, "one setup Thread per harness, and nothing else marked")
   await owner.stop()
@@ -203,7 +234,7 @@ async function main(): Promise<void> {
   assert.equal(reopened.purposes().length, HARNESSES.length, "setup Threads stay marked across a restart")
   await owner.stop()
   reopened.close()
-  console.log(`thread groups host: ${HARNESSES.length} harnesses name their Thread, fork into it, start in a new tab and record setup Threads before spawning, stable across restart`)
+  console.log(`thread groups host: ${HARNESSES.length} harnesses name their Thread, fork into it, start in a new tab, record setup Threads before spawning and keep a chosen title as the Thread's name, stable across restart`)
 }
 
 try {

@@ -38,15 +38,30 @@ import type { NativePromptReference } from "./native-prompt-identity.js"
 import type { Entry } from "@mako/sessions/entries"
 import type { Rollup } from "./children.js"
 
+/**
+ * The name a start gives its new Thread, kept as the Thread's own (`ThreadStore.keepThreadTitle`): a title someone
+ * chose, on a start that makes a Thread. Not a first prompt cut short (`placeholderTitle`), nor a resume, a `+` tab's
+ * Session, a reopened native session's history or a Fin, whose name is the one its Apex started it under.
+ */
+export function startNamesThread(options: Pick<LiveStartOptions, "title" | "placeholderTitle" | "resume" | "session" | "threadPath" | "parent">): string | undefined {
+  const title = options.title?.trim()
+  if (!title || options.placeholderTitle || options.resume !== undefined || options.session !== undefined || options.threadPath !== undefined || options.parent) return undefined
+  return title
+}
+
 export interface LiveStartOptions {
   initialRequest?: { id: string; text: string; attachments: PromptAttachment[]; grants?: string[] }
   conversationId: string
   resume?: string
+  /**
+   * What it's called. On a new Thread, a title someone chose (not `placeholderTitle`) is the Thread's own name
+   * (`startNamesThread`); a resume's or a `+` tab's names only its Session.
+   */
   title?: string
   /**
    * `title` is only the first prompt, cut short: it names the row until the
    * harness names its session, so a harness that would is not given it as the
-   * session's name. A title someone chose leaves this out.
+   * session's name, and it isn't the Thread's name. A title someone chose leaves this out.
    */
   placeholderTitle?: boolean
   threadPath?: string

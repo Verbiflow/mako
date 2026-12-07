@@ -82,11 +82,27 @@ export class LiveThreads {
       if (!placed) throw new Error("the conversation has no Thread yet")
       threads.markPurpose(placed.thread, purpose.kind, purpose.project)
       this.dependencies.emit({ type: "thread-purposes", purposes: threads.purposes() })
-      // The name Mako gave the job stays the Thread's; no agent or model renames it.
-      const kept = options.title ? threads.keepThreadTitle(placed.thread, options.title) : undefined
-      if (kept) this.dependencies.emit({ type: "thread-titles", titles: [kept] })
     } catch (error) {
       hostWarn("threads", "a Thread's purpose could not be recorded", { conversation: conversationId, purpose: purpose.kind, error: errorMessage({ error }) })
+    }
+  }
+
+  /**
+   * The name a new Thread was started under (`startNamesThread`) is the Thread's own, kept in the store as the name
+   * Mako gave it: every device's list and the desk say it, it goes with the Thread when it moves, and no generated
+   * title replaces it. A Session's title alone is its harness's, and isn't carried on: a Codex session keeps none, and
+   * a Session the person switched to another harness or that a move resumed elsewhere names nothing of its own.
+   */
+  markTitle(conversationId: string, title: string): void {
+    const threads = this.dependencies.threads
+    if (!threads?.writable) return
+    try {
+      const placed = threads.journalPlacement(conversationId)
+      if (!placed) throw new Error("the conversation has no Thread yet")
+      const kept = threads.keepThreadTitle(placed.thread, title)
+      if (kept) this.dependencies.emit({ type: "thread-titles", titles: [kept] })
+    } catch (error) {
+      hostWarn("threads", "a Thread's name could not be recorded", { conversation: conversationId, error: errorMessage({ error }) })
     }
   }
 

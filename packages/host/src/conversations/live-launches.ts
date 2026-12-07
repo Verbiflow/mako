@@ -5,7 +5,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
-import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
+import { startNamesThread, type LiveSnapshot, type LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
@@ -20,7 +20,7 @@ import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
 
 type LaunchAccess = Pick<LiveAccess,
-  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markParent" | "markApex" |
+  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markTitle" | "markParent" | "markApex" |
   "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents" | "remakeWorktree">
 
 /** New conversations, from their journal's first write to their provider's first native session. */
@@ -225,6 +225,8 @@ export class LiveLaunches {
     if (options.parent && !options.resume) this.access.markParent(id, options.parent)
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (purpose) this.access.markPurpose(id, purpose, options)
+    const named = startNamesThread(options)
+    if (named) this.access.markTitle(id, named)
     dependencies.opened?.(id)
     this.launch(resident, driver, provider, cwd, options, modeId, tuning)
     return snapshot.session
