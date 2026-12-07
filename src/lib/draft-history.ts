@@ -230,13 +230,12 @@ export function historyKey(
 }
 
 /**
- * The Edit menu's Undo and Redo (`app-command`, sent on by `session.ts`), for whatever has focus: a composer takes it
- * (`mako:history`) from its draft's history, and any other field gets the browser's own. Here, so the desk's start
- * reads none of it: this loads with the composer.
+ * The Edit menu's Undo and Redo, which the desktop's main process runs in the window as a cancelable `mako:edit`: a
+ * focused composer takes it (`mako:history`) from its draft's history and cancels both, and main gives any other field
+ * Chromium's own. Here, so the desk's start reads none of it: this loads with the composer.
  */
 globalThis.addEventListener?.("mako:edit", (event) => {
-  const way = event instanceof CustomEvent && event.detail === "edit.redo" ? "redo" : "undo"
-  const target = document.activeElement
-  if (target && !target.dispatchEvent(new CustomEvent("mako:history", { detail: way, cancelable: true }))) return
-  document.execCommand(way)
+  const way = event instanceof CustomEvent && event.detail === "redo" ? "redo" : "undo"
+  if (document.activeElement?.dispatchEvent(new CustomEvent("mako:history", { detail: way, cancelable: true })) === false)
+    event.preventDefault()
 })

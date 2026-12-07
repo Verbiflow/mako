@@ -475,7 +475,7 @@ export function Composer() {
       }
       noteReplacing(node, event.inputType)
     }
-    // The Edit menu's Undo and Redo, sent to whatever has focus (`app-command` in `session.ts`).
+    // The Edit menu's Undo and Redo, sent to whatever has focus (`mako:edit` in `draft-history.ts`).
     const menu = (event: Event) => {
       if (event instanceof CustomEvent && (event.detail === "undo" || event.detail === "redo") && travelRef.current(event.detail))
         event.preventDefault()

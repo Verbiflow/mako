@@ -5830,8 +5830,8 @@ caret move; a paste, a chip put in or taken out, a pick from `@`, `/` or `$`, a
 suggestion taken and a restored draft are one step each; an IME composition is
 one step from its start to its commit, with no step while it composes. ⌘Z,
 ⇧⌘Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y off Apple), the system's `historyUndo`
-and the desk's Edit menu (`edit.undo` and `edit.redo` as an `app-command`,
-which another focused field answers with its own undo) travel through them,
+and the desk's Edit menu (a cancelable `mako:edit` the main process runs in
+the window; one the composer leaves gets Chromium's own undo) travel through them,
 the selection put back each time, a chip's record with its chip. A draft
 emptied elsewhere was sent, and its history goes with it. A draft keeps 200
 steps and 200,000 characters of them at most, and 24 drafts keep any. The

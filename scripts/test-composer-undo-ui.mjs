@@ -15,7 +15,7 @@ import { capturedPage, navigate } from "./lib/test-window.mjs"
  * - a conversation picked from `@` (a chip), and the chip taken out by Backspace;
  * - a pasted picture, its chip and tile going and coming back with its record;
  * - an IME composition, one step from its start to its commit, with no step while it composes;
- * - the Edit menu's Undo and Redo (`app-command`), sent to the window as the desktop's menu does;
+ * - the Edit menu's Undo and Redo (`mako:edit`), run in the window as the desktop's menu does;
  * - the phone's composer, a suggestion taken and typing undone the same way.
  * The child runs under a scratch HOME. Run by hand: `node scripts/test-composer-undo-ui.mjs`.
  */
@@ -217,11 +217,12 @@ async function checkWindow() {
     await redo()
     await holds(`${beforeIme.value}日本`, beforeIme.value.length + 2)
 
-    // The Edit menu's Undo and Redo, as the desktop's main process sends them.
-    const menu = (command) => evaluate(`(globalThis.makoMockHost.emit({ type: "app-command", command: ${JSON.stringify(command)} }), true)`)
-    await menu("edit.undo")
+    // The Edit menu's Undo and Redo, as the desktop's main process runs them: the composer answers and says so, so
+    // Chromium's own undo isn't run after it.
+    const menu = (way) => evaluate(`dispatchEvent(new CustomEvent("mako:edit", { detail: "${way}", cancelable: true }))`)
+    assert.equal(await menu("undo"), false, "the composer takes the menu's Undo")
     await holds(beforeIme.value, beforeIme.start, beforeIme.end, "the menu's Undo")
-    await menu("edit.redo")
+    assert.equal(await menu("redo"), false)
     await holds(`${beforeIme.value}日本`, beforeIme.value.length + 2, beforeIme.value.length + 2, "the menu's Redo")
     // Undo goes all the way back through every step to the suggestion, then stops.
     for (let i = 0; i < 20; i++) await undo()

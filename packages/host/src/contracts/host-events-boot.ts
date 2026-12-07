@@ -70,8 +70,7 @@ export type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
   | { type: "application-lifecycle"; lifecycle: LifecycleState }
   | { type: "installation"; installation: UpdateInstallation }
-  /** A menu item the desktop app's main process answers in the window: its Edit menu's Undo and Redo among them. */
-  | { type: "app-command"; command: "app.quit" | "app.updates" | "workspace.open" | "edit.undo" | "edit.redo" }
+  | { type: "app-command"; command: "app.quit" | "app.updates" | "workspace.open" }
   /** The desktop app was handed a folder (dropped on its Dock icon, or `open -a Mako <folder>`): open it as a project. */
   | { type: "app-open-project"; path: string }
   /** How a clone a window asked for stands (`mako:project-clone`). */

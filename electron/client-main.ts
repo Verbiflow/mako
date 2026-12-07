@@ -260,10 +260,21 @@ function requestCommand(command: AppCommand): void {
   }
 }
 
-/** Undo or Redo from the Edit menu, for the window in front: it has the focused field. */
-function editCommand(command: "edit.undo" | "edit.redo"): void {
-  const window = BrowserWindow.getFocusedWindow()
-  if (window && !window.webContents.isLoadingMainFrame()) sendEvent(window.webContents, { type: "app-command", command })
+/**
+ * Undo or Redo from the Edit menu, for the window in front: it has the focused field. The page answers from the
+ * composer's own history (`mako:edit`, in `draft-history.ts`) and cancels the event; a field it leaves, or a window
+ * without the composer, gets Chromium's own.
+ */
+function editCommand(way: "undo" | "redo"): void {
+  const contents = BrowserWindow.getFocusedWindow()?.webContents
+  if (!contents || contents.isLoadingMainFrame()) return
+  void contents
+    .executeJavaScript(`dispatchEvent(new CustomEvent("mako:edit", { detail: "${way}", cancelable: true }))`, true)
+    // `dispatchEvent` answers false when a listener canceled it.
+    .then((open: boolean) => {
+      if (open) contents[way]()
+    })
+    .catch(() => undefined)
 }
 
 /** Closes this client once every window has saved its draft; the shared host and its agents keep running. */
@@ -604,8 +615,8 @@ async function start() {
     { label: "Edit", submenu: [
       // The composer keeps its own undo history, since its field's text is set from the draft and the field's own
       // history goes with it: Undo and Redo ask the window, which answers from the composer's or the focused field's.
-      { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => editCommand("edit.undo") },
-      { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => editCommand("edit.redo") },
+      { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => editCommand("undo") },
+      { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => editCommand("redo") },
       { type: "separator" },
       { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "pasteAndMatchStyle" }, { role: "delete" }, { role: "selectAll" },
     ] },
