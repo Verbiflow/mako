@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { existsSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
 /**
@@ -64,14 +65,18 @@ const BUDGETS = {
 }
 
 if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
-  // Another app's window over the audit's, for `gpu`: an opaque one a little larger, shown without focus.
+  // Another app's window over the audit's, for `gpu`: an opaque one of exactly its bounds, at its level, shown without
+  // focus. Not awaited at the top: an Electron main module that awaits its own ready never gets it, so until December
+  // 2026 this cover never showed, and the audit's "covered" readings were of a window in view.
   const { app, BrowserWindow } = await import("electron")
   app.dock?.hide()
-  await app.whenReady()
-  const [x, y, width, height] = process.env.MAKO_DESK_AUDIT_COVER.split(",").map(Number)
-  const cover = new BrowserWindow({ x: x - 40, y: y - 40, width: width + 80, height: height + 80, show: false, backgroundColor: "#808080" })
-  cover.showInactive()
-  cover.moveTop()
+  void app.whenReady().then(() => {
+    const [x, y, width, height] = process.env.MAKO_DESK_AUDIT_COVER.split(",").map(Number)
+    const cover = new BrowserWindow({ x, y, width, height, show: false, backgroundColor: "#808080" })
+    cover.setAlwaysOnTop(true, "floating")
+    cover.showInactive()
+    cover.moveTop()
+  })
 } else if (process.versions.electron) {
   void audit().catch(async (error) => {
     console.error(error)
@@ -397,8 +402,8 @@ async function open(query = "", { ready = true, shown = false, profile = "" } = 
 const ROWS = ".thread-jump-scope [data-flip-key]"
 
 /** The mock desk's Apex open at the end of `turns` earlier turns (300: a long, windowed transcript), its Fins working. */
-async function openLong(turns = 300, { shown = false } = {}) {
-  const desk = await open(`&app=apex&turns=${turns}`, { ready: false, shown })
+async function openLong(turns = 300, { shown = false, query = "" } = {}) {
+  const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown })
   await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
   await wait(800)
   await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish')).click(), true`)
@@ -774,10 +779,14 @@ const PHASES = {
 
   /**
    * What a settled desk costs Chromium's GPU process and its own renderer, in a window shown on screen as the app shows
-   * one (without focus, and throttled when hidden as the app's are): CPU (% of a core) and idle wake-ups a second from
-   * Electron's process metrics, the page's visibility, and its running animations. A quiet desk, then the working
-   * Apex: shown, with every animation paused (what the animations cost), unattended for two minutes, covered by
-   * another app's window, hidden, minimized, and pointed at again. The window is on screen for about three minutes.
+   * one (without focus, throttled when hidden as the app's are, and above the person's own windows, which would
+   * otherwise cover it as they happen to stand): CPU (% of a core) and idle wake-ups a second from Electron's process
+   * metrics, the page's visibility, and its running animations. A quiet desk, then the working Apex: shown, with every
+   * animation paused (what the animations cost), covered by another app's window of exactly its bounds (a maximized
+   * editor over a maximized desk, which macOS doesn't call covering), hidden, minimized, and pointed at again. With the
+   * Mac's cover helper built (`build/mako-sleep-watch`, `build:electron`), the desktop app's cover watch
+   * (`window-cover-electron.ts`) tells the page what it reads, as the app does; without it, the page has only the
+   * two-minute unattended stand-in, read too. The window is on screen for about one minute, or three without the helper.
    */
   async gpu() {
     const { app } = await import("electron")
@@ -794,37 +803,58 @@ const PHASES = {
       const page = await desk.evaluate("({ visibility: document.visibilityState, focused: document.hasFocus(), animations: document.getAnimations().filter((each) => each.playState === 'running').length })")
       readings[label] = { gpuCore: core("gpu"), gpuWakesPerS: after.gpu?.idleWakeupsPerSecond ?? null, rendererCore: core("renderer"), rendererWakesPerS: after.renderer?.idleWakeupsPerSecond ?? null, ...page }
     }
+    const show = (desk) => {
+      desk.window.setAlwaysOnTop(true, "floating")
+      desk.window.showInactive()
+    }
     const quiet = await open("", { shown: true })
-    quiet.window.showInactive()
+    show(quiet)
     await sample(quiet, "quietShown")
     quiet.close()
-    const desk = await openLong(20, { shown: true })
+    const desk = await openLong(20, { shown: true, query: "&events" })
     const opened = Date.now()
-    desk.window.showInactive()
+    // The desktop app's cover watch, built from its source, on the Mac helper where it's built.
+    const helper = resolve("build/mako-sleep-watch")
+    let covers
+    if (process.platform === "darwin" && existsSync(helper)) {
+      const { build } = await import("esbuild")
+      const module = join(settings.root, "window-cover.mjs")
+      await build({ entryPoints: [resolve("electron/window-cover-electron.ts")], bundle: true, platform: "node", format: "esm", external: ["electron"], outfile: module, logLevel: "warning" })
+      const { WindowCovers } = await import(pathToFileURL(module).href)
+      covers = new WindowCovers({ helper, send: (_window, covered) => void desk.evaluate(`window.makoMockHost.emit({ type: "window-covered", covered: ${JSON.stringify(covered)} }), true`).catch(() => undefined) })
+    }
+    show(desk)
+    covers?.track(desk.window)
+    readings.coverHelper = Boolean(covers)
     await sample(desk, "workingShown")
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'audit-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     await sample(desk, "workingShownPaused")
     await desk.evaluate("document.getElementById('audit-paused').remove(), true")
-    // Two minutes with neither focus nor input: the desk's marks rest (`visible-animation.ts`).
-    await wait(Math.max(0, 125_000 - (Date.now() - opened)))
-    await sample(desk, "workingUnattended")
-    // Covered by another app's window: Chromium in Electron still calls the page visible.
+    // Two minutes with neither focus nor input: without the helper, the desk's marks rest (`visible-animation.ts`);
+    // with it, a window in view keeps moving.
+    if (!covers) {
+      await wait(Math.max(0, 125_000 - (Date.now() - opened)))
+      await sample(desk, "workingUnattended")
+    }
+    // Covered by another app's window of its own size: Chromium in Electron still calls the page visible.
     const { spawn } = await import("node:child_process")
     const bounds = desk.window.getBounds()
     const env = { ...process.env, MAKO_DESK_AUDIT_COVER: [bounds.x, bounds.y, bounds.width, bounds.height].join(",") }
     const other = spawn(process.execPath, [settings.root], { env, stdio: "ignore" })
     await sample(desk, "workingCovered")
     other.kill()
+    await sample(desk, "workingUncovered")
     desk.window.hide()
     await sample(desk, "workingHidden")
-    desk.window.showInactive()
+    show(desk)
     desk.window.minimize()
     await sample(desk, "workingMinimized")
     desk.window.restore()
-    desk.window.showInactive()
+    show(desk)
     // The pointer over it again.
     desk.page.sendInputEvent({ type: "mouseMove", x: 700, y: 400 })
     await sample(desk, "workingPointedAt")
+    covers?.dispose()
     desk.close()
     return readings
   },

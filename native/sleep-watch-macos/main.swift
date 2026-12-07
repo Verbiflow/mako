@@ -36,6 +36,21 @@
 //   out  `network <up|down> expensive=<0|1> constrained=<0|1>`   expensive: a phone's hotspot, a cellular link;
 //                                                                constrained: Low Data Mode
 //   out  `network unknown`            macOS said nothing within two seconds
+//
+// Started with `--covered`, it says when one of the desktop app's windows is wholly covered by other windows. macOS's
+// own occlusion state, which Chromium reads, misses the commonest case: a window under another of the same size (two
+// maximized windows, an editor over the desk) still reads as visible, so the desk drew its moving marks all day. It
+// reads only where windows are and how deep, never what they show, so it needs no permission:
+//
+//   out  `ready`                      started
+//   in   `watch <window>`             look at this window (its window number) once a second
+//   in   `unwatch <window>`           stop looking at it
+//   out  `covered <window> <0|1>`     at the first look after `watch`, and each time it changes
+//
+// Covering counts the app windows over it at the ordinary levels (below the Dock's): an overlay, a menu or a
+// notification is not a window anyone reads through. What's left uncovered thinner than `coverSlack` points (a
+// window's rounded corner, a hairline at its edge) shows nothing of the page.
+import CoreGraphics
 import Foundation
 import Network
 import IOKit
@@ -151,6 +166,81 @@ func networkOnce() -> Never {
   dispatchMain()
 }
 
+/** Strips of the screen thinner than this, left of a window, count as covered. */
+let coverSlack: CGFloat = 8
+
+/** What's left of `pieces` once `cut` is taken out: each piece is split into the strips above, below and beside it. */
+func subtract(_ pieces: [CGRect], _ cut: CGRect) -> [CGRect] {
+  pieces.flatMap { piece -> [CGRect] in
+    let overlap = piece.intersection(cut)
+    if overlap.isNull || overlap.isEmpty { return [piece] }
+    return [
+      CGRect(x: piece.minX, y: piece.minY, width: piece.width, height: overlap.minY - piece.minY),
+      CGRect(x: piece.minX, y: overlap.maxY, width: piece.width, height: piece.maxY - overlap.maxY),
+      CGRect(x: piece.minX, y: overlap.minY, width: overlap.minX - piece.minX, height: overlap.height),
+      CGRect(x: overlap.maxX, y: overlap.minY, width: piece.maxX - overlap.maxX, height: overlap.height),
+    ].filter { $0.width >= coverSlack && $0.height >= coverSlack }
+  }
+}
+
+func bounds(_ info: [String: Any]) -> CGRect? {
+  guard let dictionary = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+  return CGRect(dictionaryRepresentation: dictionary as CFDictionary)
+}
+
+/** Whether `window` is on screen and every part of it wider than `coverSlack` lies under app windows above it. */
+func isCovered(_ window: CGWindowID) -> Bool {
+  guard let own = (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first,
+    (own[kCGWindowIsOnscreen as String] as? Bool) == true, let box = bounds(own)
+  else { return false }
+  let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], window) as? [[String: Any]] ?? []
+  var left = [box]
+  for info in above {
+    let layer = info[kCGWindowLayer as String] as? Int ?? 0
+    let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
+    guard layer >= 0, layer < Int(CGWindowLevelForKey(.dockWindow)), alpha > 0.9, let cut = bounds(info) else { continue }
+    left = subtract(left, cut)
+    if left.isEmpty { return true }
+  }
+  return false
+}
+
+/** Says when watched windows are covered and uncovered (`--covered`), looking once a second while it watches any. */
+func coveredWatch() -> Never {
+  var watched: [CGWindowID: Bool?] = [:]
+  var timer: Timer?
+  func look() {
+    for (window, said) in watched {
+      let covered = isCovered(window)
+      if said == covered { continue }
+      watched[window] = covered
+      print("covered \(window) \(covered ? 1 : 0)")
+    }
+  }
+  print("ready")
+  readHost({ line in
+    let words = line.split(separator: " ").map(String.init)
+    guard words.count == 2, let window = UInt32(words[1]) else { return }
+    if words[0] == "watch" {
+      if watched[window] == nil { watched[window] = .some(nil) }
+      look()
+    } else if words[0] == "unwatch" {
+      watched.removeValue(forKey: window)
+    }
+    if watched.isEmpty {
+      timer?.invalidate()
+      timer = nil
+    } else if timer == nil {
+      timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in look() }
+      // Slack lets macOS run it with its other wakes.
+      timer?.tolerance = 0.2
+    }
+  }, closed: { exit(0) })
+  CFRunLoopRun()
+  exit(0)
+}
+
+if arguments.contains("--covered") { coveredWatch() }
 if arguments.contains("--network") { networkOnce() }
 if arguments.contains("--keep-awake") { keepAwake() }
 let hold: TimeInterval = {

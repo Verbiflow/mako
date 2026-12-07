@@ -294,6 +294,24 @@ async function check() {
   sweeping(await readSweeps(rows, "running"), "a running call, attended again")
   moving(await read(spinner), "a spinner, attended again", "spinner-turn")
 
+  // Covered, as the desktop app reads it on a Mac (`window-cover-electron.ts`), they rest at once; in view they move,
+  // and while the app says either, the unattended stand-in stays off. Said nothing again, the stand-in is back.
+  const coveredAs = (value) => evaluate(`import("/src/lib/visible-animation.ts").then((gate) => (gate.setWindowCovered(${JSON.stringify(value)}), true))`)
+  await coveredAs(true)
+  stillSweeps(await readSweeps(rows, "paused"), "a running call, covered")
+  resting(await read(spinner, "paused"), "a spinner, covered")
+  resting(await read(fin, "paused"), "the working fin, covered")
+  await coveredAs(false)
+  await attendedFor(300)
+  await pause(600)
+  sweeping(await readSweeps(rows, "running"), "a running call, in view without focus past the stand-in's wait")
+  moving(await read(spinner), "a spinner, in view without focus past the stand-in's wait", "spinner-turn")
+  await coveredAs(null)
+  await pause(600)
+  resting(await read(spinner, "paused"), "a spinner, the stand-in back and unattended")
+  await attendedFor(120_000)
+  moving(await read(spinner), "a spinner, attended again", "spinner-turn")
+
   // Scrolled out of view the rows rest; scrolled back they sweep again.
   const scroller = "document.querySelector('[data-live-step]').closest('.scroll-fade-scroller')"
   await evaluate(`(() => { const spacer = document.createElement("div"); spacer.id = "animations-spacer"; spacer.style.height = "4000px"; ${scroller}.firstElementChild.append(spacer); ${scroller}.scrollTop = ${scroller}.scrollHeight; return true })()`)
