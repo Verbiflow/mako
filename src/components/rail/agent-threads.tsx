@@ -85,13 +85,13 @@ import { desktop } from "@/state/desktop"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
 import {
-  ContextMenu,
   ContextMenuContent,
-  ContextMenuTrigger,
+  ContextMenuOnDemand,
   Menu,
   MenuContent,
   MenuItem,
   MenuLabel,
+  MenuOnDemand,
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu"
@@ -1458,8 +1458,8 @@ const FolderSection = memo(function FolderSection({
           </button>
         ) : null}
         {menuItems ? (
-          <Menu modal={false}>
-            <MenuTrigger asChild>
+          <MenuOnDemand
+            trigger={
               <button
                 type="button"
                 aria-label={`Actions for ${folder.name}`}
@@ -1467,9 +1467,9 @@ const FolderSection = memo(function FolderSection({
               >
                 <MoreHorizontalIcon className="size-3.5" />
               </button>
-            </MenuTrigger>
-            <MenuContent align="end" sideOffset={4} className="min-w-52">{menuItems}</MenuContent>
-          </Menu>
+            }
+            content={<MenuContent align="end" sideOffset={4} className="min-w-52">{menuItems}</MenuContent>}
+          />
         ) : null}
       </span>
     </div>
@@ -1478,10 +1478,7 @@ const FolderSection = memo(function FolderSection({
   return (
     <section data-project-section={folder.key} data-project-name={folder.name} data-project-movable={movable || undefined} data-dragging={dragging || undefined} className={cn("pb-2 transition-opacity duration-150", dragging && "opacity-35")}>
       {menuItems ? (
-        <ContextMenu modal={false}>
-          <ContextMenuTrigger asChild>{header}</ContextMenuTrigger>
-          <ContextMenuContent className="min-w-52">{menuItems}</ContextMenuContent>
-        </ContextMenu>
+        <ContextMenuOnDemand content={<ContextMenuContent className="min-w-52">{menuItems}</ContextMenuContent>}>{header}</ContextMenuOnDemand>
       ) : header}
       <div
         id={contentId}

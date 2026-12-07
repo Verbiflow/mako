@@ -36,6 +36,8 @@ export const cloudStartCode = chunk(() => import("@/components/composer/start-el
 export const deskWakeCode = chunk(() => import("@/desk/wake-piece").then((wake) => (wake.bindDeskWake(), wake)))
 /** Search over the conversation: its field, toggles and results (`search-view.tsx`). */
 export const searchCode = chunk(() => import("@/components/search/search-pane"))
+/** A Thread's Restore versions dialog, mounted when its menu's Restore is first chosen (`thread-actions.tsx`). */
+export const restoreVersionsCode = chunk(() => import("@/components/rail/restore-versions"))
 /** The context meter's popover: the context's fill, the conversation's spend and the harness's total (`context-meter.tsx`). */
 export const usageDetailsCode = chunk(() => import("@/components/composer/usage-details"))
 /** A plan window's bar beside each account in the model picker, with its reading and pace (`meter-bar.tsx`). */
@@ -72,6 +74,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * handed back, not read again.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
   for (const code of pieces) void code.read().catch(() => undefined)
 }

@@ -7,7 +7,7 @@ import { useApexDrag } from "@/components/rail/apex-drag"
 import { ApexTile } from "@/components/rail/apex-tile"
 import { useFoldAway } from "@/components/rail/use-fold-away"
 import { ApexMark } from "@/components/ui/apex-mark"
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
+import { ContextMenuContent, ContextMenuOnDemand, Menu, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import type { FoldedThread } from "@/lib/thread-fold"
 import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -203,24 +203,21 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
       )}
       {editing ? null : (
         <span data-tip-quiet className={cn("rail-row-actions", ACTIONS)}>
-          <Menu modal={false}>
-            <MenuTrigger asChild>
+          <MenuOnDemand
+            trigger={
               <button type="button" aria-label={`Actions for ${folder.name}`} className="pressable flex size-6 shrink-0 items-center justify-center text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground">
                 <MoreHorizontalIcon className="size-3.5" />
               </button>
-            </MenuTrigger>
-            <MenuContent align="end" sideOffset={4} className="min-w-44" onCloseAutoFocus={(event) => { if (apexFolderEditStore.get().editing) event.preventDefault() }}>{items}</MenuContent>
-          </Menu>
+            }
+            content={<MenuContent align="end" sideOffset={4} className="min-w-44" onCloseAutoFocus={(event) => { if (apexFolderEditStore.get().editing) event.preventDefault() }}>{items}</MenuContent>}
+          />
         </span>
       )}
     </div>
   )
   return (
     <section data-apex-folder-section={folder.id} data-apex-folder-name={folder.name} className="pb-1">
-      <ContextMenu modal={false}>
-        <ContextMenuTrigger asChild>{header}</ContextMenuTrigger>
-        <ContextMenuContent className="min-w-44" onCloseAutoFocus={(event) => { if (apexFolderEditStore.get().editing) event.preventDefault() }}>{items}</ContextMenuContent>
-      </ContextMenu>
+      <ContextMenuOnDemand content={<ContextMenuContent className="min-w-44" onCloseAutoFocus={(event) => { if (apexFolderEditStore.get().editing) event.preventDefault() }}>{items}</ContextMenuContent>}>{header}</ContextMenuOnDemand>
       <div id={contentId} className={cn("grid transition-[grid-template-rows] duration-200 ease-out", closed ? "grid-rows-[0fr]" : "grid-rows-[1fr]")}>
         <div className="rail-nest min-h-0 overflow-hidden" inert={closed} data-folding={rows.folding || undefined}>
           {rows.drawn ? children : null}
