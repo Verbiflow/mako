@@ -9,7 +9,7 @@ import { z } from "zod"
 import { HOST_CHANNELS } from "@mako/host/contracts/host-channels"
 import { DesktopCallInputs, isDesktopCall } from "@mako/host/contracts/desktop-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
-import { MachineOfferSchema, UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
+import { withDesktopBoot } from "@mako/host/contracts/desktop-boot"
 import { AGENT_VIEWS_ENV, SHUTDOWN_HOLD_MS, type DesktopRole } from "@mako/host/contracts/desktop-channel"
 import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contracts/fixture-desk-policy"
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
@@ -844,10 +844,9 @@ async function serveWindows() {
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
-        const boot = z.looseObject({ machine: MachineOfferSchema.optional() }).parse(decodeRuntimeValue(encoded))
-        // This app answers the folder chooser with its own dialog, whatever the host's machine offers.
-        const machine: MachineOffer = { ...(boot.machine ?? UNSTATED_MACHINE_OFFER), chooseFolder: true }
-        return encodeRuntimeValue({ ...boot, machine, sourceRoot: isDev ? app.getAppPath() : undefined })
+        // This app answers the folder chooser with its own dialog, whatever the host's machine offers: said beside the
+        // host's answer, which crosses unread, and read with it by the window (`bootMachine`).
+        return withDesktopBoot(encoded, { chooseFolder: true, sourceRoot: isDev ? app.getAppPath() : undefined })
       }
       return encoded
     })
