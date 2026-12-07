@@ -3838,6 +3838,15 @@ other state — the diff, the tree, the token count — is recoverable by asking
 again. So the composer clears optimistically, because typing the next thing
 should be instant, and `drafts` in `composer.tsx` keeps the text per session so
 switching tabs mid-sentence costs nothing.
+The desk keeps each draft in `localStorage` under a key of its own
+(`src/state/drafts.ts`), beside an index of them that also holds the refused
+sends and the queued edits. The writer (`drafts-writer.ts`) loads as the desk
+starts, out of its first paint. A key writes only the draft it changed, a quarter
+second after the last key and within two seconds of steady typing, and at once
+when the window hides or closes and before Quit or an update
+(`assertDraftsSaved`). Until December 2026 every draft was one value,
+stringified and stored whole on every key; it moves over once, on first read.
+`tsx scripts/test-draft-persistence.ts` holds the writes, the flushes and the move.
 
 Restoring a refused send is where this gets subtle, and the trap is timing.
 `session.prompt()` does not resolve when the prompt is _accepted_; it awaits
@@ -4874,7 +4883,7 @@ commits and rendered components from a commit hook; and reads idle cost shown
 and hidden, the heap over five rounds of switching, and (`--phases bundle`)
 where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
 Mac CI suite) holds counts, never times, to the budgets at the top of the
-script: components per streamed batch, per key and per switch, a hidden
+script: components per streamed batch, per key and per switch, commits per key, a hidden
 window's wakes, and the restyles of a working Apex. Raise a budget only with
 the measured reason in its comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM

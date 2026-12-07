@@ -51,8 +51,10 @@ import { parseArgs } from "node:util"
 const BUDGETS = {
   // 0.3 commits and 2.5 components a batch: a streamed batch draws the answer's last block, not the transcript.
   stream: { commitsPerBatch: 1, componentsPerBatch: 8 },
-  // 53 components a key; the composer's pickers, chips and notices drew again for every key, 134.
-  typing: { draftComponentsPerKey: 75 },
+  // One commit and 52 components a key, 83 with the mention list open; the composer's pickers, chips and notices drew
+  // again for every key (134), and a key took three commits: a deferred copy of the draft drew the Apex route note
+  // again, and the key's release set the mention to what it was (150 components with the list open).
+  typing: { draftCommitsPerKey: 1, draftComponentsPerKey: 60, mentionCommitsPerKey: 1, mentionComponentsPerKey: 100 },
   // About 2,560 components a switch; every rail row drew again for every switch, 3,730.
   switch: { componentsPerSwitch: 3_000 },
   // A minimized window wakes for nothing of the desk's in ten seconds (it took 23: the row check and its frame each

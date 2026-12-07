@@ -34,6 +34,9 @@ working.
 | Longest task before the first turn | 107–109 ms | 88–89 ms | first render in slices |
 | Components drawn per key, 4,000-character draft | 134 | 53 | #1943 |
 | Components drawn per key, mention list open | 312 | 150 | #1943 |
+| React commits per key, long draft / mention list open | 3 / 3 | 1 / 1 | #1991 |
+| Components drawn per key, mention list open | 150 | 83 | #1991 |
+| Drafts written to storage per key | every draft, stringified | none; the one changed, 250 ms after the last key | #1991 |
 | Code highlighter worker file | 10.2 MB | 229 KB | #1942 |
 | Its heap after TypeScript, Python, Rust blocks | 11.9 MB | 2.4 MB | #1942 |
 | First code block highlighted | 137 ms | 96 ms | #1942 |
@@ -229,7 +232,9 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
 | --- | --- | --- |
 | Commits per streamed batch ≤ 1 | 0.3 | 0.3 |
 | Components per streamed batch ≤ 8 | 2.5 | 2.5 |
-| Components per key ≤ 75 | 53 | 134 |
+| Commits per key, long draft and mention list ≤ 1 | 1 | 3 |
+| Components per key ≤ 60 | 52 | 134 |
+| Components per key, mention list open ≤ 100 | 83 | 312 |
 | Components per switch ≤ 3,000 | 2,560 | 3,730 |
 | Hidden window's wakes in 10 s ≤ 3 | 2 | 23 |
 | Working Apex's restyles in 10 s ≤ 800 | 356–394 | 1,230 |
@@ -240,9 +245,12 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
   Thread's own render and layout, its Markdown most of the render. Rendering
   the turns off screen above the pane after the first paint, rather than in
   it, is the next step.
-- **Typing.** Still three commits per key. `drafts.ts` writes every draft to
-  localStorage, all of them stringified, on each key; it should write only
-  the draft that changed, after a pause.
+- **Typing.** Done: one commit per key (a deferred copy of the draft drew the
+  Apex route note again, and a key's release set the mention to an equal
+  value), and `drafts.ts` keeps each draft under a key of its own, written
+  250 ms after the last key, within two seconds of steady typing, and at once
+  when the window hides or before Quit. The writer loads after the first
+  paint, outside the start set.
 - **Switching.** Each rail row still mounts its context menu, dropdown and
   tips, closed: about 90 Radix components a row. Mounting them on first open
   would cut the rail's share of a switch and of start.
