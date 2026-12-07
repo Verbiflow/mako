@@ -5324,7 +5324,11 @@ words, in the attention hue only when it waits on the person (`needsYou`, what
 the tab's reading and the Needs you view count). `j`/`k` walk, `[`/`]` step
 between sections and open a folded one as they enter it. Everything comes from
 `ProjectBoard`'s REST reads, each a conditional GET (`If-None-Match`; a 304
-costs no rate limit) and never GraphQL: whether one merges is GitHub's
+costs no rate limit; the answers `GitHubReads` keeps to send them with are held
+to `VALIDATOR_CHARS`, least recently answered going first, and an answer past
+its time is dropped from the readings: a commit's check runs are a quarter of a
+megabyte, and held by count the person's host kept 27 MB of them for heads
+nobody asked about again) and never GraphQL: whether one merges is GitHub's
 `mergeable_state` of the pull request itself, asked only of one nothing else
 holds back, when its head or `updated_at` moves and every ten minutes after
 (`MERGE_FRESH_MS`); opening one answers it too. `test:project-board` holds the
