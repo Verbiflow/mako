@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { ChevronLeftIcon } from "lucide-react"
 import {
   AccountUsageAnswerSchema,
   ACCOUNT_USAGE_PATH,
@@ -86,6 +87,37 @@ export function UsageSettings() {
   return <UsageScreen read={read} />
 }
 
+/**
+ * Settings › Usage under a finger: a screen of its own, titled Usage, Back to Settings (on a phone the entry before,
+ * beside an iPad's list the pane's Settings again). A laptop's browser shows it as Settings' Usage section instead.
+ */
+export function UsagePage({ onBack }: { onBack: () => void }) {
+  return (
+    <UsageFrame onBack={onBack}>
+      <UsageSettings />
+    </UsageFrame>
+  )
+}
+
+/** The Usage screen's bar and scroll, around what it shows (a fixture draws its own read in it). */
+export function UsageFrame({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-shell" data-usage-page>
+      <header className="web-bar flex shrink-0 items-center gap-1 px-1.5">
+        <button type="button" aria-label="Back to Settings" onClick={onBack} className="web-icon-button">
+          <ChevronLeftIcon className="size-6" strokeWidth={2} />
+        </button>
+        <h1 className="flex-1 text-ui font-semibold">Usage</h1>
+      </header>
+      <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)]">
+        <div className="mx-auto flex max-w-[560px] flex-col gap-7 pt-3">
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const SPANS = [
   { value: "day", label: "24 hours" },
   { value: "week", label: "7 days" },
@@ -151,14 +183,15 @@ function HarnessLimits({ harness, readings, now }: { harness: string; readings: 
       </h3>
       <ListCard className="flex flex-col gap-6 px-4 py-4">
         {pools.map((pool) => <PoolMeter key={pool.key} pool={pool} now={now} form="phone" named={pool.segments.length === 1 && pooled > 1 ? shortLabel(pool.segments[0]!.account, accounts) : undefined} />)}
-        {/* Who each account is, its plan, and how old its reading is once that matters. */}
+        {/* Who each account is, its plan, and how old its reading is once that matters; short of room, the plan and age
+            give way before the address. */}
         <ul className="-mb-1 flex flex-col">
           {accounts.map((account) => {
             const age = readingAgeText(account.readAt, now)
             return (
               <li key={account.key} className="flex min-h-9 items-center gap-3 text-label" data-usage-account={account.label}>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">{account.label}</span>
-                <span className="shrink-0 text-faint tabular">{[account.plan && planText(account.plan), age].filter(Boolean).join(" · ")}</span>
+                <span className="max-w-[calc(100%-4.5rem)] shrink-0 truncate text-muted-foreground">{account.label}</span>
+                <span className="min-w-0 flex-1 truncate text-right text-faint tabular">{[account.plan && planText(account.plan), age].filter(Boolean).join(" · ")}</span>
               </li>
             )
           })}

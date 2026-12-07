@@ -157,7 +157,10 @@ function Segments({ pool, now, form, manage }: { pool: PoolWindow; now: number; 
       </div>
       {form === "phone" ? (
         // A phone's parts are too narrow to name their accounts: a row each under the bar, a finger's height, each
-        // opening the same card.
+        // opening the same card. The account's name has the room: it never shrinks while the figures beside it can,
+        // so the reset's column (a set width while there's space, so the rows' figures line up) gives way first, and
+        // the name truncates only past what leaves "58% left" its place. A shrink shared by weight won't do: a name
+        // taking a tenth of a pixel of it already ends in "…".
         <div className="flex flex-col">
           {pool.segments.map((segment) => {
             const words = legend(segment, now)
@@ -165,14 +168,16 @@ function Segments({ pool, now, form, manage }: { pool: PoolWindow; now: number; 
               <SegmentCard key={segment.account.key} segment={segment} pool={pool} now={now} manage={manage} row>
                 {() => (
                   <span className="flex min-h-11 w-full items-center gap-3 text-row">
-                    <span className={cn("min-w-0 flex-1 truncate", segment.account.active ? "text-foreground" : "text-muted-foreground")}>{segment.account.label}</span>
-                    <span className={cn("shrink-0 tabular", TONE_TEXT[segment.reading.tone])}>{words.left}</span>
-                    {words.when ? (
-                      <span className="flex w-28 shrink-0 items-center justify-end gap-1 text-label text-faint tabular">
-                        <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
-                        <span className="truncate">{words.when}</span>
-                      </span>
-                    ) : <span className="w-28 shrink-0" />}
+                    <span className={cn("max-w-[calc(100%-4.5rem)] shrink-0 truncate", segment.account.active ? "text-foreground" : "text-muted-foreground")} data-pool-account-name>{segment.account.label}</span>
+                    <span className="flex min-w-0 flex-1 items-center justify-end gap-3">
+                      <span className={cn("shrink-0 tabular", TONE_TEXT[segment.reading.tone])}>{words.left}</span>
+                      {words.when ? (
+                        <span className="flex min-w-0 flex-[0_1_7rem] items-center justify-end gap-1 overflow-hidden text-label text-faint tabular" data-pool-account-when>
+                          <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
+                          <span className="truncate">{words.when}</span>
+                        </span>
+                      ) : <span className="min-w-0 flex-[0_1_7rem]" />}
+                    </span>
                   </span>
                 )}
               </SegmentCard>
