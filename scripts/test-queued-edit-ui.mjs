@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { isDeepStrictEqual } from "node:util"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
@@ -192,6 +193,36 @@ async function check() {
   const draft = () =>
     evaluate(`(() => { const input = document.querySelector('.composer-input'); return { text: input.value, caret: input.selectionStart, chips: [...document.querySelectorAll('.composer-box [aria-label^="Remove "]')].map((node) => node.getAttribute('aria-label')).sort() } })()`)
   const host = (code) => evaluate(`window.__host.${code}`)
+  /**
+   * The field as each frame drew it from now on, in this page: its text, its caret, and whether it's still the same
+   * node. On the runner the draft once came back with its caret at the end of its text, which only a later rewrite of
+   * the field puts there, and no run here or on four runners alone did it again; a failure prints these frames.
+   */
+  const watchField = () =>
+    evaluate(`(() => {
+      if (window.__fieldFrames) return true
+      const frames = (window.__fieldFrames = [])
+      let node, last = ''
+      const look = () => {
+        const field = document.querySelector('.composer-input')
+        if (field) {
+          const seen = field.value + ' @' + field.selectionStart + (field === node ? '' : ' (new node)')
+          if (seen !== last) frames.push({ at: Math.round(performance.now()), seen })
+          last = seen
+          node = field
+        }
+        if (frames.length > 400) frames.splice(0, 100)
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+      return true
+    })()`)
+  /** The draft back exactly as `before`; when it isn't, the field's last frames first. */
+  const draftBack = async (before, what) => {
+    const now = await draft()
+    if (!isDeepStrictEqual(now, before)) console.error(`${what}: the field's last frames ${JSON.stringify(await evaluate("(window.__fieldFrames ?? []).slice(-12)"))}`)
+    assert.deepEqual(now, before, what)
+  }
   const queued = (id, text, extra = {}) => ({ id, text, attachments: [], status: "queued", ...extra })
   /** A turn running, and three messages queued behind it; the middle one carries a file. */
   const scene = () =>
@@ -270,12 +301,13 @@ async function check() {
     await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing' && document.querySelector('.composer-input').value === ${JSON.stringify(edited)}`, "the edit after a reload")
     assert.deepEqual(await host("order()"), [EDITED, LAST], "still held after the reload")
     console.log("Thread switch and reload: the edit comes back as it was left")
+    await watchField()
 
     // 5. Enter saves: in its place, the draft back exactly; the queue goes on, in order.
     await click(".composer-input")
     await enter()
     await until("!document.querySelector('[data-queued-edit]')", "the edit saved")
-    assert.deepEqual(await draft(), before, "the draft back exactly: words, mention, file, caret")
+    await draftBack(before, "the draft back exactly: words, mention, file, caret")
     const save = await host("edits.at(-1)")
     assert.equal(save.change.kind, "edit")
     assert.ok(save.change.text.startsWith("Fix the retry boundary, and add a test"), save.change.text)
@@ -293,7 +325,7 @@ async function check() {
     await type(" with words that won't stay")
     await escape()
     await until("!document.querySelector('[data-queued-edit]')", "the edit canceled")
-    assert.deepEqual(await draft(), before, "Escape: the draft back exactly")
+    await draftBack(before, "Escape: the draft back exactly")
     assert.equal(await host("edits.at(-1).change.kind"), "resume")
     assert.deepEqual(await host("order()"), [FIRST, EDITED, LAST], "canceled, all in line as they were")
     assert.equal(await host("requests.find((each) => each.id === '" + EDITED + "').text"), "Fix the retry boundary")
@@ -302,7 +334,7 @@ async function check() {
     await until(`document.querySelector('[data-queued-edit]')?.dataset.queuedEdit === 'editing'`, "editing the first")
     await click("[data-queued-edit-cancel]")
     await until("!document.querySelector('[data-queued-edit]')", "Cancel")
-    assert.deepEqual(await draft(), before, "Cancel: the draft back exactly")
+    await draftBack(before, "Cancel: the draft back exactly")
     console.log("Escape and Cancel: the message as it was, the draft back exactly")
 
     // 7. ⌘↩ saves it into the running turn, as the row's ↑ does.
@@ -317,7 +349,7 @@ async function check() {
     assert.equal(steer.queuedRequestId, EDITED)
     assert.match(steer.text, /^Fix the retry boundary .* now\n/, "the edited words, the file's chip kept")
     await until("!document.querySelector('[data-queued-edit]')", "the edit done")
-    assert.deepEqual(await draft(), before, "⌘↩: the draft back exactly")
+    await draftBack(before, "⌘↩: the draft back exactly")
     console.log("⌘↩: saved and steered into the running turn")
 
     // 8. Sent elsewhere before the save, heard here: "Already sent", and Enter sends the words as a new message.
@@ -338,7 +370,7 @@ async function check() {
     await until("window.__host.prompts.length === 1", "sent as a new message")
     assert.match(await host("prompts[0].text"), /^Fix the retry boundary .* \(second try\)\n/)
     await until("!document.querySelector('[data-queued-edit]')", "the edit done")
-    assert.deepEqual(await draft(), before, "the draft back exactly after sending it new")
+    await draftBack(before, "the draft back exactly after sending it new")
 
     // 9. Sent before the save and only the host knew: the save is refused, the words stay, and the one action sends them.
     await scene()
@@ -354,7 +386,7 @@ async function check() {
     await until("window.__host.prompts.length === 1", "the one action sent it")
     assert.match(await host("prompts[0].text"), /^Fix the retry boundary .* \(third try\)\n/)
     await until("!document.querySelector('[data-queued-edit]')", "the edit done")
-    assert.deepEqual(await draft(), before, "the draft back exactly after the race")
+    await draftBack(before, "the draft back exactly after the race")
     console.log("Race: Already sent · Send this as a new message, heard first or told by the refusal")
 
     // 10. The phone's composer, the same flow: the edit holds the queue, ✓ saves it in place, the draft comes back.
